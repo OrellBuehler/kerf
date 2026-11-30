@@ -269,7 +269,7 @@ describe('what is written', () => {
 describe('where the handles are refused', () => {
 	const cover: Canvas = { width: 1920, height: 1080, fit: 'cover' };
 
-	test('a letterboxed clip whose transform is animated: the export cuts its mask on the picture, the still on the frame', () => {
+	test("a letterboxed clip whose transform is animated: every renderer cuts its mask on the picture, the page's geometry pads it", () => {
 		// 1440×1080 in a 1920×1080 Contain frame, opacity keyed, at a pose that samples to the identity.
 		const g = geometryOf([1440, 1080], [1, 1], W169, tf())!;
 		expect(g.matte).toBe(true);
