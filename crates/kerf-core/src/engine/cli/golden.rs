@@ -137,6 +137,18 @@
 //! platform's `sin` / `cos`, so its text is digested through [`round_floats`] (10 significant digits) and
 //! [`behavior_digests_survive_another_libm`] shows it with the model's `sin` / `cos` a unit in the last place off.
 //!
+//! **The stretch family is appended the same way**: the [`STRETCH_CASES`] after the live-behaviour ones draw
+//! from the same generator (with the channel family's channels) and then stretch most of their clips on video
+//! tracks ([`stretch_for`], on dice of its own seeded by the case and the clip, `9 << 40`): a static stretch of
+//! both axes or of the height alone, one keyed and held, one that moves (now and then turned, or with its other
+//! axis held off 1), or keys at 1 throughout, which draw nothing; the first still of each case is in the middle
+//! of its first clip whose stretch moves ([`stretch_still`], no dice). The first 10400 per-case digests are the
+//! ones the commit before the stretch gave; 4 block lines were appended to each file, `parts.txt`'s too. Families
+//! `stretch-box`, `stretch-box-wide`, `still-stretch-box`, `preview-stretch-box` (the frame a moving stretch is
+//! drawn on) and the structural `stretch-held`, `still-stretch-held`, `preview-stretch-held`, `stretch-keyed-held`,
+//! `stretch-folded`, `stretch-cover-uncropped`, `stretch-box-turned` and `stretch-neutral`. Its blocks are
+//! 104–107, after the live-behaviour family.
+//!
 //! **The export in parts has a file of its own** (`golden/parts.txt`, [`the_parts_argv_builders_produce_the_golden_digests`]):
 //! every case is planned with `segments::plan_export` under [`PARTS_LIMITS`] and the argv of every part and of the last pass is
 //! digested, so the three files above prove that a small export is unchanged and this one pins what a long one is made of.
@@ -236,7 +248,10 @@ const KEN_BURNS_FIRST: usize = STABILIZE_FIRST + STABILIZE_CASES;
 /// The live-behaviour cases appended after the moving-still ones (see the module docs).
 const BEHAVIOR_CASES: usize = 400;
 const BEHAVIOR_FIRST: usize = KEN_BURNS_FIRST + KEN_BURNS_CASES;
-const TOTAL: usize = BEHAVIOR_FIRST + BEHAVIOR_CASES;
+/// The stretch cases appended after the live-behaviour ones (see the module docs).
+const STRETCH_CASES: usize = 400;
+const STRETCH_FIRST: usize = BEHAVIOR_FIRST + BEHAVIOR_CASES;
+const TOTAL: usize = STRETCH_FIRST + STRETCH_CASES;
 const BLOCK: usize = 100;
 const MIN_PER_FAMILY: usize = 20;
 const KINDS: [&str; 3] = ["export", "still", "preview"];
@@ -321,6 +336,10 @@ late-start-delay )/TB
 preview-late-start-delay )/TB
 image-input :size=1,
 image-under-a-frame loop=loop=0:size=1
+stretch-box perspective=x0='(0+0.5-W/2)/(
+stretch-box-wide pad=w='iw+4*ceil(iw*
+still-stretch-box perspective=x0='(0+0.5-W/2)/(
+preview-stretch-box perspective=x0='(0+0.5-W/2)/(
 ken-burns :interpolation=linear:eval=frame,crop=
 ken-burns-scaled-once :flags=lanczos,crop=
 still-ken-burns :interpolation=linear,crop=
@@ -1125,6 +1144,78 @@ fn behavior_for(tl: &mut Timeline, j: usize) {
     }
 }
 
+/// A stretch on most clips of the `j`-th stretch case, on dice of their own seeded by the case and the clip
+/// (`9 << 40`; the generator's are untouched), footage, stills and titles alike: a static one (both axes or the
+/// height alone), one keyed and held, one that moves (two or three keys, any easing, now and then turned or with
+/// its other axis held off 1), or keys at 1 throughout, which draw nothing.
+fn stretch_for(tl: &mut Timeline, j: usize) {
+    const EASINGS: [Easing; 4] = [Easing::Linear, Easing::EaseInOut, Easing::EaseIn, Easing::Hold];
+    let mut n = 0;
+    for track in tl.tracks.iter_mut().filter(|t| t.kind == StreamKind::Video) {
+        for clip in &mut track.clips {
+            n += 1;
+            let mut r = Rng::new((9 << 40) + (j as u64) * 64 + n as u64);
+            if !r.chance(0.8) {
+                continue;
+            }
+            let span = clip.duration();
+            let keys = |r: &mut Rng, values: &[f64], count: usize| -> Vec<PropertyKey> {
+                (0..count)
+                    .map(|k| PropertyKey {
+                        time: span * k as f64 / (count - 1).max(1) as f64,
+                        value: r.pick(values),
+                        easing: r.pick(&EASINGS),
+                    })
+                    .collect()
+            };
+            match r.below(5) {
+                0 => {
+                    clip.transform.scale_x = r.pick(&[0.5, 0.75, 1.25, 1.6, 2.0]);
+                    clip.transform.scale_y = r.pick(&[1.0, 0.6, 0.8, 1.3]);
+                }
+                1 => clip.transform.scale_y = r.pick(&[0.5, 0.8, 1.5]),
+                2 => {
+                    let held = r.pick(&[0.7, 1.4]);
+                    clip.set_property_keys(
+                        Property::ScaleX,
+                        vec![PropertyKey::new(0.0, held), PropertyKey::new(span, held)],
+                    );
+                }
+                3 => {
+                    let count = 2 + r.below(2);
+                    let mut moving = keys(&mut r, &[0.5, 0.8, 1.3, 2.0, 3.0], count);
+                    // (Two equal values would hold still: the first key is moved off the last.)
+                    if moving.iter().all(|k| k.value == moving[0].value) {
+                        moving[0].value = 1.0;
+                    }
+                    clip.set_property_keys(Property::ScaleX, moving);
+                    if r.chance(0.3) {
+                        clip.transform.scale_y = 0.9;
+                    }
+                    if r.chance(0.3) {
+                        clip.transform.rotation = r.pick(&[15.0, 90.0, -30.0]);
+                    }
+                }
+                _ => clip.set_property_keys(
+                    Property::ScaleY,
+                    vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(span, 1.0)],
+                ),
+            }
+        }
+    }
+}
+
+/// The first still of a stretch case, in the middle of its first clip whose stretch moves (no dice), so the
+/// still builder draws one as often as the export does.
+fn stretch_still(c: &mut Case) {
+    let moving = (c.timeline.tracks.iter().filter(|t| t.kind == StreamKind::Video))
+        .flat_map(|t| &t.clips)
+        .find(|clip| clip.stretch_moves());
+    if let Some(clip) = moving {
+        c.stills[0].0 = clip.timeline_start + clip.duration() / 2.0;
+    }
+}
+
 /// The analyses a stabilized clip of the pool reads in the oracle: one made-up one per asset of
 /// footage (the padded proxies' twins too), over its whole length at its own rate and at the size the
 /// detect pass measures (at most 1920 wide, so a 4K original's slice is scaled by 2).
@@ -1578,6 +1669,13 @@ pub(crate) fn sample_timelines() -> Vec<Timeline> {
     let mask_crop = (MASK_CROP_FIRST..RAMP_FIRST)
         .find(|&i| keys(i, &Property::MASK) && keys(i, &Property::CROP))
         .expect("a case keying a mask and a crop");
+    let stretch = (STRETCH_FIRST..TOTAL)
+        .find(|&i| {
+            let tl = case(i, &assets).timeline;
+            let clips = || tl.tracks.iter().flat_map(|t| &t.clips);
+            clips().any(Clip::stretch_moves) && clips().any(|c| c.transform.is_stretched())
+        })
+        .expect("a case with a stretch that moves and one that does not");
     [
         0,
         4,
@@ -1587,6 +1685,7 @@ pub(crate) fn sample_timelines() -> Vec<Timeline> {
         TITLE_FIRST,
         blur,
         mask_crop,
+        stretch,
     ]
     .into_iter()
     .map(|i| case(i, &assets).timeline)
@@ -1657,8 +1756,11 @@ fn case(i: usize, assets: &[Asset]) -> Case {
     if (KEN_BURNS_FIRST..BEHAVIOR_FIRST).contains(&i) {
         ken_burns_for(&mut timeline, i - KEN_BURNS_FIRST, assets);
     }
-    if (BEHAVIOR_FIRST..TOTAL).contains(&i) {
+    if (BEHAVIOR_FIRST..STRETCH_FIRST).contains(&i) {
         behavior_for(&mut timeline, i - BEHAVIOR_FIRST);
+    }
+    if (STRETCH_FIRST..TOTAL).contains(&i) {
+        stretch_for(&mut timeline, i - STRETCH_FIRST);
     }
     let dur = timeline.duration();
     let edges: Vec<f64> = (timeline.tracks.iter().flat_map(|t| &t.clips))
@@ -1703,7 +1805,7 @@ fn case(i: usize, assets: &[Asset]) -> Case {
         opts,
         variants: Vec::new(),
         vidstab: !(STABILIZE_FIRST..KEN_BURNS_FIRST).contains(&i) || (i - STABILIZE_FIRST) % 4 != 3,
-        libm_stills: i >= BEHAVIOR_FIRST,
+        libm_stills: (BEHAVIOR_FIRST..STRETCH_FIRST).contains(&i),
     };
     if (SVG_FIRST..TOGETHER_FIRST).contains(&i) {
         svg_playhead(&mut c, i - SVG_FIRST);
@@ -1714,8 +1816,11 @@ fn case(i: usize, assets: &[Asset]) -> Case {
     if (KEN_BURNS_FIRST..BEHAVIOR_FIRST).contains(&i) {
         ken_burns_still(&mut c, assets);
     }
-    if (BEHAVIOR_FIRST..TOTAL).contains(&i) {
+    if (BEHAVIOR_FIRST..STRETCH_FIRST).contains(&i) {
         behavior_still(&mut c);
+    }
+    if (STRETCH_FIRST..TOTAL).contains(&i) {
+        stretch_still(&mut c);
     }
     c
 }
@@ -2027,7 +2132,7 @@ fn lively<'a, I: Iterator<Item = &'a Clip>>(clips: &dyn Fn() -> I, kind: Behavio
 }
 
 /// The families that come from the case's structure rather than from argv text.
-const STRUCTURAL: [&str; 57] = [
+const STRUCTURAL: [&str; 65] = [
     "speed-ramp-hold",
     "speed-ramp-reversed",
     "speed-ramp-tail",
@@ -2085,6 +2190,14 @@ const STRUCTURAL: [&str; 57] = [
     "behavior-neutral",
     "still-behavior",
     "preview-behavior",
+    "stretch-held",
+    "still-stretch-held",
+    "preview-stretch-held",
+    "stretch-keyed-held",
+    "stretch-folded",
+    "stretch-cover-uncropped",
+    "stretch-box-turned",
+    "stretch-neutral",
 ];
 
 fn expected(table: &[(&str, &str)]) -> Vec<String> {
@@ -2214,6 +2327,66 @@ fn cover_uncropped(graph: &str, bounded: bool) -> bool {
                     }
                 })
         })
+    })
+}
+
+/// The `w` and `h` a `scale` filter's text gives, in either spelling (`scale=W:H...` or `scale=w='W':h='H'...`).
+fn scale_sides(filter: &str) -> Option<(String, String)> {
+    let args = filter.split_once("scale=")?.1;
+    match args.strip_prefix("w='") {
+        Some(rest) => {
+            let (w, rest) = rest.split_once("':h='")?;
+            Some((w.to_string(), rest.split_once('\'')?.0.to_string()))
+        }
+        None => {
+            let mut sides = args.split(':');
+            Some((sides.next()?.to_string(), sides.next()?.to_string()))
+        }
+    }
+}
+
+/// Whether a filter is a `scale` that stretches: its width reads `iw`, its height `ih`, and past that the
+/// two differ (a uniform zoom's sides are the same text but for the axis).
+fn uneven(filter: &str) -> bool {
+    scale_sides(filter).is_some_and(|(w, h)| w.contains("iw") && h.contains("ih") && w.replace("iw", "i") != h.replace("ih", "i"))
+}
+
+/// Whether some clip chain of a graph has a filter `hit` says yes to, given the chain's filters and its index.
+fn any_chain_filter(graph: &str, hit: impl Fn(&[&str], usize) -> bool) -> bool {
+    split_unquoted(graph, ';').into_iter().any(|segment| {
+        let Some((head, _)) = segment.trim_end().rsplit_once('[') else {
+            return false;
+        };
+        let f = filters(head);
+        (0..f.len()).any(|i| hit(&f, i))
+    })
+}
+
+/// A held stretch after a zoom in folded into the fit (`zoom_folded`'s `scale`, then an uneven one).
+fn stretch_folded(graph: &str) -> bool {
+    any_chain_filter(graph, |f, i| {
+        let folded = f[i].split_once("scale=").map(|(_, a)| a).is_some_and(|args| {
+            let boxed = args.starts_with("w='") || args.split(':').next().is_some_and(|b| b.contains('*'));
+            boxed && !args.contains("iw") && args.contains("force_original_aspect_ratio=decrease")
+        });
+        folded && f.get(i + 1).is_some_and(|next| uneven(next))
+    })
+}
+
+/// A held stretch of a Cover picture that is not cropped to the frame: the cover's `scale`, the stretch,
+/// then the export's centred `crop`.
+fn stretch_cover_uncropped(graph: &str) -> bool {
+    any_chain_filter(graph, |f, i| {
+        f[i].contains("force_original_aspect_ratio=increase")
+            && f.get(i + 1).is_some_and(|next| uneven(next))
+            && f.get(i + 2).is_some_and(|next| next.starts_with("crop=w='iw-4*floor("))
+    })
+}
+
+/// A moving stretch's frame ahead of a turn in the same chain.
+fn stretch_box_turned(graph: &str) -> bool {
+    any_chain_filter(graph, |f, i| {
+        f[i].starts_with("perspective=x0='(0+0.5-W/2)/(") && f[i + 1..].iter().any(|g| g.starts_with("rotate="))
     })
 }
 
@@ -2451,6 +2624,22 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
                 && (flat[2].contains("sin(2*PI*") || flat[2].contains("*PI/180)*") || flat[2].contains("*(t-")),
             "preview-behavior",
         ),
+        // The stretch: on the zoom's `scale` (held, keyed and held), after a folded fit, squashing an uncropped
+        // cover, on its own frame ahead of a turn, and keyed at 1 (nothing drawn).
+        (any_chain_filter(&flat[0], |f, i| uneven(f[i])), "stretch-held"),
+        (any_chain_filter(&flat[1], |f, i| uneven(f[i])), "still-stretch-held"),
+        (any_chain_filter(&flat[2], |f, i| uneven(f[i])), "preview-stretch-held"),
+        (
+            any_chain_filter(&flat[0], |f, i| uneven(f[i]) && f[i].contains("eval=frame")),
+            "stretch-keyed-held",
+        ),
+        (stretch_folded(&flat[0]), "stretch-folded"),
+        (stretch_cover_uncropped(&flat[0]), "stretch-cover-uncropped"),
+        (stretch_box_turned(&flat[0]), "stretch-box-turned"),
+        (
+            clips().any(|k| k.is_keyed(Property::ScaleY) && !k.is_stretched()),
+            "stretch-neutral",
+        ),
         (chain_tails(&flat[0]).1, "alpha-kept"),
         (chain_tails(&flat[2]).1, "preview-alpha-kept"),
         // Speed ramps: a hold among the keys, a ramp played backwards, one with a transition's tail
@@ -2582,7 +2771,7 @@ fn behavior_digests_survive_another_libm() {
             .map(|w| {
                 let assets = &assets;
                 s.spawn(move || {
-                    (BEHAVIOR_FIRST + w..TOTAL)
+                    (BEHAVIOR_FIRST + w..STRETCH_FIRST)
                         .step_by(threads)
                         .map(|i| {
                             let c = case(i, assets);
