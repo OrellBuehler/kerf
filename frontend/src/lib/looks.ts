@@ -237,19 +237,14 @@ export function planAudioChain(chain: readonly AudioEffect[], targets: readonly 
 export const allHave = (targets: readonly Clip[], has: (clip: Clip) => boolean): boolean => targets.length > 0 && targets.every(has);
 
 /** Why a plan is more than one change can carry (`apply_edits` runs at most `MAX_EDITS` ops, and a look is up to three
- *  a clip), said in words before anything is asked, or null when it fits. */
+ *  a clip), said in words before anything is asked, or null when it fits. The number it gives always fits, whichever clips
+ *  are picked: the most ops any clip of the plan needs, into the cap. */
 export function planTooBig(plan: LookPlan, max = MAX_EDITS): string | null {
 	if (plan.edits.length <= max) return null;
 	const per = new Map<string, number>();
 	for (const e of plan.edits) per.set(String(e.args?.clip_id), (per.get(String(e.args?.clip_id)) ?? 0) + 1);
-	let ops = 0;
-	let fit = 0;
-	for (const id of plan.changed) {
-		ops += per.get(id) ?? 0;
-		if (ops > max) break;
-		fit++;
-	}
-	return `That is ${plan.changed.length} clips to change at once, and one change takes at most ${fit} of them this way: select fewer and try again`;
+	const most = Math.max(1, ...per.values());
+	return `That is ${plan.changed.length} clips to change at once, more than one change takes: select up to ${Math.floor(max / most)} at a time and try again`;
 }
 
 /** What is said when a look's LUT was left off clips (`lutLeft`): its file by name, what went on (`wrote`, the sentence
@@ -260,8 +255,10 @@ export function lutNotice(plan: LookPlan, look: Look, targets: readonly Clip[], 
 	if (!lut || n === 0) return null;
 	const file = lutName(lut.path);
 	const own = targets.filter((c) => plan.lutLeft.includes(c.id) && normalizeGrade(c.grade).lut).length;
-	const text = plan.edits.length ? `${wrote}, without its LUT ${file}` : `The LUT ${file} was not put on ${n === 1 ? 'the clip' : `the ${n} clips`}`;
-	const keeps = own === 0 ? '' : n === 1 ? ' The clip keeps the LUT it had.' : own === n ? ' They keep the LUTs they had.' : ` ${own === 1 ? 'One of them keeps the LUT it had' : `${own} of them keep the LUTs they had`}.`;
+	// The count of clips the LUT was left off is said where the LUT is: what went on (`wrote`) counts other clips.
+	const left = `${file} was left off ${n === 1 ? '1 clip' : `${n} clips`}`;
+	const text = plan.edits.length ? `${wrote} — ${left}` : `The LUT ${left}`;
+	const keeps = own === 0 ? '' : n === 1 ? ' It keeps the LUT it had.' : own === n ? ' They keep the LUTs they had.' : ` ${own === 1 ? 'One of them keeps the LUT it had' : `${own} of them keep the LUTs they had`}.`;
 	return {
 		text,
 		description: `A look cannot set a LUT file yet: choose ${file} in the Inspector's LUT section for ${n === 1 ? 'that clip' : 'each of them'}.${keeps}`

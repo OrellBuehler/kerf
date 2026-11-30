@@ -123,7 +123,7 @@ export async function applyColorLook(color: Color, label: string): Promise<void>
 /** Back to neutral colour numbers on every picture selected (the grade and the effects stay). */
 export async function resetLooks(): Promise<void> {
 	if (holdForPreview()) return;
-	await runPlan(planReset(lookSelection()), 'Reset look');
+	await runPlan(planReset(lookSelection()), 'Reset color');
 }
 
 /** One more video effect, last in the chain of every picture selected (a tile). */

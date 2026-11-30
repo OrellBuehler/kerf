@@ -245,10 +245,24 @@ describe('the edits that put a look on clips', () => {
 		const look: Look = { color: cool, grade: { curves: { master: [{ x: 0, y: 0.1 }, { x: 1, y: 1 }] } }, effects: [{ type: 'vignette' }] };
 		const p = planLook(look, many);
 		expect(p.edits).toHaveLength(360);
-		expect(planTooBig(p)).toBe('That is 120 clips to change at once, and one change takes at most 100 of them this way: select fewer and try again');
+		expect(planTooBig(p)).toBe('That is 120 clips to change at once, more than one change takes: select up to 100 at a time and try again');
 		// A colour look is one op a clip: 120 fit.
 		expect(planTooBig(planColor(cool, many))).toBeNull();
 		expect(planTooBig(p, 400)).toBeNull();
+	});
+
+	test('a plan of clips that need different numbers of ops gives the count that fits whichever clips are picked', () => {
+		const look: Look = { color: cool, grade: { curves: { master: [{ x: 0, y: 0.1 }, { x: 1, y: 1 }] } }, effects: [{ type: 'vignette' }] };
+		// 100 clips that need all three ops, then 200 that have the curves and the effect already and need only the colour.
+		const heavy = Array.from({ length: 100 }, (_, i) => clip(`h${i}`, i * 4));
+		const light = Array.from({ length: 200 }, (_, i) =>
+			clip(`l${i}`, 400 + i * 4, { grade: look.grade, effects: [{ type: 'vignette' }] })
+		);
+		const said = 'That is 300 clips to change at once, more than one change takes: select up to 100 at a time and try again';
+		expect(planLook(look, [...heavy, ...light]).edits).toHaveLength(500);
+		expect(planTooBig(planLook(look, [...heavy, ...light]))).toBe(said);
+		// The order the clips come in changes nothing.
+		expect(planTooBig(planLook(look, [...light, ...heavy]))).toBe(said);
 	});
 
 	test('a LUT left off is named, the rest of what went on is said with it, and a clip with a LUT of its own keeps it', () => {
@@ -256,7 +270,7 @@ describe('the edits that put a look on clips', () => {
 		const look: Look = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
 		const one = planLook(look, [byId(t, 'c1')]);
 		expect(lutNotice(one, look, [byId(t, 'c1')], 'Pasted the look onto 1 clip')).toEqual({
-			text: 'Pasted the look onto 1 clip, without its LUT film.cube',
+			text: 'Pasted the look onto 1 clip — film.cube was left off 1 clip',
 			description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip."
 		});
 		byId(t, 'c2').grade = { lut: { path: '/looks/other.cube', intensity: 1 } };
@@ -268,7 +282,29 @@ describe('the edits that put a look on clips', () => {
 		byId(t, 'c1').color = { ...cool };
 		const lutOnly = planLook(look, [byId(t, 'c1')]);
 		expect(lutOnly.edits).toEqual([]);
-		expect(lutNotice(lutOnly, look, [byId(t, 'c1')], 'unused')?.text).toBe('The LUT film.cube was not put on the clip');
+		expect(lutNotice(lutOnly, look, [byId(t, 'c1')], 'unused')?.text).toBe('The LUT film.cube was left off 1 clip');
+	});
+
+	test('the clips the LUT was left off are counted where the LUT is said, apart from the clips that changed', () => {
+		const look: Look = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
+		// c1 needs the colour and the LUT, c2 only the LUT: one clip changed, the LUT left off two.
+		const t = cut();
+		byId(t, 'c2').color = { ...cool };
+		const a = planLook(look, [byId(t, 'c1'), byId(t, 'c2')]);
+		expect([a.changed, a.lutLeft]).toEqual([['c1'], ['c1', 'c2']]);
+		expect(lutNotice(a, look, [byId(t, 'c1'), byId(t, 'c2')], 'Pasted the look onto 1 clip')).toEqual({
+			text: 'Pasted the look onto 1 clip — film.cube was left off 2 clips',
+			description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for each of them."
+		});
+		// c2 has the file already: both clips changed, the LUT left off one.
+		const u = cut();
+		byId(u, 'c2').grade = { lut: { path: '/looks/film.cube', intensity: 1 } };
+		const b = planLook(look, [byId(u, 'c1'), byId(u, 'c2')]);
+		expect([b.changed, b.lutLeft]).toEqual([['c1', 'c2'], ['c1']]);
+		expect(lutNotice(b, look, [byId(u, 'c1'), byId(u, 'c2')], 'Pasted the look onto 2 clips')).toEqual({
+			text: 'Pasted the look onto 2 clips — film.cube was left off 1 clip',
+			description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip."
+		});
 		expect(lutNotice(planLook(NEUTRAL_LOOK, [byId(t, 'c1')]), NEUTRAL_LOOK, [byId(t, 'c1')], 'x')).toBeNull();
 	});
 

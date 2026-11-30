@@ -94,7 +94,7 @@ describe('the library acts on every picture selected, as one change', () => {
 		// Colour only, as the Inspector's Reset color: the curves (and a LUT, costly to choose again) and the effects stay.
 		expect(clip('c1').grade?.curves?.master).toHaveLength(2);
 		expect(clip('c2').effects).toEqual([{ type: 'grayscale' }, { type: 'blur', sigma: 6 }]);
-		expect(await head()).toMatchObject({ seq: before + 1, label: 'Reset look (3 clips)' });
+		expect(await head()).toMatchObject({ seq: before + 1, label: 'Reset color (3 clips)' });
 	});
 
 	test('more than one change can carry is refused in plain words, and nothing is asked', async () => {
@@ -108,7 +108,7 @@ describe('the library acts on every picture selected, as one change', () => {
 		await ops.pasteLook();
 		expect((await head()).seq).toBe(before);
 		expect(shown).toEqual([
-			{ kind: 'info', text: 'That is 101 clips to change at once, and one change takes at most 100 of them this way: select fewer and try again' }
+			{ kind: 'info', text: 'That is 101 clips to change at once, more than one change takes: select up to 100 at a time and try again' }
 		]);
 	});
 
@@ -235,7 +235,7 @@ describe('the user’s own looks', () => {
 		expect(shown).toEqual([
 			{
 				kind: 'warning',
-				text: 'Film went on 1 clip, without its LUT film.cube',
+				text: 'Film went on 1 clip — film.cube was left off 1 clip',
 				description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip.",
 				undo: true
 			}
@@ -250,7 +250,7 @@ describe('the user’s own looks', () => {
 		await ops.pasteLook();
 		expect(clip(c4).grade?.lut?.path).toBe('/looks/other.cube');
 		expect(shown).toHaveLength(1);
-		expect(shown[0]).toMatchObject({ kind: 'warning', text: 'Pasted the look onto 2 clips, without its LUT film.cube', undo: true });
+		expect(shown[0]).toMatchObject({ kind: 'warning', text: 'Pasted the look onto 2 clips — film.cube was left off 2 clips', undo: true });
 		expect(shown[0].description).toContain('One of them keeps the LUT it had.');
 	});
 });
