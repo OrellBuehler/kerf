@@ -1,3 +1,9 @@
+<script lang="ts" module>
+	/** The look whose off-playhead chip was pressed (its `ui.lookOffPlayhead` epoch): held past the panel, which a
+	 *  workspace switch builds again, so the same look does not ask twice. */
+	const settled = $state<{ look: number | null }>({ look: null });
+</script>
+
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { DockviewPanelApi } from 'dockview';
@@ -61,6 +67,8 @@
 	import { boxPadding, containRect, dragPosition, inkBox, isVisibleAt, sampleOverlay, scaledSize, titleFamily } from '#lib/titles';
 	import { tip } from '#lib/tip';
 	import { draftHolds, draftTouches, titleMoveDraft, titleSizeDraft } from '#lib/preview-draft';
+	import { offPlayheadChip, offPlayheadLine } from '#lib/off-playhead';
+	import { titleName, titleOf } from '#lib/title-clips';
 
 	/** The dockview panel this is mounted in; absent when rendered on its own. */
 	let { panelApi }: { panelApi?: DockviewPanelApi } = $props();
@@ -714,6 +722,35 @@
 	// so this is "keep the subject out of here", not a pixel contract.
 	const CHROME = { top: 0.08, bottom: 0.2, right: 0.14 };
 	const showGuides = $derived(settings.safeAreas && !!delivery && aspect < 1.2);
+
+	// "Playhead is outside <clip> — Go to clip" (`off-playhead.ts` says when): the Preview shows the frame under the
+	// playhead, and a look put on a clip it is not on changes nothing to be seen. Pressing it puts the playhead on the clip.
+	const offPlayhead = $derived(
+		offPlayheadChip({
+			timeline: editor.timeline,
+			workspace: workspace.shown,
+			playhead: ui.time,
+			selected: editor.selectedClipId,
+			selection: editor.selectedSet,
+			look: ui.lookOffPlayhead,
+			settled: settled.look
+		})
+	);
+	const offPlayheadName = $derived.by(() => {
+		const id = offPlayhead?.clipId;
+		const c = id ? editor.timeline.tracks.flatMap((t) => t.clips).find((x) => x.id === id) : undefined;
+		if (!c) return '';
+		const title = titleOf(c);
+		return title ? titleName(title) : editor.assetName(c.asset_id);
+	});
+	function goToOffPlayhead(e: MouseEvent) {
+		const chip = offPlayhead;
+		if (!chip) return;
+		settled.look = ui.lookOffPlayhead?.epoch ?? settled.look;
+		ui.goToClip(chip.clipId);
+		// A pointer click does not leave focus on the chip: a focused button swallows Space, the transport's key.
+		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
+	}
 
 
 	// ---- titles: move and resize them where they are drawn -----------------------
@@ -1479,6 +1516,21 @@
 				>
 					<div style="display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-width:62%">
 						<span data-hud="name" class="hud" style="pointer-events:auto" use:tip={previewAsset?.name}>{previewAsset?.name ?? 'preview'}</span>
+						{#if offPlayhead}<button
+								type="button"
+								class="hud"
+								style="pointer-events:auto"
+								data-testid="off-playhead"
+								aria-label="{offPlayheadLine(offPlayheadName, offPlayhead.more)}. Go to clip"
+								use:tip={{
+									text: offPlayheadLine(offPlayheadName, offPlayhead.more),
+									detail: 'The Preview and the scopes show the frame under the playhead. Go to clip puts the playhead on its first frame.'
+								}}
+								onclick={goToOffPlayhead}
+								><i class="dot" style="background:var(--kerf-400)"></i><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"
+									>{offPlayheadLine(offPlayheadName, offPlayhead.more)}</span
+								><span style="flex:none;text-decoration:underline">Go to clip</span></button
+							>{/if}
 						{#if playbackWaiting}<button
 								type="button"
 								class="hud"
