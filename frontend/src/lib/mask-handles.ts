@@ -109,6 +109,17 @@ export function featherKnob(m: Pick<Mask, 'shape' | 'x' | 'y' | 'width' | 'heigh
 /** How far (CSS px) right of its point the feather knob is drawn, along the mask's own horizontal. */
 export const FEATHER_KNOB_OFFSET = 16;
 
+/** Under this half-width on screen (CSS px) the knob at `FEATHER_KNOB_OFFSET` would sit on the right edge handle (both are
+ *  10 px): it is drawn past the right edge instead. */
+export const KNOB_CLEAR_HALF_WIDTH = 28;
+
+/** How far (CSS px) right of the mask's vertical axis the feather knob is drawn on a mask `halfWidthPx` wide on each side:
+ *  beside the axis, clear of the top edge handle and the centre puck; on a narrow mask past its right edge, clear of the
+ *  edge handle too. */
+export function featherKnobOffset(halfWidthPx: number): number {
+	return halfWidthPx < KNOB_CLEAR_HALF_WIDTH ? Math.max(halfWidthPx, 0) + 14 : FEATHER_KNOB_OFFSET;
+}
+
 // ---- gestures ----------------------------------------------------------------------
 
 /** A line the mask snapped to, in fractions of the frame. */

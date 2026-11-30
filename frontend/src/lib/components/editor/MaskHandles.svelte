@@ -10,7 +10,7 @@
 	import { maskDraft } from '#lib/preview-draft';
 	import { layersAt, renderCanvas, resizeCursor, type Layer } from '#lib/transform-handles';
 	import {
-		FEATHER_KNOB_OFFSET,
+		featherKnobOffset,
 		MaskGesture,
 		edgeMask,
 		featherKnob,
@@ -82,6 +82,8 @@
 	};
 	let drag = $state<Drag | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
+	/** The layer's width on screen (CSS px): how wide the mask is drawn, which decides where the feather knob goes. */
+	let rootWidth = $state(0);
 	/** Gives the gesture under way up (`beginDrag`'s way out), or null. */
 	let abandonDrag: (() => void) | null = null;
 	/** The mask handles' drafts are their own (`ui.setDraft`). */
@@ -220,6 +222,7 @@
 {#if layer && (frame || refusal)}
 	<div
 		bind:this={rootEl}
+		bind:clientWidth={rootWidth}
 		role="presentation"
 		data-mask-layer
 		style="position:absolute;left:{rect.left}%;top:{rect.top}%;width:{rect.width}%;height:{rect.height}%;pointer-events:none"
@@ -284,7 +287,7 @@
 					data-mask-handle="feather"
 					use:tip={live ? undefined : hint}
 					onpointerdown={(e) => begin(e, 'feather')}
-					style="{handleCss}left:calc({pct(ku)} + {FEATHER_KNOB_OFFSET}px);top:{pct(kv)};background:var(--scrim);border:2px solid var(--text-on-video);cursor:{resizeCursor(90, frame.angle)}"
+					style="{handleCss}left:calc({pct(ku)} + {featherKnobOffset((m.width * frame.w * rootWidth) / canvas.width / 2)}px);top:{pct(kv)};background:var(--scrim);border:2px solid var(--text-on-video);cursor:{resizeCursor(90, frame.angle)}"
 				></span>
 				<span
 					role="presentation"

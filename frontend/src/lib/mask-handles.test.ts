@@ -17,6 +17,7 @@ import {
 	toFraction,
 	MaskGesture,
 	MASK_REFUSED_ANIMATED,
+	featherKnobOffset,
 	type MaskSnap
 } from './mask-handles';
 import { geometryOf, layersAt, pictureBox, type Canvas } from './transform-handles';
@@ -186,6 +187,28 @@ describe('gestures', () => {
 			expect(featherMask(m, knob, [knob[0], 0.5 - 0.199], off).patch.feather).toBe(0.005);
 			expect(featherMask(m, knob, [knob[0], 0.5 - 0.199], on).patch.feather).toBe(0);
 		}
+	});
+
+	test('the knob is drawn clear of the puck and every edge handle, on a mask of any size on screen', () => {
+		// In CSS px about the mask's centre, its own axes: the puck is 16 px, the edge handles and the knob 10 px.
+		const clear = (a: [number, number], b: [number, number], halves: number) =>
+			Math.abs(a[0] - b[0]) >= halves || Math.abs(a[1] - b[1]) >= halves;
+		for (let hw = 1; hw <= 160; hw += 0.5) {
+			for (const hh of [2, 6, 12, 18.5, 30, 80]) {
+				for (const feather of [0, 0.25, 0.5, 0.7, 0.85, 1]) {
+					const knob: [number, number] = [featherKnobOffset(hw), -(1 - feather) * hh];
+					const at = `hw ${hw} hh ${hh} feather ${feather}`;
+					expect(clear(knob, [hw, 0], 10), `right ${at}`).toBe(true);
+					expect(clear(knob, [-hw, 0], 10), `left ${at}`).toBe(true);
+					expect(clear(knob, [0, -hh], 10), `top ${at}`).toBe(true);
+					expect(clear(knob, [0, hh], 10), `bottom ${at}`).toBe(true);
+					expect(clear(knob, [0, 0], 13), `puck ${at}`).toBe(true);
+				}
+			}
+		}
+		// The ~37 px wide mask of the review: past the right edge.
+		expect(featherKnobOffset(18.5)).toBe(32.5);
+		expect(featherKnobOffset(60)).toBe(16);
 	});
 
 	test('the knob can be grabbed back from both limits', () => {
