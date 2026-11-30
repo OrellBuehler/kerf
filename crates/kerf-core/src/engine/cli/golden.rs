@@ -149,6 +149,15 @@
 //! `stretch-folded`, `stretch-cover-uncropped`, `stretch-box-turned` and `stretch-neutral`. Its blocks are
 //! 104–107, after the live-behaviour family.
 //!
+//! **The still draws a keyed clip and an uncropped cover as the export does** (re-blessed `still.txt` alone):
+//! a clip with a transform number keyed is no longer padded where the still samples it to the identity, and
+//! takes the clip's own fit order there, and a `FitOrder::Uncropped` cover is cut to the export's window
+//! on the still's canvas. 1068 of 10800 still cases moved, exactly the union of the structural
+//! `still-keyed-identity` (126: such a clip under Contain or Blur), `still-cover-uncropped` (920, read as the
+//! export's form now, bounded; cases 714 and 3808 are keyed clips under Cover at the identity pose, now in their
+//! uncropped order) and `still-stretch-cover-uncropped` (27: a held stretch between the cover and the window),
+//! each of them moved; no export, preview or parts digest moved (`KERF_GOLDEN_CASES` before / after).
+//!
 //! **The export in parts has a file of its own** (`golden/parts.txt`, [`the_parts_argv_builders_produce_the_golden_digests`]):
 //! every case is planned with `segments::plan_export` under [`PARTS_LIMITS`] and the argv of every part and of the last pass is
 //! digested, so the three files above prove that a small export is unchanged and this one pins what a long one is made of.
@@ -2132,7 +2141,7 @@ fn lively<'a, I: Iterator<Item = &'a Clip>>(clips: &dyn Fn() -> I, kind: Behavio
 }
 
 /// The families that come from the case's structure rather than from argv text.
-const STRUCTURAL: [&str; 65] = [
+const STRUCTURAL: [&str; 67] = [
     "speed-ramp-hold",
     "speed-ramp-reversed",
     "speed-ramp-tail",
@@ -2181,6 +2190,7 @@ const STRUCTURAL: [&str; 65] = [
     "cover-uncropped",
     "preview-cover-uncropped",
     "still-cover-uncropped",
+    "still-keyed-identity",
     "behavior-sway",
     "behavior-breathe",
     "behavior-spin",
@@ -2196,6 +2206,7 @@ const STRUCTURAL: [&str; 65] = [
     "stretch-keyed-held",
     "stretch-folded",
     "stretch-cover-uncropped",
+    "still-stretch-cover-uncropped",
     "stretch-box-turned",
     "stretch-neutral",
 ];
@@ -2308,9 +2319,9 @@ fn zoom_folded(graph: &str) -> bool {
 
 /// Whether a clip chain of a graph holds a Cover clip that is not cropped to the frame: a `scale` to
 /// cover (`force_original_aspect_ratio=increase`) that the plain Cover fit would follow with
-/// `crop=<W>:<H>`, followed instead by the export's centred `crop=w='iw-4*floor(` (`bounded`) or, in a
-/// still, by nothing of the kind.
-fn cover_uncropped(graph: &str, bounded: bool) -> bool {
+/// `crop=<W>:<H>`, followed instead by the centred window `crop=w='iw-4*floor(` (the export's, and the
+/// still's on its canvas).
+fn cover_uncropped(graph: &str) -> bool {
     split_unquoted(graph, ';').into_iter().any(|segment| {
         let Some((head, _)) = segment.trim_end().rsplit_once('[') else {
             return false;
@@ -2319,13 +2330,7 @@ fn cover_uncropped(graph: &str, bounded: bool) -> bool {
         f.iter().enumerate().any(|(i, filter)| {
             filter.contains("scale=")
                 && filter.contains("force_original_aspect_ratio=increase")
-                && f.get(i + 1).is_some_and(|next| {
-                    if bounded {
-                        next.starts_with("crop=w='iw-4*floor(")
-                    } else {
-                        !next.starts_with("crop=")
-                    }
-                })
+                && f.get(i + 1).is_some_and(|next| next.starts_with("crop=w='iw-4*floor("))
         })
     })
 }
@@ -2480,6 +2485,29 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         .filter(|moves| **moves)
         .count()
     };
+    // A clip keyed in its transform that a still samples to the identity, under Contain or Blur: drawn as the export
+    // draws the clip, never padded to the frame (not on the moving still's route, which has its own geometry, nor a
+    // stretch that moves, which never was the plain fit; under Cover such a clip changes only where it is
+    // uncropped, `still-cover-uncropped`).
+    let still_keyed_identity = {
+        let fmt = export_format(&rendered, assets, &c.opts);
+        let fx = transition_fx(&rendered, assets);
+        let all: Vec<&Clip> = rendered.tracks.iter().flat_map(|t| t.clips.iter()).collect();
+        matches!(fmt.fit, Fit::Contain | Fit::Blur)
+            && c.stills.iter().any(|(t, _)| {
+                layers(*t).iter().any(|l| {
+                    let k = l.active.clip;
+                    k.is_animated()
+                        && !k.is_generated()
+                        && !k.stretch_moves()
+                        && l.active.transform().is_identity()
+                        && all
+                            .iter()
+                            .position(|x| std::ptr::eq(*x, k))
+                            .is_some_and(|i| still_motion_for(k, assets, &fmt, &fx[i]).is_none())
+                })
+            })
+    };
     let moving: Vec<usize> = clips()
         .filter_map(|k| k.reframe.as_ref().filter(|r| r.keyframes.len() > 1))
         .map(channels)
@@ -2580,9 +2608,10 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         (zoom_folded(&flat[0]), "zoom-folded"),
         (zoom_folded(&flat[2]), "preview-zoom-folded"),
         (zoom_folded(&flat[1]), "still-zoom-folded"),
-        (cover_uncropped(&flat[0], true), "cover-uncropped"),
-        (cover_uncropped(&flat[2], true), "preview-cover-uncropped"),
-        (cover_uncropped(&flat[1], false), "still-cover-uncropped"),
+        (cover_uncropped(&flat[0]), "cover-uncropped"),
+        (cover_uncropped(&flat[2]), "preview-cover-uncropped"),
+        (cover_uncropped(&flat[1]), "still-cover-uncropped"),
+        (still_keyed_identity, "still-keyed-identity"),
         // Live behaviours: the kind, written onto the number it moves (the text it leaves in the export), on
         // top of keys, one that moves nothing and so leaves nothing, and in a still and in the stream.
         (
@@ -2635,6 +2664,7 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         ),
         (stretch_folded(&flat[0]), "stretch-folded"),
         (stretch_cover_uncropped(&flat[0]), "stretch-cover-uncropped"),
+        (stretch_cover_uncropped(&flat[1]), "still-stretch-cover-uncropped"),
         (stretch_box_turned(&flat[0]), "stretch-box-turned"),
         (
             clips().any(|k| k.is_keyed(Property::ScaleY) && !k.is_stretched()),
