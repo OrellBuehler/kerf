@@ -90,7 +90,7 @@ export function ffmpegAlpha(op: number): number {
 }
 
 /** `Transform::is_identity`: every number at its default, the stretch included (absent is 1). */
-const isIdentity = (t: Transform) =>
+export const isIdentity = (t: Transform) =>
 	t.scale === 1 &&
 	(t.scale_x ?? 1) === 1 &&
 	(t.scale_y ?? 1) === 1 &&

@@ -38,7 +38,7 @@
 	import { planLook } from '#lib/looks';
 	import { SVG_PRESETS, svgDisplayName, takesParam } from '#lib/svg-titles';
 	import { tick, untrack } from 'svelte';
-	import { needsCrop } from '#lib/smart-crop';
+	import { framedAspect, framingStretchOf, needsCrop } from '#lib/smart-crop';
 	import { EASING_CHOICES, easingId } from '#lib/easing';
 	import {
 		channelOf,
@@ -754,7 +754,10 @@
 	// are different shapes — a 16:9 interview headed for a 9:16 Reel loses most
 	// of its width, and which half survives is the whole question. When they
 	// already match there is nothing to choose, so say so instead of offering a
-	// button that would refuse.
+	// button that would refuse. The shape is the one the shot lands on: a held
+	// stretch changes it (`framedAspect`, the core's `FramingStretch`), so a 16:9
+	// shot stretched 1.33 wide in a 16:9 cut has a 4:3 window to choose, and a
+	// 4:3 anamorphic shot stretched back to 16:9 has none.
 	const deliveryAspect = $derived.by(() => {
 		const fmt = editor.timeline.format;
 		if (fmt?.width && fmt?.height) return fmt.width / fmt.height;
@@ -768,8 +771,13 @@
 		return v?.width && v?.height ? { w: v.width, h: v.height } : null;
 	});
 	const reframable = $derived(
-		!!shotAspect && !clip?.reframe && needsCrop(shotAspect.w, shotAspect.h, deliveryAspect)
+		!!clip &&
+			!!shotAspect &&
+			!clip.reframe &&
+			needsCrop(shotAspect.w, shotAspect.h, framedAspect(clip, deliveryAspect, editor.timeline.format?.fit ?? 'contain'))
 	);
+	/** The clip is framed for a stretch it holds: "already matches" is then the shape it lands on, not its own. */
+	const framedStretched = $derived(!!clip && framingStretchOf(clip).stretch.some((s) => s !== 1));
 	const hasCrop = $derived(
 		tf.crop_left > 0 || tf.crop_right > 0 || tf.crop_top > 0 || tf.crop_bottom > 0
 	);
@@ -1800,7 +1808,9 @@
 					<div style="font:var(--type-caption);color:var(--text-muted);margin:-2px 0 6px">
 						{clip.reframe
 							? 'A 360 clip is framed by its virtual camera, above.'
-							: 'This shot already matches the project frame.'}
+							: framedStretched
+								? 'Stretched as it is, this shot already lands on the project frame.'
+								: 'This shot already matches the project frame.'}
 					</div>
 				{/if}
 				{@render rangeRow('Left', tf.crop_left, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_left }, (v, at) => setTf({ crop_left: v }, at), undefined, liveTf((v) => ({ crop_left: v })))}

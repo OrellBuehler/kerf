@@ -273,7 +273,7 @@ import { checkBandRequest, checkComposeRequest } from './music-wire';
 import { balanceNotes, checkSections, equalWindows, phraseWindows, clipWindows, synthBalance } from './band-balance';
 import { sampleMusicAnalysis, SAMPLE_MUSIC_DURATION } from './sample-music';
 import { exportSpan, report as platformReport, TARGETS } from './platforms';
-import { centeredCrop } from './smart-crop';
+import { centeredCrop, framedAspect } from './smart-crop';
 import { synthWaveformRange } from './sample-waveform';
 import { analysisKindDone, ALL_KINDS } from './analysis-steps';
 import { sampleFilmstrip } from './sample-filmstrip';
@@ -5331,7 +5331,10 @@ export async function smartCrop(clipId?: string): Promise<Timeline> {
 			for (const clip of track.clips) {
 				if (clipId && clip.id !== clipId) continue;
 				const stream = assetById(clip.asset_id)?.streams.find((s) => s.kind === 'video');
-				const crop = stream?.width && stream?.height ? centeredCrop(stream.width, stream.height, aspect) : null;
+				// The shape the clip lands on, its held stretch included (`FramingStretch::of(clip).frame`), as the core
+				// plans it; the window is the centre one, the harness having no decoder to sample with.
+				const framed = framedAspect(clip, aspect, fmt?.fit ?? 'contain');
+				const crop = stream?.width && stream?.height ? centeredCrop(stream.width, stream.height, framed) : null;
 				if (!crop) continue;
 				clip.transform = {
 					...(clip.transform ?? DEFAULT_TRANSFORM),
