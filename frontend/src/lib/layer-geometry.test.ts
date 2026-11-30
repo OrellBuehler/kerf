@@ -1,9 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stretchFrameOf } from './clip-placement';
 import corpus from './fixtures/layer-geometry-corpus.json';
-import { ffmpegAlpha, pixFmtSubsampling, resolveLayer, resolveLayerAnyGrid, type Keyed, type Subsampling } from './layer-geometry';
-import { DEFAULT_TRANSFORM, type Fit, type Transform } from './types';
+import {
+	ffmpegAlpha,
+	pixFmtSubsampling,
+	resolveLayer,
+	resolveLayerAnyGrid,
+	type FitOrder,
+	type Keyed,
+	type StretchFrame,
+	type Subsampling
+} from './layer-geometry';
+import { DEFAULT_TRANSFORM, type Clip, type Fit, type Transform } from './types';
 
 // The differential test for the port of kerf-core's `layer_geometry.rs`: kerf-core writes what it
 // answered for each picture, canvas, fit, transform, grid and placement (`layer_geometry/corpus.rs`
@@ -19,10 +29,15 @@ interface Case {
 	sub: Subsampling | null;
 	keyed: Keyed | null;
 	offset: [number, number];
+	/** Written only for a case not placed fit then zoom (a stretched clip's order). */
+	order?: FitOrder;
+	/** Written only for a stretch that moves: its frame's bound. */
+	stretch?: StretchFrame;
 	expect: unknown;
 }
 
 const cases = corpus.cases as unknown as Case[];
+const frames = (corpus as unknown as { stretch_frames: { clip: Clip; canvas: [number, number]; expect: StretchFrame }[] }).stretch_frames;
 
 describe('layer geometry corpus', () => {
 	test('has cases', () => {
@@ -30,7 +45,7 @@ describe('layer geometry corpus', () => {
 	});
 	for (const [i, c] of cases.entries()) {
 		test(`case ${i}: ${c.src.join('x')} on ${c.canvas.join('x')} ${c.fit}`, () => {
-			const placement = { keyframed: c.keyed, offset: c.offset };
+			const placement = { keyframed: c.keyed, offset: c.offset, order: c.order, stretch: c.stretch };
 			const got = c.sub ? resolveLayer(c.src, c.canvas, c.fit, c.tf, c.sub, placement) : resolveLayerAnyGrid(c.src, c.canvas, c.fit, c.tf, placement);
 			expect(got).toEqual(c.expect as never);
 		});
@@ -38,6 +53,18 @@ describe('layer geometry corpus', () => {
 	test('pixel formats', () => {
 		for (const p of corpus.pix_fmts) expect([p.name, pixFmtSubsampling(p.name)]).toEqual([p.name, p.sub as Subsampling | null]);
 	});
+	test('has stretched cases: held in every order, and moving on its frame', () => {
+		expect(cases.filter((c) => c.order === 'folded').length).toBeGreaterThan(20);
+		expect(cases.filter((c) => c.order === 'uncropped').length).toBeGreaterThan(20);
+		expect(cases.filter((c) => c.stretch).length).toBeGreaterThan(50);
+		expect(frames.length).toBeGreaterThan(100);
+	});
+	// The frame a moving stretch is drawn on, as the engine bounds it for the clip on its own (`stretch_frame`).
+	for (const [i, f] of frames.entries()) {
+		test(`stretch frame ${i}: on ${f.canvas.join('x')}`, () => {
+			expect(stretchFrameOf(f.clip, f.canvas)).toEqual(f.expect);
+		});
+	}
 });
 
 test('the identity is every number of kerf-core`s Transform at its default, the stretch`s included (`Transform::is_identity`)', () => {

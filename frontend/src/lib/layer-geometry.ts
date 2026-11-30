@@ -4,8 +4,13 @@
  * place a clip by. The Preview's transform handles are drawn from it, so a handle sits on the
  * picture's edge where the file puts it, not where a fraction says it should be. kerf-core writes
  * its answers down (`layer_geometry/corpus.rs` → `fixtures/layer-geometry-corpus.json`) and
- * `layer-geometry.test.ts` replays every case through this port. */
+ * `layer-geometry.test.ts` replays every case through this port.
+ *
+ * The stretch (Scale X / Scale Y) is placed as the graph draws it: a held one is part of the zoom's `scale` (or a stage
+ * of its own after a fit that takes the zoom, `Placement.order`), a moving one is drawn on a frame of its own
+ * (`Placement.stretch`, whose bound `clip-placement.ts`' `stretchFrameOf` works out as the engine's `stretch_frame`). */
 
+import { clampProperty } from './channels';
 import type { Fit, Transform } from './types';
 
 export interface Rect {
@@ -27,6 +32,15 @@ export interface Rotation {
 	out: [number, number];
 }
 
+/** A stretch that moves as the chain draws one moment of it (`StretchDrawn`): the frame the picture is padded to, the
+ *  factor each axis is magnified by (the zoom times the stretch) and the picture's size as drawn, centred on the frame
+ *  (its whole 4:2:0 blocks: `pad` covers an odd last column, and an odd last row where it fills the frame in place). */
+export interface StretchDrawn {
+	frame: [number, number];
+	factor: [number, number];
+	size: [number, number];
+}
+
 export interface LayerGeometry {
 	stages: ScaleStage[];
 	picture: [number, number];
@@ -38,6 +52,18 @@ export interface LayerGeometry {
 	origin: [number, number];
 	opacity: number;
 	translucent: boolean;
+	/** Only for a stretch that moves (`Placement.stretch`): the frame is then what is turned and overlaid. */
+	stretch?: StretchDrawn;
+}
+
+/** `FitOrder`: fit then zoom, or the zoom taken in the fit's own `scale` (Contain zoomed in; Cover, not cut to the frame). */
+export type FitOrder = 'fitted' | 'folded' | 'uncropped';
+
+/** `StretchFrame`: what bounds the frame a moving stretch is drawn on, per axis: the factors of its greatest
+ *  magnification in the graph's order (ones left out; `MAGNIFICATION_MAX` at most) and the window a canvas can show. */
+export interface StretchFrame {
+	most: [number[], number[]];
+	cap: [number, number];
 }
 
 /** A chroma grid: log2 of the horizontal and vertical subsampling. */
@@ -57,11 +83,63 @@ export interface Keyed {
 export interface Placement {
 	keyframed: Keyed | null;
 	offset: [number, number];
+	/** `Placement::order` (absent: fitted, every caller's but a stretched clip's). */
+	order?: FitOrder;
+	/** `Placement::stretch`: the frame of a stretch that moves (absent: the pose's stretch holds still). */
+	stretch?: StretchFrame | null;
 }
 
 export const STILL: Placement = { keyframed: null, offset: [0, 0] };
 
 export const TINY_SCALE = 0.01;
+
+/** `Magnification::MAX`: the zoom, a breath per behaviour (`MAX_BEHAVIORS`, 8), the stretch's reach. */
+export const MAGNIFICATION_MAX = 10;
+
+/** `Magnification::of`: the factors, ones left out, those past the most a clip can have folded into the last. */
+export function magnification(factors: readonly number[]): number[] {
+	const out: number[] = [];
+	for (const f of factors) {
+		if (f === 1) continue;
+		if (out.length === MAGNIFICATION_MAX) out[MAGNIFICATION_MAX - 1] *= f;
+		else out.push(f);
+	}
+	return out;
+}
+
+/** `Magnification::frame_side`: `d+4*ceil(max(0,min(d*a*b..,cap)-d)/4)+4` where the factors' product passes 1, else
+ *  `d+4`, evaluated left to right as FFmpeg does, before `pad` rounds it to even. */
+function frameSide(most: readonly number[], d: number, cap: number): number {
+	const grows = most.reduce((p, f) => p * f, 1) > 1 + 1e-9;
+	let side: number;
+	if (grows) {
+		const m = Math.max(Math.min(most.reduce((v, f) => v * f, d), cap) - d, 0);
+		side = d + 4 * Math.ceil(m / 4) + 4;
+	} else side = d + 4;
+	return Math.trunc(Math.min(Math.max(side, 0), 4294967295));
+}
+
+/** `stretch_tiny`: a stretch of `s` on a zoom of `zoom` can bring a side under `TINY_SCALE`. */
+const stretchTiny = (zoom: number, s: [number, number]) => zoom * Math.min(s[0], s[1]) < TINY_SCALE;
+
+/** `fold_side`: a side of the box `fit_scale` fits the picture in when the fit takes the zoom. */
+function foldSide(n: number, zoom: number, whole: number): number {
+	const zoomed = Math.abs(zoom - 1) > 1e-9;
+	let v = zoomed ? n * zoom : n;
+	if (zoomed && zoom < TINY_SCALE) v = Math.max(v, 1);
+	const t = Math.trunc(Math.min(Math.max(v, 0), 1e12));
+	return t === 0 ? whole : t;
+}
+
+/** `scaled_side`: one side of a `scale` to `v` (truncated), a pixel at least where `tiny`, else the input's where it is 0. */
+function scaledSide(v: number, whole: number, tiny: boolean): number {
+	const t = Math.trunc(Math.min(Math.max(v, 0), 1e12));
+	if (t === 0) return tiny ? 1 : whole;
+	return Math.min(t, 65535 * 4);
+}
+
+/** `Transform::stretch`: each axis held to what its keys are (absent is 1). */
+export const stretchOf = (t: Transform): [number, number] => [clampProperty('scale_x', t.scale_x ?? 1), clampProperty('scale_y', t.scale_y ?? 1)];
 
 export type Resolved = { ok: LayerGeometry } | { err: string };
 
@@ -147,30 +225,41 @@ export function resolveLayer(
 	if (!Number.isFinite(tf.scale) || tf.scale <= 0 || ![tf.pos_x, tf.pos_y, tf.rotation, tf.opacity, mx, my].every(Number.isFinite)) {
 		return { err: 'a non-finite transform' };
 	}
+	// The stretch: a moving one is drawn on its frame after everything that acts on the picture, a held one is a `scale`.
+	const moving = placement.stretch ?? null;
+	const sampled = stretchOf(tf);
+	const held = !moving && (sampled[0] !== 1 || sampled[1] !== 1) ? sampled : null;
+	const identity = !keyed && !moving && isIdentity(tf);
+	// A pose sampled to the identity is the plain fit, whatever the clip's order.
+	const folded = !identity && (placement.order ?? 'fitted') !== 'fitted';
 	const win = cropWindow(iw, ih, tf, sub);
 	if (typeof win === 'string') return { err: win };
-	const tmpW = avRescale(oh, win.w, win.h);
-	const tmpH = avRescale(ow, win.h, win.w);
+	const bw = folded ? foldSide(ow, tf.scale, win.w) : ow;
+	const bh = folded ? foldSide(oh, tf.scale, win.h) : oh;
+	const tmpW = avRescale(bh, win.w, win.h);
+	const tmpH = avRescale(bw, win.h, win.w);
 	// A blurred fill places the picture as Contain does; only what is behind it differs.
 	const contain = fit !== 'cover';
-	const fw = contain ? Math.min(tmpW, ow) : Math.max(tmpW, ow);
-	const fh = contain ? Math.min(tmpH, oh) : Math.max(tmpH, oh);
+	const fw = contain ? Math.min(tmpW, bw) : Math.max(tmpW, bw);
+	const fh = contain ? Math.min(tmpH, bh) : Math.max(tmpH, bh);
 	if (fw <= 0 || fh <= 0) return { err: `the fit scale leaves ${fw}x${fh}` };
 	const zoomKeyed = !!keyed?.scale;
-	const secondScale = zoomKeyed || (!isIdentity(tf) && Math.abs(tf.scale - 1) > 1e-9);
+	const zoomStage = !folded && !moving && (zoomKeyed || (!isIdentity(tf) && Math.abs(tf.scale - 1) > 1e-9));
+	const secondScale = zoomStage || (!!held && !folded);
 	const coverGrid = secondScale ? sub : YUV420;
-	const keep: Rect = contain
-		? { x: 0, y: 0, w: fw, h: fh }
-		: {
-				x: roundW(coverGrid, lrint((fw - ow) / 2)),
-				y: roundH(coverGrid, lrint((fh - oh) / 2)),
-				w: roundW(coverGrid, ow),
-				h: roundH(coverGrid, oh)
-			};
+	const keep: Rect =
+		contain || folded
+			? { x: 0, y: 0, w: fw, h: fh }
+			: {
+					x: roundW(coverGrid, lrint((fw - ow) / 2)),
+					y: roundH(coverGrid, lrint((fh - oh) / 2)),
+					w: roundW(coverGrid, ow),
+					h: roundH(coverGrid, oh)
+				};
 	const stages: ScaleStage[] = [{ src: win, scaled: [fw, fh], keep }];
 	let picture: [number, number] = [keep.w, keep.h];
 
-	if (!keyed && isIdentity(tf)) {
+	if (identity) {
 		let origin: [number, number] = contain ? [even(Math.trunc((ow - fw) / 2)), even(Math.trunc((oh - fh) / 2))] : [0, 0];
 		let layer: [number, number];
 		let pictureAt: [number, number];
@@ -211,7 +300,15 @@ export function resolveLayer(
 		};
 	}
 
-	if (zoomKeyed || Math.abs(tf.scale - 1) > 1e-9) {
+	if (held) {
+		// `stretch_scale`: the zoom's `scale` with a factor per side, or a stage of its own after a fit that took the zoom.
+		const z = zoomStage ? tf.scale : 1;
+		const tiny = stretchTiny(z, held);
+		const w = scaledSide(picture[0] * z * held[0], picture[0], tiny);
+		const h = scaledSide(picture[1] * z * held[1], picture[1], tiny);
+		stages.push({ src: { x: 0, y: 0, w: picture[0], h: picture[1] }, scaled: [w, h], keep: { x: 0, y: 0, w, h } });
+		picture = [w, h];
+	} else if (zoomStage) {
 		const tiny = tf.scale < TINY_SCALE;
 		const side = (v: number, whole: number) => (v === 0 ? (tiny ? 1 : whole) : Math.min(v, 65535 * 4));
 		const w = side(Math.trunc(picture[0] * tf.scale), picture[0]);
@@ -223,17 +320,35 @@ export function resolveLayer(
 	// (A translucent layer of odd size is the render's to judge, `translucent_odd` in kerf-core, not a geometry FFmpeg fails to build.)
 	const opacityKeyed = !!keyed?.opacity;
 
+	// A stretch that moves: the picture padded to its frame (even sides), stretched about its centre by this moment's
+	// zoom times stretch; the frame is what turns.
+	let stretch: StretchDrawn | undefined;
+	if (moving) {
+		const z = clampProperty('scale', tf.scale);
+		const factor: [number, number] = [z * sampled[0], z * sampled[1]];
+		const side = (d: number, most: readonly number[], cap: number) => {
+			const v = frameSide(most, d, cap);
+			return v - (v % 2);
+		};
+		stretch = {
+			frame: [side(picture[0], moving.most[0], moving.cap[0]), side(picture[1], moving.most[1], moving.cap[1])],
+			factor,
+			size: [(picture[0] - (picture[0] % 2)) * factor[0], (picture[1] - (picture[1] % 2)) * factor[1]]
+		};
+	}
+	const body = stretch ? stretch.frame : picture;
+
 	let rotation: Rotation | null = null;
 	const angle = tf.rotation * (Math.PI / 180);
 	if (keyed?.rotation) {
 		if (keyed.rotates) {
-			const side = Math.max(Math.trunc(Math.hypot(picture[0], picture[1]) + 0.5), 1);
+			const side = Math.max(Math.trunc(Math.hypot(body[0], body[1]) + 0.5), 1);
 			rotation = { angle, out: [side, side] };
 		}
 	} else if (tf.rotation !== 0) {
-		rotation = { angle, out: rotatedBox(picture[0], picture[1], angle) };
+		rotation = { angle, out: rotatedBox(body[0], body[1], angle) };
 	}
-	const layer = rotation ? rotation.out : picture;
+	const layer = rotation ? rotation.out : body;
 	const origin: [number, number] = [
 		overlayCoord((ow - layer[0]) / 2 + (tf.pos_x + mx) * ow),
 		overlayCoord((oh - layer[1]) / 2 + (tf.pos_y + my) * oh)
@@ -253,7 +368,8 @@ export function resolveLayer(
 				: tf.opacity < 1
 					? Math.fround(ffmpegAlpha(tf.opacity) / 255)
 					: 1,
-			translucent: !opacityKeyed && tf.opacity < 1
+			translucent: !opacityKeyed && tf.opacity < 1,
+			...(stretch ? { stretch } : {})
 		}
 	};
 }
