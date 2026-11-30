@@ -11,6 +11,7 @@ import { COLOR_LOOKS } from './style-presets';
 import { DEFAULT_COLOR } from './types';
 import type { Color, Curves, Grade, VideoEffect, Wheel, Wheels } from './types';
 import { tidyName } from './workspaces';
+import { validColor } from './title-color';
 import { copyChain, sameLook, type Look } from './looks';
 
 export const USER_LOOKS_VERSION = 1;
@@ -18,6 +19,8 @@ export const USER_LOOKS_VERSION = 1;
 export const MAX_USER_LOOKS = 40;
 /** The longest name a look's chip carries. */
 export const MAX_LOOK_NAME = 24;
+/** The most video effects a saved look keeps: more than a look is for, and a hand-edited file of thousands is refused. */
+export const MAX_LOOK_EFFECTS = 32;
 
 export interface UserLook {
 	/** `l-` and eight characters, made up when it is saved; what rename and delete name it by. */
@@ -96,9 +99,12 @@ function readEffect(v: unknown): VideoEffect | null {
 		case 'vignette':
 			return { type: v.type };
 		case 'chroma_key':
+			// A colour the engine would refuse (`valid_color`, ported in `title-color.ts`) costs this effect, not the whole
+			// look: applied, it would fail every clip it went on.
+			if (v.color !== undefined && (typeof v.color !== 'string' || !validColor(v.color))) return null;
 			return {
 				type: 'chroma_key',
-				color: typeof v.color === 'string' && v.color.trim() !== '' ? v.color : 'green',
+				color: typeof v.color === 'string' ? v.color : 'green',
 				similarity: held(v.similarity, 0.00001, 1, 0.15),
 				blend: held(v.blend, 0, 1, 0.1)
 			};
@@ -130,7 +136,12 @@ export function parseUserLooks(raw: unknown): UserLook[] {
 		if (!isObj(item) || typeof item.id !== 'string' || !/^l-[a-z0-9]{1,16}$/.test(item.id)) continue;
 		const name = typeof item.name === 'string' ? lookName(item.name) : '';
 		if (name === '' || out.some((l) => l.id === item.id) || taken(out, name)) continue;
-		const effects = Array.isArray(item.effects) ? item.effects.map(readEffect).filter((e): e is VideoEffect => e !== null) : [];
+		const effects = Array.isArray(item.effects)
+			? item.effects
+					.map(readEffect)
+					.filter((e): e is VideoEffect => e !== null)
+					.slice(0, MAX_LOOK_EFFECTS)
+			: [];
 		out.push({ id: item.id, name, look: { color: readColor(item.color), grade: readGrade(item.grade), effects } });
 	}
 	return out;
@@ -181,6 +192,7 @@ export function newLookId(looks: readonly UserLook[], random: () => number = Mat
 /** Why `look` cannot be kept as another one, or null when it can: the room, and a look kept already. */
 export function saveBlocked(looks: readonly UserLook[], look: Look): string | null {
 	if (looks.length >= MAX_USER_LOOKS) return `You can keep ${MAX_USER_LOOKS} looks — delete one to save another`;
+	if (look.effects.length > MAX_LOOK_EFFECTS) return `A look keeps at most ${MAX_LOOK_EFFECTS} effects, and this clip has ${look.effects.length}`;
 	const same = looks.find((l) => sameLook(l.look, look));
 	return same ? `That look is saved already, as ${same.name}` : null;
 }

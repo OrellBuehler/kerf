@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { NEUTRAL_LOOK, type Look } from './looks';
 import {
+	MAX_LOOK_EFFECTS,
 	MAX_LOOK_NAME,
 	MAX_USER_LOOKS,
 	addUserLook,
@@ -91,6 +92,32 @@ describe('reading what was stored', () => {
 			{ type: 'chroma_key', color: 'green', similarity: 0.00001, blend: 0.1 },
 			{ type: 'invert' }
 		]);
+	});
+
+	test('a chroma key whose colour the engine would refuse costs that effect, not the look', () => {
+		const [l] = parseUserLooks({
+			looks: [
+				{
+					id: 'l-aaaaaaaa',
+					name: 'Keys',
+					effects: [
+						{ type: 'chroma_key', color: 'not a colour', similarity: 0.2, blend: 0.1 },
+						{ type: 'chroma_key', color: 7 },
+						{ type: 'chroma_key', color: '0x00FF00@0.5', similarity: 0.2, blend: 0.1 },
+						{ type: 'vignette' }
+					]
+				}
+			]
+		});
+		expect(l.look.effects).toEqual([{ type: 'chroma_key', color: '0x00FF00@0.5', similarity: 0.2, blend: 0.1 }, { type: 'vignette' }]);
+	});
+
+	test('a look keeps at most a few dozen effects', () => {
+		const [l] = parseUserLooks({ looks: [{ id: 'l-aaaaaaaa', name: 'Many', effects: Array.from({ length: 200 }, () => ({ type: 'invert' })) }] });
+		expect(l.look.effects).toHaveLength(MAX_LOOK_EFFECTS);
+		expect(saveBlocked([], { ...NEUTRAL_LOOK, effects: Array.from({ length: MAX_LOOK_EFFECTS + 1 }, () => ({ type: 'invert' as const })) })).toBe(
+			`A look keeps at most ${MAX_LOOK_EFFECTS} effects, and this clip has ${MAX_LOOK_EFFECTS + 1}`
+		);
 	});
 
 	test('no more than the most a user may keep', () => {
