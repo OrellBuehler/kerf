@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
 	initialExport,
 	carriesChapters,
@@ -11,6 +13,8 @@ import {
 	applyPreset,
 	buildCommandPreview,
 	buildSummary,
+	evenSize,
+	MAX_EXPORT_SIDE,
 	containerInfo,
 	FITS,
 	RESOLUTIONS,
@@ -372,5 +376,24 @@ describe('one word for following the footage', () => {
 		expect(RESOLUTIONS[0]).toEqual({ label: 'Footage size', value: null });
 		expect(FRAME_RATES[0]).toEqual({ label: 'Footage’s rate', value: null });
 		expect(frameRateOptions(null)[0].label).toBe('Footage’s rate');
+	});
+});
+
+describe('a size as the engine writes it', () => {
+	test('an odd side is evened down and never under 2, as `export_format.rs` does', () => {
+		expect(evenSize([1921, 1081])).toEqual([1920, 1080]);
+		expect(evenSize([1920, 1080])).toEqual([1920, 1080]);
+		expect(evenSize([3, 2])).toEqual([2, 2]);
+		expect(evenSize([2, 2])).toEqual([2, 2]);
+		expect(MAX_EXPORT_SIDE).toBe(16384);
+		const engine = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/engine/cli/export_format.rs'), 'utf8');
+		expect(engine).toContain('fmt.width = (fmt.width & !1).max(2);');
+		expect(engine).toContain('fmt.height = (fmt.height & !1).max(2);');
+	});
+
+	test('the summary says the evened size', () => {
+		const odd = { ...applyPreset('web_1080p'), resolution: [1921, 1081] as [number, number] };
+		expect(buildSummary(odd, true, true)).toContain('1920×1080');
+		expect(buildSummary(odd, true, true)).not.toContain('1921');
 	});
 });
