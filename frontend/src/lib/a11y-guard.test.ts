@@ -100,24 +100,15 @@ describe('buttons are named', () => {
 });
 
 describe('a chip that is on or off says which', () => {
-	test('every button drawn with `chip(on)` carries a pressed, checked or selected state', () => {
-		const offenders: string[] = [];
-		for (const file of svelteFiles) {
-			for (const { node, source, at } of elements(file)) {
-				if (node.type !== 'RegularElement' || node.name !== 'button') continue;
-				const style = attr(node, 'style');
-				if (!style) continue;
-				const text = source.slice(style.start, style.end);
-				const call = /\bchip\(([^()]*(?:\([^()]*\)[^()]*)*)\)/.exec(text);
-				if (!call) continue;
-				const arg = call[1].trim();
-				// `chip()` and `chip(true)` / `chip(false)` are a look, not a state.
-				if (arg === '' || arg === 'true' || arg === 'false') continue;
-				const stated = ['aria-pressed', 'aria-checked', 'aria-selected', 'aria-current'].some((a) => hasAttr(node, a));
-				if (!stated) offenders.push(`${at}  <button> is chip(${arg}) and says nothing about being on`);
-			}
-		}
-		expect(offenders).toEqual([]);
+	test('no chip is drawn by hand: a choice among several is `ChoiceChips`, a toggle is `Chip`, and both say which is on', () => {
+		// The dialogs drew their own (`chip(on)` styles on a plain button, `aria-pressed` for a one-of-two choice, 27 px):
+		// each is a radio group now, one tab stop that the arrows move through.
+		for (const f of ['VoiceoverDialog', 'MarkerDialog', 'FitMusicDialog'])
+			expect(read(`${EDITOR}${f}.svelte`), f).toContain('<ChoiceChips');
+		expect(read(`${EDITOR}SettingsPerformance.svelte`)).toContain('<Chip pressed={shown === p.percent}');
+		const chip = read(`${EDITOR}Chip.svelte`);
+		expect(chip).toContain('aria-pressed={radio ? undefined : pressed}');
+		expect(chip).toContain('aria-checked={radio ? pressed : undefined}');
 	});
 
 	test('every <Chip> is given `pressed`, so a toggle never reads as an action', () => {

@@ -232,7 +232,9 @@
 		(node.matches('button') ? node : (node.querySelector<HTMLElement>('[data-autofocus]') ?? node.querySelector<HTMLElement>('button')))?.focus();
 	}
 
-	const chip = (active = false) =>
+	/** A shortcut drawn as the keys it is, in the mono face: a button that records a new one when pressed (not a choice
+	 *  among chips: it is an action, and while it records it is lit). */
+	const keycap = (active = false) =>
 		`display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:var(--radius-xs);font-family:var(--font-mono);font-size:11px;line-height:1;white-space:nowrap;cursor:pointer;border:var(--line-width) solid ${
 			active ? 'var(--kerf-500)' : 'var(--border-strong)'
 		};background:${active ? 'color-mix(in srgb,var(--kerf-500) 22%,transparent)' : 'var(--surface-inset)'};color:${
@@ -389,7 +391,7 @@
 											onblur={() => (recording = null)}
 											data-key-row={a.id}
 											aria-label="Recording a shortcut for {plainLabel(a.label)}. Press the keys, Escape to cancel, Backspace to remove."
-											style={chip(true)}>Press keys…</button
+											style={keycap(true)}>Press keys…</button
 										>
 									{:else}
 										<button
@@ -397,7 +399,7 @@
 											onclick={() => startRecording(a.id, c)}
 											use:tip={'Change this shortcut'}
 											aria-label="{plainLabel(a.label)}: {show(c)}. Change this shortcut"
-											style={chip()}>{show(c)}</button
+											style={keycap()}>{show(c)}</button
 										>
 									{/if}
 								{/each}
@@ -409,14 +411,14 @@
 										onblur={() => (recording = null)}
 										data-key-row={a.id}
 										aria-label="Recording a shortcut for {plainLabel(a.label)}. Press the keys, Escape to cancel."
-										style={chip(true)}>Press keys…</button
+										style={keycap(true)}>Press keys…</button
 									>
 								{:else if chords.length === 0}
 									<button
 										data-key-row={a.id}
 										onclick={() => startRecording(a.id, null)}
 										aria-label="{plainLabel(a.label)} has no shortcut. Assign one"
-										style="{chip()};border-style:dashed;color:var(--text-muted)">Unassigned</button
+										style="{keycap()};border-style:dashed;color:var(--text-muted)">Unassigned</button
 									>
 								{:else}
 									<button

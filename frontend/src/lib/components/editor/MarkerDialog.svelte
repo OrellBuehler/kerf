@@ -3,6 +3,7 @@
 	// chapter of the exported file and of the YouTube chapter text; a comment is a note on the cut.
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import ChoiceChips from './ChoiceChips.svelte';
 	import { editor, PreviewReadOnly } from '#lib/state.svelte';
 	import { toast } from '#lib/notifications.svelte';
 	import { report } from '#lib/ops';
@@ -45,12 +46,6 @@
 		}
 	}
 
-	const chip = (active: boolean) =>
-		`padding:4px 9px;font-size:12px;cursor:pointer;border-radius:var(--radius-sm);border:var(--line-width) solid ${
-			active ? 'var(--kerf-500)' : 'var(--border-strong)'
-		};background:${active ? 'color-mix(in srgb,var(--kerf-500) 22%,transparent)' : 'var(--surface-inset)'};color:${
-			active ? 'var(--text-primary)' : 'var(--text-secondary)'
-		}`;
 	const labelCss = 'font-size:12px;color:var(--text-muted);width:70px;flex:none';
 	const inputCss =
 		'flex:1;min-width:0;background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-size:13px;min-height:30px;padding:4px 7px';
@@ -68,12 +63,15 @@
 		</label>
 		<div style="display:flex;align-items:center;gap:5px">
 			<span style={labelCss}>Kind</span>
-			<button type="button" style={chip(kind === 'comment')} aria-pressed={kind === 'comment'} onclick={() => (kind = 'comment')}>
-				Comment
-			</button>
-			<button type="button" style={chip(kind === 'chapter')} aria-pressed={kind === 'chapter'} onclick={() => (kind = 'chapter')}>
-				Chapter
-			</button>
+			<ChoiceChips
+				label="Kind"
+				options={[
+					{ value: 'comment', label: 'Comment' },
+					{ value: 'chapter', label: 'Chapter' }
+				]}
+				value={kind}
+				onpick={(k) => (kind = k)}
+			/>
 		</div>
 		<label style="display:flex;align-items:center;gap:8px">
 			<span style={labelCss}>Length</span>
