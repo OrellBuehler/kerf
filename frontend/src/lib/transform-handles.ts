@@ -10,7 +10,7 @@
  * with the behaviours on top, where the frame on screen has it) and the gesture is worked out there, but what is
  * written is the pose they ride on (`toBase`): a drag moves the pose, and the behaviour goes on moving it. */
 
-import { baseTransformAt, isDriven, isStretched, keyTime, transformAt } from './channels';
+import { baseTransformAt, clampProperty, isDriven, isStretched, keyTime, transformAt } from './channels';
 import { pixFmtSubsampling, resolveLayer, resolveLayerAnyGrid, YUV420, type LayerGeometry, type Resolved } from './layer-geometry';
 import { trackRenders } from './levels';
 import { clipDuration, DEFAULT_TRANSFORM, type Asset, type Clip, type Fit, type Timeline, type Transform } from './types';
@@ -72,13 +72,14 @@ export interface Layer {
 	box: Box;
 	/** The picture is stretched (`isStretched`, `Clip::is_stretched`): the export draws it at a size kerf-core's
 	 *  `layer_geometry.rs`, which `layer-geometry.ts` ports, does not work out, so `geometry` and `box` are the picture
-	 *  unstretched, where it is not drawn. Nothing is placed on them: no box, no hit (`topLayerAt`), no snap target
-	 *  (`otherBoxes`), no mask frame (`maskRefusal`), no motion path; the handles say why instead (`TRANSFORM_REFUSED_STRETCHED`). */
+	 *  unstretched, where it is not drawn. Nothing is placed on them: no box, no snap target (`otherBoxes`), no mask
+	 *  frame (`maskRefusal`), no motion path, and a click on it (`topLayerAt`, `hitBox`) selects it and moves nothing;
+	 *  the handles say why instead (`TRANSFORM_REFUSED_STRETCHED`). */
 	stretched: boolean;
 }
 
 export const TRANSFORM_REFUSED_STRETCHED =
-	'This clip is stretched (Scale X / Scale Y), and the Preview cannot yet place a stretched picture where the export draws it, so it draws no box: set its transform in the Inspector.';
+	"This clip is stretched (Scale X / Scale Y), and the Preview cannot yet place a stretched picture where the export draws it, so it draws no box. Set its position, scale, rotation and opacity in the Inspector; key the stretch itself in the Keyframes panel, or clear it with Reset stretch in the Inspector's Transform section.";
 
 /** Where the geometry puts the picture: the letterboxed picture of an identity layer (its
  *  matte is the canvas), else the picture centred in the overlaid (rotated) layer. */
@@ -136,11 +137,22 @@ export function contains(box: Box, x: number, y: number): boolean {
 	return Math.abs(lx) <= box.w / 2 && Math.abs(ly) <= box.h / 2;
 }
 
-/** The topmost picture under a point, skipping the clips `skip` says no to (a locked track) and a stretched picture,
- *  whose box is not where it is drawn. */
+/** Where a click finds a layer: its box, and for a stretched picture (whose box is the picture unstretched) that box
+ *  grown by the stretch at the moment along each axis it widens, never shrunk, so a click anywhere the picture may be
+ *  drawn finds it, not the clip under it (a click a little beside a squashed one finds it too, which selects and moves
+ *  nothing). */
+export function hitBox(layer: Layer): Box {
+	if (!layer.stretched) return layer.box;
+	const grow = (v: number | undefined) => Math.max(1, clampProperty('scale_x', v ?? 1));
+	return { ...layer.box, w: layer.box.w * grow(layer.pose.scale_x), h: layer.box.h * grow(layer.pose.scale_y) };
+}
+
+/** The topmost picture under a point, skipping the clips `skip` says no to (a locked track). A stretched picture stops
+ *  the search like any other (its box is not where it is drawn, so it is found by `hitBox`): the caller selects it and
+ *  starts no gesture, rather than the click falling through to a clip under it and moving that one. */
 export function topLayerAt(layers: readonly Layer[], x: number, y: number, skip: (c: Clip) => boolean = () => false): Layer | null {
 	for (let i = layers.length - 1; i >= 0; i--) {
-		if (!layers[i].stretched && !skip(layers[i].clip) && contains(layers[i].box, x, y)) return layers[i];
+		if (!skip(layers[i].clip) && contains(hitBox(layers[i]), x, y)) return layers[i];
 	}
 	return null;
 }

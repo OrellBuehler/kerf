@@ -18,6 +18,7 @@ import {
 	sweep,
 	toBase,
 	topLayerAt,
+	hitBox,
 	type Canvas,
 	type Snapping
 } from './transform-handles';
@@ -111,7 +112,7 @@ describe('layers at the playhead', () => {
 		expect(topLayerAt(layers, pip.cx, pip.cy, (c) => c.id === 'pip')?.clip.id).toBe('base');
 	});
 
-	test('a stretched picture is not placed: passed over by a click, no snap target', () => {
+	test('a stretched picture is not placed: a click stops on it (and moves nothing), no snap target', () => {
 		const stretchedTl: Timeline = { tracks: [track('v1', [clip('base', 'a')]), track('v2', [clip('pip', 'b', 0, { scale: 0.25, pos_x: 0.3, pos_y: 0.3, scale_x: 1.5 })])] };
 		const placed = layersAt(stretchedTl, assets, W169, 1);
 		expect(placed.map((l) => [l.clip.id, l.stretched])).toEqual([
@@ -119,7 +120,20 @@ describe('layers at the playhead', () => {
 			['pip', true]
 		]);
 		const pip = placed[1].box;
-		expect(topLayerAt(placed, pip.cx, pip.cy)?.clip.id).toBe('base');
+		// The click finds the stretched picture, not the clip under it: the handles select it and start no gesture
+		// (`TransformHandles.svelte`'s `onHitDown` on `stretched`), so a drag there writes nothing on either clip.
+		const hit = topLayerAt(placed, pip.cx, pip.cy);
+		expect([hit?.clip.id, hit?.stretched]).toEqual(['pip', true]);
+		// It is found where it is drawn wider than its unstretched box (1.5 times as wide), not past that.
+		expect(topLayerAt(placed, pip.cx + (pip.w / 2) * 1.4, pip.cy)?.clip.id).toBe('pip');
+		expect(topLayerAt(placed, pip.cx + (pip.w / 2) * 1.6, pip.cy)?.clip.id).toBe('base');
+		expect(topLayerAt(placed, pip.cx, pip.cy + (pip.h / 2) * 1.1)?.clip.id).toBe('base');
+		expect(hitBox(placed[1])).toEqual({ ...pip, w: pip.w * 1.5 });
+		expect(hitBox(placed[0])).toBe(placed[0].box);
+		// A squash keeps the whole unstretched box (never shrunk), and a locked stretched picture is passed over.
+		const squashed = layersAt({ tracks: [track('v1', [clip('base', 'a')]), track('v2', [clip('pip', 'b', 0, { scale: 0.25, pos_x: 0.3, pos_y: 0.3, scale_y: 0.5 })])] }, assets, W169, 1);
+		expect(topLayerAt(squashed, pip.cx, pip.cy + (pip.h / 2) * 0.9)?.clip.id).toBe('pip');
+		expect(topLayerAt(placed, pip.cx, pip.cy, (c) => c.id === 'pip')?.clip.id).toBe('base');
 		expect(otherBoxes(placed, 'base')).toEqual([]);
 		expect(otherBoxes(placed, 'pip')).toEqual([placed[0].box]);
 		expect(otherBoxes(layers, 'base')).toEqual([layers[1].box]);

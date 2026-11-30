@@ -145,6 +145,13 @@
 		const hit = topLayerAt(layers, (e.clientX - r.left) * k, (e.clientY - r.top) * k, (c) => lockedTrack(c.id));
 		if (!hit) return;
 		if (editor.selectedClipId !== hit.clip.id) editor.selectClip(hit.clip.id);
+		// A stretched picture has no box to move (`Layer.stretched`): the click selects it and stops here, so nothing
+		// under it is selected or moved.
+		if (hit.stretched) {
+			e.stopPropagation();
+			e.preventDefault();
+			return;
+		}
 		begin(e, hit, 'move');
 	}
 
@@ -260,7 +267,7 @@
 		<!-- A click on a picture selects its clip and can carry straight on into a move. -->
 		<div role="presentation" data-transform-hit onpointerdown={onHitDown} style="position:absolute;inset:0;pointer-events:auto"></div>
 		{#if refused}
-			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_STRETCHED}>Transform: set it in the Inspector</span>
+			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_STRETCHED}>Stretched: transform in the Inspector, stretch in Keyframes</span>
 		{/if}
 		{#if live}
 			{#each live.guides as g (`${g.axis}${g.at}`)}
