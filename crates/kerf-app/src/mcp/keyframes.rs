@@ -331,7 +331,7 @@ impl KerfMcp {
                        number is animated its static value (set_color, set_volume, set_transform) is not used. \
                        Returns the clip."
     )]
-    fn set_property_keyframes(&self, Parameters(p): Parameters<PropertyKeyframesParams>) -> Result<String, McpError> {
+    pub(super) fn set_property_keyframes(&self, Parameters(p): Parameters<PropertyKeyframesParams>) -> Result<String, McpError> {
         self.edit(|project| Self::set_property_keyframes_op(project, p))
     }
 
@@ -499,7 +499,7 @@ impl KerfMcp {
     }
 
     #[tool(
-        description = "Remove all transform keyframes from a clip (back to its static transform): the whole-transform keys and any scale / position / rotation / opacity keys of their own. Colour and volume keys stay — clear those with set_property_keyframes and an empty list."
+        description = "Remove all transform keyframes from a clip (back to its static transform): the whole-transform keys and any scale / position / rotation / opacity keys of their own, and the stretch's (scale_x / scale_y) keys too — the stretch then holds at its static value (set_transform; 1 = none). Colour and volume keys stay — clear those with set_property_keyframes and an empty list."
     )]
     fn clear_keyframes(&self, Parameters(p): Parameters<ClipIdParams>) -> Result<String, McpError> {
         self.edit(|project| Self::clear_keyframes_op(project, p))

@@ -1054,4 +1054,57 @@ mod tests {
         .unwrap();
         assert!(applied.applied);
     }
+
+    /// The Inspector's *Reset stretch* as the page sends it: the static stretch back to 1 and the stretch's keys taken
+    /// out, as ONE live revision of the user's, and one undo puts both back.
+    #[test]
+    fn resetting_the_stretch_is_one_user_revision_of_the_static_value_and_the_keys() {
+        use kerf_core::{Property, PropertyKey, TransformPatch};
+        let (project, ids) = sample();
+        let id: uuid::Uuid = ids[0].parse().unwrap();
+        {
+            let p = project.lock().unwrap();
+            let stretch = TransformPatch {
+                scale_x: Some(1.5),
+                scale_y: Some(0.8),
+                ..TransformPatch::default()
+            };
+            p.set_transform_patch(id, stretch).unwrap();
+            p.set_property_keyframes(
+                id,
+                Property::ScaleY,
+                vec![PropertyKey::new(0.0, 0.5), PropertyKey::new(2.0, 2.0)],
+            )
+            .unwrap();
+        }
+        let (before, revisions) = (snap(&project), history(&project).len());
+        let done = apply(
+            &project,
+            edits(json!([
+                {"tool": "set_transform", "args": {"clip_id": ids[0], "scale_x": 1.0, "scale_y": 1.0}},
+                {"tool": "set_property_tracks", "args": {"clip_id": ids[0], "tracks": [{"prop": "scale_y", "keys": []}]}},
+            ])),
+            Some("Reset stretch"),
+        )
+        .unwrap();
+        assert_eq!(history(&project).len(), revisions + 1, "one revision for both");
+        let c1 = done.timeline.clip(id).unwrap();
+        assert_eq!(c1.transform.stretch(), (1.0, 1.0));
+        assert!(c1.property_keys(Property::ScaleY).is_empty() && !c1.is_stretched());
+        project.lock().unwrap().undo().unwrap();
+        assert_eq!(snap(&project), before, "one undo puts the stretch and its keys back");
+        // A factor the core refuses is refused here too, and nothing is written.
+        let err = apply(
+            &project,
+            edits(json!([{"tool": "set_transform", "args": {"clip_id": ids[0], "scale_x": 0.0}}])),
+            None,
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert!(
+            err.starts_with("op 0 (set_transform)") && err.contains("scale_x and scale_y must be"),
+            "{err}"
+        );
+        assert_eq!(snap(&project), before);
+    }
 }

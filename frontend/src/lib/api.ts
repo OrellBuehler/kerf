@@ -218,6 +218,7 @@ import {
 	setPropertyEasing,
 	setPropertyKeys,
 	baseTransformAt,
+	MAX_STRETCH,
 	STRETCH_PROPERTIES,
 	TRANSFORM_PROPERTIES
 } from './channels';
@@ -3932,9 +3933,38 @@ export async function setSpeedRamp(clipId: string, keys: SpeedKey[], link?: bool
 	return invoke<Timeline>('set_speed_ramp', { clipId, keys, link });
 }
 
-/** Update a clip's geometric transform; only the provided fields change. */
+/** What `TransformPatch::check_values` refuses in a transform patch (`model/values.rs`), or `undefined`: the numbers
+ *  `set_transform` / `set_transform_at` take, the stretch (`Transform::check_stretch`) included. */
+function transformPatchProblem(patch: Partial<Transform>): string | undefined {
+	const given = (v: number | undefined): v is number => v !== undefined;
+	if (given(patch.scale) && !(Number.isFinite(patch.scale) && patch.scale > 0)) return 'scale must be a finite value > 0';
+	if ([patch.pos_x, patch.pos_y, patch.rotation].filter(given).some((v) => !Number.isFinite(v))) {
+		return 'position and rotation must be finite numbers';
+	}
+	if (given(patch.opacity) && !(patch.opacity >= 0 && patch.opacity <= 1)) return 'opacity must be within 0.0..=1.0';
+	if ([patch.crop_left, patch.crop_right, patch.crop_top, patch.crop_bottom].filter(given).some((c) => !(c >= 0 && c < 1))) {
+		return 'crop fractions must be within 0.0..1.0';
+	}
+	if ([patch.scale_x, patch.scale_y].filter(given).some((v) => !(Number.isFinite(v) && v > 0 && v <= MAX_STRETCH))) {
+		return `scale_x and scale_y must be finite values > 0 and <= ${MAX_STRETCH}`;
+	}
+	return undefined;
+}
+
+/** A transform as the backend sends it: a stretch of 1 is left out of the file (`skip_serializing_if = "is_one"`). */
+function storedTransform(t: Transform): Transform {
+	const out = { ...t };
+	if (out.scale_x === 1) delete out.scale_x;
+	if (out.scale_y === 1) delete out.scale_y;
+	return out;
+}
+
+/** Update a clip's geometric transform; only the provided fields change. `scale_x` / `scale_y` are the stretch (the
+ *  width / height alone, factors on `scale`, (0, 10]); 1 clears it. One revision (`Project::set_transform_patch`). */
 export async function setTransform(clipId: string, patch: Partial<Transform>): Promise<Timeline> {
 	if (!inTauri()) {
+		const problem = transformPatchProblem(patch);
+		if (problem) throw new Error(problem);
 		const found = locate(devTimeline, clipId);
 		if (found) {
 			const clip = found[0].clips[found[1]];
@@ -3943,7 +3973,10 @@ export async function setTransform(clipId: string, patch: Partial<Transform>): P
 				const v = patch[k];
 				if (v !== undefined) next[k] = v;
 			}
-			clip.transform = next;
+			if (next.crop_left + next.crop_right >= 1 || next.crop_top + next.crop_bottom >= 1) {
+				throw new Error('crop removes the entire frame');
+			}
+			clip.transform = storedTransform(next);
 		}
 		recordDev('Set transform');
 		return snapshot();
@@ -3951,6 +3984,8 @@ export async function setTransform(clipId: string, patch: Partial<Transform>): P
 	return invoke<Timeline>('set_transform', {
 		clipId,
 		scale: patch.scale,
+		scaleX: patch.scale_x,
+		scaleY: patch.scale_y,
 		posX: patch.pos_x,
 		posY: patch.pos_y,
 		rotation: patch.rotation,
@@ -3963,10 +3998,13 @@ export async function setTransform(clipId: string, patch: Partial<Transform>): P
 }
 
 /** Set a clip's transform as it should look `time` seconds into the clip, as one revision: a keyed
- *  number gets a key there, every other number (the crop always) its static value. */
+ *  number gets a key there, every other number (the crop always) its static value — a stretch axis
+ *  (`scale_x` / `scale_y`) too: keyed if it has keys, else set. */
 export async function setTransformAt(clipId: string, time: number, patch: Partial<Transform>): Promise<Timeline> {
 	if (!inTauri()) {
 		if (!Number.isFinite(time) || time < 0) throw new Error('time must be >= 0');
+		const problem = transformPatchProblem(patch);
+		if (problem) throw new Error(problem);
 		const found = locate(devTimeline, clipId);
 		if (!found) throw new Error(`clip ${clipId} not found`);
 		const clip = found[0].clips[found[1]];
@@ -3977,6 +4015,7 @@ export async function setTransformAt(clipId: string, time: number, patch: Partia
 			found[0].clips[found[1]] = before;
 			throw new Error('crop removes the entire frame');
 		}
+		clip.transform = storedTransform(t);
 		recordDev('Set transform');
 		return snapshot();
 	}
@@ -3984,6 +4023,8 @@ export async function setTransformAt(clipId: string, time: number, patch: Partia
 		clipId,
 		time,
 		scale: patch.scale,
+		scaleX: patch.scale_x,
+		scaleY: patch.scale_y,
 		posX: patch.pos_x,
 		posY: patch.pos_y,
 		rotation: patch.rotation,
