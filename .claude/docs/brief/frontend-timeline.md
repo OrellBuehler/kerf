@@ -530,4 +530,3 @@ playhead), with waveforms, filmstrips, minimap, clip overlays, mixer and Web Aud
 - The preview limiter can differ slightly from the export's; true-peak oversampling is export-only, and the preview's duck is the export's
   arithmetic on the preview's mix (`True peak's oversampling is export-only`).
 - A bin or panel popped out into its own window cannot drop / drag onto the main window's lanes (`A panel popped out into a window does not drag`).
-- The `@xyflow/svelte` dependency is unused but still in `package.json` (`dep is still in `).
