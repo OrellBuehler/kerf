@@ -1,6 +1,7 @@
 //! Smart crop and the framing for other deliveries: the sampling and what is applied.
 
 use super::*;
+use crate::model::{Fit, FramingStretch};
 
 /// One clip queued for smart-crop sampling: which media to look at, over which
 /// source window, and the shape it was shot in.
@@ -12,6 +13,8 @@ pub struct SmartCropJob {
     pub end: f64,
     pub width: u32,
     pub height: u32,
+    /// The stretch the clip holds still at, which the crop is framed for ([`FramingStretch::frame`]).
+    pub stretch: FramingStretch,
 }
 
 /// Everything the smart-crop sampler needs, resolved in one pass under the
@@ -20,6 +23,8 @@ pub struct SmartCropJob {
 pub struct SmartCropPlan {
     /// The aspect of the delivery frame — what every job is framed for.
     pub target_aspect: f64,
+    /// How the delivery fits a picture to that frame, which decides how a stretch meets it.
+    pub fit: Fit,
     pub jobs: Vec<SmartCropJob>,
 }
 
@@ -31,6 +36,9 @@ pub struct FramingPlan {
     /// The shapes to frame for, in lowest terms, the project frame's own
     /// excluded — its crop is the clip's transform already.
     pub ratios: Vec<(u32, u32)>,
+    /// The fit each of `ratios` is delivered with (the first delivery of that
+    /// shape's); a ratio with none is `Contain`.
+    pub fits: Vec<Fit>,
     pub jobs: Vec<SmartCropJob>,
 }
 
@@ -72,6 +80,7 @@ impl Project {
         let assets = self.list_assets()?;
         let (fw, fh) = engine::delivery_frame(&timeline, &assets);
         let target_aspect = fw as f64 / fh.max(1) as f64;
+        let fit = timeline.format.map_or(Fit::Contain, |d| d.fit);
 
         let mut jobs = Vec::new();
         let mut skipped_shape = 0usize;
@@ -99,8 +108,10 @@ impl Project {
                 else {
                     continue;
                 };
-                // Nothing to choose when the shot is already the delivery shape.
-                if !crate::model::needs_crop(w, h, target_aspect) {
+                // Nothing to choose when the shot is already the shape that lands on
+                // the delivery frame (its own, unless it is stretched).
+                let stretch = FramingStretch::of(clip);
+                if !crate::model::needs_crop(w, h, stretch.frame(target_aspect, fit).0) {
                     skipped_shape += 1;
                     continue;
                 }
@@ -118,6 +129,7 @@ impl Project {
                     end,
                     width: w,
                     height: h,
+                    stretch,
                 });
             }
         }
@@ -132,7 +144,11 @@ impl Project {
             };
             return Err(Error::InvalidArgument(why));
         }
-        Ok(SmartCropPlan { target_aspect, jobs })
+        Ok(SmartCropPlan {
+            target_aspect,
+            fit,
+            jobs,
+        })
     }
 
     /// Sample every job in `plan` and pick its crop. Static and lock-free — this
@@ -164,7 +180,8 @@ impl Project {
             progress((i + 1) as f32 / total);
             match sampled {
                 Ok(map) => {
-                    if let Some(crop) = map.crop_for(job.width, job.height, plan.target_aspect) {
+                    let (aspect, seen) = job.stretch.frame(plan.target_aspect, plan.fit);
+                    if let Some(crop) = map.crop_seen(job.width, job.height, aspect, seen) {
                         crops.push((job.clip_id, crop));
                     }
                 }
@@ -234,10 +251,12 @@ impl Project {
         let own = Delivery::new(fw, fh, crate::model::Fit::Contain).ratio();
 
         let mut ratios: Vec<(u32, u32)> = Vec::new();
+        let mut fits = Vec::new();
         for d in deliveries {
             let r = d.ratio();
             if r != own && !ratios.contains(&r) {
                 ratios.push(r);
+                fits.push(d.fit);
             }
         }
 
@@ -272,11 +291,12 @@ impl Project {
                         end,
                         width: w,
                         height: h,
+                        stretch: FramingStretch::of(clip),
                     });
                 }
             }
         }
-        Ok(FramingPlan { ratios, jobs })
+        Ok(FramingPlan { ratios, fits, jobs })
     }
 
     /// Sample every job in `plan` once and pick a crop for each shape. Static
@@ -307,13 +327,19 @@ impl Project {
         progress(0.0);
         for (i, job) in plan.jobs.iter().enumerate() {
             let done = (i + 1) as f32 / total;
-            let needs: Vec<(u32, u32)> = plan
+            // Per shape: the crop that lands on it with the clip's stretch, what of it is shown, and whether
+            // the shot is already that shape.
+            let shapes: Vec<_> = plan
                 .ratios
                 .iter()
-                .copied()
-                .filter(|&(w, h)| crate::model::needs_crop(job.width, job.height, w as f64 / h as f64))
+                .enumerate()
+                .map(|(n, &(w, h))| {
+                    let fit = plan.fits.get(n).copied().unwrap_or_default();
+                    let (aspect, seen) = job.stretch.frame(w as f64 / h as f64, fit);
+                    ((w, h), aspect, seen, crate::model::needs_crop(job.width, job.height, aspect))
+                })
                 .collect();
-            let map = if needs.is_empty() {
+            let map = if !shapes.iter().any(|s| s.3) {
                 None
             } else {
                 match engine::salience_map_cancellable(&job.path, job.start, job.end, cancel) {
@@ -327,10 +353,9 @@ impl Project {
                     }
                 }
             };
-            for &ratio in &plan.ratios {
-                let crop = if needs.contains(&ratio) {
-                    let aspect = ratio.0 as f64 / ratio.1 as f64;
-                    match map.as_ref().and_then(|m| m.crop_for(job.width, job.height, aspect)) {
+            for &(ratio, aspect, seen, needs) in &shapes {
+                let crop = if needs {
+                    match map.as_ref().and_then(|m| m.crop_seen(job.width, job.height, aspect, seen)) {
                         Some(crop) => crop,
                         None => continue,
                     }

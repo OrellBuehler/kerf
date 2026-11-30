@@ -272,6 +272,7 @@ fn crop_job(dir: &Path, name: &str) -> crate::project::SmartCropJob {
         end: 1.0,
         width: 1920,
         height: 1080,
+        stretch: crate::model::FramingStretch::NONE,
     }
 }
 
@@ -283,6 +284,7 @@ fn smart_crop_reports_each_clip_and_a_stop_is_not_a_skipped_clip() {
     let dir = std::env::temp_dir().join("kerf-no-such-media");
     let plan = SmartCropPlan {
         target_aspect: 9.0 / 16.0,
+        fit: crate::model::Fit::Cover,
         jobs: vec![crop_job(&dir, "a.mp4"), crop_job(&dir, "b.mp4")],
     };
     // Nothing is readable there: every clip is skipped, so the pass fails with the first error,
@@ -300,6 +302,7 @@ fn smart_crop_reports_each_clip_and_a_stop_is_not_a_skipped_clip() {
 
     let framing = FramingPlan {
         ratios: vec![(9, 16)],
+        fits: vec![crate::model::Fit::Cover],
         jobs: plan.jobs,
     };
     let mut seen = Vec::new();
