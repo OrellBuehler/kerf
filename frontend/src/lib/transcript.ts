@@ -48,6 +48,29 @@ export function srcToTimeline(c: Clip, src: number): number {
 	return c.timeline_start + localAtAlong(c, Math.max(0, off));
 }
 
+/** The clip of `assetId` showing the most of the source span `cut` (the first of equals, in track order), or null when
+ *  none shows any of it. */
+export function clipShowing(cut: { start: number; end: number }, assetId: string | null, tracks: readonly Track[]): Clip | null {
+	let clip: Clip | null = null;
+	let best = 0;
+	for (const tr of tracks) {
+		for (const c of tr.clips) {
+			if (c.asset_id !== assetId) continue;
+			const overlap =
+				cut.end > cut.start
+					? Math.min(cut.end, c.source_out) - Math.max(cut.start, c.source_in)
+					: cut.start > c.source_in && cut.start < c.source_out
+						? Number.MIN_VALUE
+						: 0;
+			if (overlap > best) {
+				best = overlap;
+				clip = c;
+			}
+		}
+	}
+	return clip;
+}
+
 /** Each segment resolved to the clip showing the most of what cutting it removes (its
  *  words, else the whole line) — null once that is cut out, so a line whose words are gone
  *  but whose pauses remain reads as cut. */
@@ -57,23 +80,7 @@ export function transcriptLines(segments: TranscriptSegment[], assetId: string |
 		const cut = words.length
 			? { start: words[0].start, end: Math.max(words[words.length - 1].end, words[0].start) }
 			: { start: seg.start, end: seg.end };
-		let clip: Clip | null = null;
-		let best = 0;
-		for (const tr of tracks) {
-			for (const c of tr.clips) {
-				if (c.asset_id !== assetId) continue;
-				const overlap =
-					cut.end > cut.start
-						? Math.min(cut.end, c.source_out) - Math.max(cut.start, c.source_in)
-						: cut.start > c.source_in && cut.start < c.source_out
-							? Number.MIN_VALUE
-							: 0;
-				if (overlap > best) {
-					best = overlap;
-					clip = c;
-				}
-			}
-		}
+		const clip = clipShowing(cut, assetId, tracks);
 		return {
 			t: fmtClock(seg.start),
 			s: seg.text,
