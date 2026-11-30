@@ -202,7 +202,7 @@ export const PREVIEW_SOURCES: readonly { source: PreviewSource; label: string; h
 	{
 		source: 'proxy_only',
 		label: 'Proxy only',
-		hint: 'The Preview panel and playback never decode the original: a clip whose proxy is still building waits for it. Thumbnails, the source monitor, zoom and an agent’s frames can still read the original.'
+		hint: 'The Preview panel and playback never decode the original: a clip waits for its proxy. Thumbnails, the source monitor, zoom and an agent’s frames can still read the original.'
 	}
 ];
 

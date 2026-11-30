@@ -113,3 +113,51 @@ describe('searching', () => {
 		expect(matches(ENTRIES[0], '')).toBe(true);
 	});
 });
+
+/** The words of a row as a person reads them: a `hint="…"` attribute, or a `{#snippet hint()}` with its markup and expressions
+ *  taken out (a status line drawn inside one is not prose). */
+function hintsIn(file: string): string[] {
+	const src = readFileSync(join(EDITOR, file), 'utf8');
+	const out = [...src.matchAll(/\bhint="([^"]*)"/g)].map((m) => m[1].replace(/\{[^{}]*\}/g, 'x'));
+	for (const m of src.matchAll(/\{#snippet hint\(\)\}([\s\S]*?)\{\/snippet\}/g)) {
+		out.push(
+			m[1]
+				.replace(/<([a-z]+)[^>]*>[\s\S]*?<\/\1>/g, '')
+				.replace(/\{[^{}]*\}/g, '')
+				.replace(/\s+/g, ' ')
+				.trim()
+		);
+	}
+	return out;
+}
+
+describe('a row says what it does in two lines', () => {
+	// About 90 characters a line at 12 px in the dialog's narrowest text column (a row with a switch, 780 px wide), and
+	// two lines of it: what else there is to know is the row's `detail`, behind its More.
+	const MAX = 190;
+	for (const [section, file] of Object.entries(FILES)) {
+		test(`${section}: no row's words run past ${MAX} characters`, () => {
+			for (const hint of hintsIn(file)) expect(hint.length, `${hint.slice(0, 60)}… — move the rest to the row's detail`).toBeLessThanOrEqual(MAX);
+		});
+	}
+
+	test('the rest is behind More: a button that says whether it is open, in the row', () => {
+		const row = readFileSync(join(EDITOR, 'SettingRow.svelte'), 'utf8');
+		expect(row).toContain('aria-expanded={more}');
+		expect(row).toContain("{more ? 'Less' : 'More'}");
+		expect(row).toContain('{#if detail && more}');
+	});
+
+	test('the Keyboard page opens under a heading like every other section', () => {
+		const dialog = readFileSync(join(EDITOR, 'SettingsDialog.svelte'), 'utf8');
+		expect(dialog).toContain('<KeyboardSettings heading={sectionHead} />');
+		expect(readFileSync(join(EDITOR, 'KeyboardSettings.svelte'), 'utf8')).toContain('{@render heading()}');
+		expect(SECTIONS.find((s) => s.id === 'keyboard')!.blurb.length).toBeGreaterThan(0);
+	});
+
+	test('the CPU limit is the kit’s slider row, not a bare range input', () => {
+		const performance = readFileSync(join(EDITOR, FILES.performance), 'utf8');
+		expect(performance).toContain('<SliderRow');
+		expect(performance).not.toContain('type="range"');
+	});
+});

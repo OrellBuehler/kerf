@@ -62,6 +62,11 @@
 	}
 </script>
 
+{#snippet sectionHead()}
+	<h2 style="margin:0;font-size:16px;font-weight:600;color:var(--text-primary)">{info.label}</h2>
+	<p style="margin:3px 0 4px;font-size:12px;line-height:1.5;color:var(--text-muted)">{info.blurb}</p>
+{/snippet}
+
 {#snippet body(id: SectionId)}
 	{#if id === 'general'}<SettingsGeneral />
 	{:else if id === 'appearance'}<SettingsAppearance />
@@ -169,10 +174,10 @@
 					</section>
 				{/each}
 			{:else if section === 'keyboard'}
-				<KeyboardSettings />
+				<!-- Its own search and scroll, under the same heading as every other section. -->
+				<KeyboardSettings heading={sectionHead} />
 			{:else}
-				<h2 style="margin:0;font-size:16px;font-weight:600;color:var(--text-primary)">{info.label}</h2>
-				<p style="margin:3px 0 4px;font-size:12px;line-height:1.5;color:var(--text-muted)">{info.blurb}</p>
+				{@render sectionHead()}
 				{@render body(section)}
 			{/if}
 		</div>
