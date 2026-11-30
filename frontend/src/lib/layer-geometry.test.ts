@@ -32,7 +32,7 @@ interface Case {
 	sub: Subsampling | null;
 	keyed: Keyed | null;
 	offset: [number, number];
-	/** Written only for a case not placed fit then zoom (a stretched clip's order). */
+	/** Written only for a case not placed fit then zoom (its fit order folds the zoom in). */
 	order?: FitOrder;
 	/** Written only for a stretch that moves: its frame's bound. */
 	stretch?: StretchFrame;
