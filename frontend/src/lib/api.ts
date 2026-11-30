@@ -194,6 +194,7 @@ import {
 	checkEdits,
 	compactAnswer,
 	harnessEdits,
+	readLuts,
 	runEdits,
 	type HarnessEdit,
 	type HarnessHost
@@ -3447,7 +3448,10 @@ export interface ApplyEditsOptions {
  * typed that goes into `args` (a marker's name, a title's words) must go through `literal()`** (`batch-edits.ts`), or a
  * `$100` is read as a reference. The arguments are those of the MCP **tool**, which differ from the same-named GUI
  * function in places: `set_delivery_format` without `fps` keeps the project's rate (the GUI's clears it, `0` clears it
- * here), `set_grade` patches the parts it names (the GUI's replaces the whole grade) and takes no LUT file, `set_mask`
+ * here), `set_grade` patches the parts it names (the GUI's replaces the whole grade) and its `lut_path` is a file the
+ * backend reads once, before the batch takes the project, with the GUI's check of a new one — every path named, so leave
+ * out a path that is not changing: a file that cannot be used refuses the whole batch (the harness asks its `inspectLut`,
+ * which refuses the gone file `?missing=1` hands out), `set_mask`
  * keeps the fields it leaves out, `set_transition` takes a `kind` and a `duration`. At most `MAX_EDITS` edits, and the
  * answers a batch copies into later edits through references add up to at most `MAX_REFERENCE_BYTES`. `label` names the
  * revision (at most `MAX_LABEL_CHARS` characters; longer is cut short); omitted, it is the edit's own label for one op,
@@ -3529,12 +3533,15 @@ const devBatchHost: HarnessHost = {
 	}
 };
 
-/** `apply_edits` over the harness: the ops check before anything runs, run in order through the single-op functions,
+/** `apply_edits` over the harness: the ops check before anything runs (their LUT files too, through `inspectLut`, which
+ *  refuses a `?missing=1` file as the backend refuses a gone one), run in order through the single-op functions,
  *  and what they recorded becomes one revision (`Project::batch`'s `record_batch`) — named `label`, else after the
  *  edits. A failing op, a dry run: the timeline and the history are put back as they were. */
 async function devApplyEdits(edits: EditOp[], label: string | null | undefined, dryRun: boolean): Promise<AppliedEdits> {
 	const table = harnessTable();
 	checkEdits(edits, table);
+	// The LUT files the ops name, before anything runs: the harness's own idea of which files read (`inspectLut`).
+	await readLuts(edits, inspectLut);
 	const was = { timeline: snapshot(), history: devHistory, head: devHead };
 	const restore = () => {
 		devTimeline = was.timeline;

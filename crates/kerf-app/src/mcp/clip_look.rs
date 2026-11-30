@@ -483,16 +483,22 @@ impl KerfMcp {
     )]
     fn set_grade(&self, Parameters(mut p): Parameters<GradeParams>) -> Result<String, McpError> {
         let clip_id = parse_arg("clip_id", &p.clip_id)?;
-        // A new LUT file is read before the project is locked — an existing local file, not a URL,
-        // an ffmpeg protocol or a network share (reading one would make this machine reach out).
         if let Some(path) = p.lut_path.as_deref().filter(|s| !s.is_empty()) {
-            let path = self.path_arg(path)?;
-            crate::require_local_input_path(&path).map_err(|e| McpError::invalid_params(e, None))?;
-            kerf_core::paths::validate_import_path(std::path::Path::new(&path)).map_err(core_err)?;
-            kerf_core::color_lut::inspect_lut(&path).map_err(core_err)?;
-            p.lut_path = Some(path);
+            p.lut_path = Some(Self::lut_file(self.workspace.as_deref(), path)?);
         }
         self.edit(|project| Self::set_grade_op(project, clip_id, p))
+    }
+
+    /// A LUT file a client named, read and checked before the project is locked, as `set_grade` stores it: in the
+    /// workspace when the server has one (`path_arg`), an existing local file — not a URL, an ffmpeg protocol or a
+    /// network share (reading one would make this machine reach out) — and a usable `.cube`. The one check of a
+    /// client's LUT: `set_grade` and `apply_edits` (`batch::read_luts`) both make it.
+    pub(super) fn lut_file(workspace: Option<&Workspace>, path: &str) -> Result<String, McpError> {
+        let path = workspace::confine(workspace, path)?;
+        crate::require_local_input_path(&path).map_err(|e| McpError::invalid_params(e, None))?;
+        kerf_core::paths::validate_import_path(std::path::Path::new(&path)).map_err(core_err)?;
+        kerf_core::color_lut::inspect_lut(&path).map_err(core_err)?;
+        Ok(path)
     }
 
     pub(super) fn set_grade_op(project: &Project, clip_id: Uuid, p: GradeParams) -> Result<String, McpError> {

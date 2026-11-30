@@ -13,6 +13,7 @@ import {
 	compactAnswer,
 	harnessEdits,
 	literal,
+	readLuts,
 	resolve,
 	runEdits,
 	type BatchApi,
@@ -113,9 +114,38 @@ describe('checkEdits', () => {
 		expect(run([{ tool: 'set_volume' }, { tool: 'set_volume', args: {} }])).not.toThrow();
 	});
 
-	test('a LUT file is read on its own; removing one is fine', () => {
-		expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/a.cube' } }])).toThrow('lut_path');
-		expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '' } }])).not.toThrow();
+	test('a LUT file is a path written out: a reference to an earlier answer is refused, `$$…` and removing one are fine', () => {
+		for (const lut_path of ['/a.cube', '$$/a.cube', '', '$abc', '$0. x']) {
+			expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path } }])).not.toThrow();
+		}
+		for (const lut_path of ['$0.grade.lut.path', '$1', '$0.nothing']) {
+			expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path } }])).toThrow(
+				'op 0 (set_grade): a lut_path is a file read before the edits run: write the path out, not an earlier op\'s answer ("$K…")'
+			);
+		}
+		// The backend says it in the same words.
+		expect(BATCH_RS).toContain('a lut_path is a file read before the edits run: write the path out, not an earlier op\'s answer (\\"$K…\\")');
+	});
+});
+
+describe('the LUT files a batch names', () => {
+	test('are asked about once a file, before any op runs, `$$…` as text; a refusal names the first op that names the file', async () => {
+		const asked: string[] = [];
+		const read = async (path: string) => {
+			asked.push(path);
+			if (path.includes('gone')) throw new Error(`invalid argument: cannot open LUT ${path}: No such file or directory (os error 2)`);
+		};
+		const grade = (lut_path: unknown) => ({ tool: 'set_grade', args: { clip_id: 'c1', lut_path } });
+		await readLuts([grade('/a.cube'), grade('/a.cube'), grade(''), { tool: 'set_grade', args: { clip_id: 'c1' } }, grade('$$odd.cube')], read);
+		expect(asked).toEqual(['/a.cube', '$odd.cube']);
+		asked.length = 0;
+		// Only set_grade's lut_path names a file, and only text does.
+		await readLuts([{ tool: 'set_volume', args: { clip_id: 'c1', lut_path: '/gone.cube' } }, grade(7)], read);
+		expect(asked).toEqual([]);
+		await expect(readLuts([grade('/a.cube'), { tool: 'set_volume', args: { clip_id: 'c1', volume: 1 } }, grade('/gone.cube'), grade('/gone.cube')], read)).rejects.toThrow(
+			'op 2 (set_grade): invalid argument: cannot open LUT /gone.cube: No such file or directory (os error 2)'
+		);
+		expect(asked).toEqual(['/a.cube', '/gone.cube']);
 	});
 });
 

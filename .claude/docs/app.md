@@ -211,11 +211,20 @@ tracks changed, `skipped` — the locked tracks holding a clip the edit would ha
 unlocked — and `lock_trimmed`, the linked sound the sync lock trimmed back, so the page can say so); `trackIds` omitted is every unlocked track,
 a refusal (nothing to cut, a locked partner, a hostile time) leaves no revision,
 `apply_edits { ops, label?, dryRun? }` (several edits as **one** revision, all or nothing, as the user: each op is
-`{tool, args}` of a tool the MCP `apply_edits` runs — the same ops and dispatch (`mcp/batch.rs`'s `check` and `run_ops`;
+`{tool, args}` of a tool the MCP `apply_edits` runs — the same ops and dispatch (`mcp/batch.rs`'s `check`, `read_luts` and `run_ops`;
 snake_case arguments, ids as strings, `ripple` / `link` per op). **The arguments are the MCP tool's, which differ from the
 same-named GUI command in places**: `set_delivery_format` without `fps` keeps the project's rate (the GUI command's clears
-it; `0` clears it here), `set_grade` patches the parts it names and takes no LUT file (the command replaces the whole
-grade), `set_mask` keeps the fields it leaves out, `set_transition` takes a `kind` and a `duration`. At most 300 ops
+it; `0` clears it here), `set_grade` patches the parts it names (the command replaces the whole grade), `set_mask` keeps
+the fields it leaves out, `set_transition` takes a `kind` and a `duration`. **A `set_grade` op's LUT file is read before the
+lock** (`batch::read_luts` with `read_lut`): each distinct non-empty `lut_path` once, with the check the GUI `set_grade` makes of a
+new file (`inspect_lut`, what `check_grade` refuses with; not the agent's workspace / local-file rules, which the GUI `set_grade` does
+not make either). That command skips the check when the clip keeps its path (`linked_av.rs`); a batch does not know the clips before
+the lock and checks **every** path it names, so a caller leaves out a path it is not changing (the looks send `lut_intensity` alone
+then). A look pasted onto 300 clips reads its file once; a file that fails refuses the whole batch before anything
+is written, as `op K (set_grade): ` and `set_grade`'s words (K the first op naming it). Under `lock_user` the op stores the checked
+path and reads nothing; `run_ops` refuses a LUT path `read_luts` did not answer. The reading is not lock time (`USER_DEADLINE`
+starts in `run_ops`) and a LUT's bytes never enter an op or answer (not counted in `MAX_REFERENCE_BYTES`; each file is held to
+`color_lut`'s 32 MB). A `lut_path` written as a `"$K…"` reference is refused by `check`. At most 300 ops
 (`MAX_USER_OPS`), checked before the lock together with the keys of each (`args` is a map: `null` is refused), and
 **`USER_DEADLINE` (4 s) of lock time**, checked between ops: a batch past it is refused whole and rolled back as `op K (tool):
 the K edits before it took more than 4 s under the project lock; nothing was applied, send fewer edits` (so the edits of a

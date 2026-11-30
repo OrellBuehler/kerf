@@ -159,8 +159,9 @@ export const BATCHABLE_TOOLS: readonly string[] = [
 type Args = Record<string, unknown>;
 
 /** Refuse what can be told without running anything (`check`): no ops, more than `MAX_EDITS`, a tool that is no
- *  edit, a key the tool does not take, a LUT file. `table` is what the harness can run; a tool the backend runs that
- *  it cannot is refused as that. */
+ *  edit, a key the tool does not take, a LUT path given as a reference (the backend reads a LUT file before the batch
+ *  runs, `read_luts`, so its path is written out). `table` is what the harness can run; a tool the backend runs that it
+ *  cannot is refused as that. */
 export function checkEdits(edits: readonly EditOp[], table: Record<string, HarnessEdit>, max = MAX_EDITS): void {
 	if (edits.length === 0) throw new Error('`ops` must list at least one edit');
 	if (edits.length > max) throw new Error(`\`ops\` lists ${edits.length} edits; one call runs at most ${max}`);
@@ -185,10 +186,39 @@ export function checkEdits(edits: readonly EditOp[], table: Record<string, Harne
 			throw fail(`unknown argument "${bad}" for ${edit.tool}; ${expected}`);
 		}
 		const lut = edit.args?.lut_path;
-		if (edit.tool === 'set_grade' && lut !== undefined && lut !== '') {
-			throw fail('a lut_path is a file to read; call set_grade on its own for that ("" to remove a LUT is fine)');
+		if (edit.tool === 'set_grade' && typeof lut === 'string' && isReference(lut)) {
+			throw fail('a lut_path is a file read before the edits run: write the path out, not an earlier op\'s answer ("$K…")');
 		}
 	});
+}
+
+/** Ask `read` about every LUT file the `set_grade` ops of a checked batch name, once a file and before any op runs
+ *  (`read_luts`, which reads them before the backend takes the project): a file it refuses refuses the whole batch, in
+ *  its words after `op K (set_grade): `, K the first op that names it. `"$$…"` is the text `$…`, as `resolve` reads it. */
+export async function readLuts(edits: readonly EditOp[], read: (path: string) => Promise<unknown>): Promise<void> {
+	const asked = new Set<string>();
+	for (const [i, edit] of edits.entries()) {
+		const written = edit.args?.lut_path;
+		if (edit.tool !== 'set_grade' || typeof written !== 'string' || written === '') continue;
+		const path = written.startsWith('$$') ? written.slice(1) : written;
+		if (asked.has(path)) continue;
+		asked.add(path);
+		try {
+			await read(path);
+		} catch (e) {
+			throw new Error(`op ${i} (${edit.tool}): ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+}
+
+/** Whether `s` is a `"$K.path"` reference `resolve` replaces with an earlier answer (`is_reference`; `"$$…"` is text). */
+function isReference(s: string): boolean {
+	if (s.startsWith('$$')) return false;
+	try {
+		return reference(s, [], { bytes: 0 }) !== NOT_A_REFERENCE;
+	} catch {
+		return true;
+	}
 }
 
 // ---- "$K.path": an earlier op's answer inside a later op's arguments ----------------------------------------------
@@ -703,8 +733,15 @@ export function harnessEdits(api: BatchApi): Record<string, HarnessEdit> {
 				if (a.curves !== undefined && a.curves !== null) grade.curves = curvesOf(a.curves);
 				if (a.wheels !== undefined && a.wheels !== null) grade.wheels = wheelsOf(a.wheels);
 				const intensity = optNum(a, 'lut_intensity');
-				if (optStr(a, 'lut_path') === '') {
+				const path = optStr(a, 'lut_path');
+				if (path === '') {
 					grade.lut = null;
+				} else if (path !== undefined) {
+					// A new file at the intensity given, else the one the clip had of that same file, else all of it (`set_grade_op`).
+					// The file was asked about before the batch ran (`readLuts`, the harness's `inspectLut`), as the backend
+					// reads it (`read_luts`).
+					const kept = grade.lut?.path === path ? grade.lut.intensity : undefined;
+					grade.lut = { path, intensity: intensity ?? kept ?? 1 };
 				} else if (intensity !== undefined) {
 					if (!grade.lut) throw new Error('invalid argument: the clip has no LUT whose intensity to change');
 					grade.lut = { ...grade.lut, intensity };
