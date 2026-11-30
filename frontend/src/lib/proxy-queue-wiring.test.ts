@@ -114,6 +114,11 @@ describe('the buttons', () => {
 		// Its name begins with the words it shows where the row has room for them.
 		expect(panel).toContain('aria-label="Build next: the proxy of {row.name}"');
 		expect(panel).toContain('<span class="next-label">Build next</span>');
+		// Labelled, it does not squeeze Cancel under its 24 px target: neither shrinks, and the column holds the widest typeface's
+		// Build next (96.5 px measured with System UI) + 2 + 24.
+		expect(panel).toMatch(/\.acts > :global\(\*\) \{\s*flex: none;/);
+		const width = Number(/\.acts \{[^}]*?width: (\d+)px;/.exec(panel)?.[1]);
+		expect(width).toBeGreaterThanOrEqual(124);
 		expect(panel).toContain('aria-label="Rebuild the proxy of {f.name}"');
 	});
 

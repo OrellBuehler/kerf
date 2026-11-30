@@ -450,7 +450,8 @@
 	   its words and Cancel where the panel has room for them, the two glyphs where it has not. */
 	.acts {
 		box-sizing: border-box;
-		width: 116px;
+		/* Build next in the widest theme typeface (System UI, 96.5 px in the harness) + 2 + Cancel's 24, and a little to spare. */
+		width: 126px;
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
@@ -458,6 +459,10 @@
 	}
 	.failed .acts {
 		width: auto;
+	}
+	/* Neither button gives way to the other: Cancel keeps its 24 px target beside the widest typeface's Build next. */
+	.acts > :global(*) {
+		flex: none;
 	}
 	.acts :global(.k-btn.next) {
 		padding: 0 7px;
