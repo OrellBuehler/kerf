@@ -101,6 +101,12 @@ describe('how the panel lays out', () => {
 		expect(scroll).toContain('scroll-padding-top: var(--sfx-head, 0px)');
 		expect(panel).toContain('<div class="scroll" style="--sfx-head:{headHeight}px" onfocusin={onFocusIn}>');
 		expect(panel).toContain("target.scrollIntoView({ block: 'nearest' });");
+		// …and only a keyboard focus: not a click, not the grid itself, not something taller than the scroll, not a focus returning.
+		const handler = panel.slice(panel.indexOf('function onFocusIn'), panel.indexOf("target.scrollIntoView({ block: 'nearest' });"));
+		expect(handler).toContain("if (!target.matches(':focus-visible')) return;");
+		expect(handler).toContain('target === grid');
+		expect(handler).toContain('const returning = e.relatedTarget === null && target === lastFocused;');
+		expect(handler).toContain('target.getBoundingClientRect().height > scroller.clientHeight');
 		expect(panel).toContain('resizeObserverFor(el,');
 	});
 

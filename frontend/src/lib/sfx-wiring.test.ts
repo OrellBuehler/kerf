@@ -197,8 +197,11 @@ describe('what a failing, a slow or a late thing may not do', () => {
 	test('the panel reads the catalogue when it appears, not from an effect that would ask again each time its state moved', () => {
 		expect(panel).toContain('onMount(() => {');
 		expect(panel).toContain('void sfxPanel.load();');
-		// An effect may measure (the sticky head's height), never read the catalogue.
-		for (const body of panel.split('$effect(').slice(1)) expect(body.slice(0, body.indexOf('\n\t});'))).not.toContain('load(');
+		// One effect, and it measures the sticky head; nothing reads the catalogue from an effect.
+		const effects = panel.split('$effect(').slice(1);
+		expect(effects).toHaveLength(1);
+		expect(effects[0].slice(0, effects[0].indexOf('\n\t});'))).toContain('resizeObserverFor(');
+		expect(effects[0].slice(0, effects[0].indexOf('\n\t});'))).not.toContain('load(');
 		expect(state).toContain('return (this.#loading ??=');
 	});
 

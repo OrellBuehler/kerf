@@ -1362,8 +1362,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   panel in a window of its own does not drag (`popout.isDetached('sfx')`)
   (`so an effect that only runs into the front of a clip`).
 - The head is sticky and a container of its own (`sfxhead`); under `SFX_CHIPS_PX` of it the category chips give way to a select beside
-  the search; nothing that takes focus stays behind the head (`scroll-padding-top` from its measured height, `focusin` scrolls the target
-  out); minimum 260 tall; content buttons are `Btn sm`; a row's unit follows its number with no space (`3st`)
+  the search; no keyboard focus stays behind the head (`scroll-padding-top` from its measured height, `focusin` scrolls a `:focus-visible`
+  target out — never a pointer click, the grid itself, a target taller than the scroll, or a focus returning to where it was); minimum
+  260 tall; content buttons are `Btn sm`; a row's unit follows its number with no space (`3st`)
   (`The head stays in sight`; `Nothing that takes focus stays under the`).
 - Panel changes go to a draft only; nothing is written until Add; the audition context is made and run
   synchronously from the press (`Auditioner.prime`), because a webview lets audio start only from a gesture; a

@@ -67,9 +67,19 @@
 		return () => ro.disconnect();
 	});
 
+	// Only a keyboard focus is scrolled: a click lands on what the pointer can see, and scrolling under it made the panel jump. Not
+	// the grid itself (a click in a gap focuses it, and it is taller than the scroll), nor anything taller than the scroll, nor a
+	// focus coming back to where it was (the window regaining focus, a popout or a native dialog closing re-fires `focusin`,
+	// and would snap the panel back to a tile scrolled away from).
+	let lastFocused: HTMLElement | null = null;
 	function onFocusIn(e: FocusEvent) {
 		const target = e.target as HTMLElement | null;
-		if (!target || head?.contains(target)) return;
+		const returning = e.relatedTarget === null && target === lastFocused;
+		lastFocused = target;
+		if (!target || returning || target === grid || head?.contains(target)) return;
+		if (!target.matches(':focus-visible')) return;
+		const scroller = e.currentTarget as HTMLElement;
+		if (target.getBoundingClientRect().height > scroller.clientHeight) return;
 		target.scrollIntoView({ block: 'nearest' });
 	}
 

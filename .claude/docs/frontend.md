@@ -2558,8 +2558,12 @@ side by side it is only the sounds' column wide), and under `SFX_CHIPS_PX` (400 
 line — give way to a category `select` beside the search (`.k-select`, the same choice; only one of the two is on screen). At 300 × 220 that left about 88 px of sounds between the head and the bar where two rows of chips had left 17
 (`sfx-panel.test.ts` holds the container queries to `SFX_SIDE_BY_SIDE_PX` / `SFX_CHIPS_PX`). **Nothing that takes focus stays under the
 sticky head**: a browser counts an element behind it as in view, so an arrow up the grid or a Tab into the shape could land out of sight;
-the scroll keeps the head's measured height free at its top (`scroll-padding-top: var(--sfx-head)`) and a focus under it is scrolled out
-(`focusin` → `scrollIntoView({ block: 'nearest' })`). The panel's minimum is 260 tall: the head, two rows of tiles and the bar. An `SfxTile` is a `Tile` made taller (the grid is a `role=listbox`, one tab stop,
+the scroll keeps the head's measured height free at its top (`scroll-padding-top: var(--sfx-head)`) and a **keyboard** focus under it is
+scrolled out (`focusin` → `scrollIntoView({ block: 'nearest' })` only for `:focus-visible`). Not a pointer click (it lands on what the pointer
+can see; scrolling made a half-hidden tile jump 30 px), not the grid itself (a click in a gap or an empty cell focuses it, and it is taller
+than the scroll: its bottom edge was lined up and the Shape left view), not anything taller than the scroll, and not a focus coming back
+to the element it left (`relatedTarget` null and the same target: Chrome re-fires `focusin` when the window, a popout or a native dialog
+gives focus back, which snapped the panel back to a tile scrolled away from). The panel's minimum is 260 tall: the head, two rows of tiles and the bar. An `SfxTile` is a `Tile` made taller (the grid is a `role=listbox`, one tab stop,
 arrows / Home / End move focus by what is drawn per row — `gridStep`). A tile is a glyph (`SFX_GLYPHS`, an `icons.ts` key), the name and an
 envelope **sketch** (`sketchOf`: a mirrored path from a small per-kind envelope — nothing is rendered and nothing is random — with a
 dashed tick at the hit point, mirrored by Reverse), drawn in the category's theme token (`CATEGORY_HUES`). Click picks and auditions;
