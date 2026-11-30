@@ -137,6 +137,15 @@
 		closeImport(true);
 	}
 
+	/** What each plain style looks like and where it goes: the buttons draw no preview of their own. A plain title is one
+	 *  line (drawtext draws a line break as a space), which the lower third's hint says, with the way to two lines. */
+	const STYLE_HINTS: Record<string, string> = {
+		title: 'Large bold words a little above the middle of the frame, fading in and out. One line.',
+		lower_third: 'A name in a dark box at the bottom left, fading in and out. One line: for a name over a role, use the animated Lower third.',
+		caption: 'A line at the bottom in a dark box, like a subtitle. One line.'
+	};
+	const TEXT_HINT = 'Plain words near the bottom of the frame, in the font Kerf ships. One line.';
+
 	const fieldCss =
 		'box-sizing:border-box;height:var(--control-sm);background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-size:var(--text-sm);padding:0 8px';
 	const fieldLabel = 'font-size:12px;color:var(--text-muted)';
@@ -148,17 +157,16 @@
 <div class="k-overline" style="margin-bottom:6px">Add text</div>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;margin-bottom:14px">
 	{#each TEXT_STYLES as s (s.id)}
-		<Btn size="sm" icon="plus" iconSize={12} pending={editor.locked} onclick={() => void addStyledTitle(s)}>{s.label}</Btn>
+		<Btn size="sm" icon="plus" iconSize={12} pending={editor.locked} title={STYLE_HINTS[s.id]} onclick={() => void addStyledTitle(s)}>{s.label}</Btn>
 	{/each}
-	<Btn size="sm" icon="plus" iconSize={12} pending={editor.locked} onclick={() => void addTextHere()}>Text</Btn>
+	<Btn size="sm" icon="plus" iconSize={12} pending={editor.locked} title={TEXT_HINT} onclick={() => void addTextHere()}>Text</Btn>
 </div>
 <div class="k-overline" style="margin-bottom:6px">Animated</div>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;margin-bottom:{animatedOpen ? 6 : 14}px">
 	<Btn
 		size="sm"
-		icon="plus"
+		icon={animatedOpen ? 'chevron-up' : 'chevron-down'}
 		iconSize={12}
-		variant={animatedOpen ? 'primary' : 'secondary'}
 		aria-expanded={animatedOpen}
 		aria-controls="{uid}-animated"
 		pending={editor.locked}
@@ -335,6 +343,7 @@
 		</div>
 	</div>
 {/if}
+<div class="k-overline" style="margin:4px 0 6px">On the cut{overlays.length + svgOverlays.length > 0 ? ` · ${overlays.length + svgOverlays.length}` : ''}</div>
 {#if overlays.length === 0 && svgOverlays.length === 0}
 	<div style="font-size:12px;color:var(--text-muted);line-height:1.4">
 		No titles or captions yet. Add text, caption the whole cut from the transcripts of the clips on
