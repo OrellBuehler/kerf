@@ -65,7 +65,7 @@ export const LIBRARY_TAB_SPECS: LibraryTabSpec[] = [
 	{ id: 'transitions', label: 'Transitions', icon: 'blend', hint: 'Fades, slides and pushes into the selected clip' },
 	{ id: 'motion', label: 'Motion', icon: 'move', hint: 'Entrances, exits and emphases for the selected clips' },
 	{ id: 'audio', label: 'Audio', icon: 'audio-waveform', hint: 'Audio effects and voiceover' },
-	{ id: 'transcript', label: 'Transcript', icon: 'file-text', hint: 'The transcript — click a line to seek, × to cut it' }
+	{ id: 'transcript', label: 'Transcript', icon: 'file-text', hint: 'The transcript — click a word to play from it, select words to cut them' }
 ];
 
 export function isLibraryTab(tab: unknown): tab is LibraryTab {
