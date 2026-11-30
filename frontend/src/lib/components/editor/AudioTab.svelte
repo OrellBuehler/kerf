@@ -31,7 +31,9 @@
 	);
 	const off = $derived(reason !== null);
 
+	/** An effect added here puts its numbers in view: the Inspector comes to the front of its group when it is open. */
 	function addEffect(p: (typeof AUDIO_EFFECT_PRESETS)[number]) {
+		if (workspace.isOpen('inspector')) workspace.show('inspector');
 		void addAudioEffect(freshEffect(p), p.label);
 	}
 </script>

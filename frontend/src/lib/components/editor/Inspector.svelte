@@ -539,13 +539,16 @@
 			else if (audio > was.audio) reveal('audio-effects');
 		});
 	});
-	/** Open a section of the clip's Inspector and bring it into view. */
+	/** Open a section of the clip's Inspector and bring it into view — down to its last effect, the one just added, when
+	 *  the section is taller than the panel. */
 	function reveal(id: string) {
 		void tick().then(() => {
 			const section = scroller?.querySelector<HTMLDetailsElement>(`details[data-section="${id}"]`);
 			if (!section) return;
 			revealSection(section);
 			section.scrollIntoView({ block: 'nearest' });
+			const rows = section.querySelectorAll<HTMLElement>('[data-fx-row]');
+			rows[rows.length - 1]?.scrollIntoView({ block: 'nearest' });
 		});
 	}
 
@@ -967,7 +970,7 @@
 )}
 	<InspectorSection title={title} summary={count(items.length, 'effect')}>
 	{#each items as e, i (i)}
-		<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 0">
+		<div data-fx-row style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 0">
 			<span
 				style="font-size:12px;color:var(--text-secondary);text-transform:capitalize;width:70px;flex:none"
 				>{String(e.type).replace('_', ' ')}</span

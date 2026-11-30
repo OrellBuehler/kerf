@@ -12,6 +12,7 @@
 	import Hint from './Hint.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { settings } from '#lib/settings.svelte';
+	import { workspace } from '#lib/workspace.svelte';
 	import { contextMenu } from '#lib/context-menu.svelte';
 	import { toast } from '#lib/notifications.svelte';
 	import { COLOR_LOOKS } from '#lib/style-presets';
@@ -55,7 +56,10 @@
 	const canReset = $derived(resetChanges(targets));
 	const saveWhy = $derived(saveLookBlocked());
 
+	/** An effect added here puts its numbers in view: the Inspector is brought to the front of its group (when it is
+	 *  open — a closed one is not opened), and it opens and scrolls to the section once the effect is on the clip. */
 	function addEffect(p: (typeof VIDEO_EFFECT_PRESETS)[number]) {
+		if (workspace.isOpen('inspector')) workspace.show('inspector');
 		void addVideoEffect(freshEffect(p), p.label);
 	}
 
