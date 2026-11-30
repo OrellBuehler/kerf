@@ -867,24 +867,28 @@ the Inspector's `clipBlocks` rule, so the sound half of a linked pair is left ou
 revision named for what it did (`Look Cool (3 clips)`, `Paste look (2 clips)`); each op writes only what differs (`set_color` with
 all five numbers, `set_grade` with the parts that differ — `{}` clears curves or wheels, `""` removes a LUT —, the whole chain), and a
 clip that already has it gets nothing, so a click that changes nothing writes nothing. A plan of more ops than one batch takes
-(`MAX_EDITS`, 300; a look is up to three a clip) is refused before anything is asked, in words that say how many of the clips one
-change takes (`planTooBig`), never the backend's "`ops` lists 360 edits". The line over the chips says how many clips a look goes
+(`MAX_EDITS`, 300; a look is up to three a clip) is refused before anything is asked, in words that give a number of clips that
+always fits whichever are picked — the cap over the most ops any one clip needs (`planTooBig`: "select up to 100 at a time") —, never
+the backend's "`ops` lists 360 edits". The line over the chips says how many clips a look goes
 on and, when part of the selection cannot take one, of how many selected (`selectionLine`: "3 of the 4 selected clips have a
 picture"; the Audio tab says it for sound). A library chip is lit when *every* clip it would go on has it. **Reset is the colour
-numbers only**, back to neutral on every picture selected as one revision — what the Inspector's *Reset color* is: curves, wheels,
+numbers only**, back to neutral on every picture selected as one revision (`Reset color (3 clips)`) — what the Inspector's *Reset
+color* is: curves, wheels,
 a LUT file (costly to choose again) and the effects stay, each with its own way off; Reset is off while the numbers are neutral.
 **A LUT file is the one thing a batch cannot carry**: `apply_edits` refuses a
 `lut_path` because the file is read and checked before an edit takes the project. A pasted or saved look whose LUT a clip does not
 already have puts the rest on and says so in one warning *in place of* the success line (with its Undo; `lutNotice`): the file by
-name, one clip or several, and that a clip with a LUT of its own keeps it (the same LUT file only moves its intensity). Lifting
+name and how many clips it was left off, in its own clause (`… onto 1 clip — film.cube was left off 2 clips`: the clips changed and
+the clips without the LUT are two counts), and that a clip with a LUT of its own keeps it (the same LUT file only moves its
+intensity). Lifting
 that needs the GUI's `apply_edits` command to read the LUT files its ops name before it takes the lock (as `set_grade` does) and then
 admit them — an app-level change, not a kerf-core op. A clip whose colour numbers are keyed is named after the edit (its keys, not a
 look's static numbers, decide its colour), and a look copied or saved from one says its colour keys are not part of it.
 **Copy look / Paste look** (clip menu's *Look* group, the Inspector's Color section
 head, `edit.copyLook` ⌘⌥C / Ctrl+Alt+C and `edit.pasteLook` ⌘⌥V / Ctrl+Alt+V, as Premiere's Paste Attributes and Final Cut's Paste
 Effects): the copy is a value (`ui.lookClipboard`), taken when copied — an edit of the source afterwards is not pasted, and it
-outlives the clip and the project; a copy only reads, so it works on a proposal on screen too (the pastes are held, `heldForPreview`
-in `look-menu.ts`); Paste says how many clips it goes on and is off with the reason when nothing is held, nothing
+outlives the clip and the project; a copy only reads, so it works on a proposal on screen too — from the clip menu or its key (the
+Inspector is inert then); the pastes are held (`heldForPreview` in `look-menu.ts`); Paste says how many clips it goes on and is off with the reason when nothing is held, nothing
 selected has a picture, or every target has it already. **Audio effects have their own pair** (*Copy audio effects* / *Paste audio
 effects*, the end of the clip menu's *Audio* group, `ui.audioFxClipboard`): pasting a look onto footage must not change what it
 sounds like; a paste replaces each sound clip's chain. **Saved looks** are chips after the five (`settings.looks`, the opaque

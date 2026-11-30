@@ -185,11 +185,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   chip (`say why they are off when nothing`).
 - Looks on a selection: a look is colour numbers + grade + video effects (never sound); a chip, Reset, a tile, Paste look or a
   saved look goes on every picture selected (`lookTargets` = `clipBlocks`' rule) as ONE `editor.applyEdits` revision writing only
-  what differs, nothing for a clip that has it; more ops than `MAX_EDITS` is refused first in words (`planTooBig`); a chip is lit
+  what differs, nothing for a clip that has it; more ops than `MAX_EDITS` is refused first in words with a clip count that always fits (`planTooBig`); a chip is lit
   when every target has it; Reset = the colour numbers only (as *Reset color*; grade, LUT, effects stay). A LUT file a clip lacks
-  cannot ride a batch (`apply_edits` refuses `lut_path`): the rest goes on and one warning names the file instead of the success
+  cannot ride a batch (`apply_edits` refuses `lut_path`): the rest goes on and one warning names the file and how many clips it was left off instead of the success
   line (`lutNotice`). Copy / Paste look (clip menu `Look ›`, Inspector Color head, `edit.copyLook` / `edit.pasteLook` ⌘⌥C / ⌘⌥V)
-  copy a value (`ui.lookClipboard`; a copy works during a proposal preview, pastes are held); audio effects have their own pair in
+  copy a value (`ui.lookClipboard`; a copy works during a proposal preview from the clip menu or its key — the Inspector is inert
+  then —, pastes are held); audio effects have their own pair in
   `Audio ›` (`ui.audioFxClipboard`). Saved looks are `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40 looks,
   ≤ 32 effects, bad chroma colours dropped, names tidied, ≤ 24, not a built-in's), read once and written through like the
   workspaces; saved chips are `pending`, never natively disabled, so their menu (Rename / Delete, Undo on the toast) stays
