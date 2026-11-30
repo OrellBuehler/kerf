@@ -100,9 +100,55 @@ describe('buttons are named', () => {
 });
 
 describe('a chip that is on or off says which', () => {
-	test('no chip is drawn by hand: a choice among several is `ChoiceChips`, a toggle is `Chip`, and both say which is on', () => {
-		// The dialogs drew their own (`chip(on)` styles on a plain button, `aria-pressed` for a one-of-two choice, 27 px):
-		// each is a radio group now, one tab stop that the arrows move through.
+	// A plain button styled by a helper (`style={look(on)}`) is a control look drawn by hand: whatever the helper is called
+	// (it was `chip(on)`, a copy was renamed), it is one of these, each with why, or it is the kit's (`Chip`,
+	// `ChoiceChips`, `ToolbarToggle`, `IconBtn`).
+	const HAND_DRAWN = new Map<string, string>([
+		['keycap', 'Settings › Keyboard: a shortcut drawn as its keys, an action that records a new one; lit while it records, which its label says'],
+		['flagBtn', 'a track header’s flag (S, M, lock): a letter in a 24 px square in its own hue, `aria-pressed`']
+	]);
+	/** The helper a plain button's style is drawn by, and what it is handed. */
+	const helperOf = (node: Node, source: string): { name: string; args: string } | null => {
+		const style = attr(node, 'style');
+		if (!style) return null;
+		const m = /^style="?\{([A-Za-z_$][\w$]*)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/.exec(source.slice(style.start, style.end));
+		return m ? { name: m[1], args: m[2].trim() } : null;
+	};
+	const stated = (node: Node) => ['aria-pressed', 'aria-checked', 'aria-selected', 'aria-current'].some((a) => hasAttr(node, a));
+
+	test('no button is drawn by a look helper but the named ones, and a look that follows a state says the state', () => {
+		const offenders: string[] = [];
+		const used = new Set<string>();
+		for (const file of svelteFiles) {
+			for (const { node, source, at } of elements(file)) {
+				if (node.type !== 'RegularElement' || node.name !== 'button') continue;
+				const helper = helperOf(node, source);
+				if (!helper) continue;
+				used.add(helper.name);
+				if (!HAND_DRAWN.has(helper.name)) offenders.push(`${at}  <button> drawn by ${helper.name}(): use Chip / ChoiceChips / ToolbarToggle, or name it here with why`);
+				// `look()` and `look(true)` / `look(false)` are a look; `look(on)` is a state, and says so.
+				else if (!['', 'true', 'false'].includes(helper.args.split(',')[0].trim()) && !stated(node))
+					offenders.push(`${at}  <button> is ${helper.name}(${helper.args}) and says nothing about being on`);
+			}
+		}
+		expect(offenders).toEqual([]);
+		// every exemption is still needed
+		for (const name of HAND_DRAWN.keys()) expect(used.has(name), `${name} draws no button any more: drop it`).toBe(true);
+	});
+
+	test('no plain button carries the chip’s on wash by hand', () => {
+		const offenders: string[] = [];
+		for (const file of svelteFiles) {
+			for (const { node, source, at } of elements(file)) {
+				if (node.type !== 'RegularElement' || node.name !== 'button') continue;
+				const style = attr(node, 'style');
+				if (style && /--kerf-500\)\s*22%/.test(source.slice(style.start, style.end))) offenders.push(`${at}  <button> with the chip's on wash`);
+			}
+		}
+		expect(offenders).toEqual([]);
+	});
+
+	test('the dialogs’ choices are radio chips, and a chip says which is on', () => {
 		for (const f of ['VoiceoverDialog', 'MarkerDialog', 'FitMusicDialog'])
 			expect(read(`${EDITOR}${f}.svelte`), f).toContain('<ChoiceChips');
 		expect(read(`${EDITOR}SettingsPerformance.svelte`)).toContain('<Chip pressed={shown === p.percent}');
