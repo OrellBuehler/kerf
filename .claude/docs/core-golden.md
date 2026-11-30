@@ -303,3 +303,7 @@
   `stretch-cover-uncropped` (between the cover's `scale` and its bounding `crop`: 68), `stretch-box-turned` (the frame ahead of a `rotate`:
   120) and `stretch-neutral` (keys at 1, no stage: 241). The behaviour family's ranges (`case`, `libm_stills`, the libm test) now end at
   `STRETCH_FIRST`; `sample_timelines` gains the family's first case with a moving and a static stretch (`persisted/timelines-v22.json`).
+  **Re-blessed once, the family alone**, when a moving stretch's frame was bounded by what the canvas shows and took the whole zoom
+  (review round 1; `engine-cli.md`, "The frame is bounded"): the unblessed run reported the export, still, preview and parts argv moved
+  in blocks `["104", "105", "106", "107"]` and no other, and `git diff` of the four files is 16 insertions, 16 deletions, all on those
+  lines. The needle of `stretch-box-wide` became `pad=w='iw+4*ceil(max(0,min(iw*` (162 cases); the other counts did not move.

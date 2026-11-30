@@ -650,10 +650,14 @@ thumbnails.
   byte-identical (`**Per-property channels in the graph.**`).
 - The stretch (`engine/cli/stretch.rs`): in the picture's own axes, ahead of the rotation, nothing written at 1, 1. Held:
   a per-side factor on the zoom's `scale` (`stretch_scale`), or its own stage right after a `Folded` / `Uncropped` fit
-  `scale` (before Cover's bounding `crop`); moving: a frame of its own, `format=yuva420p,pad` (transparent, to
-  `stretch_reach` + 2 px) and a per-frame `perspective` on a pinned `fps` (`stretch_box`), after the mask / opacity, before
-  `rotate`; the still draws the same with the moment's numbers; a stretched moving still keeps the general chain
-  (`**The stretch in the graph**`).
+  `scale` (before Cover's bounding `crop`); moving: a frame of its own, `format=yuva420p` (once), `pad` (transparent) and a
+  per-frame `perspective` on a pinned `fps` (`stretch_box`), after the mask / opacity, before `rotate`; the still draws the
+  same with the moment's numbers; a stretched moving still keeps the general chain (`**The stretch in the graph**`).
+- A moving stretch's frame draws the WHOLE zoom (no `scale` before it, the placement after it only moves) and is bounded by
+  what the canvas shows (`StretchBound`: the picture + 2 px at least, grown with the greatest magnification only up to
+  `window_need` of the canvas, the pan reach and the turn), never by the stretch x zoom x turn; the bound changes nothing
+  drawn (`**The frame is bounded by what the canvas can`). Like a moving zoom it is `Fitted` (an overflowing Cover clip is
+  cropped first: bars). Keys held at 1 count as animation (centred, not padded) but draw no stretch.
 - Live behaviours (`engine/cli/behavior.rs`, `core-model.md`): every transform number that becomes a time expression goes
   through `driven_expr(clip, prop, tvar)`: curve (or static) then each behaviour, `(curve)+(term)` for position /
   rotation, `(curve)*(1+term)` for zoom (`u` = `((tvar-<timeline_start>)+<phase>)`). Call sites: overlay `x`/`y` of an
