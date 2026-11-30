@@ -62,6 +62,7 @@
 		undoEdit,
 		unlinkSelection
 	} from '#lib/ops';
+	import { copyLook, pasteLook } from '#lib/look-ops';
 	import { actionDef, allowsRepeat, type ActionId } from '#lib/keymap';
 	import { leavesKeyToControl } from '#lib/page-keys';
 	import { focusTimeline, runMenuCommand, showHistory } from '#lib/menu-commands';
@@ -645,6 +646,8 @@
 		'edit.cut': () => void cutSelection(),
 		'edit.paste': () => void pasteClips(),
 		'edit.duplicate': () => void duplicateClips(),
+		'edit.copyLook': () => copyLook(),
+		'edit.pasteLook': () => void pasteLook(),
 		'edit.split': () => void splitSelection(),
 		// The range edits and the cut through every track: each says what it did, or why not (`ops.ts`).
 		'edit.splitAll': () => void cutAllAtPlayhead(),

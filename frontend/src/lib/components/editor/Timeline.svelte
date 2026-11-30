@@ -28,6 +28,7 @@
 	import type { MenuItem } from '#lib/context-menu.svelte';
 	import { duplicateBlocked, pastePlacements } from '#lib/track-locks';
 	import { clipMenu } from '#lib/clip-menu';
+	import { lookMenuFor } from '#lib/look-ops';
 	import { cutAllLanes, cutAllWhy, type CutLanes } from '#lib/range-edit-ui';
 	import { gapAt, gapStillThere } from '#lib/gaps';
 	import { clipsUnder, trackOf } from '#lib/edit-points';
@@ -2221,7 +2222,8 @@
 					fadeOut: c.fade_out > 0,
 					previewing: editor.previewingStaged,
 					key: (id) => settings.shortcut(id as ActionId),
-					analysis: [{ type: 'separator' }, ...clipAnalysisItems(c, e)]
+					analysis: [{ type: 'separator' }, ...clipAnalysisItems(c, e)],
+					look: lookMenuFor(c.id)
 				},
 				{
 					split: () => void splitSelection(),

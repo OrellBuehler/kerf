@@ -467,6 +467,26 @@ const ACTION_LIST = [
 	{ id: 'edit.paste', repeat: false, label: 'Paste at playhead', group: 'edit', context: 'global', edits: 'cut', defaults: ['Mod+V'] },
 	{ id: 'edit.duplicate', repeat: false, label: 'Duplicate', group: 'edit', context: 'global', edits: 'cut', defaults: ['Mod+D'] },
 	{
+		id: 'edit.copyLook',
+		repeat: false,
+		label: 'Copy look',
+		group: 'edit',
+		context: 'global',
+		edits: 'cut',
+		defaults: ['Mod+Alt+C'],
+		hint: 'Keeps the color, grade and video effects of the selected clip, to paste onto other clips.'
+	},
+	{
+		id: 'edit.pasteLook',
+		repeat: false,
+		label: 'Paste look',
+		group: 'edit',
+		context: 'global',
+		edits: 'cut',
+		defaults: ['Mod+Alt+V'],
+		hint: 'Puts the copied look on every selected clip with a picture, as one edit — what Paste Attributes and Paste Effects do in other editors.'
+	},
+	{
 		id: 'edit.split',
 		repeat: false,
 		label: 'Split at playhead',

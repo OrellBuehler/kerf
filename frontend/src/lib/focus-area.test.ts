@@ -300,6 +300,8 @@ describe('every action decides whether it edits the cut', () => {
 			'edit.cut',
 			'edit.paste',
 			'edit.duplicate',
+			'edit.copyLook',
+			'edit.pasteLook',
 			'edit.split',
 			'edit.splitAll',
 			'edit.lift',

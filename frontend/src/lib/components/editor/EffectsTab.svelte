@@ -1,9 +1,8 @@
 <script lang="ts">
-	// The library's Effects tab: color looks and video effects, applied to the
-	// clip selected on the timeline. Nothing here owns a value — a look is a
-	// `Color` the Inspector's sliders then show, an effect is an entry in the
-	// clip's chain the Inspector then tunes — so this is the quick way in, and
-	// the Inspector stays the place to adjust.
+	// The library's Effects tab: color looks and video effects, put on the clips selected on the timeline — every one
+	// of them with a picture, as one change (`look-ops.ts`). Nothing here owns a value: a look is a `Color` (or, for one
+	// the user saved, a whole look: colour, grade and effects) the Inspector then shows, an effect is an entry in a
+	// clip's chain the Inspector then tunes — so this is the quick way in, and the Inspector stays the place to adjust.
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -11,28 +10,110 @@
 	import Tile from './Tile.svelte';
 	import Hint from './Hint.svelte';
 	import { editor } from '#lib/state.svelte';
-	import { COLOR_LOOKS, activeLook } from '#lib/style-presets';
+	import { settings } from '#lib/settings.svelte';
+	import { contextMenu } from '#lib/context-menu.svelte';
+	import { toast } from '#lib/notifications.svelte';
+	import { COLOR_LOOKS } from '#lib/style-presets';
 	import { VIDEO_EFFECT_PRESETS, effectLabel, freshEffect } from '#lib/effect-presets';
-	import { DEFAULT_COLOR } from '#lib/types';
+	import { allHave, colorOf, lookOf, lookParts, resetChanges, sameColor, sameLook } from '#lib/looks';
+	import { MAX_LOOK_NAME, type UserLook } from '#lib/user-looks';
+	import {
+		addVideoEffect,
+		applyColorLook,
+		applyUserLook,
+		deleteLook,
+		lookSelection,
+		renameLook,
+		resetLooks,
+		saveLook,
+		saveLookBlocked
+	} from '#lib/look-ops';
 	import { attempt } from '#lib/ops';
+	import type { Action } from 'svelte/action';
 
-	const clip = $derived(editor.selectedClip);
-	const asset = $derived(clip ? editor.assets.find((a) => a.id === clip.asset_id) : undefined);
-	const hasPicture = $derived(asset?.streams.some((s) => s.kind === 'video') ?? false);
-	const effects = $derived(clip?.effects ?? []);
-	const color = $derived(clip?.color ?? DEFAULT_COLOR);
+	/** The clips a look or a tile goes on: every selected clip with a picture. */
+	const targets = $derived(lookSelection());
+	/** The one the list of effects is about: the selected clip when it has a picture, else the first that does. */
+	const primary = $derived(targets.find((c) => c.id === editor.selectedClipId) ?? targets[0]);
+	const effects = $derived(primary?.effects ?? []);
+	const many = $derived(targets.length > 1);
 
 	/** Why the controls are off, or null when they are on. */
 	const reason = $derived(
-		!clip
+		editor.selectedClipIds.length === 0
 			? 'Select a clip on the timeline to apply a look or an effect.'
-			: !hasPicture
-				? 'This clip has no picture — select a video clip.'
+			: targets.length === 0
+				? editor.selectedClipIds.length > 1
+					? 'None of the selected clips has a picture — select a video clip.'
+					: 'This clip has no picture — select a video clip.'
 				: null
 	);
 	const off = $derived(reason !== null);
 	/** An edit is in flight, or the proposal is on screen: the controls ignore a press but keep focus. */
 	const hold = $derived(editor.locked);
+	const canReset = $derived(resetChanges(targets));
+	const saveWhy = $derived(saveLookBlocked());
+
+	function addEffect(p: (typeof VIDEO_EFFECT_PRESETS)[number]) {
+		void addVideoEffect(freshEffect(p), p.label);
+	}
+
+	// ---- the user's own looks ------------------------------------------------------------------------------------------
+
+	/** The look being named (just saved, or Rename from its menu), and what is typed. */
+	let renaming = $state<string | null>(null);
+	let typed = $state('');
+
+	function startRename(look: UserLook) {
+		renaming = look.id;
+		typed = look.name;
+	}
+	/** The name field takes the keyboard, with the name selected to be typed over, as it appears. */
+	const takeFocus: Action<HTMLInputElement> = (field) => {
+		field.focus();
+		field.select();
+	};
+
+	/** Enter or the field losing focus names the look; Escape keeps the name it had. A name that cannot be used is said,
+	 *  and Enter keeps the field open for another. */
+	function endRename(commit: boolean, stay = false) {
+		const id = renaming;
+		if (!id) return;
+		if (commit) {
+			const why = renameLook(id, typed);
+			if (why) {
+				toast.info(why);
+				if (stay) return;
+			}
+		}
+		renaming = null;
+	}
+
+	function save() {
+		const id = saveLook();
+		const look = id ? settings.looks.find((l) => l.id === id) : undefined;
+		if (look) startRename(look);
+	}
+
+	function lookMenu(e: MouseEvent, look: UserLook) {
+		e.preventDefault();
+		contextMenu.show(
+			e,
+			[
+				{
+					label: many ? `Apply to ${targets.length} clips` : 'Apply',
+					icon: 'palette',
+					disabled: off,
+					reason: reason ?? undefined,
+					action: () => void applyUserLook(look.id)
+				},
+				{ label: 'Rename', icon: 'pencil', action: () => startRename(look) },
+				{ type: 'separator' },
+				{ label: 'Delete', icon: 'trash', danger: true, action: () => deleteLook(look.id) }
+			],
+			e.currentTarget as Node
+		);
+	}
 </script>
 
 {#snippet head(label: string)}
@@ -49,41 +130,85 @@
 		<Btn
 			variant="ghost"
 			size="sm"
-			disabled={off}
-				pending={hold}
-			title={reason ?? 'Back to the ungraded picture'}
-			onclick={() => clip && void attempt(() => editor.setColor(clip.id, DEFAULT_COLOR))}>Reset</Btn
+			disabled={off || !canReset}
+			pending={hold}
+			title={reason ?? (canReset ? 'Back to the ungraded picture: neutral color, no curves, wheels or LUT (the effects stay)' : 'Nothing to reset: the color is neutral and there is no grade')}
+			onclick={() => void resetLooks()}>Reset</Btn
 		>
 	</div>
-	<div style="display:flex;gap:5px;flex-wrap:wrap">
+	{#if many}
+		<div data-look-scope style="font:var(--type-caption);color:var(--text-muted);margin:-3px 0 8px">
+			{targets.length} clips selected — a look or an effect goes on each of them, as one change.
+		</div>
+	{/if}
+	<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
 		{#each COLOR_LOOKS as look (look.id)}
-			{@const on = !!clip && activeLook(color)?.id === look.id}
 			<Chip
-				pressed={on}
+				pressed={allHave(targets, (c) => sameColor(colorOf(c), look.color))}
 				disabled={off}
 				pending={hold}
 				title={reason ?? `${look.label} — sets brightness, contrast, saturation, warmth and gamma`}
-				onclick={() => clip && void attempt(() => editor.setColor(clip.id, look.color))}>{look.label}</Chip
+				onclick={() => void applyColorLook(look.color, look.label)}>{look.label}</Chip
 			>
 		{/each}
+		{#each settings.looks as look (look.id)}
+			{#if renaming === look.id}
+				<input
+					type="text"
+					data-look-name={look.id}
+					use:takeFocus
+					aria-label="Name of the look"
+					maxlength={MAX_LOOK_NAME}
+					autocomplete="off"
+					spellcheck="false"
+					bind:value={typed}
+					onkeydown={(e) => {
+						if (e.key === 'Enter') {
+							e.preventDefault();
+							endRename(true, true);
+						} else if (e.key === 'Escape') {
+							e.preventDefault();
+							e.stopPropagation();
+							endRename(false);
+						}
+					}}
+					onblur={() => endRename(true)}
+					style="width:132px;height:var(--control-sm);padding:0 8px;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);font-size:12px"
+				/>
+			{:else}
+				<Chip
+					data-user-look={look.id}
+					pressed={allHave(targets, (c) => sameLook(lookOf(c), look.look))}
+					disabled={off}
+					pending={hold}
+					title={reason ?? `${look.name} — your look: ${lookParts(look.look)}. Right-click to rename or delete it.`}
+					onclick={() => void applyUserLook(look.id)}
+					oncontextmenu={(e: MouseEvent) => lookMenu(e, look)}>{look.name}</Chip
+				>
+			{/if}
+		{/each}
+		<Btn
+			variant="ghost"
+			size="sm"
+			icon="plus"
+			data-save-look
+			disabled={!!saveWhy}
+			title={saveWhy ?? `Keep the look of ${primary ? editor.assetName(primary.asset_id) : 'the selected clip'} (color, grade and effects) as a look of your own`}
+			onclick={save}>Save look</Btn
+		>
 	</div>
 
 	{@render head('Video effects')}
 	<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px">
 		{#each VIDEO_EFFECT_PRESETS as p (p.key)}
-			<Tile
-				disabled={off}
-				pending={hold}
-				title={reason ?? p.hint}
-				onclick={() => clip && void attempt(() => editor.setVideoEffects(clip.id, [...effects, freshEffect(p)]))}
-			>
+			<Tile disabled={off} pending={hold} title={reason ?? (many ? `${p.hint} — on each of the ${targets.length} clips` : p.hint)} onclick={() => addEffect(p)}>
 				{p.label}
 			</Tile>
 		{/each}
 	</div>
 
-	{#if clip && hasPicture}
-		{@render head(`On this clip · ${effects.length}`)}
+	{#if primary}
+		{@render head(`${many ? `On ${editor.assetName(primary.asset_id)}` : 'On this clip'} · ${effects.length}`)}
 		{#if effects.length === 0}
 			<div style="font-size:12px;color:var(--text-muted);line-height:1.4">No effects yet.</div>
 		{/if}
@@ -95,7 +220,7 @@
 					data-tone="quiet"
 					title={`Remove ${effectLabel(e)}`}
 					pending={editor.locked}
-					onclick={() => void attempt(() => editor.setVideoEffects(clip.id, effects.filter((_, j) => j !== i)))}
+					onclick={() => void attempt(() => editor.setVideoEffects(primary.id, effects.filter((_, j) => j !== i)))}
 					><Icon n="x" s={14} /></IconBtn
 				>
 			</div>

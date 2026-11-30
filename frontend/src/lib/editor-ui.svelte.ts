@@ -23,6 +23,7 @@ import { tidyReason } from './failure-copy';
 import type {
 	AnalysisKind,
 	AnalysisProgress,
+	AudioEffect,
 	AutoAnalysis,
 	CaptionStyle,
 	CaptionTimeBase,
@@ -50,6 +51,7 @@ import { ZOOM_DEFAULT, stepZoom } from './zoom';
 import type { Gap } from './gaps';
 import { seekTime, stepPoint, type SeekOptions } from './frames';
 import { playheadInside } from './playhead-park';
+import type { Look } from './looks';
 import { loadMotionPath, saveMotionPath } from './motion-path';
 import {
 	heightOf,
@@ -230,6 +232,19 @@ class EditorUi {
 	motionMode = $state<MotionMode>('add');
 	motionLength = $state<number | null>(null);
 	motionIntensity = $state(1);
+	/** The look last copied (Copy look: a clip's colour, grade and video effects, `looks.ts`), what Paste look puts on the
+	 *  selection. A value, not a clip: it outlives the clip it was copied from and any edit of it, and another project. */
+	lookClipboard = $state.raw<Look | null>(null);
+	/** The audio effect chain last copied (Copy audio effects), what Paste audio effects puts on the selection. */
+	audioFxClipboard = $state.raw<AudioEffect[] | null>(null);
+	/** A look, a reset or an effect was just put on clips none of which the playhead is on — the Preview and the scopes
+	 *  show another clip's frame, so nothing seen changed (`look-ops.ts` sets it; `epoch` makes the same clips again news).
+	 *  For the Preview's "the playhead is outside it — Go to clip" chip (`goToClip`). */
+	lookOffPlayhead = $state.raw<{ clipIds: string[]; epoch: number } | null>(null);
+	#lookEpoch = 0;
+	noteLookOffPlayhead(clipIds: readonly string[]) {
+		this.lookOffPlayhead = clipIds.length ? { clipIds: [...clipIds], epoch: ++this.#lookEpoch } : null;
+	}
 	/** The animated SVG title whose source the Inspector should open and focus: set when *Custom SVG…* makes
 	 *  one (or a lane menu asks to edit it), cleared by the Inspector once it has taken the focus. */
 	svgSourceFocus = $state<string | null>(null);
