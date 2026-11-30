@@ -85,6 +85,7 @@ import {
 	MessageSquare,
 	ArrowUpToLine,
 	AppWindow,
+	Bot,
 	FoldHorizontal,
 	BetweenHorizontalStart,
 	BetweenHorizontalEnd,
@@ -227,6 +228,8 @@ export const icons: Record<string, LucideIcon> = {
 	'message-square': MessageSquare,
 	'arrow-up-to-line': ArrowUpToLine,
 	'app-window': AppWindow,
+	// What the agent did, in a toast and the log.
+	'bot': Bot,
 	'fold-horizontal': FoldHorizontal,
 	'between-horizontal-start': BetweenHorizontalStart,
 	// The range edits: a cut through every track, a range lifted out and left as a gap (the one that closes it is the ripple glyph).

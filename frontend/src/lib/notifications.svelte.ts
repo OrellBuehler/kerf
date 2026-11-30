@@ -19,7 +19,20 @@
 import { toast as sonner, type ExternalToast } from 'svelte-sonner';
 import { logFrontend } from './log';
 
-export type NoticeKind = 'success' | 'error' | 'warning' | 'info' | 'note';
+/** `agent` is what the agent did (a proposal, the project it switched to, a setting it moved): the one kind drawn in the
+ *  agent's cyan. `info` is Kerf's own, and neutral. */
+export type NoticeKind = 'success' | 'error' | 'warning' | 'info' | 'agent' | 'note';
+
+/** The class an agent's toast carries, which `layout.css` draws in the agent's hue (sonner has no type for it). */
+export const AGENT_TOAST_CLASS = 'k-agent-toast';
+
+type Glyph = NonNullable<ExternalToast['icon']>;
+let agentGlyph: Glyph | undefined;
+/** The toaster hands over the agent's glyph when it mounts: a component, which this module does not import itself, so that
+ *  bun's tests (which load it without Svelte's compiler) can. */
+export function useAgentGlyph(glyph: Glyph): void {
+	agentGlyph = glyph;
+}
 
 export interface Notice {
 	id: number;
@@ -140,6 +153,12 @@ function show(kind: NoticeKind, message: string, given?: Opts) {
 			return sonner.warning(message, o);
 		case 'info':
 			return sonner.info(message, o);
+		case 'agent':
+			return sonner(message, {
+				...o,
+				...(agentGlyph ? { icon: agentGlyph } : {}),
+				class: [o.class, AGENT_TOAST_CLASS].filter(Boolean).join(' ')
+			});
 		default:
 			return sonner(message, o);
 	}
@@ -151,5 +170,7 @@ export const toast = Object.assign((message: string, opts?: Opts) => show('note'
 	error: (message: string, opts?: Opts) => show('error', message, opts),
 	warning: (message: string, opts?: Opts) => show('warning', message, opts),
 	info: (message: string, opts?: Opts) => show('info', message, opts),
+	/** What the agent did: drawn in the agent's cyan, here and in the log. */
+	agent: (message: string, opts?: Opts) => show('agent', message, opts),
 	dismiss: (id?: string | number) => sonner.dismiss(id)
 });

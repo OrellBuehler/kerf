@@ -28,9 +28,10 @@ describe('status look', () => {
 		expect(new Set(KINDS.map((k) => STATUS_LOOK[k].icon)).size).toBe(4);
 	});
 
-	test('no kind is drawn in the agent’s cyan, and a note is not the bell that opens the log', () => {
-		// Cyan says "the agent": a notice from Kerf itself (a refusal, a hint) is neutral, and the token it is drawn in says so.
-		for (const [kind, look] of Object.entries(STATUS_LOOK)) expect(look.color, kind).not.toContain('--agent-');
+	test('only the agent’s own notice is cyan, and a note is not the bell that opens the log', () => {
+		// Cyan says "the agent": what the agent did is cyan; a notice from Kerf itself (a refusal, a hint) is neutral, and the
+		// token it is drawn in says so.
+		for (const [kind, look] of Object.entries(STATUS_LOOK)) expect(look.color.includes('--agent-'), kind).toBe(kind === 'agent');
 		expect(STATUS_LOOK.info.color).toBe('var(--info)');
 		expect(read('lib/styles/kerf-tokens.css')).toMatch(/--info: var\(--text-secondary\);/);
 		expect(read('lib/components/editor/TitleBar.svelte')).toContain('<Icon n="bell"');
@@ -53,6 +54,27 @@ describe('status look', () => {
 			const css = rule(LAYOUT, `[data-sonner-toaster] [data-sonner-toast][data-styled='true'][data-type='${kind}']`);
 			expect(css, kind).toContain(`linear-gradient(var(--${surface}-surface), var(--${surface}-surface)), var(--surface-raised)`);
 		}
+	});
+
+	test('an agent’s toast is drawn in the agent’s hue, by its class, with the glyph the log uses', () => {
+		// (read off the source: the module pulls in sonner's components, which bun cannot load)
+		const AGENT_TOAST_CLASS = 'k-agent-toast';
+		expect(read('lib/notifications.svelte.ts')).toContain(`AGENT_TOAST_CLASS = '${AGENT_TOAST_CLASS}'`);
+		const glyph = 'lib/components/ui/sonner/AgentIcon.svelte';
+		expect(read(glyph)).toContain('STATUS_LOOK.agent.icon');
+		expect(read('lib/components/ui/sonner/sonner.svelte')).toContain('useAgentGlyph(AgentIcon)');
+		const hue = STATUS_LOOK.agent.color;
+		expect(rule(LAYOUT, `[data-sonner-toaster] [data-sonner-toast].${AGENT_TOAST_CLASS} [data-icon]`)).toContain(`color: ${hue}`);
+		const edge = rule(LAYOUT, `[data-sonner-toaster] [data-sonner-toast][data-styled='true'].${AGENT_TOAST_CLASS}`);
+		expect(edge).toContain(`border-left: 3px solid ${hue}`);
+		expect(edge).toContain('linear-gradient(var(--agent-surface), var(--agent-surface)), var(--surface-raised)');
+	});
+
+	test('what the agent did is said as the agent’s, and nothing else is', () => {
+		const page = read('routes/+page.svelte');
+		for (const line of ['toast.agent(`The agent switched to', 'toast.agent(`Ripple mode turned', 'toast.agent(notice.text, { id: ARRIVAL_TOAST'])
+			expect(page, line).toContain(line);
+		expect(page.match(/toast\.agent\(/g)?.length).toBe(3);
 	});
 
 	test('the toaster and the log take their glyphs from the one list', () => {

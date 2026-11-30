@@ -12,7 +12,7 @@ export interface StatusLook {
 	 *  and none on a toast. */
 	icon: string;
 	/** The color of the glyph, and of the toast's edge — the `-400` shade, which holds 4.5:1 on the tinted toast; an info
-	 *  notice is neutral (`--info`), since cyan is the agent's and this is Kerf talking. */
+	 *  notice is neutral (`--info`), since cyan is the agent's and that is Kerf talking; only the agent's own notice is cyan. */
 	color: string;
 }
 
@@ -21,5 +21,6 @@ export const STATUS_LOOK: Record<NoticeKind, StatusLook> = {
 	error: { icon: 'circle-x', color: 'var(--red-400)' },
 	warning: { icon: 'alert-triangle', color: 'var(--orange-400)' },
 	info: { icon: 'info', color: 'var(--info)' },
+	agent: { icon: 'bot', color: 'var(--agent-300)' },
 	note: { icon: 'message-square', color: 'var(--text-muted)' }
 };

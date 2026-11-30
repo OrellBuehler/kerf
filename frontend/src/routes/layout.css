@@ -306,3 +306,12 @@ input[type='number']:focus::-webkit-inner-spin-button {
 [data-sonner-toaster] [data-sonner-toast][data-styled='true'][data-type='info'] {
 	border-left: 3px solid var(--info);
 }
+/* What the agent did (`toast.agent`): sonner has no type for it, so it is a class; the one notice in the agent's cyan, with
+   the agent's 10 % wash, which the contrast guard holds the agent badge's text to. */
+[data-sonner-toaster] [data-sonner-toast].k-agent-toast [data-icon] {
+	color: var(--agent-300);
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'].k-agent-toast {
+	border-left: 3px solid var(--agent-300);
+	background: linear-gradient(var(--agent-surface), var(--agent-surface)), var(--surface-raised);
+}

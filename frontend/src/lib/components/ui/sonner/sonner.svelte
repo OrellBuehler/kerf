@@ -2,7 +2,12 @@
 	import { Toaster as Sonner, type ToasterProps as SonnerProps } from "svelte-sonner";
 	import { settings } from '#lib/settings.svelte';
 	import { STATUS_LOOK } from '#lib/status-look';
+	import { useAgentGlyph } from '#lib/notifications.svelte';
 	import Icon from '../../editor/Icon.svelte';
+	import AgentIcon from './AgentIcon.svelte';
+
+	// An agent's toast has no sonner type of its own: its glyph is handed over here, where a component can be imported.
+	useAgentGlyph(AgentIcon);
 
 	let { ...restProps }: SonnerProps = $props();
 </script>
