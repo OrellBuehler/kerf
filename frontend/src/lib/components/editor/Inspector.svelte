@@ -87,6 +87,8 @@
 		keyRefusal,
 		keyRemoval,
 		onClipAt,
+		stretchNote,
+		stretchWords,
 		transformKeyRows,
 		transformSummary,
 		type TransformKeyRow,
@@ -115,6 +117,7 @@
 	/** Whether the longer explanation under a one-line note is showing (the selection's, the detached sound's). */
 	let showSelectionWhy = $state(false);
 	let showDetachedWhy = $state(false);
+	let showStretchWhy = $state(false);
 	/** Rename the title clip the name field took focus on (one edit; an unchanged name writes nothing). */
 	function renameTitle({ scope: at, text }: { scope: Edit; text: string }) {
 		const c = clipOf(at);
@@ -296,8 +299,11 @@
 	function refuseOffClip(c: Clip, playhead: number) {
 		if (keyRefusal(c, playhead)) throw new Error(OFF_CLIP_EDIT);
 	}
-	/** Every moment the pose is keyed at, whichever way (the bundle's *Keyframe at playhead*, a number's own ◇). */
+	/** Every moment the pose is keyed at, whichever way (the bundle's *Keyframe at playhead*, a number's own ◇, the stretch's
+	 *  keys from the Keyframes panel). */
 	const keyRows = $derived(clip ? transformKeyRows(clip) : []);
+	/** The one line the Transform section has for the stretch (Scale X / Scale Y), which it has no rows for: null without one. */
+	const stretch = $derived(clip ? stretchNote(clip) : null);
 	// Every keyed number as the eased polyline the export draws, whichever of the legacy bundle and
 	// the numbers' own tracks drives it (`baseTransformAt`). The pose **without** the live behaviours: they ride on
 	// top (the Behaviours section), and what these sliders write is the pose, so a sway does not make the numbers
@@ -1707,6 +1713,27 @@
 				</InspectorSection>
 	{:else if id === 'transform'}
 				<InspectorSection title="Transform" summary={transformSummary(clip, tf)}>
+				{#if stretch}
+					<!-- The stretch has no rows here yet (they come with its controls): one line says it is there and offers to take it
+					     off; how to change it is behind More, a button (`aria-expanded`), not a tooltip a keyboard cannot reach. -->
+					<div data-stretch-note style="display:flex;align-items:flex-start;gap:8px;margin:0 0 6px">
+						<p style="flex:1;min-width:0;font-size:12px;line-height:1.45;color:var(--text-muted);margin:2px 0 0">
+							{stretch}
+							<button type="button" class="more" aria-expanded={showStretchWhy} aria-controls="stretch-why" onclick={() => (showStretchWhy = !showStretchWhy)}
+								>{showStretchWhy ? 'Less' : 'More'}</button
+							>
+						</p>
+						<Btn size="sm" pending={editor.locked} onclick={() => run(() => editor.resetStretch(clip.id))}>Reset stretch</Btn
+						>
+					</div>
+					{#if showStretchWhy}
+						<p id="stretch-why" style="font-size:12px;line-height:1.45;color:var(--text-muted);margin:0 0 6px">
+							Scale X and Scale Y scale the picture's width and height apart, on top of Scale. Key them in the Keyframes panel;
+							Reset stretch puts both back to 1 and takes out their keys. The Preview draws no box on a stretched clip, so set
+							its position, scale, rotation and opacity here.
+						</p>
+					{/if}
+				{/if}
 				{@render rangeRow('Scale', tf.scale, { min: 0.1, max: 2, step: 0.05, neutral: DEFAULT_TRANSFORM.scale, ...PERCENT }, (v, at) =>
 					setTf({ scale: v }, at), 'scale', liveTf((v) => ({ scale: v })))}
 				{@render rangeRow('Position X', tf.pos_x, { min: -0.5, max: 0.5, step: 0.01, neutral: DEFAULT_TRANSFORM.pos_x }, (v, at) =>
@@ -1961,7 +1988,7 @@
 								<span style="flex:1 1 96px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 									>{Math.round(k.scale * 100)}% · ({k.pos_x.toFixed(2)},{k.pos_y.toFixed(2)}) · {Math.round(
 										k.rotation
-									)}° · {Math.round(k.opacity * 100)}%</span
+									)}° · {Math.round(k.opacity * 100)}%{k.stretch ? ` · stretch ${stretchWords(k.stretch)}` : ''}</span
 								>
 								{#if i < keyRows.length - 1}
 									{@const current = easingId(k.easing)}

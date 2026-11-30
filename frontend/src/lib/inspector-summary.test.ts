@@ -18,6 +18,9 @@ import {
 	momentOf,
 	onClipAt,
 	playheadOnClip,
+	stretchNote,
+	stretchResetEdits,
+	stretchWords,
 	svgSourceSummary,
 	timingSummary,
 	transformKeyRows,
@@ -278,6 +281,63 @@ describe('the pose’s rows are the union of what both stores hold', () => {
 		const both = clip({ keyframes: [key(1)], channels: [track('scale', 1)] } as unknown as Partial<Clip>);
 		const rows = transformKeyRows(both);
 		expect(keyRemoval(both, rows[0], rows).clears).toBe(true);
+	});
+});
+
+describe('the stretch (Scale X / Scale Y) has no rows, but the panel admits it', () => {
+	const pose = { scale: 1, rotation: 0 };
+	const stretchKeys = (prop: 'scale_x' | 'scale_y', ...pairs: [number, number][]) => ({ prop, keys: pairs.map(([time, value]) => ({ time, value })) });
+	const withStretch = (transform: Partial<Clip['transform']> | null, ...channels: ReturnType<typeof stretchKeys>[]): Clip =>
+		clip({ ...(transform ? { transform } : {}), ...(channels.length ? { channels } : {}) } as unknown as Partial<Clip>);
+
+	test('a clip keyed only in the stretch has its moments: a count, rows, and the Clear that goes with them', () => {
+		const c = withStretch(null, stretchKeys('scale_x', [0, 1], [2, 1.5]), stretchKeys('scale_y', [2, 0.5]));
+		const rows = transformKeyRows(c);
+		expect(rows.map((r) => [r.time, r.bundle, r.tracks, r.stretch])).toEqual([
+			[0, false, ['scale_x'], [1, 0.5]],
+			[2, false, ['scale_x', 'scale_y'], [1.5, 0.5]]
+		]);
+		expect(transformSummary(c, pose)).toBe('Animated · 2 keys · stretched');
+		// Taking a moment out takes the stretch's keys there; the pose's only keys being the stretch's, the moment goes
+		// from its own tracks (`clear_keyframes` would take them as well, `Clip::clear_transform_animation`).
+		expect(keyRemoval(c, rows[1], rows)).toEqual({
+			tracks: [
+				{ prop: 'scale_x', keys: [{ time: 0, value: 1 }] },
+				{ prop: 'scale_y', keys: [] }
+			],
+			bundle: null,
+			clears: false
+		});
+		// A clip whose stretch is not keyed has no stretch in its rows.
+		expect(transformKeyRows(clip(keyed('scale', [1])))[0].stretch).toBeUndefined();
+	});
+
+	test('the summary says the clip is stretched, with the stretch when it holds still', () => {
+		expect(transformSummary(withStretch({ scale: 1, scale_x: 1.5 }), pose)).toBe('100% · 0° · stretched 1.5 × 1');
+		expect(transformSummary(withStretch({ scale: 0.5, scale_y: 1 / 3 }), { scale: 0.5, rotation: 0 })).toBe('50% · 0° · stretched 1 × 0.333');
+		// Keys that hold one value are that value; keys at 1 throughout are no stretch (the static value is not read).
+		expect(transformSummary(withStretch({ scale: 1, scale_y: 2 }, stretchKeys('scale_y', [0, 1.3])), pose)).toBe('Animated · 1 key · stretched 1 × 1.3');
+		expect(transformSummary(withStretch({ scale: 1, scale_y: 2 }, stretchKeys('scale_y', [0, 1], [1, 1])), pose)).toBe('Animated · 2 keys');
+		expect(transformSummary(withStretch({ scale: 1, scale_x: 1, scale_y: 1 }), pose)).toBe('100% · 0°');
+		expect(stretchWords([10, 0.5])).toBe('10 × 0.5');
+	});
+
+	test('one line says what the stretch is, static, keyed or moving, and none without one', () => {
+		expect(stretchNote(clip())).toBeNull();
+		expect(stretchNote(withStretch({ scale: 1, scale_x: 1, scale_y: 1 }))).toBeNull();
+		expect(stretchNote(withStretch({ scale: 1, scale_x: 1.5 }))).toBe('Stretch 1.5 × 1');
+		expect(stretchNote(withStretch(null, stretchKeys('scale_y', [0, 1.3], [2, 1.3])))).toBe('Stretch 1 × 1.3 · keyed');
+		expect(stretchNote(withStretch(null, stretchKeys('scale_x', [0, 1], [2, 2])))).toBe('Stretch keyed, changing over the clip');
+		// Keys at 1 draw nothing, but they are keys, so the line (and its Reset) is there to take them out.
+		expect(stretchNote(withStretch(null, stretchKeys('scale_x', [0, 1], [2, 1])))).toBe('Stretch 1 × 1 · keyed');
+	});
+
+	test('Reset stretch is one batch: both factors back to 1, and the keys of whichever axis is keyed', () => {
+		expect(stretchResetEdits(withStretch({ scale: 1, scale_x: 1.5 }))).toEqual([{ tool: 'set_transform', args: { clip_id: 'c', scale_x: 1, scale_y: 1 } }]);
+		expect(stretchResetEdits(withStretch({ scale: 1, scale_x: 1.5 }, stretchKeys('scale_y', [0, 2], [1, 1])))).toEqual([
+			{ tool: 'set_transform', args: { clip_id: 'c', scale_x: 1, scale_y: 1 } },
+			{ tool: 'set_property_tracks', args: { clip_id: 'c', tracks: [{ prop: 'scale_y', keys: [] }] } }
+		]);
 	});
 });
 
