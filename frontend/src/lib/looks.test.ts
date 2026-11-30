@@ -14,6 +14,9 @@ import {
 	planColor,
 	planLook,
 	planReset,
+	planTooBig,
+	lutNotice,
+	selectionLine,
 	playsSound,
 	resetChanges,
 	sameLook,
@@ -192,15 +195,14 @@ describe('the edits that put a look on clips', () => {
 		expect(planColor(cool, [byId(t, 'c1'), byId(t, 'c2')]).keyed).toEqual(['c2']);
 	});
 
-	test('Reset takes the colour and the grade back to plain and leaves the effects', () => {
+	test('Reset takes the colour numbers back to neutral and leaves the grade (a LUT is costly to choose again) and the effects', () => {
 		const t = cut();
 		byId(t, 'c1').color = { ...cool };
 		byId(t, 'c1').grade = { curves: { red: [{ x: 0, y: 0.2 }, { x: 1, y: 1 }] }, lut: { path: '/a.cube', intensity: 1 } };
 		byId(t, 'c1').effects = [{ type: 'grayscale' }];
-		expect(planReset([byId(t, 'c1'), byId(t, 'c2')]).edits).toEqual([
-			{ tool: 'set_color', args: { clip_id: 'c1', ...DEFAULT_COLOR } },
-			{ tool: 'set_grade', args: { clip_id: 'c1', curves: {}, lut_path: '' } }
-		]);
+		byId(t, 'c2').grade = { lut: { path: '/a.cube', intensity: 1 } };
+		expect(planReset([byId(t, 'c1'), byId(t, 'c2')]).edits).toEqual([{ tool: 'set_color', args: { clip_id: 'c1', ...DEFAULT_COLOR } }]);
+		// A clip with neutral numbers has nothing to reset, whatever its grade.
 		expect(resetChanges([byId(t, 'c2')])).toBe(false);
 	});
 
@@ -236,6 +238,45 @@ describe('the edits that put a look on clips', () => {
 		byId(t, 'c2').color = { ...cool };
 		expect(allHave(targets, isCool)).toBe(true);
 		expect(allHave([], isCool)).toBe(false);
+	});
+
+	test('more than one change can carry is refused in words, saying how many clips fit, before anything is asked', () => {
+		const many = Array.from({ length: 120 }, (_, i) => clip(`k${i}`, i * 4));
+		const look: Look = { color: cool, grade: { curves: { master: [{ x: 0, y: 0.1 }, { x: 1, y: 1 }] } }, effects: [{ type: 'vignette' }] };
+		const p = planLook(look, many);
+		expect(p.edits).toHaveLength(360);
+		expect(planTooBig(p)).toBe('That is 120 clips to change at once, and one change takes at most 100 of them this way: select fewer and try again');
+		// A colour look is one op a clip: 120 fit.
+		expect(planTooBig(planColor(cool, many))).toBeNull();
+		expect(planTooBig(p, 400)).toBeNull();
+	});
+
+	test('a LUT left off is named, the rest of what went on is said with it, and a clip with a LUT of its own keeps it', () => {
+		const t = cut();
+		const look: Look = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
+		const one = planLook(look, [byId(t, 'c1')]);
+		expect(lutNotice(one, look, [byId(t, 'c1')], 'Pasted the look onto 1 clip')).toEqual({
+			text: 'Pasted the look onto 1 clip, without its LUT film.cube',
+			description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip."
+		});
+		byId(t, 'c2').grade = { lut: { path: '/looks/other.cube', intensity: 1 } };
+		const two = planLook(look, [byId(t, 'c1'), byId(t, 'c2')]);
+		expect(lutNotice(two, look, [byId(t, 'c1'), byId(t, 'c2')], 'Pasted the look onto 2 clips')?.description).toBe(
+			"A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for each of them. One of them keeps the LUT it had."
+		);
+		// Only the LUT differed: nothing else went on, and that is what is said.
+		byId(t, 'c1').color = { ...cool };
+		const lutOnly = planLook(look, [byId(t, 'c1')]);
+		expect(lutOnly.edits).toEqual([]);
+		expect(lutNotice(lutOnly, look, [byId(t, 'c1')], 'unused')?.text).toBe('The LUT film.cube was not put on the clip');
+		expect(lutNotice(planLook(NEUTRAL_LOOK, [byId(t, 'c1')]), NEUTRAL_LOOK, [byId(t, 'c1')], 'x')).toBeNull();
+	});
+
+	test('the line over the looks says how many clips they go on, of how many selected', () => {
+		expect(selectionLine(1, 4, 'look')).toBeNull();
+		expect(selectionLine(3, 3, 'look')).toBe('3 clips selected — a look or an effect goes on each of them, as one change.');
+		expect(selectionLine(3, 4, 'look')).toBe('3 of the 4 selected clips have a picture — a look or an effect goes on each of them, as one change.');
+		expect(selectionLine(2, 5, 'sound')).toBe('2 of the 5 selected clips play sound of their own — an audio effect goes on each of them, as one change.');
 	});
 
 	test('the revision is named by what it did and, past one, how many clips', () => {

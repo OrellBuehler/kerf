@@ -6,8 +6,9 @@ import './test-runes';
 // `c3 [0, 12.5)` (the interview's sound), with a third picture `c4` added after `c2`. Each act is ONE revision over every
 // clip of the selection it fits, and one undo takes it back. The toasts stand in for what only a window shows.
 
-const shown: { kind: string; text: string }[] = [];
-const note = (kind: string) => (text: string) => void shown.push({ kind, text });
+const shown: { kind: string; text: string; description?: string; undo?: boolean }[] = [];
+const note = (kind: string) => (text: string, opts?: { description?: string; action?: unknown }) =>
+	void shown.push({ kind, text, ...(opts?.description ? { description: opts.description } : {}), ...(opts?.action ? { undo: true } : {}) });
 mock.module('./notifications.svelte', () => ({
 	toast: Object.assign(note('note'), {
 		success: note('success'),
@@ -87,12 +88,28 @@ describe('the library acts on every picture selected, as one change', () => {
 		expect((await head()).label).toBe('Add Blur (3 clips)');
 		await ops.applyColorLook(cool, 'Cool');
 		await editor.setGrade('c1', { curves: { master: [{ x: 0, y: 0.1 }, { x: 1, y: 1 }] } });
+		const before = (await head()).seq;
 		await ops.resetLooks();
-		for (const id of ['c1', 'c2', c4]) {
-			expect(clip(id).color ?? DEFAULT_COLOR).toEqual(DEFAULT_COLOR);
-			expect(clip(id).grade ?? {}).toEqual({});
-		}
+		for (const id of ['c1', 'c2', c4]) expect(clip(id).color ?? DEFAULT_COLOR).toEqual(DEFAULT_COLOR);
+		// Colour only, as the Inspector's Reset color: the curves (and a LUT, costly to choose again) and the effects stay.
+		expect(clip('c1').grade?.curves?.master).toHaveLength(2);
 		expect(clip('c2').effects).toEqual([{ type: 'grayscale' }, { type: 'blur', sigma: 6 }]);
+		expect(await head()).toMatchObject({ seq: before + 1, label: 'Reset look (3 clips)' });
+	});
+
+	test('more than one change can carry is refused in plain words, and nothing is asked', async () => {
+		const broll = clip('c2').asset_id;
+		for (let i = 0; i < 98; i++) await addClip(broll, 0, 1, 'v1', 24.5 + i);
+		await editor.load();
+		editor.selectAll();
+		ui.lookClipboard = { color: cool, grade: { curves: { master: [{ x: 0, y: 0.1 }, { x: 1, y: 1 }] } }, effects: [{ type: 'vignette' }] };
+		const before = (await head()).seq;
+		shown.length = 0;
+		await ops.pasteLook();
+		expect((await head()).seq).toBe(before);
+		expect(shown).toEqual([
+			{ kind: 'info', text: 'That is 101 clips to change at once, and one change takes at most 100 of them this way: select fewer and try again' }
+		]);
 	});
 
 	test('an audio tile goes on what plays sound: the sound clip, not the picture whose sound was detached', async () => {
@@ -135,6 +152,17 @@ describe('Copy look / Paste look', () => {
 		editor.selectClips(['c2'], 'c2');
 		await ops.pasteLook();
 		expect(clip('c2').color).toEqual(cool);
+	});
+
+	test('a look from a clip whose colour is keyed is copied without the keys, and says so', async () => {
+		await editor.setPropertyKeyframes('c2', 'saturation', [
+			{ time: 0, value: 1 },
+			{ time: 2, value: 0 }
+		]);
+		ops.copyLook('c2');
+		expect(shown.at(-1)).toMatchObject({ kind: 'info', text: 'Copied the look of broll.mp4 — select clips and paste it' });
+		expect(shown.at(-1)?.description).toContain('color keyframes are not part of the look');
+		expect(ui.lookClipboard?.color.saturation).toBe(1);
 	});
 
 	test('a paste that changes nothing says so and writes nothing', async () => {
@@ -198,25 +226,82 @@ describe('the user’s own looks', () => {
 		expect(settings.looks).toEqual([]);
 	});
 
-	test('a saved look with a LUT the clips do not have puts the rest on and says the LUT was left', async () => {
+	test('a saved look with a LUT the clips do not have puts the rest on and says the LUT was left, by name', async () => {
 		settings.looks = [{ id: 'l-00000001', name: 'Film', look: { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] } }];
 		editor.selectClips(['c2'], 'c2');
 		await ops.applyUserLook('l-00000001');
 		expect(clip('c2').color).toEqual(cool);
 		expect(clip('c2').grade?.lut ?? null).toBeNull();
-		expect(shown.some((s) => s.kind === 'warning' && s.text === 'The LUT was not put on one clip')).toBe(true);
+		expect(shown).toEqual([
+			{
+				kind: 'warning',
+				text: 'Film went on 1 clip, without its LUT film.cube',
+				description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip.",
+				undo: true
+			}
+		]);
+	});
+
+	test('a pasted look whose LUT was left says that instead of the success, with the Undo; a clip with its own LUT keeps it', async () => {
+		await editor.setGrade(c4, { lut: { path: '/looks/other.cube', intensity: 1 } });
+		ui.lookClipboard = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
+		editor.selectClips(['c2', c4], 'c2');
+		shown.length = 0;
+		await ops.pasteLook();
+		expect(clip(c4).grade?.lut?.path).toBe('/looks/other.cube');
+		expect(shown).toHaveLength(1);
+		expect(shown[0]).toMatchObject({ kind: 'warning', text: 'Pasted the look onto 2 clips, without its LUT film.cube', undo: true });
+		expect(shown[0].description).toContain('One of them keeps the LUT it had.');
 	});
 });
 
 describe('while the proposal is on screen', () => {
-	test('nothing is planned or written', async () => {
+	test('nothing is written, and a copy — which only reads — still copies', async () => {
 		selectAll();
 		const seq = (await head()).seq;
 		editor.previewingStaged = true;
 		await ops.applyColorLook(cool, 'Cool');
 		ops.copyLook('c1');
+		await ops.pasteLook();
 		editor.previewingStaged = false;
 		expect((await head()).seq).toBe(seq);
-		expect(ui.lookClipboard).toBeNull();
+		expect(ui.lookClipboard).not.toBeNull();
+	});
+});
+
+// What the canvas package's Preview chip ("the playhead is outside it — Go to clip") reads.
+describe('the state the Preview reads about a look off the playhead', () => {
+	test('lookOffPlayhead names the clips a look went on when none is under the playhead, and is cleared when one is', async () => {
+		ui.seek(0);
+		editor.selectClips(['c2', c4], 'c2');
+		await ops.applyColorLook(cool, 'Cool');
+		expect(ui.lookOffPlayhead?.clipIds).toEqual(['c2', c4]);
+		const epoch = ui.lookOffPlayhead!.epoch;
+		await ops.applyColorLook(COLOR_LOOKS[0].color, 'Punchy');
+		expect(ui.lookOffPlayhead?.epoch).toBe(epoch + 1);
+		editor.selectClips(['c1'], 'c1');
+		await ops.applyColorLook(cool, 'Cool');
+		expect(ui.lookOffPlayhead).toBeNull();
+	});
+
+	test('selectionOffPlayhead is the selected clip while the playhead is off it; goToClip asks for its first frame', () => {
+		ui.time = 0;
+		editor.selectClips(['c2'], 'c2');
+		expect(ui.selectionOffPlayhead).toBe('c2');
+		ui.time = 13;
+		expect(ui.selectionOffPlayhead).toBeNull();
+		editor.clearSelection();
+		expect(ui.selectionOffPlayhead).toBeNull();
+		// (The rune stand-in computes the cut's length once, so the seek itself is the harness walk's to see.)
+		const asked: unknown[] = [];
+		const seek = ui.seek;
+		ui.seek = (t, o) => void asked.push([t, o]);
+		try {
+			ui.goToClip('c2');
+			ui.goToClip('gone');
+		} finally {
+			ui.seek = seek;
+		}
+		expect(asked).toEqual([[12.5, { snap: 'up', end: 20.5 }]]);
 	});
 });

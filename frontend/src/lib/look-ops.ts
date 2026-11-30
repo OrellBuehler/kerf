@@ -1,8 +1,9 @@
 // Putting looks on clips from a click — the library's looks, Reset and effect tiles, Copy / Paste look, Copy / Paste
 // audio effects, the looks a user saves. What is written is planned by `looks.ts` (pure) and goes in as ONE revision
 // through `editor.applyEdits`, onto every clip of the selection it fits (pictures for a look, clips with sound for audio
-// effects). Every way in says first when the proposal is on screen (`holdForPreview`) and reports a refusal through
-// `report`, as every edit does.
+// effects), refused in words before anything is asked when it is more than one change can carry (`planTooBig`). Every way
+// in that writes says first when the proposal is on screen (`holdForPreview`) and reports a refusal through `report`, as
+// every edit does; a copy only reads, and works on the proposal's clips too.
 
 import { editor } from './state.svelte';
 import { ui } from './editor-ui.svelte';
@@ -11,10 +12,11 @@ import { toast } from './notifications.svelte';
 import { holdForPreview, report } from './ops';
 import { undoAction } from './undo-guard';
 import { playheadInside } from './playhead-park';
-import { COLOR_LOOKS } from './style-presets';
+import { colorAnimated } from './channels';
 import {
 	copyChain,
 	lookLabel,
+	lutNotice,
 	lookOf,
 	lookTargets,
 	planAddAudioEffect,
@@ -23,6 +25,7 @@ import {
 	planColor,
 	planLook,
 	planReset,
+	planTooBig,
 	soundTargets,
 	type Look,
 	type LookPlan
@@ -60,24 +63,29 @@ function lookSource(clipId?: string): Clip | undefined {
 const name = (clip: Clip) => editor.assetName(clip.asset_id);
 const clipsWord = (n: number) => (n === 1 ? '1 clip' : `${n} clips`);
 
-/** What a plan left as it was, said after it ran: a LUT the batch could not set, colour that keys decide. */
-function sayLeft(plan: LookPlan): void {
-	if (plan.lutLeft.length) {
-		toast.warning(`The LUT was not put on ${plan.lutLeft.length === 1 ? 'one clip' : clipsWord(plan.lutLeft.length)}`, {
-			description: 'A LUT file is read before an edit, which one change for several clips cannot do yet: choose it in the Inspector’s LUT section.'
-		});
-	}
-	if (plan.keyed.length) {
-		toast.info(`${plan.keyed.length === 1 ? 'One clip keeps its' : `${clipsWord(plan.keyed.length)} keep their`} color keyframes`, {
-			description: 'A keyed number follows its keys, not the look: clear them in the Inspector’s Color section to use the look’s.'
-		});
-	}
+/** What a run says when it is over: the sentence for what went on (`wrote`, with an Undo; none for a library chip, which
+ *  says nothing when it simply works), and the look it put on, whose LUT may have been left. */
+interface Said {
+	wrote?: string;
+	/** Say nothing when all went on (a chip, which shows what it did by being lit); `wrote` is then only for the LUT. */
+	quiet?: boolean;
+	look?: Look;
+	targets?: readonly Clip[];
 }
 
-/** Write a plan as one revision named `label`. Nothing to write writes nothing. Resolves whether anything was written. */
-async function runPlan(plan: LookPlan, label: string): Promise<boolean> {
+/** Write a plan as one revision named `label`, and say what it did: what went on (with an Undo), or — instead of that, not
+ *  on top of it — that a LUT was left off, naming the file; and that a clip's colour keys outrank the look's numbers.
+ *  More than one change can carry is refused in words first; nothing to write writes nothing. Resolves whether anything
+ *  was written. */
+async function runPlan(plan: LookPlan, label: string, said: Said = {}): Promise<boolean> {
+	const tooBig = planTooBig(plan);
+	if (tooBig) {
+		toast.info(tooBig);
+		return false;
+	}
+	const lut = said.look ? lutNotice(plan, said.look, said.targets ?? [], said.wrote ?? 'The look went on') : null;
 	if (plan.edits.length === 0) {
-		sayLeft(plan);
+		if (lut) toast.warning(lut.text, { description: lut.description });
 		return false;
 	}
 	try {
@@ -89,9 +97,20 @@ async function runPlan(plan: LookPlan, label: string): Promise<boolean> {
 	// The Preview and the scopes show the frame under the playhead: when none of the clips is there, nothing seen changed.
 	const changed = plan.changed.map(clipById).filter((c): c is Clip => !!c);
 	ui.noteLookOffPlayhead(changed.some((c) => playheadInside(c, ui.time)) ? [] : changed.map((c) => c.id));
-	sayLeft(plan);
+	if (lut) toast.warning(lut.text, { description: lut.description, action: undoAction() });
+	else if (said.wrote && !said.quiet) toast(said.wrote, { action: undoAction() });
+	if (plan.keyed.length) {
+		toast.info(`${plan.keyed.length === 1 ? 'One clip keeps its' : `${clipsWord(plan.keyed.length)} keep their`} color keyframes`, {
+			description: 'A keyed number follows its keys, not the look: clear them in the Inspector’s Color section to use the look’s.'
+		});
+	}
 	return true;
 }
+
+/** A copied or saved look keeps the clip's static colour numbers: its colour keys are animation, which Copy keyframes
+ *  carries. Said when the clip has them, so the look is not taken for what the clip shows at the playhead. */
+const keyedNote = (clip: Clip) =>
+	colorAnimated(clip) ? 'Its color keyframes are not part of the look: the look keeps the color numbers the clip has without them.' : undefined;
 
 // ---- the library's looks, Reset and tiles --------------------------------------------------------------------------
 
@@ -101,7 +120,7 @@ export async function applyColorLook(color: Color, label: string): Promise<void>
 	await runPlan(planColor(color, lookSelection()), `Look ${label}`);
 }
 
-/** Back to the ungraded picture: neutral numbers, no curves, wheels or LUT, on every picture selected. */
+/** Back to neutral colour numbers on every picture selected (the grade and the effects stay). */
 export async function resetLooks(): Promise<void> {
 	if (holdForPreview()) return;
 	await runPlan(planReset(lookSelection()), 'Reset look');
@@ -124,14 +143,16 @@ export async function addAudioEffect(effect: AudioEffect, label: string): Promis
 /** **Copy look**: the colour, grade and video effects of a clip (the one named, else the selection's picture), kept as
  *  they are now — a paste puts this look on, whatever the clip does afterwards. */
 export function copyLook(clipId?: string): void {
-	if (holdForPreview()) return;
 	const clip = lookSource(clipId);
 	if (!clip) {
 		toast.info('Select a clip with a picture to copy its look');
 		return;
 	}
 	ui.lookClipboard = lookOf(clip);
-	toast(`Copied the look of ${name(clip)} — select clips and paste it`);
+	const keyed = keyedNote(clip);
+	const text = `Copied the look of ${name(clip)} — select clips and paste it`;
+	if (keyed) toast.info(text, { description: keyed });
+	else toast(text);
 }
 
 /** **Paste look**: the copied look onto every picture selected, as one revision. */
@@ -152,14 +173,11 @@ export async function pasteLook(): Promise<void> {
 		toast.info(targets.length > 1 ? 'They have this look already' : 'This clip has this look already');
 		return;
 	}
-	if (await runPlan(plan, 'Paste look')) {
-		toast(`Pasted the look onto ${clipsWord(plan.changed.length)}`, { action: undoAction() });
-	}
+	await runPlan(plan, 'Paste look', { wrote: `Pasted the look onto ${clipsWord(plan.changed.length)}`, look, targets });
 }
 
 /** **Copy audio effects** of a clip (the one named, else the selected one that plays sound). */
 export function copyAudioEffects(clipId?: string): void {
-	if (holdForPreview()) return;
 	const sounds = clipId ? soundTargets(editor.timeline, editor.assets, [clipId]) : soundSelection();
 	const clip = sounds.find((c) => c.id === (clipId ?? editor.selectedClipId)) ?? sounds[0];
 	if (!clip || !(clip.audio ?? []).length) {
@@ -183,9 +201,7 @@ export async function pasteAudioEffects(): Promise<void> {
 		toast.info(soundSelection().length === 0 ? 'Select the clips to paste the effects onto' : 'They have these effects already');
 		return;
 	}
-	if (await runPlan(plan, 'Paste audio effects')) {
-		toast(`Pasted the audio effects onto ${clipsWord(plan.changed.length)}`, { action: undoAction() });
-	}
+	await runPlan(plan, 'Paste audio effects', { wrote: `Pasted the audio effects onto ${clipsWord(plan.changed.length)}` });
 }
 
 /** The clip menu's look rows for the clip right-clicked (`look-menu.ts`): the menu acts on the selection, which the
@@ -206,7 +222,8 @@ export function lookMenuFor(clipId: string): { look: MenuItem[]; audio: MenuItem
 			lookChanges: !!ui.lookClipboard && planLook(ui.lookClipboard, pictures).edits.length > 0,
 			soundTargets: sounds.length,
 			chainChanges: !!ui.audioFxClipboard && planAudioChain(ui.audioFxClipboard, sounds).edits.length > 0,
-			key: (id) => settings.shortcut(id as ActionId)
+			key: (id) => settings.shortcut(id as ActionId),
+			previewing: editor.previewingStaged
 		},
 		{
 			copyLook: () => copyLook(clipId),
@@ -238,6 +255,8 @@ export function saveLook(): string | null {
 	const id = newLookId(settings.looks);
 	const named = suggestLookName(settings.looks);
 	settings.setLooks(addUserLook(settings.looks, id, named, lookOf(clip)));
+	const keyed = keyedNote(clip);
+	if (keyed) toast.info(`Saved the look of ${name(clip)} without its color keyframes`, { description: keyed });
 	return id;
 }
 
@@ -266,9 +285,13 @@ export function deleteLook(id: string): void {
 export async function applyUserLook(id: string): Promise<void> {
 	if (holdForPreview()) return;
 	const saved = settings.looks.find((l) => l.id === id);
-	if (saved) await runPlan(planLook(saved.look, lookSelection()), `Look ${saved.name}`);
+	if (!saved) return;
+	const targets = lookSelection();
+	const plan = planLook(saved.look, targets);
+	await runPlan(plan, `Look ${saved.name}`, {
+		look: saved.look,
+		targets,
+		wrote: `${saved.name} went on ${clipsWord(plan.changed.length)}`,
+		quiet: true
+	});
 }
-
-/** The library's colour look whose numbers `look` has, for a chip's tooltip (`Cool`), or null. */
-export const builtInLabel = (look: Look): string | null =>
-	COLOR_LOOKS.find((l) => Object.entries(l.color).every(([k, v]) => Math.abs(v - look.color[k as keyof Color]) < 1e-9))?.label ?? null;

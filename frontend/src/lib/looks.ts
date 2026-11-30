@@ -12,8 +12,9 @@
 // checked before an edit takes the project, which `apply_edits` refuses to do for a `lut_path`, so a plan names those
 // clips (`lutLeft`) and leaves their LUT as it is.
 
+import { MAX_EDITS } from './batch-edits';
 import { colorAnimated } from './channels';
-import { normalizeGrade } from './grade';
+import { lutName, normalizeGrade } from './grade';
 import { titleOf } from './title-clips';
 import { DEFAULT_COLOR } from './types';
 import type { Asset, AudioEffect, Clip, Color, EditOp, Grade, Timeline, Track, VideoEffect } from './types';
@@ -208,10 +209,10 @@ export function planColor(color: Color, targets: readonly Clip[]): LookPlan {
 	return plan(targets, (clip) => ({ edits: colorOp(clip, color) }));
 }
 
-/** Back to the ungraded picture: neutral numbers and no curves, wheels or LUT. The effects stay — they are listed, each
- *  with its own way off. */
+/** Back to neutral colour numbers — what the library's Reset is, as the Inspector's *Reset color* is. The grade (curves,
+ *  wheels, a LUT file that is costly to choose again) and the effects stay: each has its own way off. */
 export function planReset(targets: readonly Clip[]): LookPlan {
-	return plan(targets, (clip) => ({ edits: [...colorOp(clip, DEFAULT_COLOR), ...gradeOp(clip, {}).edits] }));
+	return plan(targets, (clip) => ({ edits: colorOp(clip, DEFAULT_COLOR) }));
 }
 
 /** Whether Reset has anything to take off. */
@@ -234,6 +235,47 @@ export function planAudioChain(chain: readonly AudioEffect[], targets: readonly 
 
 /** Whether every clip already has the look `has` is asked about (a chip lit for the selection); none: false. */
 export const allHave = (targets: readonly Clip[], has: (clip: Clip) => boolean): boolean => targets.length > 0 && targets.every(has);
+
+/** Why a plan is more than one change can carry (`apply_edits` runs at most `MAX_EDITS` ops, and a look is up to three
+ *  a clip), said in words before anything is asked, or null when it fits. */
+export function planTooBig(plan: LookPlan, max = MAX_EDITS): string | null {
+	if (plan.edits.length <= max) return null;
+	const per = new Map<string, number>();
+	for (const e of plan.edits) per.set(String(e.args?.clip_id), (per.get(String(e.args?.clip_id)) ?? 0) + 1);
+	let ops = 0;
+	let fit = 0;
+	for (const id of plan.changed) {
+		ops += per.get(id) ?? 0;
+		if (ops > max) break;
+		fit++;
+	}
+	return `That is ${plan.changed.length} clips to change at once, and one change takes at most ${fit} of them this way: select fewer and try again`;
+}
+
+/** What is said when a look's LUT was left off clips (`lutLeft`): its file by name, what went on (`wrote`, the sentence
+ *  for the rest of it; unused when nothing else was written), and that a clip with a LUT of its own keeps it. */
+export function lutNotice(plan: LookPlan, look: Look, targets: readonly Clip[], wrote: string): { text: string; description: string } | null {
+	const lut = normalizeGrade(look.grade).lut;
+	const n = plan.lutLeft.length;
+	if (!lut || n === 0) return null;
+	const file = lutName(lut.path);
+	const own = targets.filter((c) => plan.lutLeft.includes(c.id) && normalizeGrade(c.grade).lut).length;
+	const text = plan.edits.length ? `${wrote}, without its LUT ${file}` : `The LUT ${file} was not put on ${n === 1 ? 'the clip' : `the ${n} clips`}`;
+	const keeps = own === 0 ? '' : n === 1 ? ' The clip keeps the LUT it had.' : own === n ? ' They keep the LUTs they had.' : ` ${own === 1 ? 'One of them keeps the LUT it had' : `${own} of them keep the LUTs they had`}.`;
+	return {
+		text,
+		description: `A look cannot set a LUT file yet: choose ${file} in the Inspector's LUT section for ${n === 1 ? 'that clip' : 'each of them'}.${keeps}`
+	};
+}
+
+/** The line that says a look or an effect goes on several clips (`null` for one): how many, and of how many selected when
+ *  some of the selection cannot take it (a sound for a look, a picture whose sound was detached for an audio effect). */
+export function selectionLine(targets: number, selected: number, kind: 'look' | 'sound'): string | null {
+	if (targets < 2) return null;
+	const goes = kind === 'look' ? 'a look or an effect goes on each of them, as one change.' : 'an audio effect goes on each of them, as one change.';
+	if (targets >= selected) return `${targets} clips selected — ${goes}`;
+	return `${targets} of the ${selected} selected clips ${kind === 'look' ? 'have a picture' : 'play sound of their own'} — ${goes}`;
+}
 
 /** The name of the one revision a plan is: the verb, and how many clips when it is more than one. */
 export function lookLabel(verb: string, clips: number): string {
