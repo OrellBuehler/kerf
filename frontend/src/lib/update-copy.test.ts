@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CURRENT_LINE, downloadingNote, errorView, installNote, releaseDate, updateTitle, versionLine } from './update-copy';
 
 const found = { version: '0.25.0' };
@@ -98,5 +100,21 @@ describe('what the dialog says while it works', () => {
 		expect(downloadingNote(false)).toBeNull();
 		expect(downloadingNote(true)).not.toMatch(/^Downloading/);
 		expect(updateTitle('downloading', found)).toBe('Downloading update');
+	});
+});
+
+describe('the dialog holds still', () => {
+	const dialog = readFileSync(join(import.meta.dir, 'components/editor/UpdateDialog.svelte'), 'utf8');
+
+	test('its body keeps its tallest height while an update is on offer, read unrounded so the floor never grows it', () => {
+		expect(dialog).toContain('borderBoxSize');
+		expect(dialog).not.toMatch(/\.offsetHeight/);
+		expect(dialog).toContain("const bodyMin = $derived(u.update ? `max(${BODY_MIN_PX}px,${floor}px)` : '0');");
+		expect(dialog).toContain('min-height:{bodyMin}');
+	});
+
+	test('the warnings are icons, not a typed glyph', () => {
+		expect(dialog).not.toContain('⚠');
+		expect(dialog).toContain('<Icon n="alert-triangle"');
 	});
 });

@@ -14,8 +14,9 @@
 
 	const u = updater;
 
-	/** The body's least height: the tallest of "downloading" and "installed" (with the unsaved warning on two lines), so
-	 *  the flow from one to the next does not move the card. */
+	/** The body's least height while an update is on offer: the tallest of "downloading" and "installed" (with the unsaved
+	 *  warning on two lines), so the flow from one to the next does not move the card. Checking, up to date and a failed
+	 *  check are not that flow, and keep the body their own height. */
 	const BODY_MIN_PX = 140;
 
 	function fmtBytes(n: number): string {
@@ -55,23 +56,29 @@
 	const busyNote = downloadingNote(windows);
 
 	// The card is centred, so a body that got shorter between "available", "downloading" and "installed" moved the whole
-	// dialog under the pointer. The body keeps the tallest height it has had while the dialog is up: it can grow, never shrink.
+	// dialog under the pointer. While an update is on offer the body keeps the tallest height it has had: it can grow, never
+	// shrink. The height is read unrounded (`borderBoxSize`): `offsetHeight` rounds, and a floor half a pixel over the body
+	// grew it, which the observer then reported again ("ResizeObserver loop completed…", an error line in the log).
 	let body = $state<HTMLDivElement | null>(null);
 	let floor = $state(0);
 	$effect(() => {
 		const el = body;
 		if (!el) return;
-		const ro = new ResizeObserver(() => (floor = Math.max(floor, el.offsetHeight)));
+		const ro = new ResizeObserver((entries) => {
+			const h = entries.at(-1)?.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height;
+			if (h > floor) floor = h;
+		});
 		ro.observe(el);
 		return () => ro.disconnect();
 	});
+	const bodyMin = $derived(u.update ? `max(${BODY_MIN_PX}px,${floor}px)` : '0');
 </script>
 
 <Modal title={title} icon="download" width={460} busy={u.phase === 'downloading'} rescue onClose={() => u.close()}>
 	<div
 		bind:this={body}
 		data-update-body
-		style="flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-height:max({BODY_MIN_PX}px,{floor}px)"
+		style="flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-height:{bodyMin}"
 	>
 		<div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted)">
 			{versionLine(u.version, u.update)}
