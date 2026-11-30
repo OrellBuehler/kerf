@@ -248,7 +248,8 @@ and the `ripple` descriptions that a ripple never moves a locked track and placi
 **Grading over MCP**: `set_grade` (`clip_id`, `curves?` `{master, red, green, blue: [{x, y}]}`, `wheels?`
 `{shadows, midtones, highlights: {x, y, lightness}}`, `lut_path?` (`""` removes), `lut_intensity?`): omitted parts are
 kept, the same `lut_path` without an intensity keeps the current one; a new LUT file is read and checked before the
-lock is taken; the clip comes back. The nested curves / wheels are MCP-only mirrors (`CurvesArg`, `WheelsArg`, …) with
+lock is taken (`KerfMcp::lut_file`: `path_arg`, `require_local_input_path`, `validate_import_path`, `inspect_lut` — the one
+check of a client's LUT, which `apply_edits` makes too); the clip comes back. The nested curves / wheels are MCP-only mirrors (`CurvesArg`, `WheelsArg`, …) with
 `deny_unknown_fields`, so `mastre` is refused; the persisted model stays lenient.
 **Blend modes over MCP**: `set_blend_mode` (`clip_id`, `mode`: `normal`, `multiply`, `screen`, `overlay`, `hard_light`, `add`,
 `darken`, `lighten`, `difference`, `exclusion`; `BlendMode::parse` also takes `hard-light`, `linear dodge`, …, and an unknown name
@@ -748,7 +749,7 @@ exports (a file outside the project) and `delete_proxy` are. Reads and previews 
 **Batches (`mcp/batch.rs`).** `apply_edits { ops: [{tool, args}], dry_run?, label? }` runs a plan of edits as **one**
 revision (one staged step with review on) through `Project::batch` (`core-project.md`), all or nothing. `tool` must be in
 `BATCHABLE` — the quick edits that change only the cut (the editing, linked, look, keyframe, mix, overlay and marker tools,
-`set_delivery_format`, `fit_music`, `clear_captions`, `set_grade` without a `lut_path`); a long job, a file, an import, captions,
+`set_delivery_format`, `fit_music`, `clear_captions`, `set_grade`); a long job, a file, an import, captions,
 SVG titles, staging, history or settings is refused naming the op. Each op is checked before the lock like a call of its own
 (`args::unknown_argument` against that tool's schema, at most 200 ops, `EditOp` itself `deny_unknown_fields`, `args` a map) and runs the
 tool's **own body**: every batchable tool is `edit(|p| Self::<tool>_op(p, params))`, and the batch reads `args` into the
@@ -758,11 +759,20 @@ answer (an earlier op; keys or indices, digits only; `"$$…"` is a literal `$`,
 this way add up to at most `MAX_REFERENCE_BYTES`, 1 MiB, per batch). A `label` is cut at `MAX_LABEL_CHARS` (200) characters. The tool is
 `async` over `blocking()` and the batch is refused whole, rolled back, when the ops so far have held the project lock past
 `AGENT_DEADLINE` (10 s, checked between ops: the staged steps each re-read the proposal, ~36 s for 100 cuts of a 4000-clip cut in a
-debug build). The answer: `results` (each op's answer: one clip whole,
+debug build). **A `set_grade` op's LUT file is read before the lock** (`read_luts`, inside the tool's `blocking` step, before
+`lock_agent_edit`): each distinct non-empty `lut_path` once, with `KerfMcp::lut_file` — the standalone `set_grade`'s own check, so the
+workspace and local-file rules are the same and a batch reads no file `set_grade` could not — and every op naming it is rewritten to
+the path as checked (resolved in the workspace). A file that fails refuses the whole batch before anything is staged, in
+`set_grade`'s words after `op K (set_grade): ` (K the first op naming it). A `lut_path` written as a reference (`"$0.…"`) is refused by
+`check` (it is read before any op runs); `"$$…"` is text. Under the lock the op stores the checked path and reads nothing (the model
+keeps a LUT as `{path, intensity}`; the graph builders read the table off the lock), and `run_ops` refuses (internal error) a LUT
+path not in the `Luts` that `read_luts` answered. The reading is not lock time (the deadline starts in `run_ops`), and a LUT's bytes
+never enter an op or an answer, so they are not counted in `MAX_REFERENCE_BYTES`; each file is bounded by `color_lut`'s 32 MB cap.
+A 200-op batch naming one file reads it once. The answer: `results` (each op's answer: one clip whole,
 the clips inside a larger answer cut to id / asset / span by `compact`), `timeline_brief`, the `label` and `staged`, or for `dry_run` the `diff` (`diff_page` of
 before → after) — a dry run keeps nothing and emits no `project-changed`. The GUI's `apply_edits` command (`commands/editing.rs`,
-`app.md`) runs the same ops through `check` (with `MAX_USER_OPS`, 300, in place of the agent's 200) and `run_ops` (with
-`USER_DEADLINE`, 4 s), as the user: live, never staged, answering the timeline and `results` instead of `timeline_brief` / `staged`.
+`app.md`) runs the same ops through `check` (with `MAX_USER_OPS`, 300, in place of the agent's 200), `read_luts` (with the GUI
+`set_grade`'s check, `inspect_lut`) and `run_ops` (with `USER_DEADLINE`, 4 s), as the user: live, never staged, answering the timeline and `results` instead of `timeline_brief` / `staged`.
 
 ## Prompts and tool sets (`mcp/prompts.rs`, `mcp/toolsets.rs`)
 
