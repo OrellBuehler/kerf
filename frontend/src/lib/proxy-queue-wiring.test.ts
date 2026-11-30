@@ -133,7 +133,9 @@ describe('the buttons', () => {
 	test('a busy row is `pending` (it keeps focus), and only a real reason disables a button', () => {
 		expect(panel).toContain('pending={proxyQueue.busy.has(row.id)}');
 		expect(panel).toContain('pending={proxyQueue.working}');
-		expect(panel.match(/disabled=\{/g)?.length).toBe(2);
+		// Cancel all with nothing queued (a paused, empty queue); Pause and Cancel all are not drawn when there is nothing to steer.
+		expect(panel.match(/disabled=\{/g)?.length).toBe(1);
+		expect(panel).toContain('{#if queue && (jobs > 0 || queue.paused)}');
 	});
 });
 

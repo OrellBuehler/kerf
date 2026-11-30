@@ -9,7 +9,6 @@
 	// more"): the rows are keyed by asset, so a job that moves keeps its element (focus does not survive the move, and is put
 	// back after a key press).
 	import { tick } from 'svelte';
-	import Badge from './Badge.svelte';
 	import Btn from './Btn.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Icon from './Icon.svelte';
@@ -18,7 +17,7 @@
 	import { confirmAction } from '#lib/api';
 	import { cancelProxyQueueCopy } from '#lib/confirm-copy';
 	import { report } from '#lib/ops';
-	import { ROW_CAP, failedRows, pipelineHint, pipelineLabel, queueRows, summarize } from '#lib/proxy-queue';
+	import { ROW_CAP, failedRows, pipelineHint, pipelineLine, queueRows, summarize } from '#lib/proxy-queue';
 	import { proxyQueue } from '#lib/proxy-queue.svelte';
 	import { intersectionObserverFor } from '#lib/realm';
 	import { tip } from '#lib/tip';
@@ -98,8 +97,14 @@
 	}
 
 	function pause(e: MouseEvent) {
+		const keyboard = e.detail === 0;
 		release(e);
-		void run(() => proxyQueue.setPaused(!queue?.paused));
+		void run(() => proxyQueue.setPaused(!queue?.paused)).then(async () => {
+			// Resuming a queue with nothing in it takes the buttons away, and the focus with them: keep it in the panel.
+			if (!keyboard) return;
+			await tick();
+			if (!root?.querySelector('[data-testid="proxy-queue-pause"]')) root?.focus();
+		});
 	}
 
 	async function cancelAll(e: MouseEvent) {
@@ -118,40 +123,40 @@
 </script>
 
 <div class="pq" bind:this={root} tabindex="-1" data-testid="proxy-queue">
+	<!-- Three short lines at most, so a short panel keeps its height for the list: the count and where the proxies are encoded
+	     with Pause and Cancel all beside them, the time across the width, and the line that says why nothing moves. -->
 	<header class="head">
-		<div class="lead">
-			<div class="count" data-testid="proxy-queue-count">{summary.count}</div>
-			{#if summary.time}<div class="time" data-testid="proxy-queue-time">{summary.time}</div>{/if}
+		<div class="count">
+			<span class="n" data-testid="proxy-queue-count">{summary.count}</span>
+			{#if queue}<span class="pipeline" data-testid="proxy-queue-pipeline" use:tip={pipelineHint(queue.pipeline)}>· {pipelineLine(queue.pipeline)}</span>{/if}
 		</div>
-		{#if queue}
-			<span class="pipeline" use:tip={pipelineHint(queue.pipeline)}>
-				Encoder <Badge>{pipelineLabel(queue.pipeline)}</Badge>
-			</span>
+		{#if summary.time}<div class="time" data-testid="proxy-queue-time">{summary.time}</div>{/if}
+		<!-- Nothing queued and nothing paused, there is nothing to steer: the buttons go rather than sit greyed out. -->
+		{#if queue && (jobs > 0 || queue.paused)}
+			<div class="actions">
+				<Btn
+					size="sm"
+					icon={queue.paused ? 'play' : 'pause'}
+					iconSize={13}
+					pending={proxyQueue.working}
+					title={queue.paused ? 'Start building the proxies again' : 'Let the build under way finish and start nothing new'}
+					data-testid="proxy-queue-pause"
+					onclick={pause}>{queue.paused ? 'Resume' : 'Pause'}</Btn
+				>
+				<Btn
+					size="sm"
+					variant="destructive"
+					data-quiet
+					icon="x"
+					iconSize={13}
+					pending={proxyQueue.working}
+					disabled={jobs === 0}
+					title={jobs === 0 ? 'Nothing is queued' : 'Stop building and forget every proxy in the queue'}
+					data-testid="proxy-queue-cancel-all"
+					onclick={cancelAll}>Cancel all</Btn
+				>
+			</div>
 		{/if}
-		<div class="actions">
-			<Btn
-				size="sm"
-				icon={queue?.paused ? 'play' : 'pause'}
-				iconSize={13}
-				pending={proxyQueue.working}
-				disabled={!queue || (jobs === 0 && !queue.paused)}
-				title={queue?.paused ? 'Start building the proxies again' : jobs === 0 ? 'Nothing is queued' : 'Let the build under way finish and start nothing new'}
-				data-testid="proxy-queue-pause"
-				onclick={pause}>{queue?.paused ? 'Resume' : 'Pause'}</Btn
-			>
-			<Btn
-				size="sm"
-				variant="destructive"
-				data-quiet
-				icon="x"
-				iconSize={13}
-				pending={proxyQueue.working}
-				disabled={jobs === 0}
-				title={jobs === 0 ? 'Nothing is queued' : 'Stop building and forget every proxy in the queue'}
-				data-testid="proxy-queue-cancel-all"
-				onclick={cancelAll}>Cancel all</Btn
-			>
-		</div>
 		<div class="status" role="status">
 			{#if summary.note}
 				<Icon n={summary.tone === 'waiting' ? 'clock' : 'pause'} s={12} />
@@ -198,11 +203,11 @@
 							{#if row.canPrioritize}
 								<IconBtn
 									size={24}
-									title={{ text: 'Build next', detail: 'Moves it in front of the proxies that are waiting.' }}
+									title={{ text: 'Build next', detail: 'Moves it to the front of the proxies that are waiting.' }}
 									aria-label="Build the proxy of {row.name} next"
 									pending={proxyQueue.busy.has(row.id)}
 									data-testid="proxy-row-next"
-									onclick={(e: MouseEvent) => build(e, row.id)}><Icon n="arrow-up" s={13} /></IconBtn
+									onclick={(e: MouseEvent) => build(e, row.id)}><Icon n="arrow-up-to-line" s={13} /></IconBtn
 								>
 							{/if}
 							<IconBtn
@@ -265,47 +270,64 @@
 		box-sizing: border-box;
 		background: var(--surface-panel);
 		outline: none;
+		container-type: inline-size;
+		container-name: pq;
 	}
 	.head {
 		flex: none;
-		display: flex;
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
-		gap: 6px 10px;
-		padding: 10px 10px 8px;
+		gap: 3px 10px;
+		padding: 8px 10px 8px;
 		border-bottom: var(--line-width) solid var(--border-subtle);
 	}
-	.lead {
-		flex: 1 1 140px;
-		min-width: 0;
-	}
 	.count {
+		grid-column: 1;
+		grid-row: 1;
+		display: flex;
+		align-items: baseline;
+		gap: 5px;
+		min-width: 0;
+		white-space: nowrap;
+	}
+	/* Wraps rather than run under the buttons ("No proxies queued" beside Resume in a narrow panel). */
+	.n {
+		flex: 0 1 auto;
+		min-width: 0;
+		white-space: normal;
 		font: var(--type-ui);
 		font-weight: 600;
 		color: var(--text-primary);
 	}
 	.time {
-		margin-top: 2px;
+		grid-column: 1 / -1;
+		grid-row: 2;
 		font-size: var(--text-xs);
 		color: var(--text-secondary);
 		font-variant-numeric: tabular-nums;
 	}
 	.pipeline {
-		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		font-size: var(--text-xs);
 		color: var(--text-muted);
 	}
 	.actions {
-		flex: 1 1 100%;
+		grid-column: 2;
+		grid-row: 1;
 		display: flex;
-		flex-wrap: wrap;
 		gap: 6px;
 	}
+	/* Too narrow to say where they are built beside the buttons: that goes, rather than end in an ellipsis. */
+	@container pq (max-width: 339.98px) {
+		.pipeline {
+			display: none;
+		}
+	}
 	.status {
-		flex: 1 1 100%;
+		grid-column: 1 / -1;
 		display: flex;
 		align-items: flex-start;
 		gap: 6px;
