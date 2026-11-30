@@ -880,12 +880,13 @@
 	}
 	/** Leave the field: with `write`, ONE edit if what it holds draws differently from the title; without, nothing. What
 	 *  the engine would refuse (a preset with no text, a line over its limit) keeps the field open with the reason. */
-	async function closeTextEdit(write: boolean, refocus = false) {
+	async function closeTextEdit(write: boolean, refocus = false, refused?: () => void) {
 		const t = textEdit;
 		if (!t) return;
 		const planned = write ? planTextEdit(t) : null;
 		if (planned && 'refused' in planned) {
 			textEdit = { ...t, refused: planned.refused };
+			refused?.();
 			return;
 		}
 		textEdit = null;
@@ -929,9 +930,16 @@
 		}
 	}
 	function onFieldBlur(e: FocusEvent) {
+		const field = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
 		// The window lost focus (another app, a native dialog): the field stays as it is, and is still focused on return.
-		if (!documentOf(e.currentTarget as Element).hasFocus()) return;
-		void closeTextEdit(true);
+		if (!documentOf(field).hasFocus()) return;
+		// Left for something that is not another text field, a refusal takes the keyboard back to the field, so its note
+		// ("Escape puts the title back") is true; one typed into elsewhere keeps its keyboard.
+		const to = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+		const typing = !!to?.closest('input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]');
+		void closeTextEdit(true, false, () => {
+			if (!typing) void tick().then(() => field.isConnected && field.focus({ preventScroll: true }));
+		});
 	}
 	// The field goes, unwritten, with its box (playback started, the title left the playhead or was removed).
 	$effect(() => {
