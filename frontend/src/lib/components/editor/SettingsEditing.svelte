@@ -48,7 +48,8 @@
 	id="snap-default"
 	for="sw-snap-default"
 	label="Snapping on when Kerf starts"
-	hint="Clips, the playhead, markers and bar lines pull a drag to them. The magnet in the timeline toolbar (and Edit › Snapping) still turns it on or off for the session — this is only where it starts."
+	hint="Clips, the playhead, markers and bar lines pull a drag to them. This is only how a session starts."
+	detail="The magnet in the timeline toolbar, and Edit › Snapping, still turn it on or off while you work."
 >
 	<Switch
 		id="sw-snap-default"
@@ -63,7 +64,8 @@
 	id="park-playhead"
 	for="sw-park-playhead"
 	label="Move the playhead to the clip you select in Color and Motion"
-	hint="There the Preview and the scopes are what you judge a look or a move by, and they show the frame under the playhead: selecting a clip the playhead is not on, or entering Color or Motion with one selected, puts the playhead on its first frame (not while playing). In the other workspaces a click only selects, so you can pick a clip and cut it at the playhead."
+	hint="Selecting a clip the playhead is not on, or entering Color or Motion with one selected, puts the playhead on its first frame (not while playing)."
+	detail="There the Preview and the scopes are what you judge a look or a move by, and they show the frame under the playhead. In the other workspaces a click only selects, so you can pick a clip and cut it at the playhead."
 >
 	<Switch
 		id="sw-park-playhead"
@@ -77,7 +79,8 @@
 <SettingRow
 	id="still-length"
 	label="Length of a still image"
-	hint="How long a photo or graphic lasts when it is added to the timeline. A still has no footage to run out of, so it can be trimmed to any length afterwards."
+	hint="How long a photo or graphic lasts when it is added to the timeline."
+	detail="A still has no footage to run out of, so it can be trimmed to any length afterwards."
 >
 	{@render length('still_seconds', 'still image length')}
 </SettingRow>
@@ -94,7 +97,8 @@
 	id="ask-tags"
 	for="sw-ask-tags"
 	label="Ask for tags after importing"
-	hint="Importing media opens a prompt to tag the new files (location: Cumbuco, rider: Orell, jump), so an agent can find them and build a cut by a tag. Skip closes it; tags can always be added later from the bin or the Inspector."
+	hint="Importing media opens a prompt to tag the new files, so an agent can find them and build a cut by a tag."
+	detail="A tag is a word or a name and a value: location: Cumbuco, rider: Orell, jump. Skip closes the prompt; tags can always be added later from the bin or the Inspector."
 >
 	<Switch
 		id="sw-ask-tags"

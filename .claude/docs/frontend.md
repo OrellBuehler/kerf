@@ -386,7 +386,13 @@ fold — it has no width of its own to give back.
 `popout.rs`, see kerf-app). Any panel can go into a window of its own for a second screen:
 **Window › Panel windows** (a tick per panel, in a window while ticked; *Return all panels to the
 editor window*, `window.dockAll`) or the tab's right-click menu (*Move to new window* / *Return to the
-editor window*, dockview's `getTabContextMenuItems`). The editor window keeps at least one panel
+editor window*, dockview's `getTabContextMenuItems`). **The editor window says where they went**: a panel that left the dock is not
+simply missing from it — the status bar names it (`detachedNote`, pure in `popouts.ts`: `Inspector in its own window`, two by name,
+more counted; `popout.count` says how many windows, so two panels tabbed in one are *in a window of their own*), a press raises its
+window (`popout.revealAll`) and **Return** / **Return all** gives it back (`dockBack` / `dockAll`): a pointer click lets go of the button,
+and from the keyboard focus follows the panel back to its tab once it is in the dock (`popout.focusWhenBack`), not to the page — only while
+focus is still on the page's body or that button, so a field the user went to meanwhile keeps it.
+The editor window keeps at least one panel
 (`detachBlocked`, pure; the menu entry is greyed out with its reason). A window that failed to open
 gives its label up (`#failed`), unless dockview refused the URL before the backend saw it. Every open goes through `PopoutState.#open`, which **announces** the window
 (`popoutExpect`) and hands the label it gets to the window that opens (`LabelBook`, a FIFO: `window.open`
@@ -862,7 +868,10 @@ channel in -1..1 rendered as opposing `eq` per-channel gammas (`eq_filter` —
 omitted at 0 so old graphs stay byte-identical; plain saturation/gamma can't
 tint) — and the Titles tab leads with **Title / Lower third /
 Caption** style buttons that create a styled overlay at the playhead with
-fade-in/out opacity keyframes; the caption style matches what
+fade-in/out opacity keyframes (each says in its tooltip what it looks like and where it goes, and that it is one line — the
+lower third's points to the animated Lower third for a name over a role; *Animated* is a disclosure, a chevron that does not turn
+primary when open; the list of what is on the cut keeps its place last, since captions can be hundreds of rows, under an
+*On the cut · N* heading); the caption style matches what
 `generate_captions` writes in its `lines` style, so manual and generated
 captions look alike (`CAPTION_LOOKS` in the same file is only the two
 generate-time labels; their numbers live in `captions.ts`).
@@ -909,10 +918,18 @@ look* (a ghost `Btn` after the chips, off with the reason: no picture selected, 
 room) keeps the
 selection's look as `Look N` and opens its name in place (selected, Enter names it, Escape keeps `Look N`, blur names it; a name that
 cannot be used is said and Enter keeps the field open); a saved chip's right-click is Apply / Rename / Delete, Delete with an Undo
-on its toast that puts it back where it was. A chip click says nothing when all went on (the chip lights). **For the canvas package's
-Preview chip** ("the playhead is outside it — Go to clip", `Preview.svelte`, not built yet): a look put on clips none of which the
-playhead is on sets `ui.lookOffPlayhead` (`{clipIds, epoch}`, `null` when one is under it), `ui.selectionOffPlayhead` is the selected
-clip while the playhead is off it, and `ui.goToClip(id)` seeks its first frame; `look-ops.test.ts` holds all three. An effect added
+on its toast that puts it back where it was. A chip click says nothing when all went on (the chip lights).
+**The Preview's off-playhead chip** ("Playhead is outside broll.mp4 · Go to clip", a HUD button beside the name of what is on screen, `Preview.svelte`
+over pure `off-playhead.ts`): a look put on clips none of which the playhead is on sets `ui.lookOffPlayhead` (`{clipIds, epoch}`,
+`null` when one is under it), `ui.selectionOffPlayhead` is the selected clip while the playhead is off it, and `ui.goToClip(id)` seeks
+its first frame; `look-ops.test.ts` holds all three. **When it shows:** in Color and Motion (`PARKING_WORKSPACES`, where the picture
+is the work) for as long as the selected *picture* is off the playhead — parking puts the playhead on a selection there, so this is
+the playhead moved away on purpose or parking turned off; in **every** workspace only after a look landed off the playhead, until
+the playhead is on one of its clips, the selection has left all of them, or the chip was pressed (that look's epoch is kept in the
+Preview's module scope, since a workspace switch rebuilds the panel; a newer look is news again). So Edit is never nagged by a
+selection alone, which is the point of a click that selects and nothing more. Never while playing (the playhead is passing over
+clips). A look on several clips names the first in time and "and N more"; pressing it goes to that one and blurs the button (Space
+stays the transport's). An effect added
 from a tile brings an open Inspector to the front of its group (`workspace.surface`: a
 closed one is not opened, a window of its own is not raised, and nothing happens when the Inspector is a tab of the library's own
 group, which it would hide), and the Inspector's reveal scrolls to the effect's own row (`data-fx-row`), not only its section.
@@ -943,7 +960,14 @@ tabs — dockview's own was a 1 px outline in the divider colour, invisible), an
 same colour and width as a ring (`--focus-ring`); `outline-ring/50` is gone from the base layer. **Toasts
 are in the theme** (`ui/sonner`): Kerf's scheme (not the OS's, since `ModeWatcher` is not mounted), an
 offset above the status bar, the menu's surface / shadow / radius, a ghost accent action instead of
-sonner's inverse pill, and — one list shared with the notification log, `status-look.ts`: a circle-check, circle-x, triangle, info — a glyph and a 3 px edge in the kind's `-400` hue, with a 12 % wash of it over the toast for success / error / warning (`layout.css`; `status-look.test.ts` holds the stylesheet and both components to the list, and the contrast guard holds the text on those washes to 4.5:1). **Titles are their own items, not part of a clip.** `Timeline.overlays` has always
+sonner's inverse pill, and — one list shared with the notification log, `status-look.ts`: a circle-check, circle-x, triangle, info — a glyph and a 3 px edge in the kind's `-400` hue, with a 12 % wash of it over the toast for success / error / warning (`layout.css`; `status-look.test.ts` holds the stylesheet and both components to the list, and the contrast guard holds the text on those washes to 4.5:1). **An info notice is neutral**: it is Kerf talking (a locked track, a refusal, a hint), and cyan is the agent's, so its glyph and edge are `--info`, which is `--text-secondary` (it was `--agent-300`, so every refusal read as the agent's); and **what the agent did is a kind of its own**, `toast.agent` (a proposal arrived, the project it switched to, the ripple mode it
+moved): the one kind drawn in the agent's cyan (`--agent-300`, the agent's 10 % wash, a `bot` glyph), recorded as `agent` in the log;
+sonner has no type for it, so it is the class `k-agent-toast`, and its glyph is a component the toaster hands over when it mounts
+(`useAgentGlyph`: the module does not import one itself, since bun's tests load it without Svelte). `status-look.test.ts` holds that only
+the agent kind is cyan and that the three agent notices of `+page.svelte` use it. A toast's action (Undo, Review, Show in folder) is
+`--toast-action` (kerf-300), held to 4.5:1 on every toast wash and the agent toast's title on its wash (`TOAST_WASHES` in
+`theme-contrast.ts`): the old kerf-400 read 3.5:1 on Kerf Light's washes. A plain note is a speech bubble (`message-square`) in
+the log, not the bell that opens the log. **Titles are their own items, not part of a clip.** `Timeline.overlays` has always
 been timeline-level, and the UI now says so: the Timeline has a **titles lane**
 (`T`, above V1; `data-title-lane`) where every title / lower-third / caption is a
 block from `start` to `end` (generated captions dashed and dimmer; overlapping
@@ -975,6 +999,40 @@ an existing keyframe within 20 ms, else inserting one carrying the opacity in
 force), because the static `pos_x/pos_y` is not what an animated render reads;
 resizing always writes the static `size`. Pure logic (box math, keyframe upsert,
 row packing, snapping, span trim) is `src/lib/titles.ts`, bun-tested.
+
+**A title is typed where it is drawn** (`Preview.svelte` over pure `title-editor.ts`). A double-click on a title's box, or
+Enter on the selected box (the selected box is `role="button"`, `tabindex=0`; a click that does not drag leaves the keyboard on
+it), opens a field over it in the title's font and size, everything selected. Keys typed there are the field's: the page's key
+handler leaves a text field alone, so Space types a space, Delete and J / K / L edit the text, and the undo key undoes typing, not
+the cut; a key that belongs to an input method's composition (`isComposing`, `keyCode` 229) is the IME's, Enter and Escape
+included. It writes **ONE** edit when it is left — Enter, or focus going elsewhere in the window (a click on the transport, the
+timeline, another panel: the edit lands before the click's own action) — and **none on Escape**; Enter and Escape give the
+keyboard back to the box. **It opens on the text as it is drawn and writes nothing when that is left as it was** (`from` is
+that text): a plain title stored with a break (an agent's `Name\nRole` through `add_text_overlay`) opens with the break as the
+space drawtext draws and its other control characters but the tab dropped, as `clean_drawtext`'s arms do (`drawnTitleText`),
+so no word gap is lost and no box is shown for a character never drawn; a preset's text and subtitle are each flattened as
+`clean_text` draws them (`drawnPresetLine`: a control is a space, then a split on Rust's `char::is_whitespace` set — the
+`White_Space` property, not JS `\s`, which also takes U+FEFF), so a break inside the text stays in the text, no word moves to the
+subtitle, and an edit of the subtitle writes no space into the text. The Inspector's Text fields (a plain title's, a preset's
+Text and Subtitle) show and compare against the same drawn text: an `<input>` given the stored text deleted the break.
+**What the engine would refuse keeps the field open** with what was typed and the reason under it (a preset with no text, a
+text or subtitle over 200 characters, `check_params`'s words, worked out before the field closes); Escape puts the title back.
+A refusal that came from a blur gives the keyboard back to the field, so that note is true, unless focus went to another text
+field. A window that loses focus keeps the field open (`document.hasFocus()` at the blur). It opens only while
+the box is on screen (paused, no proposal previewed: `holdForPreview` says why otherwise) and goes, unwritten, with its box (a play
+started without leaving it, the title gone under an undo or an agent's edit). **What the field may hold is what can be drawn:** a
+plain title is drawtext's, which draws one line (kerf-core's `clean_drawtext` turns LF, CR, CRLF and U+2028 / U+2029 into a space,
+"the overlays are one line"; the GPU preview's text path lays out the same `text_as_drawn`), so its field is one `<input>` and a
+pasted break is the space the render draws (`plainTitleEdit`, whose test reads `text.rs`), with a note under it that a name over a
+role is the animated Lower third. An animated **preset** title draws a second line only as its subtitle (`fade_up`,
+`typewriter`, `lower_third`; not `word_pop`, by `list_svg_presets` and else that rule): its field is a two-row `<textarea>` placed
+where the preset draws its text (`presetTextAnchor`: the lower third from 6 % across and its bar at 74 % down, the others centred,
+from `presets.rs`' layout; `artworkPoint` fits the artwork into the title's box as the engine does), the first line the text and
+the second the subtitle (Enter makes the second line while there is none, then keeps; a paste
+of more lines folds into the second, each preset line being one line too, `clean_text`), written as one `update_svg_overlay` with
+every parameter (`presetEdit`; no text is refused in the engine's words). A custom or template title's text is its source's or its
+template controls' (the Inspector): no field. So the Inspector's title Text stays a one-line `<input>` — a textarea there would
+offer a second line no route draws. The field counts as a page overlay for `routePreview`.
 
 **Transform handles in the Preview** (`TransformHandles.svelte`, pure math in `transform-handles.ts`). The selected clip's
 picture at the playhead (paused, not streaming, no proposal previewed, no trim monitor; not on a locked track, not a 360
@@ -1083,6 +1141,42 @@ in one edit; a number that is not keyed stays so. The dots are buttons named `Po
 The path counts as a page overlay for `routePreview` like the handles. The harness's starter cut moves the b-roll clip
 (position keyed on both numbers at different moments, scale 40 %) so the path is there to see.
 
+**Mask handles in the Preview** (`MaskHandles.svelte`, pure math in `mask-handles.ts`, mounted after the transform handles and
+the motion path with the same `active`). The selected picture under the playhead, when it has a mask and is not on a locked
+track, shows its mask on the picture the mask is cut on: its fractions are of the picture the clip's chain hands the mask's
+`geq` — after the crop, the fit and the clip's own zoom, before the rotation (`video_chain.rs`, `still_graph.rs`) — so the frame is
+the transform handles' picture box, turned with it (`maskFrame`), except a letterboxed layer with an unanimated identity
+transform, whose picture is padded to the whole canvas before the mask is cut (the frame is then the layer). Where the page
+cannot put the handles on the box the export cuts the mask on *and* the paused picture shows it on, it draws none (below). A moved, scaled, cropped or turned clip carries its mask
+with it, and the delivery fit is the geometry's. The outline is drawn with the inner edge of its feather dashed (where the mask is
+fully kept, `1 - feather` of the way out, as the `geq` measures it: `max` of the axes for a rectangle, `hypot` for an ellipse,
+`shapeDistance`). **The centre puck moves it**, **an edge handle sizes it** (the opposite edge stays; **Shift** sizes about the
+centre and keeps a move to one axis), **the feather knob** softens it: it is measured on the mask's vertical axis, at the
+feather's inner edge (`1 - feather` of the half-height up, that edge for both shapes), and drawn `FEATHER_KNOB_OFFSET` (16 px)
+right of that point so it stays clear of the top edge handle at no feather and of the puck at full feather — on a mask under
+`KNOB_CLEAR_HALF_WIDTH` (28 px) a side on screen, past its right edge instead, clear of that edge handle (`featherKnobOffset`); dragged along its
+axis (down softer, up harder, across nothing), measured from where the press began so a press beside it does not jump; snapping (the timeline's toggle, **Alt** inverts, 6 px) brings the
+centre or an edge onto the picture's edges and centre lines and the feather onto a hard edge; a side is held to the engine's
+`0.01..=2`, the centre to the picture. While held the outline is a ghost of the numbers, the part the mask cuts away shaded
+(outside the shape, or inside it when **inverted**), with the transform handles' snap guides and a readout (`· key` when a keyed
+number moves), and on the GPU route a `maskDraft` of the unkeyed numbers that moved. **One edit on release** (`maskWrite`): only
+numbers that changed (rounded to four places, as the transform handles write), the static mask (`set_mask`, built on the clip's
+own) for those that are not keyed, a key at `keyTime` (`set_property_tracks`, `upsertKey`) for those that are, and the pair as
+**one** `apply_edits` revision when a gesture moved one of each; Escape / pointercancel / lost capture / blur abandon it
+(`beginDrag`), as do the clip leaving the playhead mid-gesture and the Preview unmounting mid-drag (a teardown effect; the
+gesture's bookkeeping is `MaskGesture`, which ends once and clears its draft when abandoned). **Precedence:** title boxes and the title field are above the
+mask handles, the mask handles above the transform handles; only the puck, the edge handles and the knob take the pointer, so a
+drag anywhere else on the picture still moves the clip (a mask handle wins where it sits on a crop handle). **Refused, not
+guessed** — no handles, only a note to set the mask in the Inspector (`maskRefusal`): (1) a **letterboxed layer whose transform
+is animated** (a transform number keyed or moved by a behaviour, `Clip::is_animated` = `transformAnimated`) whose pose at the
+playhead is the identity: the export never pads such a clip (`geom_identity = t.is_identity() && !anim`) and cuts its mask on the
+fitted picture, while the scrubbed still and the plan's still mode pad a pose they sample to the identity and cut it on the whole
+frame (`still_graph.rs`' `letterboxed` reads the sampled `tf` alone) — an engine discrepancy, so the paused picture and the file
+put the mask in different places and no handle can be right for both; (2) a Fill & crop picture of the frame's own shape held
+zoomed in (`FitOrder::Uncropped`: the cover is cut to a window around the overlay's reach, `bound_crop`, before the mask is laid
+over it; `coverOverflows` and `heldScale` ported). The handles count as page overlays for `routePreview`. Besides the geometry
+(`pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`heldScale`, `coverOverflows`, `transformAnimated`).
+
 
 **The delivery frame has a frame rate** (`Delivery.fps`, optional, 1..240): what exports, the playback and the stills default
 to, instead of the first clip's (arbitrary in mixed footage). It is part of the frame, so it is chosen where the frame
@@ -1114,7 +1208,18 @@ delivery it draws **safe-area guides** (the platform's top strip / caption rail 
 action column, plus a title-safe box; `settings.safeAreas`, **off by default**, toggled from
 Settings › Preview or the preview context menu, which both write the same
 persisted `Settings.safe_areas` — it is held process-wide in `settings.rs`
-rather than in the engine, since nothing in kerf-core cares about it). The export dialog's "Source" resolution relabels to
+rather than in the engine, since nothing in kerf-core cares about it). Every shape ticked under **Shapes to write**
+(`ui.deliverShapes`) that is not the frame's own draws a **shape guide** over the picture the cut renders (the canvas,
+letterboxed as the handles' is), read from what the export is handed (`formatsFor`: each shape's frame *and its fit*, which
+`Timeline::for_delivery` keeps). A **Fill & crop** shape (`cover`: 9:16, 1:1, 4:5) is a dashed window, `9:16 · cropped`: the centred
+window of that shape a shot filling the frame keeps — smart crop moves it per shot and titles are laid out again for the shape,
+so it is a guide to keep a face or a caption inside the file, not each shot's crop. A **Fit** shape (`contain`: 16:9, or a blurred
+fill) keeps the whole picture with bars, so it has no window, only a label at the top right (`16:9 · whole frame, with bars`). The
+labels are one column at the top right, placed under the HUD's measured height (its chips wrap to more rows in a narrow pane:
+the off-playhead chip, the analysis and proxy pills), never offset from a window's own top; a window's label carries a sample of
+the line it is drawn in (dashed, dotted, solid, in order) (`shape-guides.ts`). The guides are drawn **only while paused** (not playing, not
+streaming) and count as page overlays for `routePreview` only then, so ticking a shape never sends the GPU preview or GPU playback
+to the JPEG during a play. The export dialog's "Source" resolution relabels to
 **Project frame (WxH)** so the two surfaces cannot silently disagree. The dialog
 is **preset → destination → shapes to write → picture → sound → platform check → Advanced encoding** (the preset select is grouped Video / Social / Master / Audio, each described in a plain sentence of what you get and what it costs — `presetsByGroup`), with a
 `Quality` select of three named CRF points (Smaller file / Balanced / Higher
@@ -1407,15 +1512,53 @@ pass (the default; `exportVariants`' `singlePass`), which the progress text show
 instead of `1/3 ·`; an export rendered in parts (`ExportProgress.part`, `export-progress.ts`'s `exportPartLabel`)
 adds `rendering part 2 of 5 ·` / `encoding ·` in front of the percentage (the dialog, the Deliver panel, the status bar); a stopped single pass rejects with `export cancelled; all N files were removed`, which
 the dialog's toast repeats. The
-**Transcript tab** of the library (`TranscriptPanel.svelte`, over the pure, bun-tested
-`src/lib/transcript.ts`) **is an editing surface** (its selection is drawn on the timeline lanes from `ui.transcriptSpans`,
-`{clip_id, track_id, start, end, cut}[]` in timeline seconds, which the panel is to publish — nothing writes it on this branch yet — and the timeline only draws): lines resolve to the clip carrying them,
-click seeks, the playhead line highlights, and `×` cuts the sentence from the timeline
-(`cut_clip_range`, over its words' bounds when it has words, so the pauses either side stay); cut
-lines render struck through. A line resolves to the clip showing most of its cut range (not its
-midpoint), so a line whose words are gone reads as cut. With two or more speakers a label heads each
+**Transcript tab** of the library (`TranscriptPanel.svelte`, over the pure, bun-tested `src/lib/transcript.ts` and
+`src/lib/transcript-select.ts`) **is text you select and cut**. Its pieces are a line's words when the line has word times, else
+the whole line (`layoutTranscript`; both it and the filter draw `wordsOf`, so a match is a word on screen). Click a word to move the
+playhead to it (it does not play), drag or Shift-click to select a run, a line's time selects the line, a double-click too; the drag is `beginDrag`, writes
+nothing, and Escape / pointercancel / blur put back the selection there was. **The list is one tab stop** (roving tabindex on the
+`role="option"` lines; the × on a line is pointer-only, `tabindex=-1`, and the bar under the list is the keyboard's way to
+it — it was a button per line plus an × per line): ↑ ↓ take the line before / after whole, ← → step a word or collapse a
+selection, Shift extends (a line at a time from the anchor, a whole line staying whole), Enter moves the playhead to the selection,
+Escape lets it go; Delete, Select all and Copy are whatever keys `edit.delete` / `edit.rippleDelete`, `edit.selectAll` and
+`edit.copy` are bound to (`listIntent` asks `settings.actionFor`) and are taken before the page sees them (Copy with nothing
+selected too: it is not the timeline's from here). A line's × and the selection bar's buttons never take the focus from a press
+(`onmousedown` `preventDefault`, the line or the list's tab stop focused instead; pressed from the keys, the bar's give it back to
+the list once the edit is done, unless the focus has gone somewhere else meanwhile, the filter say): a × that kept it was pressed
+again by Space (play) — also after a press slid off it, which fires no click — and one that blurred handed the next Delete or
+arrow to the timeline. The toolbar's Export .srt, Label speakers and Show all are ordinary buttons and do take it. The option is named by `aria-labelledby` (its time and words), not by
+the buttons in it; the selection's count is a polite live region mounted all along (inside the bar it came and went with
+the selection, so its first words were never announced). **A selection is cut as ONE
+revision** (`planCut` → `editor.applyEdits`): each run of selected pieces (a line the filter hides ends a run) is one source span
+from its first word's start to its last word's end — the pauses inside it go, those either side stay — and every part of it on the
+timeline is a `cut_clip_range` of one clip that shows it, the first by track, then time, its linked partners losing the same
+stretch; another clip showing the same footage is left alone (drawn `cut: false`). By track and `not "the sound first"`: a linked
+cut closes up only the named clip's own track and on its partners' tracks moves only linked clips, so naming the interview's sound
+on A1 left the b-roll on V1 standing behind a gap. The ops run latest on the timeline first, so the piece before each cut keeps
+its clip's id and no op needs a `"$K"` reference; it is one op per clip a run touches, so only a selection over more than
+`MAX_EDITS` (300, `MAX_USER_OPS`) pieces of the cut is refused, before asking, as is one on a locked track. The plan's spans are
+`ui.transcriptSpans` while something is selected, cleared when the panel goes. Everything that looks clips up reads one
+`indexClips` per timeline (clips by footage start for halving, link groups); the plan
+subtracts only the stretches a part overlaps — the first version re-scanned every clip per part and per partner, 226–498 ms a
+timeline change on 2,000 lines over 600 linked pairs, now a few ms (`a long transcript` in the test bounds it loosely).
+**What is gone is struck through word by word** (`goneTokens`: no clip of the asset shows more than `SHOWN_EPS` = 1e-6 s of it
+— `clipShowing` holds the same — because a linked partner's piece comes out of a cut at `0.30000000000000004` or
+`4.899999999999999`, and with "any overlap" the last cut word stayed unstruck and read "1 word · 0.0 s").
+Cut words stay struck through and inert: the cut's toast has Undo (`undoAction`, acting only while the cut is the newest edit),
+and a struck line's tooltip says what was cut comes back with Undo, the key read from the registry. **Restoring a cut from the
+transcript is deliberately not offered.** The one way the page has, a rippling `trim` of the piece before the cut, is not the cut
+undone: its ripple moves clips the cut left standing on the partners' tracks, and the sync lock moves clips on other tracks and can
+shorten a linked sound there (`settle_followers`), which no trim gives back. A version that offered it under ever tighter rules
+kept being found wrong by independent probes on the real engine (341 of 6,105 offers at the last). It needs a kerf-core op,
+roughly `restore_source_range(asset_id, from, to)`: re-insert the span into the piece it was cut from, rippling only what the
+original cut closed.
+The filter
+(`filterTranscript`) is `search_transcripts`' phrase match and folding (`transcript-search.ts`'s `matches`, its last word a
+prefix so it narrows while typing): it narrows the lines and underlines the words. A line still resolves to the clip showing most
+of its cut range (not its midpoint), so a line whose words are gone reads as cut. With two or more speakers a label heads each
 change of speaker and a select filters the lines to one; a transcript with no speakers offers **Label
-speakers** (`ui.refineTranscript` → `refine_transcript`, shown and stoppable like an analysis pass).
+speakers** (`ui.refineTranscript` → `refine_transcript`, shown and stoppable like an analysis pass). The harness's interview has
+word times on its first two lines and none on the third, so both kinds can be walked.
 When it is *empty* it says which
 of the five reasons applies (nothing selected / no backend / model not downloaded /
 not analyzed / no speech) and offers the matching action — a model picker + download,
@@ -1920,7 +2063,19 @@ General — and a **search box** on top of the rail. A section is a component of
 hides every row it does not match (`useFilter()` context, `settings-filter.ts`), the panel then shows each section with a match under its
 heading (counts on the rail; a rail click scrolls to the section), Escape clears the box before it closes the dialog.
 `settings-index.test.ts` scans the section files and holds rows and index to each other, so a row that cannot be found, or an entry
-nothing answers to, fails a test. Where each setting lives (**every control is wired end to end**):
+nothing answers to, fails a test. **A row says what it does in two lines**: its `hint` (an attribute or a snippet) is held to 190 characters by
+the same test, about two lines in the narrowest text column; what else there is to know is the row's `detail`, behind a **More** button at the
+end of the hint (`aria-expanded`, `aria-controls`; *Less* closes it) — the Inspector's notes' button, not a tooltip a keyboard cannot reach — and
+a check of this machine or the server's state is the row's `now` snippet, under the words and their More (descriptions ran to four and five
+lines). The guard **fails closed**: an expression in a row's words must be a string literal, a ternary of literals (`+` is a sum), or
+`TABLE[key]` with the table in the same file, else the test fails and says how to write it; a value that is not words (a time, a count) is
+listed with its width (`VALUES`), and words kept in another module are measured from it (`ELSEWHERE`: Preview source reads
+`PREVIEW_SOURCES`). A row's `now` line has its own bound, 120 characters a run of words; the transcription's on / off line is the
+speech-model row's `now`, one line. Each More is named for its
+row (`More about Reset all settings`). A lone button on the right of a row takes a 128 px column (`SettingRow`'s `.ctl.side:has(> .k-btn:only-child)`), so Open logs / Show
+file / Reset layout… / Reset all… line up instead of four ragged left edges. The Keyboard page opens under the same heading and blurb as every
+other section (`SettingsDialog` hands it its `sectionHead` snippet; its own search, for actions and keys, stays, since the dialog's search does
+not index shortcuts). Where each setting lives (**every control is wired end to end**):
 **General** — *Time display* (`time_display`: timecode / seconds; `settings.setTimeMode` sets `timeDisplay.mode`, which every readout
 follows, and is read back on launch), *Reopen the last project* (`reopen_last_project`) and *Recent projects* (the list `recentProjects`
 prunes, with *Clear* behind a confirm; the same list is File › Open Recent). **Appearance** — the theme library (pick one and it is in use at once; per
@@ -1934,7 +2089,10 @@ image* (`placementOut(asset, still_seconds)` is the source end of every single p
 Inspector's, the empty Preview's and a bin drag — *Append all* is the backend's `concatenate` and keeps its default) and *Length of a new
 title* (`addTitleHere` — the titles lane's +, *Edit › Add title at playhead* — and *Add text*). **Preview & playback** — proxy size and preview source (`ChoiceChips`, the one radio-chip
 component: one tab stop, arrows move; proxy size only moves focus because choosing one rebuilds every proxy), safe areas, the GPU preview
-and its status line. **Performance** — the CPU limit as three named budgets over a slider, read back as "9 of 12 cores for Kerf · 3 left".
+and its status line. **Performance** — the CPU limit as three named budgets over the kit's `SliderRow` (a field to type in, one write on release, double-click back
+to Balanced; it was a bare range with a readout), read back as "9 of 12 cores for Kerf · 3 left"; while it is dragged or stepped the presets,
+the cores and the words follow it (`onLive`, counted by `threadsFor` in `cpu-budget.ts`, the mirror of the engine's `threads_for` that
+replays its tests), and what is written is on the presets' 5 % steps (`snapPercent`: a typed 33 is 35).
 **Analysis** — a master "analyze on import" and one switch per kind (`auto_analysis`; the same set decides what an agent's `analyze_asset`
 runs when it names no steps), the **speech model** (select, status, *Download now* with a progress bar showing bytes and a **Stop**:
 `ui.fetchSpeechModel` / `ui.stopModelDownload` over `model-progress`, a stopped download is a notice, not an error) and the voiceover
@@ -1996,13 +2154,19 @@ available and opens `UpdateDialog` (release notes, download progress, then
 banner). The download **holds the dialog still** (`busy`, no Hide): on Windows the plugin's `downloadAndInstall` launches the
 installer and exits the app when it is done, past every close guard, so a hidden download could take unsaved work and a running
 export with it, silently. **Install asks first, on Windows only** (`installPrompt(risk, isWindows())`, `confirm-copy.ts`; macOS and Linux do not exit after the
-download — the update waits for *Restart now*, which asks about unsaved work itself — so they keep the plain flow and the neutral footer
-`downloadingNote`): with an unsaved project the three-button *Save… · Install anyway · Cancel*, with only an export, an analysis or an import
+download — the update waits for *Restart now*, which asks about unsaved work itself — so they keep the plain flow; `downloadingNote` is
+then null, and on Windows it is *Kerf may close when the download is done, to install it.* under the progress bar, never a footer line that
+repeats the title): with an unsaved project the three-button *Save… · Install anyway · Cancel*, with only an export, an analysis or an import
 (or 360 stitch) running a two-button one saying it will be stopped, and nothing at stake no question; `install()` itself ignores a second press while one runs. The line over the body reads `Current 0.24.0 → 0.25.0 · 1 Oct 2026`
 (`versionLine`, not "Installed … →"); a failed *check* is titled
 "Couldn't check for updates", never "up to date", says so in a sentence with the raw error under a
 *Details* disclosure, and the AppImage fallback note shows only for a failed install on Linux
-(`isLinux`, `keymap.ts`) — `update-copy.ts`); the
+(`isLinux`, `keymap.ts`) — `update-copy.ts`). **The card does not move between available, downloading and installed**: the Modal
+centres it, so while an update is on offer (`u.update`; checking, up to date and a failed check keep their own height) the body keeps the
+tallest height it has had (a `ResizeObserver` floor read unrounded from `borderBoxSize` — `offsetHeight` rounds, and a floor half a pixel
+over the body grew it and logged a ResizeObserver loop as an error — never less than
+`BODY_MIN_PX` = 140, the tallest of downloading and installed with the unsaved warning on two lines) and the footer keeps the buttons' height
+while the download leaves it empty; its warnings are `Icon`s, not a typed ⚠. The
 dialog auto-opens the first time a given version is seen (remembered under
 `kerf.update.seen` in localStorage) so declining doesn't nag every launch. The
 `Update` handle the plugin returns stays module-local in `api.ts`, which hands the
@@ -2242,7 +2406,9 @@ assets changes and after a setting that moves what a status means. The **status 
 the frame under the playhead is decoded from (`preview from proxy (1280 px)`, `preview from original (proxy 42%)`, in red `(proxy failed)`,
 `preview waiting for proxy (42%)` under Proxy only, which also puts a badge in the Preview pane —
 `previewSourceNote`, judged from the statuses already held, nothing asked per frame; while that proxy is building or waiting (`queue`) the note is a
-button that opens the *Proxy queue* panel, as the bin's proxy badge is for those two states and the Preview's waiting chips are). Its **context menu is the actions only** — the facts moved to the Inspector (`AssetInspector`, `asset-facts.ts`: the
+button that opens the *Proxy queue* panel, as the bin's proxy badge is for those two states and the Preview's waiting chips are, and is
+underlined (dotted) so it reads as a way somewhere before the pointer is over it). **The status bar is one typeface**: the project's path
+was mono beside a sans bar, now everything is the UI face with tabular figures. Its **context menu is the actions only** — the facts moved to the Inspector (`AssetInspector`, `asset-facts.ts`: the
 frame, rate, codec, audio, projection, the stitched lens pair, the use count, the import date, how much of the analysis has run
 and what it found, the proxy's state), which shows the selected asset when no clip or title is selected. The menu: add at the
 playhead / append, the audio action — labelled for what the backend will do (`extract_audio` or, for an asset not
@@ -2519,7 +2685,7 @@ change. The harness answers colour bars (`harnessScopes`).
 
 ## Sound FX panel
 
-`SoundFx.svelte`, dock id `sfx`, title **Sound FX** (minimum 300 × 220), a tab of the mixer's group in the Audio preset (a layout saved
+`SoundFx.svelte`, dock id `sfx`, title **Sound FX** (minimum 300 × 260), a tab of the mixer's group in the Audio preset (a layout saved
 before it is given it there by the same migration as the mixer; `UNSTAMPED_OFFERED` leaves it out) and in the Window menu. Its state is the
 singleton `sfxPanel` (`sfx-panel.svelte.ts`: the catalogue, search and category, the picked kind and its draft spec, gain, the audition, the
 auto-design list and its ticks) because a workspace switch rebuilds the panel. The catalogue is read **once, from `onMount`** (never an
@@ -2529,7 +2695,18 @@ out of the grid, shown with a plain glyph and sketch in a suggestion row, and in
 are `sfx.ts`'s catalogue and spec rules, the bridge is `api.ts`' (see *Sound effects bridge*).
 
 **Library.** A search (every word must be in the name, kind, category or description; Escape clears it) and `ChoiceChips` for All /
-Transitions / Impacts / Builds / UI / Textures over a grid of `SfxTile`s (a `Tile` made taller; the grid is a `role=listbox`, one tab stop,
+Transitions / Impacts / Builds / UI / Textures over a grid of `SfxTile`s. **The head stays in sight and is one line when narrow**: it is
+`position: sticky` at the top of the scroll, so a short panel scrolls the sounds under the search; it is a container of its own (`sfxhead`:
+side by side it is only the sounds' column wide), and under `SFX_CHIPS_PX` (400 px of its content) the chips — which would wrap to a second
+line — give way to a category `select` beside the search (`.k-select`, the same choice; only one of the two is on screen). At 300 × 220 that left about 88 px of sounds between the head and the bar where two rows of chips had left 17
+(`sfx-panel.test.ts` holds the container queries to `SFX_SIDE_BY_SIDE_PX` / `SFX_CHIPS_PX`). **Nothing that takes focus stays under the
+sticky head**: a browser counts an element behind it as in view, so an arrow up the grid or a Tab into the shape could land out of sight;
+the scroll keeps the head's measured height free at its top (`scroll-padding-top: var(--sfx-head)`) and a **keyboard** focus under it is
+scrolled out (`focusin` → `scrollIntoView({ block: 'nearest' })` only for `:focus-visible`). Not a pointer click (it lands on what the pointer
+can see; scrolling made a half-hidden tile jump 30 px), not the grid itself (a click in a gap or an empty cell focuses it, and it is taller
+than the scroll: its bottom edge was lined up and the Shape left view), not anything taller than the scroll, and not a focus coming back
+to the element it left (`relatedTarget` null and the same target: Chrome re-fires `focusin` when the window, a popout or a native dialog
+gives focus back, which snapped the panel back to a tile scrolled away from). The panel's minimum is 260 tall: the head, two rows of tiles and the bar. An `SfxTile` is a `Tile` made taller (the grid is a `role=listbox`, one tab stop,
 arrows / Home / End move focus by what is drawn per row — `gridStep`). A tile is a glyph (`SFX_GLYPHS`, an `icons.ts` key), the name and an
 envelope **sketch** (`sketchOf`: a mirrored path from a small per-kind envelope — nothing is rendered and nothing is random — with a
 dashed tick at the hit point, mirrored by Reverse), drawn in the category's theme token (`CATEGORY_HUES`). Click picks and auditions;
@@ -2547,7 +2724,8 @@ picture can still be refused by the engine, in its words, as a toast). A panel i
 (`popout.isDetached('sfx')`: its pointer is that window's, a drop would be read against the wrong lanes) — there a sound is added at the
 playhead; the click that ends a drag is not a pick (a flag cleared 60 ms later, so a cancelled pointer cannot leave it set).
 
-**Shape.** `SfxShape` (shared with the Inspector): Length (the kind's min..max), Pitch (±12 st), Intensity, Tail, optional Gain (dB),
+**Shape.** `SfxShape` (shared with the Inspector): Length (the kind's min..max), Pitch (±12 semitones, written `3st`: a row's unit follows its
+number with no space, as `0.0dB` and `1.00s` do; the summary line under it is prose and keeps its spaces), Intensity, Tail, optional Gain (dB),
 Reverse, Variation (`nextSeed`) — `SliderRow`s, so a drag is one change on release and Escape drops it. In the panel a change goes to the
 **draft** only; nothing is written to the cut until Add, and a released slider re-auditions. **Audition** (`previewSoundEffect` → the WAV's
 bytes → `Auditioner` in `sfx-audition.ts`: its own `AudioContext`, one sound at a time, a second press or a new sound stops the old, a
@@ -2564,7 +2742,8 @@ and selects the placed clips; the toast offers Undo.
 
 **Auto sound design** (`SfxAuto`): density chips (Subtle / Balanced / Punchy, each saying what it counts) and a category, **Find moments**
 (`suggestSoundEffects`, a read; a newer find overtakes an older; off with nothing on the timeline and while a proposal is previewed,
-since moments are read from the live cut) → working (`ProgressBar`), error
+since moments are read from the live cut; it and **Add N effects** are `Btn sm`, the size of Variation beside them, and only the pinned bar's
+Audition / Add at playhead are the larger footer buttons) → working (`ProgressBar`), error
 (`EmptyState` + Try again + a toast), empty (`nothingFoundLine`) or a list of rows (time as the user's timecode, kind glyph, kind, source,
 gain, the reason, a checkbox, and a jump button that seeks the playhead). Everything is ticked at first; All / None; **Add N effects** is
 one `addSoundEffects` with the ticked placements as the engine suggested them. A list belongs to the cut it was found on (`stampOf` of the
@@ -2591,17 +2770,25 @@ no layout is offered it (`UNSTAMPED_OFFERED`, `insertPanel` have nothing to do) 
 panel the user opened (`layout.test.ts`); it goes to a window of its own like the others (the panel's code runs in the editor window: it uses
 `intersectionObserverFor`, never the global `window`).
 
-**What it says** (`proxy-queue.ts`, pure and bun-tested; `get_proxy_queue`'s `ProxyQueue`). A header: `214 proxies`, then `about 42 min, done ~15:20` (the
-duration rounded as it is sure of — `fmtEta` — and the clock time to the minute in the user's own way of writing one, with the day when it is not
-today: `clockTime`) or `estimating…` while the engine has no rate; the pipeline (`Software` / `Fast (GPU)`); **Pause / Resume**; **Cancel all**; and one line
-that says why nothing moves — paused (the build under way finishes, nothing new starts) or `Waiting on an export or another job you started.`
+**What it says** (`proxy-queue.ts`, pure and bun-tested; `get_proxy_queue`'s `ProxyQueue`). **One way to say how long**: every wait on a proxy — the
+queue's rows and header, the Preview's chip, the bin's badge, the Inspector's strip — says `about 42 min left` (`etaText` over `fmtEta`, which rounds the
+duration as it is sure of); they said `3 s left`, `done in 21 s`, `about 2 min, done ~2:51` and `about 0:43 left`. A header of three short lines at most,
+so a short panel keeps its height for the list (64 px at 280 and 380 wide, where it was 100): `214 proxies · built on the CPU` (`pipelineLine`; it said
+`Encoder [Software]`, whose meaning was only in its tooltip, which `pipelineHint` still is; under 340 px of panel it goes rather than end in an
+ellipsis, and with nothing queued it is not said) with **Pause / Resume** and **Cancel all** beside it (Cancel all only with something
+to cancel, so a paused, empty queue reads on one line beside Resume), then across the width `about 42 min left, done around 15:20` (the clock time to the
+minute in the user's own way of writing one, with the day when it is not today: `clockTime`) or `estimating…` while the engine has no rate; with
+nothing queued and nothing paused there is nothing to steer, so the two buttons are not drawn (a keyboard Resume that empties the header puts focus on the
+panel); and one line that says why nothing moves — paused (the build under way finishes, nothing new starts) or `Waiting on an export or another job you started.`
 (`waiting_on`; the time is then `then about 42 min`, with no clock time, since the engine counts it from when the machine is free). A job's `eta_secs`
 is seconds from the moment the queue was read, so the clock time is anchored at `readAt` and does not drift while the answer ages; a job with no
 estimate makes none up (a build says `estimating…`, a job waiting says nothing; its tip says why, e.g. the queue is paused). The rows are the jobs in
-run order: position, name, `3840×2160 · 1:30`, `done in 5 min` (a build: `7 s left`, a progress bar and `42% · about 12× real time`). The speed is
+run order: position, name, `3840×2160 · 1:30`, `about 5 min left` (the same words for a build, which adds a progress bar and
+`42% · about 12× real time`; a waiting job's time counts the jobs before it, and its tip says so). The speed is
 `rate / (width × height)`, the rate the estimates themselves use, and is **only said for a build running on the pipeline that rate was measured on** with a
 picture size to weigh it by (`realTimeSpeed`); a job on another pipeline than the queue's says which instead. Row actions: **Build next**
-(`prioritize_proxy`; not on the first job waiting nor on a build — `canPrioritize`) and **Cancel** (`cancel_proxy`, icon buttons whose names carry the
+(`prioritize_proxy`, an arrow up to a line and its words where the panel has room — from 360 px; the glyph and its tooltip below that —
+its name beginning with them; not on the first job waiting nor on a build — `canPrioritize`) and **Cancel** (`cancel_proxy`, icon buttons whose names carry the
 asset's); **Failed (N)** lists `FailedProxy` with the reason as a sentence and **Rebuild**. Cancel all asks first (`cancelProxyQueueCopy`, buttons *Cancel all* /
 *Keep building*; destructive, `data-quiet`). A queue of hundreds draws `ROW_CAP` (100) rows and `and 114 more` with **Show 100 more**: rows are keyed by asset,
 so a job that moves keeps its element, but a moved element loses focus, so after a keyboard Build next focus is put back on the job and after a keyboard Cancel it goes to the row now in its place. A pointer click blurs the button

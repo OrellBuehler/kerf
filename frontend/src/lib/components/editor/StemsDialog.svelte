@@ -5,6 +5,7 @@
 	// dialog says so up front, then names each stage as it runs — the voiceover dialog's arrangement.
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import Icon from './Icon.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { cancelStems, onStemsProgress, stemsStatus } from '#lib/api';
@@ -121,9 +122,10 @@
 			<div style={boxCss}>{note}</div>
 		{:else if statusError}
 			<div
-				style="font-size:12px;color:var(--red-400);background:color-mix(in srgb,var(--red-600) 14%,transparent);border-radius:var(--radius-sm);padding:8px 10px"
+				style="display:flex;align-items:flex-start;gap:6px;font-size:12px;color:var(--red-400);background:color-mix(in srgb,var(--red-600) 14%,transparent);border-radius:var(--radius-sm);padding:8px 10px"
 			>
-				⚠ Couldn't check what is already downloaded — {statusError}
+				<span style="flex:none;margin-top:1px"><Icon n="alert-triangle" s={13} /></span>
+				<span>Couldn't check what is already downloaded — {statusError}</span>
 			</div>
 		{/if}
 	</div>

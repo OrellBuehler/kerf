@@ -76,7 +76,13 @@ describe('by token, and folded', () => {
 		expect(panel.some((f) => f.fg === 'text-primary')).toBe(true);
 		expect(panel.some((f) => f.fg === 'text-muted')).toBe(true);
 		for (let i = 1; i < panel.length; i++) expect(panel[i - 1].ratio / panel[i - 1].min).toBeLessThanOrEqual(panel[i].ratio / panel[i].min);
-		expect(by.get('kerf-500')).toBeUndefined();
+		// A token in the list that carries no main or muted text has no findings: the review's "added" hue, an outline and a chip.
+		// (Neither the amber nor the agent's hue will do: the amber is under the transcript's selected words, the agent's wash
+		// under the agent toast's title — and so each is named in a finding of the text that sits on it.)
+		expect(PAIRS.some((p) => p.fg === 'diff-add' || p.bg === 'diff-add')).toBe(true);
+		expect(by.get('diff-add')).toBeUndefined();
+		expect(by.get('agent-500')!.map((f) => f.what)).toEqual(['agent toast']);
+		expect(by.get('kerf-500')!.some((f) => f.what === 'selected words in the transcript')).toBe(true);
 		expect(findingsByToken([]).size).toBe(0);
 	});
 

@@ -118,6 +118,8 @@ export const WARNING_SURFACE: Tint = { css: 'warning-surface', hue: 'orange-500'
 export const DANGER_SURFACE: Tint = { css: 'danger-surface', hue: 'red-500', weight: 0.12 };
 export const AGENT_SURFACE: Tint = { css: 'agent-surface', hue: 'agent-500', weight: 0.1 };
 export const SELECTION_FILL: Tint = { css: 'selection-fill', hue: 'kerf-500', weight: 0.16 };
+/** The transcript's selected words (`TranscriptPanel`): a text selection, stronger than the timeline's wash. */
+export const TRANSCRIPT_SELECTION: Tint = { css: 'transcript-selection', hue: 'kerf-500', weight: 0.28 };
 export const DIFF_REMOVE_SURFACE: Tint = { css: 'diff-remove-surface', hue: 'diff-remove', weight: 0.14 };
 /** The scopes are drawn on the preview matte in the text-on-video colour: their numbers and legend at 72 %, their graticule
  *  lines at 22 % (`--scope-label`, `--scope-graticule`). Both are the user's to edit (the matte and the text colour), so a
@@ -126,6 +128,9 @@ export const SCOPE_LABEL: Tint = { css: 'scope-label', hue: 'text-on-video', wei
 export const SCOPE_GRATICULE: Tint = { css: 'scope-graticule', hue: 'text-on-video', weight: 0.22 };
 /** A graticule is ruled lines you can see, not text: it need only stand off the matte. */
 export const GRATICULE = 1.5;
+
+/** The washes a toast is drawn on: success, error, warning and the agent's (`layout.css`). */
+export const TOAST_WASHES: Tint[] = [SUCCESS_SURFACE, DANGER_SURFACE, WARNING_SURFACE, AGENT_SURFACE];
 
 /** What a tint is once it sits on a surface. */
 export const SURFACES_UNDER_TINTS: ColorToken[] = [...PANELS, 'surface-inset', 'surface-hover'];
@@ -136,6 +141,7 @@ export const TINTED: TintPair[] = [
 	{ fg: 'red-400', tint: DANGER_SURFACE, min: READING, what: 'danger badge, failed analysis chip' },
 	{ fg: 'agent-300', tint: AGENT_SURFACE, min: READING, what: 'agent badge' },
 	{ fg: 'kerf-200', tint: SELECTION_FILL, min: READING, what: "amber badge (a running proxy or analysis, the preview's file name)" },
+	{ fg: 'text-primary', tint: TRANSCRIPT_SELECTION, min: READING, what: 'selected words in the transcript' },
 	// The timeline toolbar's lit toggles (snap, ripple, fades, heights, overview, delivery frame) draw
 	// kerf-300 on the selection wash; the toolbar is a panel, so the hover surface is not under it.
 	{ fg: 'kerf-300', tint: SELECTION_FILL, min: READING, what: 'lit toggle in the timeline toolbar', on: PANELS },
@@ -147,6 +153,10 @@ export const TINTED: TintPair[] = [
 	{ fg: 'text-secondary', tint: SUCCESS_SURFACE, min: READING, what: 'success toast description', on: ['surface-raised'] },
 	{ fg: 'text-secondary', tint: DANGER_SURFACE, min: READING, what: 'error toast description', on: ['surface-raised'] },
 	{ fg: 'text-secondary', tint: WARNING_SURFACE, min: READING, what: 'warning toast description', on: ['surface-raised'] },
+	{ fg: 'text-primary', tint: AGENT_SURFACE, min: READING, what: 'agent toast', on: ['surface-raised'] },
+	{ fg: 'text-secondary', tint: AGENT_SURFACE, min: READING, what: 'agent toast description', on: ['surface-raised'] },
+	// A toast's action label (`--toast-action`, kerf-300) on each kind's wash.
+	...TOAST_WASHES.map((tint): TintPair => ({ fg: 'kerf-300', tint, min: READING, what: 'toast action (Undo, Review, Show in folder) on its wash', on: ['surface-raised'] })),
 	{ fg: 'text-primary', tint: DANGER_SURFACE, min: READING, what: 'agent connection banner' },
 	{ fg: 'text-primary', tint: WARNING_SURFACE, min: READING, what: 'keyboard conflict prompt' },
 	{ fg: 'text-secondary', tint: DIFF_REMOVE_SURFACE, min: READING, what: 'stale proposal note' },

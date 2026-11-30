@@ -5,7 +5,7 @@
 	// row says who has it and offers to swap or to unbind them. Only what is
 	// changed from the defaults is stored (`keymap.ts`), so Reset puts a row — or
 	// everything — back to following them.
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import { settings } from '#lib/settings.svelte';
@@ -26,6 +26,8 @@
 		type Rebind
 	} from '#lib/keymap';
 	import { tip } from '#lib/tip';
+
+	let { heading = undefined }: { heading?: Snippet } = $props();
 
 	const platform = settings.platform;
 
@@ -242,8 +244,9 @@
 
 <div bind:this={root} style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column">
 	<div
-		style="flex:none;padding:12px 16px 10px;border-bottom:var(--line-width) solid var(--border-subtle);display:flex;flex-direction:column;gap:8px"
+		style="flex:none;padding:14px 18px 10px;border-bottom:var(--line-width) solid var(--border-subtle);display:flex;flex-direction:column;gap:8px"
 	>
+		{#if heading}<div>{@render heading()}</div>{/if}
 		<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)">
 			<span>Preset</span>
 			<select
@@ -344,7 +347,7 @@
 		{/if}
 	</div>
 
-	<div style="flex:1;min-height:0;overflow-y:auto;padding:4px 16px 16px">
+	<div style="flex:1;min-height:0;overflow-y:auto;padding:4px 18px 16px">
 		{#each groups as g (g.id)}
 			<div
 				role="heading"

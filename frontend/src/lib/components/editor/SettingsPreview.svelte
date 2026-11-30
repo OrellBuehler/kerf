@@ -40,11 +40,13 @@
 	});
 </script>
 
-<SettingRow id="proxy-size" label="Preview proxies" stacked>
-	{#snippet hint()}
-		Kerf makes a lightweight copy of each video so scrubbing stays smooth, even with 4K or 5K footage. Exports always
-		use your original files.
-	{/snippet}
+<SettingRow
+	id="proxy-size"
+	label="Preview proxies"
+	hint="Kerf makes a lightweight copy of each video so scrubbing stays smooth, even with 4K or 5K footage. Exports always use your original files."
+	detail="The size is the width of the copy in pixels. 1280 is the default: sharp enough to judge framing, light enough to scrub. 360 footage keeps its wider ratio. Copies made at another size stay on disk until you delete them from the bin."
+	stacked
+>
 	<ChoiceChips
 		label="Proxy size"
 		options={PROXY_SIZES.map((p) => ({ value: p.size, label: p.label, hint: p.hint }))}
@@ -53,19 +55,20 @@
 		follow={false}
 		testid="proxy-size"
 	/>
-	<p style="margin:8px 0 0;font-size:12px;line-height:1.55;color:var(--text-muted)">
-		Width of the copy in pixels. 1280 is the default: sharp enough to judge framing, light enough to scrub. 360 footage
-		keeps its wider ratio. Copies made at another size stay on disk until you delete them from the bin.
-	</p>
 </SettingRow>
 
-<SettingRow id="proxy-encoder" for="sw-proxy-encoder" label="Fast (GPU) proxies">
+<SettingRow
+	id="proxy-encoder"
+	for="sw-proxy-encoder"
+	label="Fast (GPU) proxies"
+	detail="It decodes and encodes on the graphics card, two copies at a time. Footage it can't handle exactly (HDR, rotated or interlaced clips, anything but MP4 and MOV) is still built the usual way, and so is any proxy whose fast build fails its check. Proxies you already have are kept."
+>
 	{#snippet hint()}
-		Builds the copies on the graphics card from decode to encode, two at a time, instead of on the processor. Much
-		faster where it works; the files are a little larger. Footage it can't handle exactly (HDR, rotated or interlaced
-		clips, anything but MP4 and MOV) is still built the usual way, and so is any proxy whose fast build fails its
-		check. Proxies you already have are kept.
-		<span data-testid="fast-gpu-status" style="display:block;margin-top:8px;color:var(--text-muted);font-family:var(--font-mono)">
+		Builds the copies on the graphics card instead of the processor: much faster where it works, the files a little
+		larger.
+	{/snippet}
+	{#snippet now()}
+		<span data-testid="fast-gpu-status" style="display:block;color:var(--text-muted);font-family:var(--font-mono)">
 			{#if !fast || !fast.checked}
 				Checking this machine…
 			{:else if fast.available}
@@ -105,13 +108,13 @@
 	/>
 </SettingRow>
 
-<SettingRow id="safe-areas" for="sw-safe-areas" label="Shade the safe areas over the preview">
-	{#snippet hint()}
-		Where a phone's own interface covers a vertical or square cut: the status strip at the top, the caption rail along
-		the bottom and the action buttons on the right, plus a title-safe box inset from every edge. Keep faces and text out
-		of the shaded zones. A guide only — nothing is cropped, and a 16:9 project draws none. The preview's right-click
-		menu toggles the same setting.
-	{/snippet}
+<SettingRow
+	id="safe-areas"
+	for="sw-safe-areas"
+	label="Shade the safe areas over the preview"
+	hint="Where a phone's own interface covers a vertical or square cut. Keep faces and text out of the shaded zones."
+	detail="The status strip at the top, the caption rail along the bottom and the action buttons on the right, plus a title-safe box inset from every edge. A guide only: nothing is cropped, and a 16:9 project draws none. The preview's right-click menu toggles the same setting."
+>
 	<Switch
 		id="sw-safe-areas"
 		label="Shade the safe areas over the preview"
@@ -122,15 +125,14 @@
 
 <SettingRow id="gpu-preview" for="sw-gpu-preview" label="GPU preview (experimental)">
 	{#snippet hint()}
-		Draws frames the GPU compositor can render exactly in a native surface instead of FFmpeg's JPEG, including fades,
-		dissolves, dips, slides and pushes. Anything it can't draw, such as an unsupported effect or a dip to white it
-		hasn't measured, is still drawn by FFmpeg. Playback is drawn on the GPU too when everything in the next five seconds
-		is something it can draw exactly, and is FFmpeg's stream otherwise. The status bar shows which renderer made the
-		frame you're looking at.
+		Draws the frames the GPU compositor can render exactly in a native surface instead of FFmpeg's JPEG. The status bar
+		shows which renderer made the frame you're looking at.
+	{/snippet}
+	{#snippet now()}
 		{#if gpuStatus}
 			<span
 				data-testid="gpu-preview-status"
-				style="display:block;margin-top:8px;color:var(--text-muted);font-family:var(--font-mono)"
+				style="display:block;color:var(--text-muted);font-family:var(--font-mono)"
 			>
 				{#if !gpuStatus.supported}
 					Not available here: {gpuStatus.reason ?? 'no native surface on this platform'}
@@ -160,11 +162,14 @@
 				</span>
 			{/if}
 		{/if}
+	{/snippet}
+	{#snippet detail()}
+		That includes fades, dissolves, dips, slides and pushes. Anything it can't draw, such as an unsupported effect or a dip
+		to white it hasn't measured, is still drawn by FFmpeg. Playback is drawn on the GPU too when everything in the next
+		five seconds is something it can draw exactly, and is FFmpeg's stream otherwise.
 		{#if gpuStatus?.supported && gpuStatus.technique === 'child'}
-			<span style="display:block;margin-top:6px;color:var(--text-muted)">
-				On this platform the surface is a window over the preview, so a frame with a title box, the trim monitor or
-				safe-area guides on it is FFmpeg's.
-			</span>
+			On this platform the surface is a window over the preview, so a frame with a title box, the trim monitor or
+			safe-area guides on it is FFmpeg's.
 		{/if}
 	{/snippet}
 	<Switch

@@ -25,6 +25,10 @@ export const OPEN_QUEUE_HINT = 'Click to open the proxy queue.';
 
 export const pipelineLabel = (p: Pipeline): string => (p === 'gpu' ? 'Fast (GPU)' : 'Software');
 
+/** The header's word for the pipeline, in what it does rather than its name (`Software` meant nothing without its tooltip):
+ *  `built on the CPU`. */
+export const pipelineLine = (p: Pipeline): string => (p === 'gpu' ? 'built on the GPU' : 'built on the CPU');
+
 export const pipelineHint = (p: Pipeline): string =>
 	p === 'gpu'
 		? 'The proxies are encoded on the graphics hardware. A file it cannot take is built the Software way, and says so.'
@@ -40,6 +44,10 @@ export function isQueued(state: ProxyStatus['state'] | undefined): boolean {
 // ---- time ------------------------------------------------------------------------------------------------------------
 
 const two = (n: number) => String(n).padStart(2, '0');
+
+/** How long until a proxy, or the queue, is done, said the one way everything that waits on one says it (the queue's rows
+ *  and header, the Preview's chip, the bin's badge, the Inspector's strip): `about 40 s left`. */
+export const etaText = (secs: number): string => `about ${fmtEta(secs)} left`;
 
 /** A time to wait, as rounded as it is sure of: `40 s`, `42 min`, `1 h 05 min`, `14 h`, `2 d 3 h`. */
 export function fmtEta(secs: number): string {
@@ -117,8 +125,8 @@ export interface QueueSummary {
 	tone: SummaryTone;
 	/** `214 proxies`. */
 	count: string;
-	/** How long it will take and when it will be done: `about 42 min, done ~15:20`, or `estimating…`; empty when it
-	 *  cannot be said at all (paused, or waiting for the machine). */
+	/** How long it will take and when it will be done: `about 42 min left, done around 15:20`, or `estimating…`; empty when
+	 *  it cannot be said at all (paused, or waiting for the machine). */
 	time: string;
 	/** Why nothing moves, when nothing does. */
 	note: string;
@@ -158,12 +166,12 @@ export function summarize(queue: ProxyQueue | null, readAt: Date, locale?: strin
 	return {
 		tone: 'building',
 		count,
-		time: known ? `about ${fmtEta(eta)}, done ~${clockTime(readAt, eta, locale)}` : 'estimating…',
+		time: known ? `${etaText(eta)}, done around ${clockTime(readAt, eta, locale)}` : 'estimating…',
 		note: ''
 	};
 }
 
-/** The few words the Preview's waiting chip adds, once the queue is known: `214 in the queue · about 42 min`. The time is only
+/** The few words the Preview's waiting chip adds, once the queue is known: `214 in the queue · about 42 min left`. The time is only
  *  there when it is known (the chip does not say "estimating"), and is not said while the queue waits for the machine or
  *  is paused, when it would not be true. `null` with nothing queued or nothing read. */
 export function hudLine(queue: ProxyQueue | null): string | null {
@@ -172,7 +180,7 @@ export function hudLine(queue: ProxyQueue | null): string | null {
 	if (queue.paused) return `${n} · paused`;
 	if (queue.waiting_on) return n;
 	const eta = queue.eta_secs;
-	return typeof eta === 'number' && Number.isFinite(eta) ? `${n} · about ${fmtEta(eta)}` : n;
+	return typeof eta === 'number' && Number.isFinite(eta) ? `${n} · ${etaText(eta)}` : n;
 }
 
 /** What a tooltip says about the queue as a whole, in a sentence; empty with nothing queued or nothing read. */
@@ -199,8 +207,9 @@ export interface QueueRow {
 	meta: string;
 	/** What a build under way says about itself: `42% · about 12× real time`. Empty for a queued job. */
 	progress: string;
-	/** When it will be done, to read at a glance: `7 s left` for a build, `done in 5 min` for a job waiting. With no
-	 *  estimate a build says `estimating…` and a job waiting says nothing (the header says why there is none). */
+	/** When it will be done, to read at a glance, the same words for a build and a job waiting (`about 5 min left`: a
+	 *  waiting job's time counts the jobs before it, which its tip says). With no estimate a build says `estimating…`
+	 *  and a job waiting says nothing (the header says why there is none). */
 	eta: string;
 	/** The same in words, with the clock time; what is missing and why when there is no estimate. */
 	etaTitle: string;
@@ -239,7 +248,7 @@ function rowFor(job: QueuedProxy, queue: ProxyQueue, readAt: Date, locale: strin
 		fraction: job.fraction,
 		meta: metaLine(job),
 		progress,
-		eta: eta === null ? (job.state === 'building' ? 'estimating…' : '') : job.state === 'building' ? `${fmtEta(eta)} left` : `done in ${fmtEta(eta)}`,
+		eta: eta === null ? (job.state === 'building' ? 'estimating…' : '') : etaText(eta),
 		etaTitle:
 			eta === null
 				? job.state === 'building'

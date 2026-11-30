@@ -324,14 +324,14 @@
 			await editor.load();
 			ui.projectReplaced();
 			await agent.load();
-			toast.info(`The agent switched to ${editor.projectName}`);
+			toast.agent(`The agent switched to ${editor.projectName}`);
 			void checkMissingOnOpen();
 		}
 		/** The flag changed behind our back (an agent set it): re-read it, and say so
 		 *  — it is the user's own toolbar setting that moved. */
 		async function onRippleChanged() {
 			if (await editor.loadRippleMode()) {
-				toast.info(`Ripple mode turned ${editor.rippleMode ? 'on' : 'off'} by the agent`);
+				toast.agent(`Ripple mode turned ${editor.rippleMode ? 'on' : 'off'} by the agent`);
 			}
 		}
 		if (inTauri()) {
@@ -564,7 +564,7 @@
 		}
 		if (agent.announce(staged)) {
 			const notice = arrivalNotice(staged);
-			toast.info(notice.text, { id: ARRIVAL_TOAST, action: { label: notice.action, onClick: () => workspace.show('agent') }, duration: 9000 });
+			toast.agent(notice.text, { id: ARRIVAL_TOAST, action: { label: notice.action, onClick: () => workspace.show('agent') }, duration: 9000 });
 		}
 	});
 	$effect(() => {

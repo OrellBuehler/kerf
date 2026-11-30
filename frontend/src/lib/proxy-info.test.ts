@@ -256,5 +256,7 @@ describe('the proxy-only refusal', () => {
 		expect(hint).toMatch(/Preview panel and playback/);
 		expect(hint).toMatch(/Thumbnails|thumbnails/);
 		expect(hint).toMatch(/zoom/);
+		// It is the Preview & playback row's words when it is chosen: two lines, as every row's are (`settings-index.test.ts`).
+		for (const p of PREVIEW_SOURCES) expect(p.hint.length, p.source).toBeLessThanOrEqual(190);
 	});
 });

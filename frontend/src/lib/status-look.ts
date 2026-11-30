@@ -8,9 +8,11 @@
 import type { NoticeKind } from './notifications.svelte';
 
 export interface StatusLook {
-	/** The `Icon` name; a plain note has the bell in the log and none on a toast. */
+	/** The `Icon` name; a plain note has a speech bubble in the log (not the bell: that is the button that opens the log)
+	 *  and none on a toast. */
 	icon: string;
-	/** The color of the glyph, and of the toast's edge — the `-400` shade, which holds 4.5:1 on the tinted toast. */
+	/** The color of the glyph, and of the toast's edge — the `-400` shade, which holds 4.5:1 on the tinted toast; an info
+	 *  notice is neutral (`--info`), since cyan is the agent's and that is Kerf talking; only the agent's own notice is cyan. */
 	color: string;
 }
 
@@ -18,6 +20,7 @@ export const STATUS_LOOK: Record<NoticeKind, StatusLook> = {
 	success: { icon: 'circle-check', color: 'var(--green-400)' },
 	error: { icon: 'circle-x', color: 'var(--red-400)' },
 	warning: { icon: 'alert-triangle', color: 'var(--orange-400)' },
-	info: { icon: 'info', color: 'var(--agent-300)' },
-	note: { icon: 'bell', color: 'var(--text-muted)' }
+	info: { icon: 'info', color: 'var(--info)' },
+	agent: { icon: 'bot', color: 'var(--agent-300)' },
+	note: { icon: 'message-square', color: 'var(--text-muted)' }
 };

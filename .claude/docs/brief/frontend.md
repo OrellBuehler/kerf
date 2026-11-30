@@ -194,8 +194,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `Audio ›` (`ui.audioFxClipboard`). Saved looks are `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40 looks,
   ≤ 32 effects, bad chroma colours dropped, names tidied, ≤ 24, not a built-in's), read once and written through like the
   workspaces; saved chips are `pending`, never natively disabled, so their menu (Rename / Delete, Undo on the toast) stays
-  reachable. `ui.lookOffPlayhead` / `selectionOffPlayhead` / `goToClip` are for the canvas package's Preview chip
-  (`**Looks on a selection**`).
+  reachable (`**Looks on a selection**`).
+- The Preview's off-playhead chip ("Playhead is outside broll.mp4 · Go to clip", `off-playhead.ts`) shows in Color / Motion
+  while the selected picture is off the playhead, and in every workspace only after a look landed off it (`ui.lookOffPlayhead`)
+  until the playhead is on one of its clips, the selection left them or it was pressed (that epoch kept past the panel's rebuild);
+  a selection alone never shows it in Edit; never while playing; pressing it `ui.goToClip`s and blurs
+  (`The Preview's off-playhead chip`).
 - A tile brings an open Inspector to the front of its group (`workspace.surface`: never when it shares the library's group,
   never raising a window) and the reveal scrolls to the added effect's row (`data-fx-row`) (`not only its section`).
 - One place per action: the Inspector tunes and creates nothing (its Color head's Copy / Paste look carry a look, none of the
@@ -230,6 +234,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `settle` forgets unclaimed announcements; each workspace has its own windows (`announces them first`).
 - Preview in a popout routes to the JPEG (`routePreview` `detached`), bounds observers stand down, surface
   hidden; its width is measured with the panel's window (`the panel is in a window of its own`).
+- The status bar names what is detached (`detachedNote(panels, popout.count)` in `popouts.ts`, counting windows): a press raises the
+  windows (`popout.revealAll`), Return / Return all gives them back, a keyboard Return puts focus on the returned panel's tab
+  (`popout.focusWhenBack`, only while focus is still on the body or the button) (`The editor window says where they went`).
 
 ## Title bar and menus
 
@@ -552,7 +559,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 - Looks are pure data in `style-presets.ts`; `Color.temperature` renders as opposing `eq` per-channel gammas
   and is omitted at 0 so old graphs stay byte-identical; the caption style matches what `generate_captions`
-  writes in its `lines` style (`omitted at 0 so old graphs stay byte-identical`).
+  writes in its `lines` style (`omitted at 0 so old graphs stay byte-identical`). The Titles tab's style buttons say what each
+  looks like and that it is one line; *Animated* is a disclosure (chevron, never primary); the list stays last under
+  *On the cut · N* (`On the cut`).
 - Style with CSS-variable tokens inline, not Tailwind utilities, except what must react to the pointer,
   because an inline style cannot say `:hover` and an inline background beats any stylesheet rule
   (`an inline background beats any stylesheet rule`).
@@ -569,7 +578,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   inset in dense strips; `.k-field` wrapper carries it via `:has(input:focus-visible)`
   (`One keyboard focus indicator`).
 - Toasts are themed (`ui/sonner`) on Kerf's scheme; one status list shared with the notification log
-  (`status-look.ts`); text on the washes is held to 4.5:1 (`one list shared with the notification log`).
+  (`status-look.ts`); text on the washes is held to 4.5:1 (`one list shared with the notification log`). An info notice is Kerf's own,
+  drawn in the neutral `--info` (`--text-secondary`); what the agent did is `toast.agent`, the only cyan kind (class `k-agent-toast`, its
+  glyph handed over by the toaster, `useAgentGlyph`); a toast's action is `--toast-action` (kerf-300), held to 4.5:1 on each wash
+  (`TOAST_WASHES`); a plain note is a speech bubble in the log, never the bell that opens it
+  (`An info notice is neutral`; `what the agent did is a kind of its own`).
 
 ## Titles lane, Preview title boxes, transform handles, motion
 
@@ -581,6 +594,18 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   abandon; one backend edit on release; laid out in engine units (`cqh`, `size` of the height, the title's
   font else shipped Geist); the box is as tall as the string's ink (as `drawtext`'s `text_h`), measured by
   `inkBox` with `FALLBACK_INK` 0.9 (`The box is as tall as the`).
+- A title is typed where it is drawn (`title-editor.ts`): double-click its box or Enter on the selected box (`role="button"`, a
+  click that does not drag focuses it); ONE edit when the field is left (Enter, focus elsewhere in the window), none on Escape; a
+  window losing focus keeps it open; keys are the field's (Space, Delete, J/K/L, undo; a composing key is the IME's); it goes
+  unwritten with its box. It opens on the text as drawn and writes nothing if that is unchanged (`drawnTitleText`: a break the
+  space drawtext draws, other controls but the tab dropped; each preset part flattened as `clean_text` draws it, split on Rust's
+  whitespace set, not JS `\s`); the Inspector's title Text fields show and compare the same; what the engine would refuse (no
+  preset text, a line over 200 characters) keeps the field open with the reason, and a refusal from a blur takes focus back
+  unless it went to another text field. A plain title's field is one line because drawtext
+  draws one (`clean_drawtext` turns a break into a space, the GPU text path too), so the Inspector's Text stays an `<input>`; a
+  preset with a subtitle (not Word pop) gets two lines, text then subtitle, placed where the preset draws its text
+  (`presetTextAnchor`), one `update_svg_overlay` with every parameter; custom / template titles have no field
+  (`A title is typed where it is drawn`).
 - A keyframed title follows the Transform convention: moving keys the position at the playhead
   (`editor.moveOverlay`, an existing key within 20 ms is updated), because static `pos_x/pos_y` is not what an
   animated render reads; resizing always writes static `size` (`because the static`).
@@ -624,6 +649,16 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   unkeyed number moved by a free drag is keyed at every position key (Shift keeps it unkeyed); double-click
   keys every keyed position number at the nearest frame (`addKeyTracks`); counts as a page overlay for
   `routePreview` (`A position key is the union of the two`).
+- Mask handles (`MaskHandles.svelte`, `mask-handles.ts`): for the selected unlocked picture under the playhead with a mask; the
+  mask's frame is the picture the `geq` gets (after crop, fit and zoom, before rotation: the transform box, or the whole canvas for
+  a letterboxed layer with an unanimated identity transform, `maskFrame`); puck moves, edges size (opposite edge stays, Shift about
+  the centre), the feather knob (on the vertical axis, drawn 16 px right of it, past the right edge on a mask under 28 px a
+  side on screen) softens along its axis; snapping as the handles';
+  one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
+  Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
+  handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a letterboxed clip whose transform is
+  animated (the export never pads it, the still does: an engine discrepancy) and a same-shape Fill & crop picture held zoomed in;
+  page overlays for `routePreview` (`Mask handles in the Preview`).
 
 ## Delivery frame, export dialog, platform check
 
@@ -641,6 +676,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   through `setDeliveryFit` keeps the frame; a fit is named `fitName` everywhere (*Fill & crop* / *Fit & letterbox* /
   *Fit & blurred fill*); the follow-the-footage shape is **Footage**, not Source; a rate belongs to a frame, so the rate
   select is off while the project follows the footage (`rateOptions`) (`so the two surfaces cannot silently disagree`).
+- Each ticked Shapes to write shape that is not the frame's own draws a guide over the rendered picture, by the fit the export is
+  handed (`formatsFor`): a Fill & crop shape its centred window (a guide to keep a subject inside, not each shot's crop), a Fit
+  shape only a label that it keeps the whole frame with bars (`shape-guides.ts`); labels are one column under the measured HUD;
+  drawn only while paused, so they count as a page overlay for `routePreview` only then and never send GPU playback to the JPEG
+  (`shape guide`).
 - Loudness is a select of targets (`LOUDNESS_TARGETS`, all -1 dBTP) writing `ExportOptions.loudness`; the old
   `loudnorm` flag is the YouTube target and `loudness` wins as in the engine; `withLoudness` clears the flag
   so Off cannot become YouTube; Keep the dynamics writes `loudness_static`; the Mixer True peak toggle is
@@ -756,10 +796,27 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 ## Transcript, agent panel, review
 
 - The transcript's selection is drawn on the timeline from `ui.transcriptSpans` (`{clip_id, track_id, start, end, cut}[]`, timeline
-  seconds; the panel is to publish it — nothing writes it on this branch yet — and the timeline only draws) (`ui.transcriptSpans`).
-- `TranscriptPanel` (`transcript.ts`): a line resolves to the clip showing most of its cut range; `×` cuts via
-  `cut_clip_range` over the words' bounds (pauses stay); an empty transcript says which of five reasons
-  applies with the matching action (`a line whose words are gone reads as cut`).
+  seconds): the panel publishes its cut plan's spans and clears them when it goes; the timeline only draws (`ui.transcriptSpans`).
+- `TranscriptPanel` (`transcript-select.ts`) is text: pieces are words where a line has word times, else the line; the list is one
+  tab stop (roving tabindex; a line's × is pointer-only, the bar under the list is the keyboard's way; a line's × and the bar's
+  buttons never take the focus from a press — `onmousedown` `preventDefault`, the list keeps it — while the toolbar's Export
+  .srt, Label speakers and Show all are ordinary buttons); arrows move, Shift extends, Enter moves the playhead (a click too:
+  neither plays), Escape clears; Delete / Select all / Copy are the registry's `edit.*` keys (`listIntent`), Copy swallowed even
+  with nothing selected; options named by `aria-labelledby`; the count is a live region mounted all along; a drag-select writes
+  nothing, Escape / pointercancel / blur put the old selection back (`is text you select and cut`).
+- A selection is ONE `editor.applyEdits` revision of `cut_clip_range` ops (`planCut`): a run is one span, first word's start to
+  last word's end; each part is cut from the first clip showing it by track then time (a linked cut closes only the named clip's
+  track), partners follow, other copies stay (`cut: false`); latest op on the timeline first, so ids hold without `"$K"`; over
+  `MAX_EDITS` ops or a locked track is refused before asking (`not "the sound first"`).
+- Gone = no clip shows more than `SHOWN_EPS` (1e-6 s) of a piece, in `goneTokens` and `clipShowing` alike: a cut leaves float
+  slivers (`SHOWN_EPS`). Clip lookups read one `indexClips` per timeline (`a long transcript`).
+- Cut words stay struck and inert; the cut's toast has Undo, a struck line's tooltip says Undo brings it back (key from the
+  registry). Restoring from the transcript is deliberately not offered: a rippling trim is not the cut undone (the sync lock can
+  shorten linked sounds on other tracks); it needs a kerf-core `restore_source_range(asset_id, from, to)`
+  (`Restoring a cut from the`).
+- The filter is `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip
+  showing most of its cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads
+  as cut`).
 - The agent panel is a real MCP task queue, no in-app chat; `agent.svelte.ts` is a runes singleton over the
   `tasks` table; with review off a finished task is `done` straight away (`complete_task`); a `ready` task's
   card offers Apply only when no proposal of its own is in the review card (`readyCard`); `queueEmptyHint` /
@@ -1092,6 +1149,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `addressNotice` says what happened, never what was hoped for (`a `token_problem``).
 - `settings-changed` carries the `SettingsView` (`settings.noteChanged(view)`); with `null` re-read; every on
   / off setting is a `Switch` and its `SettingRow` takes `for` (`settings.noteChanged(view)`).
+- A row says what it does in two lines: `hint` at most 190 characters, measured fail-closed (a literal, a ternary of literals, `+` as a
+  sum, `TABLE[key]` in the file, else `VALUES` / `ELSEWHERE` in `settings-index.test.ts`, else the test fails); a `now` run at most 120; the rest is `detail` behind a More button (`aria-expanded`, named `More about <label>`), a live check
+  or state is the `now` snippet; a lone side button takes a 128 px column; Keyboard opens under the section heading; the CPU limit is a
+  `SliderRow` that the presets and cores follow live (`threadsFor`, mirror of `threads_for`) and writes 5 % steps (`snapPercent`)
+  (`A row says what it does in two lines`).
 - Advanced: `reset_settings` keeps the old file and the agent door (address, token); `settings.resetAll()`
   re-reads what is read once and `workspace.rebuild()`; the engine clamps the CPU percentage so the returned
   view is what renders; the harness answers from `localStorage` (keys `kerf.settings.*`)
@@ -1143,6 +1205,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - A failed check is titled "Couldn't check for updates", never "up to date"; the AppImage note only for a
   failed Linux install; the dialog auto-opens once per version (`kerf.update.seen`); the plugin's `Update`
   handle stays module-local in `api.ts` (`never "up to date"`).
+- The card does not move between available, downloading and installed: while an update is on offer the body keeps the tallest height
+  it had, read from `borderBoxSize` (never `offsetHeight`, which rounds and loops the observer), floor at `BODY_MIN_PX`; the footer keeps the
+  buttons' height; nothing repeats the title (`downloadingNote` is the Windows note, in the body,
+  else null); warnings are `Icon`s (`The card does not move`).
 
 ## api.ts bridge, harness mirrors, bridges
 
@@ -1253,8 +1319,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `mediaStatus` (`media-status.svelte.ts`) is updated by `proxy-progress` / `analysis-status` events and
   re-read when assets change; `stepCounter` counts only for a run asked for explicit steps; the status bar
   says which file the frame is decoded from (`previewSourceNote`, from statuses already held, nothing asked
-  per frame), and is a button to the proxy queue while that proxy is building or waiting (`queue`)
-  (`the Inspector and the menu cannot drift apart`; `the note is a`).
+  per frame), and is a button to the proxy queue while that proxy is building or waiting (`queue`), underlined dotted; the status
+  bar is one typeface (`the Inspector and the menu cannot drift apart`; `the note is a`; `one typeface`).
 - Stem separation (`StemsDialog`, `ui.openStems(assetId, clipId?)`): `stemsOffer` gates the clip menu; the
   dialog asks `stemsStatus` first; cannot be dismissed mid-run; `editor.separateStems` refreshes the asset
   list on failure because the core stores stems before placing them; `placeStems` mirrors
@@ -1347,6 +1413,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   starting inside a clip is red; `sfx-panel.test.ts` holds the ghost to `planSoundEffects` in both modes; a
   panel in a window of its own does not drag (`popout.isDetached('sfx')`)
   (`so an effect that only runs into the front of a clip`).
+- The head is sticky and a container of its own (`sfxhead`); under `SFX_CHIPS_PX` of it the category chips give way to a select beside
+  the search; no keyboard focus stays behind the head (`scroll-padding-top` from its measured height, `focusin` scrolls a `:focus-visible`
+  target out — never a pointer click, the grid itself, a target taller than the scroll, or a focus returning to where it was); minimum
+  260 tall; content buttons are `Btn sm`; a row's unit follows its number with no space (`3st`)
+  (`The head stays in sight`; `Nothing that takes focus stays under the`).
 - Panel changes go to a draft only; nothing is written until Add; the audition context is made and run
   synchronously from the press (`Auditioner.prime`), because a webview lets audio start only from a gesture; a
   `resume()` unanswered for 750 ms is given up on with a toast
@@ -1378,6 +1449,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `the answer of Pause / Resume is itself a queue`).
 - A job's `eta_secs` counts from the read: the clock time is anchored at `readAt`; a job with no estimate makes none
   up; with `waiting_on` the time is "then about …" with no clock time (`does not drift while the answer ages`).
+- Every wait on a proxy says `about 5 min left` (`etaText`), rows, header, chip, badge and strip alike; the header is three short lines
+  at most (`N proxies · built on the CPU` with Pause / Cancel all, the time, the note; the encoder only with something queued, Cancel all
+  only with something to cancel) and the buttons go with nothing to steer; Build next shows its words from 360 px of panel
+  (`One way to say how long`).
 - "N× real time" is `rate / (width × height)`, said only for a build on the pipeline the rate was measured on
   (`pipeline that rate was measured on`).
 - Build next is not offered to the first job waiting nor to a build; Cancel all asks first (`cancelProxyQueueCopy`,

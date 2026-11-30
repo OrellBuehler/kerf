@@ -54,10 +54,11 @@ export function versionLine(current: string, update: { version: string; date?: s
 
 /** What the dialog says when there is nothing to install, and while a download runs. The download
  *  is not something to walk away from — on Windows the installer takes the app down when it is
- *  done — so the dialog holds still and says so, instead of claiming to work "in the background". */
+ *  done — so the dialog holds still and says so, instead of claiming to work "in the background".
+ *  Elsewhere there is nothing to add: the title already says it is downloading, so null. */
 export const CURRENT_LINE = "You're on the latest version.";
-export function downloadingNote(windows: boolean): string {
-	return windows ? 'Downloading the update. Kerf may close when it is done.' : 'Downloading the update…';
+export function downloadingNote(windows: boolean): string | null {
+	return windows ? 'Kerf may close when the download is done, to install it.' : null;
 }
 
 /** The fallback offered under a failed install. Only the AppImage build updates in place, so

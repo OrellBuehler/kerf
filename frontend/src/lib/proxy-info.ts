@@ -1,7 +1,7 @@
 // What the page says about preview proxies: the badge on a bin row, the facts in its context
 // menu, the settings' wording and the status bar's "which file is this frame from". Pure.
 
-import { fmtEta, isQueued } from './proxy-queue';
+import { etaText, isQueued } from './proxy-queue';
 export { PROXY_WAIT_PREFIX, isProxyWaitMessage } from './proxy-wait';
 import { clipDuration } from './speed-ramp';
 import type { Asset, PreviewSource, ProxySize, ProxyStatus, Timeline } from './types';
@@ -66,7 +66,7 @@ export function proxyBadge(status: ProxyStatus | null | undefined, mode: Preview
 	const reason = status.reason ? ` — ${status.reason}` : '';
 	switch (status.state) {
 		case 'building': {
-			const eta = status.eta_secs != null && status.eta_secs > 1 ? ` · about ${fmtEta(status.eta_secs)} left` : '';
+			const eta = status.eta_secs != null && status.eta_secs > 1 ? ` · ${etaText(status.eta_secs)}` : '';
 			return {
 				text: `proxy ${pct(status.fraction)}%`,
 				tone: 'kerf',
@@ -128,7 +128,7 @@ export function proxyFacts(status: ProxyStatus | null | undefined): ProxyFact[] 
 			return [
 				{
 					label: 'Proxy',
-					value: `building ${pct(status.fraction)}%${status.eta_secs != null && status.eta_secs > 1 ? ` · about ${fmtEta(status.eta_secs)} left` : ''}`
+					value: `building ${pct(status.fraction)}%${status.eta_secs != null && status.eta_secs > 1 ? ` · ${etaText(status.eta_secs)}` : ''}`
 				}
 			];
 		case 'queued':
@@ -202,7 +202,7 @@ export const PREVIEW_SOURCES: readonly { source: PreviewSource; label: string; h
 	{
 		source: 'proxy_only',
 		label: 'Proxy only',
-		hint: 'The Preview panel and playback never decode the original: a clip whose proxy is still building waits for it. Thumbnails, the source monitor, zoom and an agent’s frames can still read the original.'
+		hint: 'The Preview panel and playback never decode the original: a clip waits for its proxy. Thumbnails, the source monitor, zoom and an agent’s frames can still read the original.'
 	}
 ];
 

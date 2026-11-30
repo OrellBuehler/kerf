@@ -16,8 +16,8 @@
 
 <SettingRow id="time-display" label="Time display">
 	{#snippet hint()}
-		How every position and length reads: the timeline, the Inspector, the status bar, the export range and the
-		platform checks. 4.4 s in a 30 fps cut is
+		How every position and length reads, from the timeline and the Inspector to the export range. 4.4 s in a 30 fps cut
+		is
 		<span data-testid="time-example" style="font-family:var(--font-mono);color:var(--text-primary)">{example(settings.timeMode)}</span>.
 	{/snippet}
 	<ChoiceChips
