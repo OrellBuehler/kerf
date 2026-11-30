@@ -1,14 +1,17 @@
 /* The Preview's mask handles — pure. A clip's mask is a shape in fractions of the picture its chain hands the mask's
  * `geq` (`video_chain.rs`, `still_graph.rs`): after the crop, the fit and the clip's own zoom, before the rotation. So
  * the frame the fractions are of is the picture box the transform handles draw (`pictureBox`, turned with the picture),
- * except for a letterboxed identity layer, whose picture is padded to the whole canvas before the mask is cut (the
- * layer, `maskFrame`). One frame, every transform: a moved, scaled, cropped or turned clip carries its mask with it.
+ * except for a letterboxed layer with an unanimated identity transform, whose picture is padded to the whole canvas
+ * before the mask is cut (the layer, `maskFrame`). A moved, scaled, cropped or turned clip carries its mask with it.
+ *
+ * Where the export and the paused preview cut a mask on different pictures, or the page cannot work out the one the
+ * export uses, no handle is drawn (`maskRefusal`): a handle must never write fractions of a box the export does not use.
  *
  * Gestures work in those fractions and answer the mask numbers they change; snapping, the Shift constraints and the
  * write (a key at the playhead for a keyed number, the static mask otherwise, `maskWrite`) are here, the pointer plumbing
  * is `MaskHandles.svelte`'s. */
 
-import { baseAt, isKeyed, propertyKeys, upsertKey, zoomAnimated, MAX_MASK_SIZE, MIN_MASK_SIZE } from './channels';
+import { baseAt, isKeyed, propertyKeys, transformAnimated, upsertKey, zoomAnimated, MAX_MASK_SIZE, MIN_MASK_SIZE } from './channels';
 import { resolveLayer, YUV420, type LayerGeometry } from './layer-geometry';
 import { nearestSnap, pictureBox, toLocal, type Box, type Canvas } from './transform-handles';
 import { DEFAULT_MASK, DEFAULT_TRANSFORM, type Clip, type Mask, type Property, type PropertyTrack } from './types';
@@ -26,7 +29,8 @@ export const MASK_PROPERTY: Record<MaskNumber, Property> = {
 
 /** The frame a mask's fractions are of, on the canvas: the picture as the mask filter gets it. A letterboxed identity
  *  layer is padded to the whole canvas first (`letterbox_pad` before the `geq`), so its frame is the layer; any other
- *  is the picture, turned with it. */
+ *  is the picture, turned with it. (A letterboxed layer whose transform is animated is padded by the still and not by
+ *  the export: `maskRefusal` keeps the handles off it.) */
 export function maskFrame(g: LayerGeometry): Box {
 	if (g.matte) return { cx: g.origin[0] + g.layer[0] / 2, cy: g.origin[1] + g.layer[1] / 2, w: g.layer[0], h: g.layer[1], angle: 0 };
 	return pictureBox(g);
@@ -48,17 +52,28 @@ export function heldScale(clip: Clip): number | null {
 	return isKeyed(clip, 'scale') ? baseAt(clip, 'scale', 0) : (clip.transform?.scale ?? 1);
 }
 
-/** Why the handles cannot be drawn on this clip's mask, or `null` when they can. One case: a Fill & crop picture of the
- *  frame's own shape held zoomed in is cut to a window around the overlay's reach before the mask is laid over it
- *  (`FitOrder::Uncropped`, `bound_crop`), a window the page does not work out — drawn anyway, the mask would be in the
- *  wrong place, so it is edited in the Inspector. */
-export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Canvas): string | null {
+/** Why the handles cannot be drawn on this clip's mask, or `null` when they can (then edited in the Inspector):
+ *  - a letterboxed layer (`g.matte`, the pose at the playhead the identity) whose transform is animated
+ *    (`Clip::is_animated`: a number of the transform keyed or moved by a behaviour): the export never pads a clip whose
+ *    transform is animated (`geom_identity = t.is_identity() && !anim`, `video_chain.rs`) and cuts its mask on the
+ *    fitted picture, while the scrubbed still (and the plan's still mode) pads a pose it samples to the identity and
+ *    cuts it on the whole frame (`still_graph.rs`). The paused picture and the file disagree, so no handle can sit where
+ *    both put the mask;
+ *  - a Fill & crop picture of the frame's own shape held zoomed in, cut to a window around the overlay's reach before
+ *    the mask is laid over it (`FitOrder::Uncropped`, `bound_crop`), a window the page does not work out. */
+export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Canvas, g?: Pick<LayerGeometry, 'matte'>): string | null {
+	if (g?.matte && transformAnimated(clip)) return MASK_REFUSED_ANIMATED;
 	if (canvas.fit !== 'cover') return null;
 	const held = heldScale(clip);
 	if (held === null || !(held > 1 + 1e-9)) return null;
 	if (coverOverflows(src, [canvas.width, canvas.height], clip.transform)) return null;
-	return 'This clip is zoomed in under Fill & crop, where its mask is cut on a window the Preview does not place: set the mask in the Inspector.';
+	return MASK_REFUSED_ZOOMED;
 }
+
+export const MASK_REFUSED_ANIMATED =
+	'This clip does not fill the frame and its transform is animated: the export cuts its mask on the picture, the paused preview on the whole frame, so no handle can sit where both put it. Set the mask in the Inspector.';
+export const MASK_REFUSED_ZOOMED =
+	'This clip is zoomed in under Fill & crop, where its mask is cut on a window the Preview does not place: set the mask in the Inspector.';
 
 /** A canvas point as fractions of the frame (`0..1` across and down the picture, before it was turned). */
 export function toFraction(frame: Box, x: number, y: number): [number, number] {
@@ -83,15 +98,16 @@ export function shapeDistance(m: Pick<Mask, 'shape' | 'x' | 'y' | 'width' | 'hei
 	return m.shape === 'ellipse' ? Math.hypot(nx, ny) : Math.max(Math.abs(nx), Math.abs(ny));
 }
 
-const DIAGONAL = Math.SQRT1_2;
-
-/** Where the feather knob sits (fractions of the frame): on the inner edge of the feather — where the mask is fully
- *  kept, `1 - feather` of the way out — towards the shape's top right corner. */
+/** Where the feather knob is measured (fractions of the frame): on the mask's vertical axis, on the inner edge of the
+ *  feather — where the mask is fully kept, `1 - feather` of the half-height up from the centre, which is that edge for a
+ *  rectangle and an ellipse alike. The page draws the knob a few pixels to the right of that point
+ *  (`FEATHER_KNOB_OFFSET`), so it is clear of the top edge handle at no feather and of the centre puck at full feather. */
 export function featherKnob(m: Pick<Mask, 'shape' | 'x' | 'y' | 'width' | 'height' | 'feather'>): [number, number] {
-	const reach = 1 - m.feather;
-	const k = m.shape === 'ellipse' ? DIAGONAL : 1;
-	return [m.x + (reach * k * m.width) / 2, m.y - (reach * k * m.height) / 2];
+	return [m.x, m.y - ((1 - m.feather) * m.height) / 2];
 }
+
+/** How far (CSS px) right of its point the feather knob is drawn, along the mask's own horizontal. */
+export const FEATHER_KNOB_OFFSET = 16;
 
 // ---- gestures ----------------------------------------------------------------------
 
@@ -181,14 +197,15 @@ export function edgeMask(start: Mask, edge: MaskEdge, at: [number, number], snap
 	return { patch, guides };
 }
 
-/** Drag the feather knob: the feather is how far in from the edge the pointer is, in the shape's own measure, measured
- *  from where the press began (`from`) so a press a little off the knob does not jump it. Snaps to a hard edge (0). */
+/** Drag the feather knob along its axis (the mask's vertical): the feather is how far in from the edge the pointer is,
+ *  as a share of the half-height, measured from where the press began (`from`) so a press a little off the knob does not
+ *  jump it. Down towards the centre softens, up towards the edge hardens; across does nothing. Snaps to a hard edge (0). */
 export function featherMask(start: Mask, from: [number, number], at: [number, number], snap: MaskSnap): MaskMoved {
-	const offset = 1 - start.feather - shapeDistance(start, from[0], from[1]);
-	let feather = unit(1 - (shapeDistance(start, at[0], at[1]) + offset));
-	// The threshold in the shape's measure: a fraction of the frame over the half-size on the same axis, the stricter.
-	const near = Math.min(snap.threshold[0] / Math.max(start.width / 2, 1e-9), snap.threshold[1] / Math.max(start.height / 2, 1e-9));
-	if (snap.on && feather <= near) feather = 0;
+	const half = Math.max(start.height / 2, 1e-9);
+	const along = (p: [number, number]) => Math.abs(p[1] - start.y) / half;
+	const offset = 1 - start.feather - along(from);
+	let feather = unit(1 - (along(at) + offset));
+	if (snap.on && feather <= snap.threshold[1] / half) feather = 0;
 	return { patch: { feather: round(feather) }, guides: [] };
 }
 
@@ -220,6 +237,57 @@ export function maskWrite(clip: Clip, start: Mask, patch: Partial<Mask>, time: n
 	}
 	const mask = Object.keys(statics).length > 0 ? { ...DEFAULT_MASK, ...(clip.mask ?? {}), ...statics } : null;
 	return mask || tracks.length > 0 ? { mask, tracks, statics } : null;
+}
+
+/** One gesture's bookkeeping, apart from the pointer: the patch the handle answers, what it would write, and the draft it
+ *  keeps in the Preview's slot (`draft` is handed the unkeyed numbers that moved, or `null` to clear it). However it ends —
+ *  released, abandoned (Escape, a lost pointer, a blur, the clip gone) or the Preview unmounted mid-drag — it ends once,
+ *  and an ended gesture neither drafts nor writes. */
+export class MaskGesture {
+	patch: Partial<Mask> = {};
+	moved = false;
+	#ended = false;
+	constructor(
+		readonly clip: Clip,
+		readonly start: Mask,
+		/** Clip-local seconds a key is written at (`keyTime`). */
+		readonly time: number,
+		private readonly draft: (statics: Partial<Mask> | null) => void
+	) {}
+
+	get ended(): boolean {
+		return this.#ended;
+	}
+
+	/** What the gesture would write now (`maskWrite`), or `null`. */
+	planned(): MaskWrite | null {
+		return this.moved ? maskWrite(this.clip, this.start, this.patch, this.time) : null;
+	}
+
+	/** The pointer moved: the patch the handle answers, drafted for the GPU preview unless a keyed number moved (its key,
+	 *  not the static mask, is what is drawn, and a draft does not draw keys). */
+	update(patch: Partial<Mask>): void {
+		if (this.#ended) return;
+		this.patch = patch;
+		this.moved = true;
+		const w = this.planned();
+		this.draft(w && w.tracks.length === 0 ? w.statics : null);
+	}
+
+	/** The button was released: what to write, once (`null`: nothing). The draft is the caller's to clear when the write
+	 *  has landed, so the picture does not step back first. */
+	release(): MaskWrite | null {
+		if (this.#ended) return null;
+		this.#ended = true;
+		return this.planned();
+	}
+
+	/** Given up: nothing written, the draft cleared. */
+	abandon(): void {
+		if (this.#ended) return;
+		this.#ended = true;
+		this.draft(null);
+	}
 }
 
 export type MaskHandle = 'move' | MaskEdge | 'feather';

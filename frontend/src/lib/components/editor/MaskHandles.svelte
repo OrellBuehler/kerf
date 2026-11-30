@@ -10,6 +10,8 @@
 	import { maskDraft } from '#lib/preview-draft';
 	import { layersAt, renderCanvas, resizeCursor, type Layer } from '#lib/transform-handles';
 	import {
+		FEATHER_KNOB_OFFSET,
+		MaskGesture,
 		edgeMask,
 		featherKnob,
 		featherMask,
@@ -21,14 +23,17 @@
 		toFraction,
 		type MaskEdge,
 		type MaskGuide,
-		type MaskHandle
+		type MaskHandle,
+		type MaskWrite
 	} from '#lib/mask-handles';
 	import type { Mask } from '#lib/types';
 
 	// The selected clip's mask over the Preview, where the export cuts it: the shape's outline and the inner edge of its
 	// feather, drawn in the picture's own frame (`mask-handles.ts`), so it moves, scales, crops and turns with the clip.
 	// Its centre puck moves it, the four edge handles size it (the opposite edge stays; Shift sizes about the centre),
-	// the knob on the inner edge softens it. Nothing is written while the pointer is down — the outline is a ghost of the
+	// the knob on the feather's inner edge, along the mask's vertical, softens it (drawn beside its point).
+	// Where the export and the paused picture cut the mask on different pictures, or the page cannot place the one the
+	// export uses, no handle is drawn, only a note (`maskRefusal`). Nothing is written while the pointer is down — the outline is a ghost of the
 	// numbers, the part the mask cuts away shaded — and one edit lands on release: the static mask for the numbers that
 	// are not keyed, a key at the playhead for those that are (both together as one revision). Escape, pointercancel, a
 	// lost capture or a blur abandon the gesture (`beginDrag`).
@@ -59,7 +64,7 @@
 	const lockedTrack = (clipId: string) => editor.timeline.tracks.some((t) => t.locked && t.clips.some((c) => c.id === clipId));
 	/** The selected picture under the playhead, when it has a mask and is not on a locked track. */
 	const layer = $derived(layers.find((l) => l.clip.id === editor.selectedClipId && !!l.clip.mask && !lockedTrack(l.clip.id)) ?? null);
-	const refusal = $derived(layer ? maskRefusal(layer.clip, layer.src, canvas) : null);
+	const refusal = $derived(layer ? maskRefusal(layer.clip, layer.src, canvas, layer.geometry) : null);
 	const frame = $derived(layer && !refusal ? maskFrame(layer.geometry) : null);
 	/** The mask at the playhead: every keyed number its curve there. */
 	const here = $derived(layer ? (maskAt(layer.clip, layer.local) ?? null) : null);
@@ -77,6 +82,7 @@
 	};
 	let drag = $state<Drag | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
+	/** Gives the gesture under way up (`beginDrag`'s way out), or null. */
 	let abandonDrag: (() => void) | null = null;
 	/** The mask handles' drafts are their own (`ui.setDraft`). */
 	const owner = Symbol('mask-handles');
@@ -94,6 +100,8 @@
 		const d = drag;
 		if (d && !d.committing && (!layer || layer.clip.id !== d.clipId)) abandonDrag?.();
 	});
+	// The Preview going away mid-drag (a workspace switch, the panel closed): the gesture is given up and its draft cleared.
+	$effect(() => () => abandonDrag?.());
 
 	function end() {
 		drag = null;
@@ -102,8 +110,7 @@
 	}
 
 	/** One backend edit per gesture: the ghost keeps the numbers it was let go at until the edit has landed. */
-	async function commit(d: Drag, l: Layer) {
-		const w = d.moved ? maskWrite(l.clip, d.start, d.patch, l.local) : null;
+	async function commit(d: Drag, l: Layer, w: MaskWrite | null) {
 		if (!w) return end();
 		drag = { ...d, committing: true };
 		const id = l.clip.id;
@@ -147,6 +154,10 @@
 		const threshold: [number, number] = [(SNAP_PX * k) / f.w, (SNAP_PX * k) / f.h];
 		let d: Drag = { clipId: l.clip.id, handle, start, patch: {}, guides: [], pointer: [e.clientX - r.left, e.clientY - r.top], moved: false, committing: false };
 		drag = d;
+		// The GPU preview draws the drag (a keyed number is not drafted: its keys, not the static mask, are drawn).
+		const gesture = new MaskGesture(l.clip, start, l.local, (statics) =>
+			ui.setDraft(owner, statics ? maskDraft(editor.timeline, l.clip.id, statics) : null)
+		);
 		abandonDrag = beginDrag(e, {
 			move(ev) {
 				const moved = d.moved || Math.hypot(ev.clientX - press[0], ev.clientY - press[1]) >= TRAVEL;
@@ -161,14 +172,14 @@
 							: edgeMask(start, handle, p, snap, ev.shiftKey);
 				d = { ...d, patch: got.patch, guides: got.guides, pointer: [ev.clientX - r.left, ev.clientY - r.top], moved: true };
 				drag = d;
-				// The GPU preview draws the drag (a keyed number is not drafted: its keys, not the static mask, are drawn).
-				const w = maskWrite(l.clip, start, d.patch, l.local);
-				ui.setDraft(owner, w && w.tracks.length === 0 ? maskDraft(editor.timeline, l.clip.id, w.statics) : null);
+				gesture.update(got.patch);
 			},
 			commit() {
-				void commit(d, l);
+				abandonDrag = null;
+				void commit(d, l, gesture.release());
 			},
 			abandon() {
+				gesture.abandon();
 				end();
 			}
 		});
@@ -273,7 +284,7 @@
 					data-mask-handle="feather"
 					use:tip={live ? undefined : hint}
 					onpointerdown={(e) => begin(e, 'feather')}
-					style="{handleCss}left:{pct(ku)};top:{pct(kv)};background:var(--scrim);border:2px solid var(--text-on-video);cursor:grab"
+					style="{handleCss}left:calc({pct(ku)} + {FEATHER_KNOB_OFFSET}px);top:{pct(kv)};background:var(--scrim);border:2px solid var(--text-on-video);cursor:{resizeCursor(90, frame.angle)}"
 				></span>
 				<span
 					role="presentation"

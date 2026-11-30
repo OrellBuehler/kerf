@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
 	coverOverflows,
 	edgeMask,
@@ -13,6 +15,8 @@ import {
 	moveMask,
 	shapeDistance,
 	toFraction,
+	MaskGesture,
+	MASK_REFUSED_ANIMATED,
 	type MaskSnap
 } from './mask-handles';
 import { geometryOf, layersAt, pictureBox, type Canvas } from './transform-handles';
@@ -166,18 +170,32 @@ describe('gestures', () => {
 		expect(got.guides).toEqual([{ axis: 'x', at: 0.5 }]);
 	});
 
-	test('the feather follows the pointer from where the press began, held to 0..1, snapping to a hard edge', () => {
-		const m = mask({ x: 0.5, y: 0.5, width: 0.4, height: 0.4, feather: 0.2 });
-		const knob = featherKnob(m);
-		// Pressed a little off the knob: nothing moves until the pointer does.
-		const off3: [number, number] = [knob[0] + 0.01, knob[1]];
-		expect(featherMask(m, off3, off3, off).patch.feather).toBe(0.2);
-		// Towards the centre is softer; out to the edge is hard.
-		expect(featherMask(m, knob, [0.5 + 0.1, 0.5 - 0.1], off).patch.feather).toBeCloseTo(0.5, 9);
-		expect(featherMask(m, knob, [0.5, 0.5], off).patch.feather).toBe(1);
-		expect(featherMask(m, knob, [0.95, 0.05], off).patch.feather).toBe(0);
-		expect(featherMask(m, knob, [0.5 + 0.199, 0.5 - 0.199], off).patch.feather).toBe(0.005);
-		expect(featherMask(m, knob, [0.5 + 0.199, 0.5 - 0.199], on).patch.feather).toBe(0);
+	test('the feather knob is dragged along its own axis, from where the press began, held to 0..1, snapping to a hard edge', () => {
+		for (const shape of ['rect', 'ellipse'] as const) {
+			const m = mask({ shape, x: 0.5, y: 0.5, width: 0.4, height: 0.4, feather: 0.2 });
+			const knob = featherKnob(m);
+			expect(knob[0]).toBe(0.5);
+			// Pressed a little off the knob: nothing moves until the pointer does.
+			const near: [number, number] = [knob[0] + 0.03, knob[1] + 0.005];
+			expect(featherMask(m, near, near, off).patch.feather).toBe(0.2);
+			// Straight down, towards the centre, is softer; straight up to the edge is hard; across does nothing.
+			expect(featherMask(m, knob, [knob[0], knob[1] + 0.06], off).patch.feather).toBeCloseTo(0.5, 9);
+			expect(featherMask(m, knob, [knob[0], 0.5], off).patch.feather).toBe(1);
+			expect(featherMask(m, knob, [knob[0], 0.05], off).patch.feather).toBe(0);
+			expect(featherMask(m, knob, [knob[0] - 0.3, knob[1]], off).patch.feather).toBe(0.2);
+			expect(featherMask(m, knob, [knob[0], 0.5 - 0.199], off).patch.feather).toBe(0.005);
+			expect(featherMask(m, knob, [knob[0], 0.5 - 0.199], on).patch.feather).toBe(0);
+		}
+	});
+
+	test('the knob can be grabbed back from both limits', () => {
+		// At full feather it sits at the centre (drawn beside the puck) and comes back up; at none, on the top edge, and comes in.
+		const full = mask({ x: 0.5, y: 0.5, height: 0.4, feather: 1 });
+		expect(featherKnob(full)).toEqual([0.5, 0.5]);
+		expect(featherMask(full, [0.5, 0.5], [0.5, 0.42], off).patch.feather).toBeCloseTo(0.6, 9);
+		const hard = mask({ x: 0.5, y: 0.5, height: 0.4, feather: 0 });
+		expect(featherKnob(hard)).toEqual([0.5, 0.3]);
+		expect(featherMask(hard, [0.5, 0.3], [0.5, 0.34], off).patch.feather).toBeCloseTo(0.2, 9);
 	});
 });
 
@@ -226,6 +244,29 @@ describe('what is written', () => {
 describe('where the handles are refused', () => {
 	const cover: Canvas = { width: 1920, height: 1080, fit: 'cover' };
 
+	test('a letterboxed clip whose transform is animated: the export cuts its mask on the picture, the still on the frame', () => {
+		// 1440×1080 in a 1920×1080 Contain frame, opacity keyed, at a pose that samples to the identity.
+		const g = geometryOf([1440, 1080], [1, 1], W169, tf())!;
+		expect(g.matte).toBe(true);
+		const keyed = clip({ mask: mask(), channels: [{ prop: 'opacity', keys: [{ time: 0, value: 1 }, { time: 4, value: 1 }] }] });
+		expect(maskRefusal(keyed, [1440, 1080], W169, g)).toBe(MASK_REFUSED_ANIMATED);
+		// A behaviour animates it too (`is_driven`).
+		const swaying = clip({ mask: mask(), behaviors: [{ kind: 'sway', amount: 0.2, speed: 1 }] as Clip['behaviors'] });
+		expect(maskRefusal(swaying, [1440, 1080], W169, g)).toBe(MASK_REFUSED_ANIMATED);
+		// Unanimated, the export pads it as the still does: drawn.
+		expect(maskRefusal(clip({ mask: mask() }), [1440, 1080], W169, g)).toBeNull();
+		// A picture that fills the frame is not padded by either: drawn, animated or not.
+		const full = geometryOf([1920, 1080], [1, 1], W169, tf())!;
+		expect(full.matte).toBe(false);
+		expect(maskRefusal(keyed, [1920, 1080], W169, full)).toBeNull();
+	});
+
+	test('the engine pads only an unanimated identity layer before the mask (the reason above)', () => {
+		const chain = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/engine/cli/video_chain.rs'), 'utf8');
+		expect(chain).toContain('let geom_identity = t.is_identity() && !anim;');
+		expect(chain).toContain('let anim = clip.is_animated();');
+	});
+
 	test('a cover of the frame`s own shape does not overflow; another shape, or a crop, does', () => {
 		expect(coverOverflows([3840, 2160], [1920, 1080], tf())).toBe(false);
 		expect(coverOverflows([1440, 1080], [1920, 1080], tf())).toBe(true);
@@ -247,5 +288,48 @@ describe('where the handles are refused', () => {
 		const held = clip({ mask: mask(), channels: [{ prop: 'scale', keys: [{ time: 0, value: 1.4 }, { time: 2, value: 1.4 }] }] });
 		expect(heldScale(held)).toBe(1.4);
 		expect(maskRefusal(held, [3840, 2160], cover)).not.toBeNull();
+	});
+});
+
+describe('a gesture ends once, and an abandoned one leaves no draft', () => {
+	const start = mask({ x: 0.5, y: 0.5, width: 0.5, height: 0.5, feather: 0.15 });
+	const record = () => {
+		const drafts: (Partial<Mask> | null)[] = [];
+		return { drafts, draft: (d: Partial<Mask> | null) => void drafts.push(d) };
+	};
+
+	test('a move drafts the unkeyed numbers; abandoning clears the draft and writes nothing, whatever comes after', () => {
+		const r = record();
+		const g = new MaskGesture(clip({ mask: start }), start, 1, r.draft);
+		g.update({ x: 0.6, y: 0.5 });
+		expect(r.drafts).toEqual([{ x: 0.6 }]);
+		g.abandon();
+		expect(r.drafts.at(-1)).toBeNull();
+		expect(g.ended).toBe(true);
+		// The Preview unmounting after that, a late move or a late release: nothing more.
+		g.abandon();
+		g.update({ x: 0.9 });
+		expect(g.release()).toBeNull();
+		expect(r.drafts).toEqual([{ x: 0.6 }, null]);
+	});
+
+	test('a release answers the write once; a gesture that never moved writes nothing', () => {
+		const r = record();
+		const g = new MaskGesture(clip({ mask: start }), start, 1, r.draft);
+		g.update({ width: 0.7, x: 0.6 });
+		expect(g.release()).toEqual({ mask: { ...start, width: 0.7, x: 0.6 }, tracks: [], statics: { width: 0.7, x: 0.6 } });
+		expect(g.release()).toBeNull();
+		g.abandon();
+		expect(r.drafts).toEqual([{ width: 0.7, x: 0.6 }]);
+		expect(new MaskGesture(clip({ mask: start }), start, 1, record().draft).release()).toBeNull();
+	});
+
+	test('a keyed number is not drafted', () => {
+		const r = record();
+		const keyed = clip({ mask: start, channels: [{ prop: 'mask_x', keys: [{ time: 0, value: 0.5 }] }] });
+		const g = new MaskGesture(keyed, start, 1, r.draft);
+		g.update({ x: 0.6, y: 0.5 });
+		expect(r.drafts).toEqual([null]);
+		expect(g.release()?.tracks).toEqual([{ prop: 'mask_x', keys: [{ time: 0, value: 0.5 }, { time: 1, value: 0.6 }] }]);
 	});
 });
