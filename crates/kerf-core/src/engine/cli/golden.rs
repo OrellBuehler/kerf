@@ -337,7 +337,7 @@ preview-late-start-delay )/TB
 image-input :size=1,
 image-under-a-frame loop=loop=0:size=1
 stretch-box perspective=x0='(0+0.5-W/2)/(
-stretch-box-wide pad=w='iw+4*ceil(iw*
+stretch-box-wide pad=w='iw+4*ceil(max(0,min(iw*
 still-stretch-box perspective=x0='(0+0.5-W/2)/(
 preview-stretch-box perspective=x0='(0+0.5-W/2)/(
 ken-burns :interpolation=linear:eval=frame,crop=
