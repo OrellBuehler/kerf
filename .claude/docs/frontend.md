@@ -888,8 +888,9 @@ selection's look as `Look N` and opens its name in place (selected, Enter names 
 cannot be used is said and Enter keeps the field open); a saved chip's right-click is Apply / Rename / Delete, Delete with an Undo
 on its toast that puts it back where it was. A look put on clips none of which the playhead is on sets `ui.lookOffPlayhead`
 (`{clipIds, epoch}`) for the Preview's planned "the playhead is outside it — Go to clip" chip (`ui.goToClip`,
-`ui.selectionOffPlayhead`). An effect added from a tile brings an open Inspector to the front of its group (a closed one is not
-opened), and the Inspector's reveal scrolls to the effect's own row (`data-fx-row`), not only its section.
+`ui.selectionOffPlayhead`). An effect added from a tile brings an open Inspector to the front of its group (`workspace.surface`: a
+closed one is not opened, a window of its own is not raised, and nothing happens when the Inspector is a tab of the library's own
+group, which it would hide), and the Inspector's reveal scrolls to the effect's own row (`data-fx-row`), not only its section.
 Everything is styled with the CSS-variable tokens directly (inline `style`), not Tailwind
 utilities — **except what has to react to the pointer, because an inline style cannot say `:hover` and
 an inline background beats any stylesheet rule**. `styles/controls.css` (imported by `layout.css`) holds

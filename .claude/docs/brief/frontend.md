@@ -192,8 +192,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40, names tidied, ≤ 24, not a built-in's), read once and
   written through like the workspaces; Save look names in place, a chip's menu renames / deletes (Undo on the toast)
   (`**Looks on a selection**`).
-- A tile brings an open Inspector to the front of its group and the reveal scrolls to the added effect's row (`data-fx-row`)
-  (`not only its section`).
+- A tile brings an open Inspector to the front of its group (`workspace.surface`: never when it shares the library's group,
+  never raising a window) and the reveal scrolls to the added effect's row (`data-fx-row`) (`not only its section`).
 - One place per action: the Inspector tunes and creates nothing (its Color head's Copy / Paste look carry a look, none of the
   library's); the Library adds; the timeline places and
   trims; the menu bar keeps the common adds reachable; the styled titles, caption look and templates are the
