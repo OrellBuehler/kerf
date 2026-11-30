@@ -399,8 +399,8 @@ meanwhile — the latest one, not a queue — runs when the step in flight is do
 (`undo-end`, no Redo of the line before it, which is dismissed), and a backend `nothing to undo` that a press outran the history
 to is the same notice, not a red one. A toast shown again under its id rewrites its log entry rather than adding one
 (`notifications.svelte.ts`). The *transcript's selection* is drawn on the lanes from `ui.transcriptSpans` (`{clip_id, track_id,
-start, end, cut}` in timeline seconds, drawn only for the part in view; the transcript panel is to publish it — **nothing writes it on
-this branch yet**, the contract and the drawing are here ahead of it): the removal tint
+start, end, cut}` in timeline seconds, drawn only for the part in view; the transcript panel publishes it from its selection's cut plan, `planCut`, and clears it when it
+goes): the removal tint
 (`--diff-remove`, solid) where `cut`, the same hue at a fifth of the strength and dashed where the same footage plays again. *The
 clip menu* is `clip-menu.ts` (pure; `Timeline.svelte` only gathers the facts): the daily verbs on top (split, add edit to all tracks,
 copy, duplicate, disable, remove, ripple delete) and `Trim to playhead ›`, `Audio ›`, `Link ›`, `Keyframes ›`, `Fades ›`, `Only this

@@ -739,10 +739,19 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 ## Transcript, agent panel, review
 
 - The transcript's selection is drawn on the timeline from `ui.transcriptSpans` (`{clip_id, track_id, start, end, cut}[]`, timeline
-  seconds; the panel is to publish it — nothing writes it on this branch yet — and the timeline only draws) (`ui.transcriptSpans`).
-- `TranscriptPanel` (`transcript.ts`): a line resolves to the clip showing most of its cut range; `×` cuts via
-  `cut_clip_range` over the words' bounds (pauses stay); an empty transcript says which of five reasons
-  applies with the matching action (`a line whose words are gone reads as cut`).
+  seconds): the panel publishes its cut plan's spans and clears them when it goes; the timeline only draws (`ui.transcriptSpans`).
+- `TranscriptPanel` (`transcript-select.ts`) is text: pieces are words where a line has word times, else the line; the list is one
+  tab stop (roving tabindex; a line's × / Restore are pointer-only, the bar under the list is the keyboard's way); arrows move,
+  Shift extends, Enter plays, Escape clears; Delete / Select all / Copy are the registry's `edit.*` keys (`listIntent`); a
+  drag-select writes nothing, Escape / pointercancel / blur put the old selection back (`is text you select and cut`).
+- A selection is ONE `editor.applyEdits` revision of `cut_clip_range` ops (`planCut`): a run is one span, first word's start to
+  last word's end; each part is cut from the first clip showing it by track then time (a linked cut closes only the named clip's
+  track), partners follow, other copies stay (`cut: false`); latest op on the timeline first, so ids hold without `"$K"`; over
+  `MAX_EDITS` ops or a locked track is refused before asking (`not "the sound first"`).
+- Gone pieces are struck word by word; Restore is one rippling `trim` of the clip ending in the pause before the run (else starting
+  in the one after), forward / unramped / unlocked, only when nothing next to the run is gone too (`planRestore`); the filter is
+  `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip showing most of its
+  cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads as cut`).
 - The agent panel is a real MCP task queue, no in-app chat; `agent.svelte.ts` is a runes singleton over the
   `tasks` table; with review off a finished task is `done` straight away (`complete_task`); a `ready` task's
   card offers Apply only when no proposal of its own is in the review card (`readyCard`); `queueEmptyHint` /
