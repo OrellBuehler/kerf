@@ -9,13 +9,13 @@
 	// `behavior-ui.ts`'s (pure, tested); the arithmetic is `behaviors.ts`'s.
 	import InspectorSection from './InspectorSection.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Icon from './Icon.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { contextMenu } from '#lib/context-menu.svelte';
 	import { toast } from '#lib/notifications.svelte';
-	import { tip } from '#lib/tip';
 	import { errorMessage, report } from '#lib/ops';
 	import { BEHAVIOR_HINTS, behaviorsSummary, defaultBehavior, randomSeed } from '#lib/behaviors';
 	import { propsPhrase } from '#lib/keyframe-copy';
@@ -156,12 +156,11 @@
 		{@const at = { id: clip.id, index: i }}
 		{@const name = rowName(list, i)}
 		<div role="group" aria-label="{name} behaviour" data-behavior={b.kind} style="margin:6px 0 8px">
-			<div style="display:flex;align-items:center;gap:8px;margin:0 0 2px">
-				<span class="k-overline" style="flex:1" use:tip={BEHAVIOR_HINTS[b.kind]}>{name}</span>
+			<SectionHead label={name} title={BEHAVIOR_HINTS[b.kind]}>
 				<IconBtn size={24} title="Remove {name.toLowerCase()}" pending={editor.locked} onclick={() => void remove(at)}>
 					<Icon n="x" s={12} />
 				</IconBtn>
-			</div>
+			</SectionHead>
 			{#each behaviorFields(b.kind) as f (f.key)}
 				<SliderRow
 					label={f.label}

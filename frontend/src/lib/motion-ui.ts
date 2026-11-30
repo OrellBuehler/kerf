@@ -3,6 +3,7 @@
 // something afterwards. The presets themselves are `motion-presets.ts`.
 
 import { MIN_MOTION_SECONDS, motionSpec, wasClamped } from './motion-presets';
+import type { NumberSpec } from './number-field';
 import type { MotionOptions } from './api';
 import type { Clip, MotionKind, MotionMode, MotionPreset, MotionPresetInfo, MotionWindow, Timeline } from './types';
 
@@ -59,6 +60,22 @@ export function parseMotionLength(text: string): number | null | undefined {
 
 /** A length as the field shows it: `0.5`, `1.25`, nothing for the preset's own. */
 export const lengthText = (seconds: number | null): string => (seconds === null ? '' : String(Number(seconds.toFixed(3))));
+
+/** The length field, the kit's `NumberField`: it reads and shows by the two rules above (blank is the preset's own, a
+ *  number under a hundredth of a second or a word is no entry and the field goes back), and the arrows move a tenth of
+ *  a second, from a hundredth up. */
+export const MOTION_LENGTH = {
+	min: MIN_MOTION_SECONDS,
+	step: 0.1,
+	snap: false,
+	optional: true,
+	unit: 's',
+	read: (text: string) => {
+		const v = parseMotionLength(text);
+		return typeof v === 'number' ? v : null;
+	},
+	show: (v: number) => lengthText(v)
+} satisfies NumberSpec;
 
 /** The options a click sends: what is at its default is left out, so the backend's defaults stay the backend's. */
 export function motionOptions(mode: MotionMode, length: number | null, intensity: number): MotionOptions {

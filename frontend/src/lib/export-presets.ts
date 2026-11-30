@@ -523,6 +523,19 @@ export const carriesSubtitles = (c: Container) => c === 'mp4' || c === 'mov' || 
 /** Whether a container keeps chapters (`side_files::carries_chapters`). */
 export const carriesChapters = (c: Container) => carriesSubtitles(c) || c === 'm4a';
 
+/** The largest side the dialog takes for a custom export size, px: a bound on what is typed, not the engine's limit. The
+ *  engine takes any `u32` (an agent's export can ask for more) and evens it; 65 535 is GIF's own largest side and well
+ *  inside that, so nothing a format can write is refused here, and a codec's own limit (H.264's, HEVC's) is what the
+ *  export reports when it fails. */
+export const MAX_EXPORT_SIDE = 65_535;
+
+/** A size as the engine writes it: an odd side is evened down, and never under 2 (`(w & !1).max(2)` in
+ *  `export_format.rs`: 4:2:0 needs even sides). What the dialog says and judges is this, not what was typed. */
+export function evenSize([w, h]: readonly [number, number]): [number, number] {
+	const even = (v: number) => Math.max(2, Math.floor(v) - (Math.floor(v) % 2));
+	return [even(w), even(h)];
+}
+
 /** A short human summary of the encode, e.g. "MP4 · H.264 · CRF 20 · 1080p · AAC 192k · faststart". */
 export function buildSummary(opts: ExportOptions, hasVideo: boolean, hasAudio: boolean): string {
 	const info = containerInfo(opts.container);
@@ -546,7 +559,8 @@ export function buildSummary(opts: ExportOptions, hasVideo: boolean, hasAudio: b
 		} else if (opts.video_bitrate) {
 			parts.push(`${opts.video_bitrate}${opts.rate_control === 'two_pass' ? ' 2-pass' : ''}`);
 		}
-		parts.push(opts.resolution ? `${opts.resolution[0]}×${opts.resolution[1]}` : 'source');
+		const size = opts.resolution ? evenSize(opts.resolution) : null;
+		parts.push(size ? `${size[0]}×${size[1]}` : 'source');
 		// Worth surfacing: at a delivery aspect that differs from the footage it
 		// decides between a cropped shot, a letterboxed one and one over a blurred fill.
 		if (opts.resolution && opts.fit === 'cover') parts.push('filled');

@@ -9,8 +9,8 @@ export const FORM_GAP = 12;
 /** px: where the control column begins, counted from the row's left edge. */
 export const FORM_TRACK_AT = FORM_LABEL_W + FORM_GAP;
 
-/** px a `SliderRow` keeps between its label column and the visible start of its track: its column gap (8) and the room for the
- *  thumb at the end of the travel (the thumb's radius, 9). */
-export const SLIDER_INSET = 8 + 9;
+/** px a `SliderRow` keeps between its label column and the visible start of its track: its column gap. (The room for the
+ *  thumb at the end of the travel is taken back into that gap by the row itself.) */
+export const SLIDER_INSET = 8;
 /** px of label column that makes the visible track start where the control column (the selects) does. */
 export const FORM_SLIDER_LABEL_W = FORM_TRACK_AT - SLIDER_INSET;

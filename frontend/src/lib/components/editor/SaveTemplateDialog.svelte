@@ -6,6 +6,7 @@
 	import { tick, untrack } from 'svelte';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import TemplateControlEditor from './TemplateControlEditor.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { svgElementIds } from '#lib/api';
@@ -136,8 +137,7 @@
 			></textarea>
 		</label>
 
-		<div style="display:flex;align-items:center;gap:8px;margin-top:4px">
-			<span class="k-overline" style="flex:1">Controls · {drafts.length}</span>
+		<SectionHead label="Controls · {drafts.length}">
 			<Btn
 				size="sm"
 				icon="plus"
@@ -145,7 +145,7 @@
 				disabled={!loaded || nothingToAimAt || drafts.length >= MAX_CONTROLS}
 				onclick={() => void add()}>Add control</Btn
 			>
-		</div>
+		</SectionHead>
 		{#if elementsError}
 			<div role="alert" style="font-size:12px;line-height:1.4;color:var(--orange-400)">
 				Couldn't read the elements of this title — {elementsError}

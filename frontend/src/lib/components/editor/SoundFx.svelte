@@ -356,7 +356,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
-		padding: 9px 10px 8px;
+		padding: 9px var(--panel-pad) 8px;
 		background: var(--surface-panel);
 		border-bottom: var(--line-width) solid var(--border-subtle);
 		container-type: inline-size;
@@ -417,7 +417,7 @@
 		display: inline-flex;
 	}
 	.library {
-		padding: 10px 10px 4px;
+		padding: 10px var(--panel-pad) 4px;
 	}
 	.grid {
 		display: grid;
@@ -431,8 +431,9 @@
 		line-height: 1.45;
 		color: var(--text-muted);
 	}
+	/* Its first heading sits at the top of the column (a heading has no margin above the first thing in its box). */
 	.side {
-		padding: 0 10px 14px;
+		padding: 12px var(--panel-pad) 14px;
 	}
 	.env {
 		padding: 5px 7px;
@@ -459,7 +460,7 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		padding: 8px 10px;
+		padding: 8px var(--panel-pad);
 		background: var(--surface-raised);
 		border-top: var(--line-width) solid var(--border-default);
 	}
@@ -493,7 +494,7 @@
 	.quiet {
 		flex: none;
 		margin: 0;
-		padding: 0 10px 8px;
+		padding: 0 var(--panel-pad) 8px;
 		background: var(--surface-raised);
 		font-size: var(--text-xs);
 		line-height: 1.45;
@@ -525,7 +526,6 @@
 			grid-column: 2;
 			grid-row: 1 / span 2;
 			overflow-y: auto;
-			padding-top: 4px;
 			border-left: var(--line-width) solid var(--border-subtle);
 		}
 	}

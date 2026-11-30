@@ -3,6 +3,7 @@
 	import Icon from './Icon.svelte';
 	import Badge from './Badge.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import McpConnect from './McpConnect.svelte';
 	import ProposalActions from './ProposalActions.svelte';
@@ -392,11 +393,9 @@
 </script>
 
 {#snippet secHead(label: string, right: string | null, id?: string)}
-	<div style="display:flex;align-items:center;gap:8px;margin-bottom:9px">
-		<span class="k-overline" {id}>{label}</span>
-		<div style="flex:1;height:var(--line-width);background:var(--border-subtle)"></div>
+	<SectionHead {label} {id}>
 		{#if right}<span style="font-size:var(--text-sm);color:var(--text-muted)">{right}</span>{/if}
-	</div>
+	</SectionHead>
 {/snippet}
 
 {#snippet copyRow(value: string, key: string)}
@@ -483,7 +482,7 @@
 >
 	<!-- One status line, not an `idle` badge over a "No agent connected" row. -->
 	<div
-		style="height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-bottom:var(--line-width) solid var(--border-default)"
+		style="height:36px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 var(--panel-pad);border-bottom:var(--line-width) solid var(--border-default)"
 	>
 		{#if line.working}
 			<span class="kerf-spin" style="display:inline-flex;color:var(--agent-300)"><Icon n="loader" s={14} /></span>
@@ -518,7 +517,7 @@
 		<div
 			role="status"
 			data-testid="review-off-note"
-			style="flex:none;display:flex;align-items:center;gap:8px;padding:6px 12px;background:color-mix(in srgb,var(--orange-400) 12%,transparent);border-bottom:var(--line-width) solid color-mix(in srgb,var(--orange-400) 35%,transparent);font-size:12px;line-height:1.4;color:var(--text-primary)"
+			style="flex:none;display:flex;align-items:center;gap:8px;padding:6px var(--panel-pad);background:color-mix(in srgb,var(--orange-400) 12%,transparent);border-bottom:var(--line-width) solid color-mix(in srgb,var(--orange-400) 35%,transparent);font-size:12px;line-height:1.4;color:var(--text-primary)"
 		>
 			<Icon n="alert-triangle" s={13} color="var(--orange-400)" />
 			<span style="flex:1;min-width:0">{reviewOffNote(staged !== null)}</span>
@@ -526,7 +525,7 @@
 		</div>
 	{/if}
 
-	<div bind:this={scroller} onscroll={onScroll} style="flex:1;min-height:0;overflow-y:auto;scroll-padding-top:34px;padding:0 12px 12px;display:flex;flex-direction:column;gap:12px">
+	<div bind:this={scroller} onscroll={onScroll} style="flex:1;min-height:0;overflow-y:auto;scroll-padding-top:34px;padding:0 var(--panel-pad) var(--panel-pad);display:flex;flex-direction:column;gap:12px">
 		<!-- Two parts, one scroll: the agent's, and the project's edit history. The tabs are where each starts. -->
 		<div class="tabs" role="group" aria-label="Sections of the panel">
 			<button type="button" class="tab" aria-current={atHistory ? undefined : 'location'} onclick={showAgent}>Agent</button>
@@ -649,7 +648,12 @@
 						{@const gids = group.entries.map(entryId)}
 						{@const gstate = groupState(gids, picks)}
 						<div>
-							<label class="k-overline" style="display:flex;align-items:center;gap:7px;margin-bottom:{compact ? '1px' : '4px'};cursor:pointer">
+							<!-- A checkbox's words set in the headings' small caps: the group it ticks is named as its heading is. -->
+							<label
+								style="display:flex;align-items:center;gap:7px;margin-bottom:{compact
+									? '1px'
+									: '4px'};cursor:pointer;font:var(--type-overline);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--text-muted)"
+							>
 								<input
 									type="checkbox"
 									checked={gstate === 'all'}
@@ -708,7 +712,7 @@
 					{/each}
 					{#if (staged.asset_changes ?? []).length > 0}
 						<div>
-							<div class="k-overline" style="margin-bottom:4px">Library</div>
+							<SectionHead label="Library" rule={false} />
 							<div style="display:flex;flex-direction:column;gap:2px">
 								{#each staged.asset_changes ?? [] as c (c.id)}
 									<label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer">
@@ -798,12 +802,13 @@
 			<button
 				aria-expanded={quickOpen}
 				aria-controls="agent-quick-edits"
+				aria-label="Quick edits"
 				onclick={() => (quickOpen = !quickOpen)}
-				style="display:flex;align-items:center;gap:8px;width:100%;margin-bottom:9px;padding:0;background:transparent;border:none;cursor:pointer;text-align:left"
+				style="display:grid;width:100%;margin-bottom:9px;padding:0;background:transparent;border:none;cursor:pointer;text-align:left"
 			>
-				<span class="k-overline">Quick edits</span>
-				<div style="flex:1;height:var(--line-width);background:var(--border-subtle)"></div>
-				<Icon n={quickOpen ? 'chevron-up' : 'chevron-down'} s={14} color="var(--text-muted)" />
+				<SectionHead label="Quick edits" as="span">
+					<Icon n={quickOpen ? 'chevron-up' : 'chevron-down'} s={14} color="var(--text-muted)" />
+				</SectionHead>
 			</button>
 			{#if quickOpen}
 				<div id="agent-quick-edits" style="display:flex;flex-direction:column;gap:8px">
@@ -948,7 +953,7 @@
 	{#if staged}
 		<div
 			data-review-actions
-			style="flex:none;display:flex;align-items:center;padding:6px 12px;background:var(--surface-raised);border-top:var(--line-width) solid var(--agent-border)"
+			style="flex:none;display:flex;align-items:center;padding:6px var(--panel-pad);background:var(--surface-raised);border-top:var(--line-width) solid var(--agent-border)"
 		>
 			<div style="flex:1;min-width:0"><ProposalActions fill /></div>
 		</div>
@@ -956,7 +961,7 @@
 
 	<!-- add task -->
 	<div
-		style="flex:none;padding:6px 12px;border-top:var(--line-width) solid var(--border-default);background:var(--surface-app);display:flex;flex-direction:column;gap:6px"
+		style="flex:none;padding:6px var(--panel-pad);border-top:var(--line-width) solid var(--border-default);background:var(--surface-app);display:flex;flex-direction:column;gap:6px"
 	>
 		<div
 			class="k-field"
@@ -1004,8 +1009,9 @@
 		flex: none;
 		display: flex;
 		gap: 2px;
-		margin: 0 -12px;
-		padding: 0 8px;
+		/* Out to the panel's edges past the scroll's inset; a tab's words start where the content below them does. */
+		margin: 0 calc(var(--panel-pad) * -1);
+		padding: 0 calc(var(--panel-pad) - 8px);
 		height: 28px;
 		align-items: stretch;
 		background: var(--surface-panel);

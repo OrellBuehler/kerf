@@ -5,6 +5,7 @@
 	import Icon from './Icon.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import NumberField from './NumberField.svelte';
 	import SectionHead from './SectionHead.svelte';
 	import ScrollArea from './ScrollArea.svelte';
 	import FormRow from './FormRow.svelte';
@@ -71,6 +72,8 @@
 		videoCodecDefaults,
 		validateExport,
 		buildSummary,
+		evenSize,
+		MAX_EXPORT_SIDE,
 		buildCommandPreview,
 		withLoudness,
 		type LoudnessChoice
@@ -196,6 +199,8 @@
 	/** A box for typing in: the kit's select height and ink, in the mono face for numbers and paths. */
 	const FIELD =
 		'box-sizing:border-box;height:var(--control-sm);min-width:0;background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-family:var(--font-mono);font-size:var(--text-sm);padding:0 8px';
+	/** A custom size is whole pixels. */
+	const wholePixels = (v: number) => (Number.isInteger(v) ? null : 'Whole pixels.');
 	/** The width a select takes in the control column: every one starts at the same x and ends at the same x. */
 	const SELECT = 'width:100%;max-width:260px';
 
@@ -500,25 +505,37 @@
 				{#if customRes}
 					<FormRow label="Custom size">
 						{#snippet control()}
+							<!-- Whole pixels from 2 to `MAX_EXPORT_SIDE`; anything else is refused and said. An odd size is the engine's to
+							     even (`evenSize`), which the settings line and the platform check say. -->
 							<div style="display:flex;align-items:center;gap:8px">
-								<input
-									type="number"
-									min="2"
-									step="2"
-									aria-label="Width"
+								<NumberField
+									label="Width"
 									value={opts.resolution?.[0] ?? 1920}
-									onchange={(e) => patch({ resolution: [parseInt(e.currentTarget.value) || 1920, opts.resolution?.[1] ?? 1080] })}
-									style="{FIELD};width:84px;text-align:right"
+									min={2}
+									max={MAX_EXPORT_SIDE}
+									step={2}
+									digits={0}
+									snap={false}
+									check={wholePixels}
+									onRefuse={(_, why) => toast.error(`Width: ${why}`)}
+									onCommit={(w) => {
+										if (w !== null) patch({ resolution: [w, opts.resolution?.[1] ?? 1080] });
+									}}
 								/>
 								<span style="color:var(--text-muted)">×</span>
-								<input
-									type="number"
-									min="2"
-									step="2"
-									aria-label="Height"
+								<NumberField
+									label="Height"
 									value={opts.resolution?.[1] ?? 1080}
-									onchange={(e) => patch({ resolution: [opts.resolution?.[0] ?? 1920, parseInt(e.currentTarget.value) || 1080] })}
-									style="{FIELD};width:84px;text-align:right"
+									min={2}
+									max={MAX_EXPORT_SIDE}
+									step={2}
+									digits={0}
+									snap={false}
+									check={wholePixels}
+									onRefuse={(_, why) => toast.error(`Height: ${why}`)}
+									onCommit={(h) => {
+										if (h !== null) patch({ resolution: [opts.resolution?.[0] ?? 1920, h] });
+									}}
 								/>
 							</div>
 						{/snippet}
@@ -592,7 +609,7 @@
 
 		<!-- the platform check: a video export's only (not audio, a GIF or an empty cut), per file when several are written -->
 		{#if judged}
-			<Readiness frame={opts.resolution ?? null} range={useRange ? marks : null} />
+			<Readiness frame={opts.resolution ? evenSize(opts.resolution) : null} range={useRange ? marks : null} />
 		{/if}
 		{#if showVideo && unsteady}
 			<p role="status" style="margin:8px 0 0;font-size:var(--text-sm);line-height:1.5;color:var(--warning)">{unsteady}</p>

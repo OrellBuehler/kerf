@@ -7,6 +7,9 @@
 /** What marks the history section, wherever the panel that holds it puts it. */
 export const HISTORY_HOOK = '[data-history]';
 
+/** A heading's label (`SectionHead`): where the History heading is found when nothing is marked. */
+export const HEADING = '[data-section-head]';
+
 /** The part of a document this looks through (so a test needs no DOM). */
 export interface Searchable {
 	querySelector(selector: string): Element | null;
@@ -17,6 +20,6 @@ export interface Searchable {
 export function findHistory(root: Searchable): Element | null {
 	const marked = root.querySelector(HISTORY_HOOK);
 	if (marked) return marked;
-	for (const el of root.querySelectorAll('.k-overline')) if (el.textContent?.trim().toLowerCase() === 'history') return el;
+	for (const el of root.querySelectorAll(HEADING)) if (el.textContent?.trim().toLowerCase() === 'history') return el;
 	return null;
 }

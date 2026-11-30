@@ -134,8 +134,10 @@ describe('SliderRow', () => {
 	test('every Inspector slider row is on the one grid, with the keyframe slot kept', () => {
 		expect(row).toMatch(/grid-template-columns:\s*var\(--label-w\) minmax\(0, 1fr\) var\(--num-w\) 24px/);
 		expect(row).toContain('--num-w:{NUMBER_COL}px');
-		// The rows that are not sliders keep the same columns.
-		expect(inspector).toContain('minmax(0,1fr) ${NUMBER_COL}px 24px');
+		// The rows that are not sliders keep the same columns: one `ROW_GRID`, shared with the sections the Inspector draws.
+		expect(read('lib/slider-row.ts')).toContain('minmax(0,1fr) ${NUMBER_COL}px 24px');
+		expect(inspector).toMatch(/import \{[^}]*\bROW_GRID\b[^}]*\} from '#lib\/slider-row'/);
+		expect(read(`${EDITOR}TemplateSection.svelte`)).toMatch(/import \{[^}]*\bROW_GRID\b[^}]*\} from '#lib\/slider-row'/);
 		expect(row).toContain('reserve = true');
 		expect(row).toMatch(/\.slot\s*\{[^}]*width: 24px;[^}]*height: 24px/);
 	});
@@ -240,11 +242,14 @@ describe('SliderRow', () => {
 
 	test('the Transitions tab’s length field is held to the same rule', () => {
 		const tab = read(`${EDITOR}TransitionsTab.svelte`);
-		const field = tab.slice(tab.indexOf('onfocus={(e) => length.focus('), tab.indexOf('style="width:58px'));
-		expect(field).toContain('length.input(');
-		expect(field).toContain('oncompositionend=');
-		expect(field).toContain('length.end(');
-		expect(field).not.toMatch(/\bclip[.!?]|current\.kind/);
+		const field = /<NumberField[\s\S]*?\/>/.exec(tab)![0];
+		// The kit's box notes the clip when it takes focus and hands it back with the value.
+		expect(field).toContain('scope={editor.selectedClipId}');
+		expect(field).toContain('onCommit={(v, id) =>');
+		expect(field.slice(field.indexOf('onCommit'))).not.toMatch(/\bclip[.!?]|current\.kind|selectedClip/);
+		const box = read(`${EDITOR}NumberField.svelte`);
+		expect(box).toContain('text = edit.focus(scope as S, shown, spec)');
+		expect(box).toContain('oncompositionend={typed}');
 	});
 
 	test('the rest values are the model’s defaults, not copies of them', () => {

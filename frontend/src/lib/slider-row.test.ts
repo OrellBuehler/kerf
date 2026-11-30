@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
 	DEGREES,
 	NUMBER_COL,
 	Pending,
 	PERCENT,
+	ROW_GAP,
 	SECONDS,
 	TIMES,
 	editable,
@@ -20,6 +23,7 @@ import {
 	stepBy,
 	tickPos,
 	toPos,
+	trackFit,
 	type RowSpec
 } from './slider-row';
 
@@ -393,5 +397,32 @@ describe('a typed entry that is ended by the click that selects a clip without t
 		const { from, entry } = leaveEntry(edit, () => ({ scope: 'clip B', value: 1, spec: DURATION }), { dirty: true, text: '2' });
 		expect(from.scope).toBe('clip B');
 		expect(entry).toEqual({ kind: 'commit', value: 2 });
+	});
+});
+
+describe('a row’s slider in its column, at every theme thumb', () => {
+	// `theme.ts`: a round thumb is `--slider-thumb` (8-24 px) wide, a bar 40 % of it, at least 4.
+	const widths = [...Array.from({ length: 17 }, (_, i) => 8 + i), ...Array.from({ length: 17 }, (_, i) => Math.max(4, Math.round((8 + i) * 0.4)))];
+	test('neither the slider nor a thumb at an end ever crosses into the next column', () => {
+		for (const w of widths) {
+			const f = trackFit(w);
+			expect(f.pull, `${w}`).toBeLessThanOrEqual(ROW_GAP);
+			expect(f.thumbFrom, `${w}`).toBeGreaterThanOrEqual(-ROW_GAP);
+			expect(f.trackFrom, `${w}`).toBeGreaterThanOrEqual(0);
+		}
+	});
+
+	test('the smallest and the default thumb start the track on the column’s edge; the largest a little in', () => {
+		expect(trackFit(4)).toEqual({ pad: 2, pull: 2, trackFrom: 0, thumbFrom: -2 });
+		expect(trackFit(14)).toEqual({ pad: 7, pull: 7, trackFrom: 0, thumbFrom: -7 });
+		expect(trackFit(16)).toEqual({ pad: 8, pull: 8, trackFrom: 0, thumbFrom: -8 });
+		expect(trackFit(24)).toEqual({ pad: 12, pull: 8, trackFrom: 4, thumbFrom: -8 });
+	});
+
+	test('the row’s CSS says the same', () => {
+		const row = readFileSync(join(import.meta.dir, 'components/editor/SliderRow.svelte'), 'utf8');
+		expect(row).toContain('--pad: calc(var(--slider-thumb-w) / 2);');
+		expect(row).toContain(`margin-inline: calc(min(var(--slider-thumb-w) / 2, ${ROW_GAP}px) * -1);`);
+		expect(row).toContain(`column-gap: ${ROW_GAP}px;`);
 	});
 });

@@ -30,6 +30,31 @@ export interface RowSpec {
 /** Width of a row's number column, px: `10.00s` and `-1.00×` in the row's mono type, with room for `100.00s`. */
 export const NUMBER_COL = 60;
 
+/** px between a row's columns (label, slider, number, keyframe slot). */
+export const ROW_GAP = 8;
+
+/** How a row's slider sits in its column, for a thumb `thumbW` px wide (`--slider-thumb-w`: the theme's thumb, 8-24 px,
+ *  or a bar 4-10). The slider keeps half a thumb at each end of the travel (`pad`) so the thumb at an end is inside its
+ *  box; the row takes that back into the gap beside it (`pull`), but never more than the gap, so neither the box nor a
+ *  thumb at an end crosses into the label or the number column. Up to a 16 px thumb the visible track starts exactly
+ *  where its column does (`trackFrom` 0); a bigger thumb starts it that much later instead of crossing the edge.
+ *  `SliderRow.svelte` says the same in CSS. */
+export function trackFit(thumbW: number, gap: number = ROW_GAP): { pad: number; pull: number; trackFrom: number; thumbFrom: number } {
+	const pad = thumbW / 2;
+	const pull = Math.min(pad, gap);
+	return { pad, pull, trackFrom: pad - pull, thumbFrom: pad - pull - thumbW / 2 };
+}
+
+/** px: a labelled row narrower than this stacks — its label and number on one line, the slider the whole width under
+ *  them — so the travel is not squeezed to a few pixels at a panel's minimum (it was 46 px in a 250 px Inspector). At
+ *  this width a row on one line still has about 100 px of track (72 label, 60 number, 24 slot, three 8 px gaps).
+ *  `SliderRow.svelte`'s container query says the same number. */
+export const STACK_BELOW = 280;
+
+/** The Inspector's row for what is not a slider (a field, a select, a read-out): the slider rows' columns — label,
+ *  control, number, keyframe slot — so a field's label and edges line up with the sliders around it. */
+export const ROW_GRID = `display:grid;grid-template-columns:72px minmax(0,1fr) ${NUMBER_COL}px 24px;align-items:center;column-gap:8px;padding:3px 0`;
+
 /** The units rows are shown in, to spread into a spec: a fraction as a percentage, an angle, a rate, a time. */
 export const PERCENT = { scale: 100, digits: 0, unit: '%' } as const;
 export const DEGREES = { digits: 0, unit: '°' } as const;

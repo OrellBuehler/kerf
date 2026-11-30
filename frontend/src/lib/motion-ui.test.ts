@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
 	MOTION_GROUPS,
 	MOTION_MODES,
+	MOTION_LENGTH,
 	clampedNotice,
 	lengthText,
 	motionOptions,
@@ -11,6 +12,7 @@ import {
 	parseMotionLength,
 	presetTip
 } from './motion-ui';
+import { entryFor, format } from './number-field';
 import { motionPresets } from './motion-presets';
 import type { Clip, Timeline } from './types';
 
@@ -57,6 +59,19 @@ describe('the options a click sends', () => {
 		expect(lengthText(null)).toBe('');
 		expect(lengthText(0.5)).toBe('0.5');
 		expect(lengthText(1 / 3)).toBe('0.333');
+	});
+
+	test('the number box writes what the length field always wrote, and nothing for what it was no entry for', () => {
+		const typed = (text: string, current: number | null = 1) => entryFor(text, current, MOTION_LENGTH);
+		for (const text of ['', '   ']) expect(typed(text)).toEqual({ kind: 'commit', value: parseMotionLength(text)! });
+		expect(typed('', null)).toEqual({ kind: 'revert' });
+		for (const text of ['0.8', '1,5', '0.01']) expect(typed(text)).toEqual({ kind: 'commit', value: parseMotionLength(text)! });
+		for (const bad of ['0', '-1', '0.001', 'abc', '1e999', 'NaN']) expect(typed(bad).kind, bad).toBe('revert');
+		expect(format(null, MOTION_LENGTH)).toBe(lengthText(null));
+		expect(format(0.5, MOTION_LENGTH)).toBe(lengthText(0.5));
+		expect(format(1 / 3, MOTION_LENGTH)).toBe(lengthText(1 / 3));
+		const tab = readFileSync(new URL('./components/editor/MotionTab.svelte', import.meta.url), 'utf8');
+		expect(tab).toMatch(/<NumberField\s[^>]*\{\.\.\.MOTION_LENGTH\}/);
 	});
 
 	test('both modes are offered, Add first', () => {
@@ -119,7 +134,7 @@ describe('the tab', () => {
 	});
 
 	test('names its controls and speaks only in tokens', () => {
-		for (const name of ['aria-label="Motion length in seconds', 'label="Motion mode"', 'label="Strength"', 'role="group"']) {
+		for (const name of ['label="Motion length in seconds', 'label="Motion mode"', 'label="Strength"', 'role="group"']) {
 			expect(tab).toContain(name);
 		}
 		expect(tab).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);

@@ -1,47 +1,28 @@
 <script lang="ts">
 	import SettingRow from './SettingRow.svelte';
 	import Switch from './Switch.svelte';
-	import Btn from './Btn.svelte';
+	import NumberField from './NumberField.svelte';
 	import { settings } from '#lib/settings.svelte';
-	import { LENGTH_RANGE, clampSeconds, secondsLabel } from '#lib/editing-prefs';
-
-	/** The field edits a number of seconds; a stepper either side moves it by half a second. */
-	function commit(which: 'still_seconds' | 'title_seconds', raw: string, el?: HTMLInputElement) {
-		const next = clampSeconds(raw, settings.editing[which]);
-		if (el) el.value = String(next);
-		void settings.setEditing({ [which]: next });
-	}
+	import { LENGTH_RANGE, secondsLabel } from '#lib/editing-prefs';
 </script>
 
+<!-- A number of seconds, in the kit's number box: the arrows move it by half a second (Shift five), a typed length is held
+     to the range and the half second (`outside="clamp"`: this field always held one there, as `clampSeconds` holds a
+     stored one), and it is written once, on Enter or when the box is left. -->
 {#snippet length(which: 'still_seconds' | 'title_seconds', label: string)}
-	<div style="display:flex;align-items:center;gap:6px">
-		<Btn
-			size="sm"
-			variant="secondary"
-			aria-label="Shorter {label}"
-			disabled={settings.editing[which] <= LENGTH_RANGE.min}
-			onclick={() => commit(which, String(settings.editing[which] - LENGTH_RANGE.step))}>−</Btn
-		>
-		<input
-			type="number"
-			min={LENGTH_RANGE.min}
-			max={LENGTH_RANGE.max}
-			step={LENGTH_RANGE.step}
-			value={settings.editing[which]}
-			aria-label="{label} in seconds"
-			data-testid="editing-{which}"
-			onchange={(e) => commit(which, e.currentTarget.value, e.currentTarget)}
-			style="width:64px;height:28px;padding:0 8px;text-align:right;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid var(--border-default);border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:12px"
-		/>
-		<span style="font-size:12px;color:var(--text-muted);width:10px">s</span>
-		<Btn
-			size="sm"
-			variant="secondary"
-			aria-label="Longer {label}"
-			disabled={settings.editing[which] >= LENGTH_RANGE.max}
-			onclick={() => commit(which, String(settings.editing[which] + LENGTH_RANGE.step))}>+</Btn
-		>
-	</div>
+	<NumberField
+		label="{label} in seconds"
+		testid="editing-{which}"
+		value={settings.editing[which]}
+		min={LENGTH_RANGE.min}
+		max={LENGTH_RANGE.max}
+		step={LENGTH_RANGE.step}
+		outside="clamp"
+		unit="s"
+		onCommit={(v) => {
+			if (v !== null) void settings.setEditing({ [which]: v });
+		}}
+	/>
 {/snippet}
 
 <SettingRow

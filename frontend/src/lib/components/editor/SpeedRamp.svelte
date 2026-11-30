@@ -288,7 +288,7 @@
 		Clear ramp
 	</Btn>
 </div>
-<div class="k-overline presets-label">Presets</div>
+<SectionHead label="Presets" rule={false} />
 <div class="presets" role="group" aria-label="Speed ramp presets">
 	{#each RAMP_PRESETS as p (p.id)}
 		<Btn size="sm" pending={off} title={p.hint} onclick={() => preset(p)} data-preset={p.id}>{p.label}</Btn>
@@ -428,9 +428,6 @@
 		margin-top: 8px;
 	}
 	/* The presets are one equal grid of two, not a ragged wrap: they are a set of starting points, not four more actions. */
-	.presets-label {
-		margin-top: 12px;
-	}
 	.presets {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));

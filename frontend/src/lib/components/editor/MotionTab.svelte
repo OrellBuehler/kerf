@@ -11,16 +11,17 @@
 	import Tile from './Tile.svelte';
 	import ChoiceChips from './ChoiceChips.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import NumberField from './NumberField.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { listMotionPresets } from '#lib/api';
 	import {
 		MOTION_GROUPS,
+		MOTION_LENGTH,
 		MOTION_MODES,
-		lengthText,
 		motionReason,
 		motionTargets,
-		parseMotionLength,
 		presetTip
 	} from '#lib/motion-ui';
 	import { MAX_MOTION_INTENSITY, MIN_MOTION_INTENSITY, motionPresets } from '#lib/motion-presets';
@@ -49,7 +50,7 @@
 	const what = $derived(targets.length === 1 ? 'the selected clip' : `the ${targets.length} selected clips`);
 </script>
 
-<div style="flex:1;min-height:0;overflow-y:auto;padding:12px">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:var(--panel-pad)">
 	{#if reason}
 		<div style="margin-bottom:14px"><Hint>{reason}</Hint></div>
 	{:else}
@@ -58,7 +59,7 @@
 		</div>
 	{/if}
 
-	<div class="k-overline" style="margin:0 0 7px">How</div>
+	<SectionHead label="How" />
 	<!-- One field under another, its label above it: the tab is a 240-300 px column beside a 40 px rail, and a label
 	     column beside the controls left the Strength slider 36-96 px of track (and wrapped Replace at the narrowest). -->
 	<div class="field">
@@ -73,30 +74,19 @@
 	</div>
 	<div class="field">
 		<label class="lab" for="motion-length">Length</label>
-		<span class="length">
-			<input
-				id="motion-length"
-				type="text"
-				inputmode="decimal"
-				autocomplete="off"
-				spellcheck="false"
-				placeholder="default"
-				aria-label="Motion length in seconds, blank for the preset’s own"
-				value={lengthText(ui.motionLength)}
-				onchange={(e) => {
-					const v = parseMotionLength(e.currentTarget.value);
-					// A number that is no entry goes back to what the field held: nothing was changed.
-					if (v !== undefined) ui.motionLength = v;
-					e.currentTarget.value = lengthText(ui.motionLength);
-				}}
-			/>
-			<span class="unit">s</span>
-		</span>
+		<NumberField
+			{...MOTION_LENGTH}
+			id="motion-length"
+			label="Motion length in seconds, blank for the preset’s own"
+			value={ui.motionLength}
+			placeholder="default"
+			onCommit={(v) => (ui.motionLength = v)}
+		/>
 	</div>
 	<div class="field">
 		<span class="lab">Strength</span>
-		<!-- The row's empty label column still has its gap, and the track is inset by half the thumb: both taken back, so the
-		     track starts where the chips do (the thumb sits out into the tab's own padding at its far end). -->
+		<!-- The row's empty label column still has its gap: taken back, so the track starts where the chips do (the row
+		     itself takes back the thumb's room at the ends of the travel). -->
 		<div class="slider">
 			<SliderRow
 				label="Strength"
@@ -110,7 +100,7 @@
 	</div>
 
 	{#each MOTION_GROUPS as g (g.kind)}
-		<div class="k-overline" style="margin:16px 0 3px">{g.label}</div>
+		<SectionHead label={g.label} />
 		<div style="font-size:12px;color:var(--text-muted);margin-bottom:7px">{g.hint}</div>
 		<div
 			role="group"
@@ -132,7 +122,7 @@
 		</div>
 	{/each}
 
-	<div class="k-overline" style="margin:16px 0 3px">Behaviours</div>
+	<SectionHead label="Behaviours" />
 	<div style="font-size:12px;color:var(--text-muted);margin-bottom:7px">
 		Motion that goes on all clip long, on top of its pose and keys
 	</div>
@@ -174,27 +164,6 @@
 		color: var(--text-secondary);
 	}
 	.slider {
-		margin-left: -17px;
-	}
-	.length {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		color: var(--text-muted);
-		font-size: var(--text-sm);
-	}
-	/* The Inspector's number field: one height (`--control-sm`), mono, right-aligned. */
-	.length input {
-		box-sizing: border-box;
-		width: 90px;
-		height: var(--control-sm);
-		padding: 0 7px;
-		background: var(--surface-inset);
-		border: var(--line-width) solid var(--border-strong);
-		border-radius: var(--radius-sm);
-		color: var(--text-primary);
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		text-align: right;
+		margin-left: -8px;
 	}
 </style>

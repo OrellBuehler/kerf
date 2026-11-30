@@ -1240,6 +1240,8 @@ describe('no key is hard-coded outside the registry', () => {
 			'lib/components/editor/MixerPopover.svelte',
 			'lib/components/editor/Modal.svelte',
 			'lib/components/editor/NotificationCenter.svelte',
+			// The kit's number box: its arrows step the number, Enter writes it, Escape puts it back.
+			'lib/components/editor/NumberField.svelte',
 			'lib/components/editor/Preview.svelte',
 			'lib/components/editor/ScrubBar.svelte',
 			'lib/components/editor/SettingsAgent.svelte',
@@ -1249,7 +1251,6 @@ describe('no key is hard-coded outside the registry', () => {
 			'lib/components/editor/SoundFx.svelte',
 			'lib/components/editor/SpeedRamp.svelte',
 			'lib/components/editor/TagInput.svelte',
-			'lib/components/editor/TemplateSection.svelte',
 			'lib/components/editor/ThemeEditor.svelte',
 			'lib/components/editor/TimecodeField.svelte',
 			'lib/components/editor/Timeline.svelte',

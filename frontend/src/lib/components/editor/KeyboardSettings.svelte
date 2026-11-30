@@ -8,6 +8,7 @@
 	import { tick, type Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import { settings } from '#lib/settings.svelte';
 	import {
 		FIXED_KEYS,
@@ -232,7 +233,9 @@
 		(node.matches('button') ? node : (node.querySelector<HTMLElement>('[data-autofocus]') ?? node.querySelector<HTMLElement>('button')))?.focus();
 	}
 
-	const chip = (active = false) =>
+	/** A shortcut drawn as the keys it is, in the mono face: a button that records a new one when pressed (not a choice
+	 *  among chips: it is an action, and while it records it is lit). */
+	const keycap = (active = false) =>
 		`display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:var(--radius-xs);font-family:var(--font-mono);font-size:11px;line-height:1;white-space:nowrap;cursor:pointer;border:var(--line-width) solid ${
 			active ? 'var(--kerf-500)' : 'var(--border-strong)'
 		};background:${active ? 'color-mix(in srgb,var(--kerf-500) 22%,transparent)' : 'var(--surface-inset)'};color:${
@@ -347,15 +350,9 @@
 		{/if}
 	</div>
 
-	<div style="flex:1;min-height:0;overflow-y:auto;padding:4px 18px 16px">
+	<div style="flex:1;min-height:0;overflow-y:auto;padding:14px 18px 16px">
 		{#each groups as g (g.id)}
-			<div
-				role="heading"
-				aria-level="3"
-				style="margin-top:14px;font:var(--type-label);color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em"
-			>
-				{g.label}
-			</div>
+			<SectionHead label={g.label} level={3} />
 			<ul style="list-style:none;margin:4px 0 0;padding:0">
 				{#each g.actions as a (a.id)}
 					{@const chords = settings.bindings[a.id] ?? []}
@@ -389,7 +386,7 @@
 											onblur={() => (recording = null)}
 											data-key-row={a.id}
 											aria-label="Recording a shortcut for {plainLabel(a.label)}. Press the keys, Escape to cancel, Backspace to remove."
-											style={chip(true)}>Press keys…</button
+											style={keycap(true)}>Press keys…</button
 										>
 									{:else}
 										<button
@@ -397,7 +394,7 @@
 											onclick={() => startRecording(a.id, c)}
 											use:tip={'Change this shortcut'}
 											aria-label="{plainLabel(a.label)}: {show(c)}. Change this shortcut"
-											style={chip()}>{show(c)}</button
+											style={keycap()}>{show(c)}</button
 										>
 									{/if}
 								{/each}
@@ -409,14 +406,14 @@
 										onblur={() => (recording = null)}
 										data-key-row={a.id}
 										aria-label="Recording a shortcut for {plainLabel(a.label)}. Press the keys, Escape to cancel."
-										style={chip(true)}>Press keys…</button
+										style={keycap(true)}>Press keys…</button
 									>
 								{:else if chords.length === 0}
 									<button
 										data-key-row={a.id}
 										onclick={() => startRecording(a.id, null)}
 										aria-label="{plainLabel(a.label)} has no shortcut. Assign one"
-										style="{chip()};border-style:dashed;color:var(--text-muted)">Unassigned</button
+										style="{keycap()};border-style:dashed;color:var(--text-muted)">Unassigned</button
 									>
 								{:else}
 									<button
@@ -490,13 +487,7 @@
 				No action or key matches “{query}”.
 			</p>
 		{:else if !query}
-			<div
-				role="heading"
-				aria-level="3"
-				style="margin-top:22px;font:var(--type-label);color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em"
-			>
-				Always the same
-			</div>
+			<SectionHead label="Always the same" level={3} />
 			<p style="margin:4px 0 6px;font-size:12px;line-height:1.5;color:var(--text-muted)">
 				These work the same everywhere and cannot be changed.
 			</p>

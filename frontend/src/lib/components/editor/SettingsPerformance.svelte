@@ -1,11 +1,10 @@
 <script lang="ts">
 	import SettingRow from './SettingRow.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import Chip from './Chip.svelte';
 	import { settings, CPU_PRESETS } from '#lib/settings.svelte';
 	import type { RowSpec } from '#lib/slider-row';
 	import { CPU_STEP, snapPercent, threadsFor } from '#lib/cpu-budget';
-	import { chip } from '#lib/settings-ui';
-	import { tip } from '#lib/tip';
 
 	const cores = $derived(settings.cpuCores);
 	const percent = $derived(settings.cpuPercent);
@@ -43,15 +42,7 @@
 	{/snippet}
 	<div role="group" aria-label="CPU budgets" style="display:flex;flex-wrap:wrap;gap:6px">
 		{#each CPU_PRESETS as p (p.id)}
-			<button
-				type="button"
-				use:tip={p.hint}
-				aria-pressed={shown === p.percent}
-				onclick={() => settings.setCpuPercent(p.percent)}
-				style={chip(shown === p.percent)}
-			>
-				{p.label}
-			</button>
+			<Chip pressed={shown === p.percent} title={p.hint} onclick={() => settings.setCpuPercent(p.percent)}>{p.label}</Chip>
 		{/each}
 	</div>
 

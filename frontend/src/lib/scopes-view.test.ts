@@ -165,7 +165,7 @@ describe('the kind picker', () => {
 		expect(kindOptions(WORDS_FROM).map((o) => o.label)).toEqual(['Wave', 'Parade', 'Vector', 'Histogram']);
 		expect(kindLook(427)).toBe('full');
 		expect(kindLook(FULL_LABELS_FROM)).toBe('full');
-		expect(kindLook(300)).toBe('words');
+		expect(kindLook(320)).toBe('words');
 		expect(kindLook(WORDS_FROM)).toBe('words');
 		expect(kindLook(WORDS_FROM - 1)).toBe('icons');
 		expect(kindLook(240)).toBe('icons');
@@ -197,6 +197,13 @@ describe('the legend', () => {
 		expect(fitLegend(parts, 1)).toEqual(['Frame at 00:00:04:12']);
 		expect(fitLegend([], 100)).toEqual([]);
 	});
+	test('measured in its own face, it keeps what really fits', () => {
+		// 6 px a character but the dots narrow: the size fits in 261 px measured, where the 5.4 px estimate dropped it.
+		const measure = (t: string) => t.replace(/ · /g, '').length * 5 + (t.match(/ · /g)?.length ?? 0) * 8;
+		expect(fitLegend(parts, 261, measure)).toEqual(['Frame at 00:00:04:12', 'original media', '1920×1080']);
+		expect(fitLegend(parts, 261)).toEqual(['Frame at 00:00:04:12', 'original media']);
+	});
+
 	test('fits one line: what it keeps is no wider than the room', () => {
 		for (const width of [180, 224, 269, 300, 419]) {
 			const kept = fitLegend(parts, width);
