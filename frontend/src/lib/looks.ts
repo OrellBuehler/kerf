@@ -8,13 +8,14 @@
 // Everything that puts a look on clips — the library's looks, Reset and effect tiles, Paste look, a saved look —
 // acts on every picture clip of the selection and is ONE revision: the plans here are the ops of the backend's
 // `apply_edits` (`editor.applyEdits`), one per number set, grade and chain that changes, and nothing for a clip that
-// already has it. The one thing a batch cannot carry is a LUT file the clip does not have already: a LUT is read and
-// checked before an edit takes the project, which `apply_edits` refuses to do for a `lut_path`, so a plan names those
-// clips (`lutLeft`) and leaves their LUT as it is.
+// already has it. A LUT file a clip does not have goes on in the same revision: the batch reads the file once, before
+// it takes the project, and refuses the whole batch when it cannot be used. Then the look goes on without it (a plan
+// made with `lut: false` names those clips, `lutLeft`, and leaves their LUT as it is) and says which file and why.
 
-import { MAX_EDITS } from './batch-edits';
+import { MAX_EDITS, literal } from './batch-edits';
 import { colorAnimated } from './channels';
 import { lutName, normalizeGrade } from './grade';
+import type { LutProblem } from './lut-problem';
 import { titleOf } from './title-clips';
 import { DEFAULT_COLOR } from './types';
 import type { Asset, AudioEffect, Clip, Color, EditOp, Grade, Timeline, Track, VideoEffect } from './types';
@@ -143,16 +144,20 @@ export interface LookPlan {
 	edits: EditOp[];
 	/** The clips the ops change, in the order given. */
 	changed: string[];
-	/** Clips whose LUT a pasted look could not set: a LUT file is read before an edit takes the project, and a batch does
-	 *  not read files (`apply_edits` refuses a `lut_path`). Their LUT is left as it is. */
+	/** The look's LUT file the ops put on clips that lack it (`set_grade` with its `lut_path`), or null: the batch reads it
+	 *  once, before it takes the project, and a file that cannot be used refuses the whole batch. */
+	lutFile: string | null;
+	/** Clips the look's LUT was left off, because its file cannot be used (a plan made with `lut: false`): their LUT is
+	 *  left as it is. */
 	lutLeft: string[];
 	/** Clips whose colour numbers are keyed: their keys, not the static numbers a look writes, decide their colour. */
 	keyed: string[];
 }
 
-/** One plan from what each clip needs: `ops(clip)` answers the clip's ops and whether its LUT was left. */
-function plan(targets: readonly Clip[], ops: (clip: Clip) => { edits: EditOp[]; lutLeft?: boolean }): LookPlan {
-	const out: LookPlan = { edits: [], changed: [], lutLeft: [], keyed: [] };
+/** One plan from what each clip needs: `ops(clip)` answers the clip's ops, the LUT file they put on and whether its LUT
+ *  was left. */
+function plan(targets: readonly Clip[], ops: (clip: Clip) => { edits: EditOp[]; lutFile?: string; lutLeft?: boolean }): LookPlan {
+	const out: LookPlan = { edits: [], changed: [], lutFile: null, lutLeft: [], keyed: [] };
 	for (const clip of targets) {
 		const r = ops(clip);
 		if (r.edits.length) {
@@ -160,6 +165,7 @@ function plan(targets: readonly Clip[], ops: (clip: Clip) => { edits: EditOp[]; 
 			out.changed.push(clip.id);
 			if (r.edits.some((e) => e.tool === 'set_color') && colorAnimated(clip)) out.keyed.push(clip.id);
 		}
+		if (r.lutFile) out.lutFile = r.lutFile;
 		if (r.lutLeft) out.lutLeft.push(clip.id);
 	}
 	return out;
@@ -171,34 +177,44 @@ function colorOp(clip: Clip, color: Color): EditOp[] {
 }
 
 /** `set_grade` with the parts that differ from `want` (`{}` clears curves or wheels, `""` removes a LUT). A LUT file the
- *  clip does not have cannot be set by a batch: that is said, not written. */
-function gradeOp(clip: Clip, want: Grade): { edits: EditOp[]; lutLeft: boolean } {
+ *  clip does not have goes on at the look's intensity, unless `lut` is false (its file cannot be used): then it is said,
+ *  not written. */
+function gradeOp(clip: Clip, want: Grade, lut: boolean): { edits: EditOp[]; lutFile?: string; lutLeft: boolean } {
 	const have = normalizeGrade(clip.grade);
 	const to = normalizeGrade(want);
 	const args: Record<string, unknown> = {};
 	if (canonical(have.curves ?? null) !== canonical(to.curves ?? null)) args.curves = to.curves ?? {};
 	if (canonical(have.wheels ?? null) !== canonical(to.wheels ?? null)) args.wheels = to.wheels ?? {};
+	let lutFile: string | undefined;
 	let lutLeft = false;
 	if (!to.lut) {
 		if (have.lut) args.lut_path = '';
 	} else if (have.lut?.path === to.lut.path) {
 		if (!close(have.lut.intensity, to.lut.intensity)) args.lut_intensity = to.lut.intensity;
+	} else if (lut) {
+		// A path is text, not a reference to an earlier op's answer.
+		args.lut_path = literal(to.lut.path);
+		args.lut_intensity = to.lut.intensity;
+		lutFile = to.lut.path;
 	} else {
 		lutLeft = true;
 	}
-	return { edits: Object.keys(args).length ? [{ tool: 'set_grade', args: { clip_id: clip.id, ...args } }] : [], lutLeft };
+	return { edits: Object.keys(args).length ? [{ tool: 'set_grade', args: { clip_id: clip.id, ...args } }] : [], lutFile, lutLeft };
 }
 
 function chainOp(clip: Clip, tool: 'set_video_effects' | 'set_audio_effects', have: readonly { type: string }[] | undefined, want: readonly { type: string }[]): EditOp[] {
 	return sameChain(have, want) ? [] : [{ tool, args: { clip_id: clip.id, effects: copyChain(want) } }];
 }
 
-/** A whole look onto each clip: its colour, its grade and its video effects (Paste look, a saved look). */
-export function planLook(look: Look, targets: readonly Clip[]): LookPlan {
+/** A whole look onto each clip: its colour, its grade — its LUT file too — and its video effects (Paste look, a saved
+ *  look). `lut: false` is the look without its LUT file, for when the file cannot be used: a clip that lacks it keeps
+ *  the LUT it has, and is named in `lutLeft`. */
+export function planLook(look: Look, targets: readonly Clip[], { lut = true }: { lut?: boolean } = {}): LookPlan {
 	return plan(targets, (clip) => {
-		const grade = gradeOp(clip, look.grade);
+		const grade = gradeOp(clip, look.grade, lut);
 		return {
 			edits: [...colorOp(clip, look.color), ...grade.edits, ...chainOp(clip, 'set_video_effects', clip.effects, look.effects)],
+			lutFile: grade.lutFile,
 			lutLeft: grade.lutLeft
 		};
 	});
@@ -247,9 +263,16 @@ export function planTooBig(plan: LookPlan, max = MAX_EDITS): string | null {
 	return `That is ${plan.changed.length} clips to change at once, more than one change takes: select up to ${Math.floor(max / most)} at a time and try again`;
 }
 
-/** What is said when a look's LUT was left off clips (`lutLeft`): its file by name, what went on (`wrote`, the sentence
- *  for the rest of it; unused when nothing else was written), and that a clip with a LUT of its own keeps it. */
-export function lutNotice(plan: LookPlan, look: Look, targets: readonly Clip[], wrote: string): { text: string; description: string } | null {
+/** What is said when a look's LUT file could not be used and was left off clips (`lutLeft`): the file by name, what went
+ *  on (`wrote`, the sentence for the rest of it; unused when nothing else was written), where the file is and what is
+ *  wrong with it (`problem`, the file's own refusal), what to do, and that a clip with a LUT of its own keeps it. */
+export function lutNotice(
+	plan: LookPlan,
+	look: Look,
+	targets: readonly Clip[],
+	wrote: string,
+	problem: LutProblem
+): { text: string; description: string } | null {
 	const lut = normalizeGrade(look.grade).lut;
 	const n = plan.lutLeft.length;
 	if (!lut || n === 0) return null;
@@ -261,8 +284,15 @@ export function lutNotice(plan: LookPlan, look: Look, targets: readonly Clip[], 
 	const keeps = own === 0 ? '' : n === 1 ? ' It keeps the LUT it had.' : own === n ? ' They keep the LUTs they had.' : ` ${own === 1 ? 'One of them keeps the LUT it had' : `${own} of them keep the LUTs they had`}.`;
 	return {
 		text,
-		description: `A look cannot set a LUT file yet: choose ${file} in the Inspector's LUT section for ${n === 1 ? 'that clip' : 'each of them'}.${keeps}`
+		description: `${lutTrouble(lut.path, problem)}. Put the file back and apply the look again, or choose a LUT in the Inspector's LUT section.${keeps}`
 	};
+}
+
+/** Which file and what is wrong with it, as a sentence without its full stop. */
+function lutTrouble(path: string, problem: LutProblem): string {
+	if (problem.kind === 'missing') return `Kerf can't find ${path}`;
+	if (problem.kind === 'unreadable') return `Kerf can't open ${path}`;
+	return `${path} is not a LUT Kerf can use`;
 }
 
 /** The line that says a look or an effect goes on several clips (`null` for one): how many, and of how many selected when

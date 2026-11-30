@@ -24,6 +24,7 @@ import {
 	type Look
 } from './looks';
 import { COLOR_LOOKS } from './style-presets';
+import { lutProblem } from './lut-problem';
 import { DEFAULT_COLOR, GENERATED_ASSET, type Asset, type Clip, type Timeline } from './types';
 
 // The harness's shape: V1 `c1` (interview, sound detached) and `c2` (b-roll) over A1 `c3` (the interview's sound), a
@@ -173,20 +174,45 @@ describe('the edits that put a look on clips', () => {
 		expect(planLook(NEUTRAL_LOOK, [byId(t, 'c1')]).edits).toEqual([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '' } }]);
 		const p = planLook({ ...NEUTRAL_LOOK, grade: { lut: { path: '/a.cube', intensity: 0.5 } } }, [byId(t, 'c2')]);
 		expect(p.edits).toEqual([{ tool: 'set_grade', args: { clip_id: 'c2', lut_intensity: 0.5 } }]);
-		expect(p.lutLeft).toEqual([]);
+		expect([p.lutFile, p.lutLeft]).toEqual([null, []]);
 	});
 
-	test('a LUT file a clip does not have is left, and said: a batch does not read files', () => {
+	test('a LUT file a clip does not have goes on with the rest, at the look’s intensity, in the same ops', () => {
 		const t = cut();
 		byId(t, 'c2').grade = { lut: { path: '/other.cube', intensity: 1 } };
-		const p = planLook({ color: cool, grade: { lut: { path: '/a.cube', intensity: 1 } }, effects: [] }, [byId(t, 'c1'), byId(t, 'c2')]);
-		expect(p.lutLeft).toEqual(['c1', 'c2']);
+		const p = planLook({ color: cool, grade: { lut: { path: '/a.cube', intensity: 0.6 } }, effects: [] }, [byId(t, 'c1'), byId(t, 'c2')]);
+		expect(p.edits).toEqual([
+			{ tool: 'set_color', args: { clip_id: 'c1', ...cool } },
+			{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/a.cube', lut_intensity: 0.6 } },
+			{ tool: 'set_color', args: { clip_id: 'c2', ...cool } },
+			{ tool: 'set_grade', args: { clip_id: 'c2', lut_path: '/a.cube', lut_intensity: 0.6 } }
+		]);
+		expect([p.changed, p.lutFile, p.lutLeft]).toEqual([['c1', 'c2'], '/a.cube', []]);
+		// Only the LUT differs: the LUT is the change.
+		byId(t, 'c1').color = { ...cool };
+		const lutOnly = planLook({ color: cool, grade: { lut: { path: '/a.cube', intensity: 1 } }, effects: [] }, [byId(t, 'c1')]);
+		expect(lutOnly.edits).toEqual([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/a.cube', lut_intensity: 1 } }]);
+		// A path is text: one that starts with `$` is no reference to an earlier op's answer.
+		const odd = planLook({ ...NEUTRAL_LOOK, grade: { lut: { path: '$looks/a.cube', intensity: 1 } } }, [byId(t, 'c1')]);
+		expect(odd.edits.find((e) => e.tool === 'set_grade')?.args?.lut_path).toBe('$$looks/a.cube');
+		expect(odd.lutFile).toBe('$looks/a.cube');
+	});
+
+	test('without its LUT file (one that cannot be used) the look leaves each clip’s LUT, names those clips and puts the rest on', () => {
+		const t = cut();
+		byId(t, 'c2').grade = { lut: { path: '/other.cube', intensity: 1 } };
+		const look: Look = { color: cool, grade: { lut: { path: '/a.cube', intensity: 1 } }, effects: [] };
+		const p = planLook(look, [byId(t, 'c1'), byId(t, 'c2')], { lut: false });
+		expect([p.lutFile, p.lutLeft]).toEqual([null, ['c1', 'c2']]);
 		expect(p.edits.every((e) => !('lut_path' in (e.args ?? {})))).toBe(true);
-		// The rest of the look still goes on.
 		expect(p.edits.map((e) => [e.tool, e.args?.clip_id])).toEqual([
 			['set_color', 'c1'],
 			['set_color', 'c2']
 		]);
+		// A clip that has the file already only has its intensity matched, with or without it.
+		byId(t, 'c1').grade = { lut: { path: '/a.cube', intensity: 0.5 } };
+		expect(planLook(look, [byId(t, 'c1')], { lut: false }).edits).toContainEqual({ tool: 'set_grade', args: { clip_id: 'c1', lut_intensity: 1 } });
+		expect(planLook(look, [byId(t, 'c1')], { lut: false }).lutLeft).toEqual([]);
 	});
 
 	test('a clip whose colour is keyed is named: its keys, not the look’s numbers, decide its colour', () => {
@@ -265,24 +291,34 @@ describe('the edits that put a look on clips', () => {
 		expect(planTooBig(planLook(look, [...light, ...heavy]))).toBe(said);
 	});
 
-	test('a LUT left off is named, the rest of what went on is said with it, and a clip with a LUT of its own keeps it', () => {
+	const gone = lutProblem('invalid argument: cannot open LUT /looks/film.cube: No such file or directory (os error 2)');
+	const AFTER = " Put the file back and apply the look again, or choose a LUT in the Inspector's LUT section.";
+
+	test('a LUT that could not be used is named with where it is and why, the rest of what went on with it, and a clip with a LUT of its own keeps it', () => {
 		const t = cut();
 		const look: Look = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
-		const one = planLook(look, [byId(t, 'c1')]);
-		expect(lutNotice(one, look, [byId(t, 'c1')], 'Pasted the look onto 1 clip')).toEqual({
+		const one = planLook(look, [byId(t, 'c1')], { lut: false });
+		expect(lutNotice(one, look, [byId(t, 'c1')], 'Pasted the look onto 1 clip', gone)).toEqual({
 			text: 'Pasted the look onto 1 clip — film.cube was left off 1 clip',
-			description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip."
+			description: `Kerf can't find /looks/film.cube.${AFTER}`
 		});
 		byId(t, 'c2').grade = { lut: { path: '/looks/other.cube', intensity: 1 } };
-		const two = planLook(look, [byId(t, 'c1'), byId(t, 'c2')]);
-		expect(lutNotice(two, look, [byId(t, 'c1'), byId(t, 'c2')], 'Pasted the look onto 2 clips')?.description).toBe(
-			"A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for each of them. One of them keeps the LUT it had."
+		const two = planLook(look, [byId(t, 'c1'), byId(t, 'c2')], { lut: false });
+		expect(lutNotice(two, look, [byId(t, 'c1'), byId(t, 'c2')], 'Pasted the look onto 2 clips', gone)?.description).toBe(
+			`Kerf can't find /looks/film.cube.${AFTER} One of them keeps the LUT it had.`
 		);
+		// The file's own refusal decides the words.
+		const unreadable = lutProblem('invalid argument: cannot read LUT /looks/film.cube: Permission denied (os error 13)');
+		expect(lutNotice(one, look, [byId(t, 'c1')], 'x', unreadable)?.description).toBe(`Kerf can't open /looks/film.cube.${AFTER}`);
+		const broken = lutProblem('invalid argument: not a usable .cube LUT (line 3): a row needs three numbers');
+		expect(lutNotice(one, look, [byId(t, 'c1')], 'x', broken)?.description).toBe(`/looks/film.cube is not a LUT Kerf can use.${AFTER}`);
 		// Only the LUT differed: nothing else went on, and that is what is said.
 		byId(t, 'c1').color = { ...cool };
-		const lutOnly = planLook(look, [byId(t, 'c1')]);
+		const lutOnly = planLook(look, [byId(t, 'c1')], { lut: false });
 		expect(lutOnly.edits).toEqual([]);
-		expect(lutNotice(lutOnly, look, [byId(t, 'c1')], 'unused')?.text).toBe('The LUT film.cube was left off 1 clip');
+		expect(lutNotice(lutOnly, look, [byId(t, 'c1')], 'unused', gone)?.text).toBe('The LUT film.cube was left off 1 clip');
+		// A plan that carried the file left it off nothing: there is nothing to say.
+		expect(lutNotice(planLook(look, [byId(t, 'c1')]), look, [byId(t, 'c1')], 'x', gone)).toBeNull();
 	});
 
 	test('the clips the LUT was left off are counted where the LUT is said, apart from the clips that changed', () => {
@@ -290,22 +326,22 @@ describe('the edits that put a look on clips', () => {
 		// c1 needs the colour and the LUT, c2 only the LUT: one clip changed, the LUT left off two.
 		const t = cut();
 		byId(t, 'c2').color = { ...cool };
-		const a = planLook(look, [byId(t, 'c1'), byId(t, 'c2')]);
+		const a = planLook(look, [byId(t, 'c1'), byId(t, 'c2')], { lut: false });
 		expect([a.changed, a.lutLeft]).toEqual([['c1'], ['c1', 'c2']]);
-		expect(lutNotice(a, look, [byId(t, 'c1'), byId(t, 'c2')], 'Pasted the look onto 1 clip')).toEqual({
+		expect(lutNotice(a, look, [byId(t, 'c1'), byId(t, 'c2')], 'Pasted the look onto 1 clip', gone)).toEqual({
 			text: 'Pasted the look onto 1 clip — film.cube was left off 2 clips',
-			description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for each of them."
+			description: `Kerf can't find /looks/film.cube.${AFTER}`
 		});
 		// c2 has the file already: both clips changed, the LUT left off one.
 		const u = cut();
 		byId(u, 'c2').grade = { lut: { path: '/looks/film.cube', intensity: 1 } };
-		const b = planLook(look, [byId(u, 'c1'), byId(u, 'c2')]);
+		const b = planLook(look, [byId(u, 'c1'), byId(u, 'c2')], { lut: false });
 		expect([b.changed, b.lutLeft]).toEqual([['c1', 'c2'], ['c1']]);
-		expect(lutNotice(b, look, [byId(u, 'c1'), byId(u, 'c2')], 'Pasted the look onto 2 clips')).toEqual({
+		expect(lutNotice(b, look, [byId(u, 'c1'), byId(u, 'c2')], 'Pasted the look onto 2 clips', gone)).toEqual({
 			text: 'Pasted the look onto 2 clips — film.cube was left off 1 clip',
-			description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip."
+			description: `Kerf can't find /looks/film.cube.${AFTER}`
 		});
-		expect(lutNotice(planLook(NEUTRAL_LOOK, [byId(t, 'c1')]), NEUTRAL_LOOK, [byId(t, 'c1')], 'x')).toBeNull();
+		expect(lutNotice(planLook(NEUTRAL_LOOK, [byId(t, 'c1')]), NEUTRAL_LOOK, [byId(t, 'c1')], 'x', gone)).toBeNull();
 	});
 
 	test('the line over the looks says how many clips they go on, of how many selected', () => {

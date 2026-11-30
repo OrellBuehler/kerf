@@ -23,9 +23,10 @@ const { editor } = await import('./state.svelte');
 const { ui } = await import('./editor-ui.svelte');
 const { settings } = await import('./settings.svelte');
 const ops = await import('./look-ops');
-const { addClip, getHistory, revertTo } = await import('./api');
+const { addClip, devLutLooks, getHistory, revertTo } = await import('./api');
 const { COLOR_LOOKS } = await import('./style-presets');
 const { DEFAULT_COLOR } = await import('./types');
+type EditOp = import('./types').EditOp;
 
 const cool = COLOR_LOOKS.find((l) => l.id === 'cool')!.color;
 const head = async () => (await getHistory()).find((r) => r.current)!;
@@ -52,6 +53,25 @@ afterAll(async () => {
 });
 
 const selectAll = () => editor.selectClips(['c1', 'c2', 'c3', c4], 'c2');
+
+/** Stand in for the backend's batch, which reads a LUT file before it takes the project and refuses the whole batch when
+ *  it cannot be used: a batch that names `path` is refused (in the backend's words, or `why`) and nothing is written;
+ *  any other runs in the harness. Answers the edits of every batch asked for; `restoreBatch` puts the real one back. */
+function refuseLut(path: string, why?: string): EditOp[][] {
+	const asked: EditOp[][] = [];
+	editor.applyEdits = async (edits: EditOp[], label?: string) => {
+		asked.push(edits);
+		const k = edits.findIndex((e) => e.args?.lut_path === path);
+		if (why) throw new Error(why);
+		if (k >= 0) throw new Error(`op ${k} (set_grade): invalid argument: cannot open LUT ${path}: No such file or directory (os error 2)`);
+		return realApplyEdits.call(editor, edits, label);
+	};
+	return asked;
+}
+const realApplyEdits = editor.applyEdits;
+const restoreBatch = () => {
+	editor.applyEdits = realApplyEdits;
+};
 /** A menu's rows as `[label, off]`. */
 const offs = (items: import('./context-menu.svelte').MenuItem[]) =>
 	items.map((r) => (r.type === undefined || r.type === 'item' ? [r.label, !!r.disabled] : r.type));
@@ -165,6 +185,39 @@ describe('Copy look / Paste look', () => {
 		expect(ui.lookClipboard?.color.saturation).toBe(1);
 	});
 
+	test('a look with a LUT copied from one clip is pasted onto two: all three have the file, in one revision one undo takes back', async () => {
+		await editor.setColor('c1', cool);
+		await editor.setGrade('c1', { lut: { path: '/looks/film.cube', intensity: 0.8 } });
+		await editor.setGrade(c4, { lut: { path: '/looks/other.cube', intensity: 1 } });
+		ops.copyLook('c1');
+		editor.selectClips(['c2', c4], 'c2');
+		const before = (await head()).seq;
+		await ops.pasteLook();
+		for (const id of ['c1', 'c2', c4]) expect(clip(id).grade?.lut).toEqual({ path: '/looks/film.cube', intensity: 0.8 });
+		expect((await head()).seq).toBe(before + 1);
+		expect(shown.at(-1)).toMatchObject({ kind: 'note', text: 'Pasted the look onto 2 clips', undo: true });
+		await editor.undo();
+		expect(clip('c2').grade?.lut ?? null).toBeNull();
+		expect(clip(c4).grade?.lut?.path).toBe('/looks/other.cube');
+	});
+
+	test('a paste refused for something other than its LUT file is said as the batch says it, and the file is asked about once', async () => {
+		const batches = refuseLut('/looks/film.cube', 'op 0 (set_color): clip not found');
+		try {
+			ui.lookClipboard = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
+			editor.selectClips(['c2'], 'c2');
+			const seq = (await head()).seq;
+			const looked = devLutLooks.length;
+			await ops.pasteLook();
+			expect(batches).toHaveLength(1);
+			expect(devLutLooks.slice(looked)).toEqual(['/looks/film.cube']);
+			expect((await head()).seq).toBe(seq);
+			expect(shown.at(-1)).toEqual({ kind: 'error', text: 'op 0 (set_color): clip not found' });
+		} finally {
+			restoreBatch();
+		}
+	});
+
 	test('a paste that changes nothing says so and writes nothing', async () => {
 		ops.copyLook('c2');
 		editor.selectClips(['c2'], 'c2');
@@ -226,32 +279,51 @@ describe('the user’s own looks', () => {
 		expect(settings.looks).toEqual([]);
 	});
 
-	test('a saved look with a LUT the clips do not have puts the rest on and says the LUT was left, by name', async () => {
-		settings.looks = [{ id: 'l-00000001', name: 'Film', look: { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] } }];
-		editor.selectClips(['c2'], 'c2');
+	test('a saved look with a LUT the clips do not have puts it on with the rest, as one revision, and says nothing', async () => {
+		settings.looks = [{ id: 'l-00000001', name: 'Film', look: { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 0.7 } }, effects: [] } }];
+		await editor.setGrade(c4, { lut: { path: '/looks/other.cube', intensity: 1 } });
+		editor.selectClips(['c2', c4], 'c2');
+		const before = (await head()).seq;
 		await ops.applyUserLook('l-00000001');
-		expect(clip('c2').color).toEqual(cool);
+		for (const id of ['c2', c4]) {
+			expect(clip(id).color).toEqual(cool);
+			expect(clip(id).grade?.lut).toEqual({ path: '/looks/film.cube', intensity: 0.7 });
+		}
+		const now = await head();
+		expect([now.seq, now.label]).toEqual([before + 1, 'Look Film (2 clips)']);
+		expect(shown).toEqual([]);
+		await editor.undo();
 		expect(clip('c2').grade?.lut ?? null).toBeNull();
-		expect(shown).toEqual([
-			{
-				kind: 'warning',
-				text: 'Film went on 1 clip — film.cube was left off 1 clip',
-				description: "A look cannot set a LUT file yet: choose film.cube in the Inspector's LUT section for that clip.",
-				undo: true
-			}
-		]);
+		expect(clip(c4).grade?.lut?.path).toBe('/looks/other.cube');
 	});
 
-	test('a pasted look whose LUT was left says that instead of the success, with the Undo; a clip with its own LUT keeps it', async () => {
-		await editor.setGrade(c4, { lut: { path: '/looks/other.cube', intensity: 1 } });
-		ui.lookClipboard = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
-		editor.selectClips(['c2', c4], 'c2');
-		shown.length = 0;
-		await ops.pasteLook();
-		expect(clip(c4).grade?.lut?.path).toBe('/looks/other.cube');
-		expect(shown).toHaveLength(1);
-		expect(shown[0]).toMatchObject({ kind: 'warning', text: 'Pasted the look onto 2 clips — film.cube was left off 2 clips', undo: true });
-		expect(shown[0].description).toContain('One of them keeps the LUT it had.');
+	test('a saved look whose LUT file is gone goes on without it, and says which file, why, and that a clip with its own keeps it', async () => {
+		// The backend reads the file before the batch takes the project and refuses the whole batch over it; the harness has no
+		// files, so its batch stands in for that one here.
+		const gone = '/harness/gone/film.cube';
+		const batches = refuseLut(gone);
+		try {
+			settings.looks = [{ id: 'l-00000001', name: 'Film', look: { color: cool, grade: { lut: { path: gone, intensity: 1 } }, effects: [] } }];
+			await editor.setGrade(c4, { lut: { path: '/looks/other.cube', intensity: 1 } });
+			editor.selectClips(['c2', c4], 'c2');
+			const before = (await head()).seq;
+			await ops.applyUserLook('l-00000001');
+			expect(batches.map((b) => b.some((e) => 'lut_path' in (e.args ?? {})))).toEqual([true, false]);
+			expect(clip('c2').color).toEqual(cool);
+			expect(clip('c2').grade?.lut ?? null).toBeNull();
+			expect(clip(c4).grade?.lut?.path).toBe('/looks/other.cube');
+			expect((await head()).seq).toBe(before + 1);
+			expect(shown).toEqual([
+				{
+					kind: 'warning',
+					text: 'Film went on 2 clips — film.cube was left off 2 clips',
+					description: `Kerf can't find ${gone}. Put the file back and apply the look again, or choose a LUT in the Inspector's LUT section. One of them keeps the LUT it had.`,
+					undo: true
+				}
+			]);
+		} finally {
+			restoreBatch();
+		}
 	});
 });
 
