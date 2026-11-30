@@ -69,7 +69,7 @@
 	import { draftHolds, draftTouches, titleMoveDraft, titleSizeDraft } from '#lib/preview-draft';
 	import { offPlayheadChip, offPlayheadLine } from '#lib/off-playhead';
 	import { shapeGuides } from '#lib/shape-guides';
-	import { VARIANT_PRESETS } from '#lib/delivery-formats';
+	import { formatsFor } from '#lib/delivery-formats';
 	import { renderCanvas } from '#lib/transform-handles';
 	import { titleName, titleOf } from '#lib/title-clips';
 	import { svgPresetInfos } from '#lib/title-actions';
@@ -729,14 +729,14 @@
 	const CHROME = { top: 0.08, bottom: 0.2, right: 0.14 };
 	const showGuides = $derived(settings.safeAreas && !!delivery && aspect < 1.2);
 
-	// The shapes an export will also write (Deliver › Shapes to write, `ui.deliverShapes`): each one's centred window on
-	// the picture the cut renders, so a face or a caption can be kept inside every file (`shape-guides.ts`). Drawn over
-	// the frame's own picture area (the canvas, letterboxed in the pane as the transform handles' is).
+	// The shapes an export will also write (Deliver › Shapes to write, `ui.deliverShapes`, as `formatsFor` hands them to
+	// the export, each with its own fit): a Fill & crop shape's centred window on the picture the cut renders, a Fit
+	// shape's label that it keeps the whole frame (`shape-guides.ts`). Drawn over the frame's own picture area (the canvas,
+	// letterboxed in the pane as the transform handles' is), and only while paused: during a play they are not drawn, so
+	// they never send the GPU preview or GPU playback to the JPEG.
 	const canvas = $derived(renderCanvas(editor.timeline, editor.assets));
 	const canvasRect = $derived(containRect(canvas.width / canvas.height, aspect));
-	const shapes = $derived(
-		empty ? [] : shapeGuides(canvas, VARIANT_PRESETS.filter((p) => ui.deliverShapes.includes(p.id)).map((p) => ({ id: p.id, label: p.label, format: p.format })))
-	);
+	const shapes = $derived(empty || ui.playing || streaming ? [] : shapeGuides(canvas, formatsFor(ui.deliverShapes)));
 
 	// "Playhead is outside <clip> — Go to clip" (`off-playhead.ts` says when): the Preview shows the frame under the
 	// playhead, and a look put on a clip it is not on changes nothing to be seen. Pressing it puts the playhead on the clip.
@@ -1567,20 +1567,27 @@
 					</div>
 				{/if}
 				{#if shapes.length}
-					<!-- Each shape the export will also write: the window of it a shot filling the frame keeps (centred; smart
-					     crop moves it per shot, and titles are laid out again for it). A guide, not a crop. -->
+					<!-- Each shape the export will also write: the window of it a Fill & crop file keeps of a shot filling the
+					     frame (centred; smart crop moves it per shot, and titles are laid out again for it), or a label that a Fit
+					     file keeps the whole frame. A guide, not a crop. The labels sit under the HUD's top row, a step each. -->
 					<div
 						data-shape-guides
 						aria-hidden="true"
 						style="position:absolute;left:{canvasRect.left}%;top:{canvasRect.top}%;width:{canvasRect.width}%;height:{canvasRect.height}%;pointer-events:none"
 					>
 						{#each shapes as g, i (g.id)}
-							<div
-								data-shape-guide={g.id}
-								style="position:absolute;left:{g.left * 100}%;top:{g.top * 100}%;width:{g.width * 100}%;height:{g.height * 100}%;box-sizing:border-box;border:1px dashed color-mix(in srgb,var(--text-on-video) 75%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--scrim) 30%,transparent)"
-							>
-								<span class="hud" style="position:absolute;left:4px;bottom:{4 + i * 23}px;font-family:var(--font-mono)">{g.label}</span>
-							</div>
+							{#if g.window}
+								<div
+									data-shape-guide={g.id}
+									style="position:absolute;left:{g.window.left * 100}%;top:{g.window.top * 100}%;width:{g.window.width * 100}%;height:{g.window.height * 100}%;box-sizing:border-box;border:1px dashed color-mix(in srgb,var(--text-on-video) 75%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--scrim) 30%,transparent)"
+								>
+									<span class="hud" style="position:absolute;left:4px;top:{34 + i * 23}px;font-family:var(--font-mono)">{g.label}</span>
+								</div>
+							{:else}
+								<span data-shape-guide={g.id} data-whole class="hud" style="position:absolute;right:12px;top:{34 + i * 23}px;font-family:var(--font-mono)"
+									>{g.label}</span
+								>
+							{/if}
 						{/each}
 					</div>
 				{/if}
