@@ -609,6 +609,9 @@ const QUADRANTS: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0
 /// title's picture is the frame) and the still. The still sized it by the asset it has none of (unknown: "hangs over"), so
 /// zoomed in it was cropped to the frame and enlarged (`crop=640:360,scale=iw*2`) where the export takes the window of the
 /// cover: a mask was cut on the whole enlarged frame. Zoomed out or moved, it was given a window the export lacks.
+/// A title case: its name, its edit, and whether it carries the hard mask whose cut is measured.
+type TitleCase = (&'static str, fn(&mut Clip), bool);
+
 #[test]
 #[ignore = "needs the ffmpeg binary"]
 #[allow(clippy::print_stderr)]
@@ -617,7 +620,7 @@ fn a_still_of_a_title_under_cover_is_the_exports_frame() {
     let verbose = std::env::var_os("KERF_STILL_VERBOSE").is_some();
     let mut failures = Vec::new();
     crate::svg::raster::with_pinned_dir(dir.join("cache").to_str().unwrap(), || {
-        let cases: [(&str, fn(&mut Clip), bool); 3] = [
+        let cases: [TitleCase; 3] = [
             (
                 "title-zoomed-in-mask",
                 |c| {
