@@ -24,6 +24,8 @@
 	import { settings } from '#lib/settings.svelte';
 	import { sfxPanel } from '#lib/sfx-panel.svelte';
 	import { popout } from '#lib/popout.svelte';
+	import { resizeObserverFor } from '#lib/realm';
+	import { windows } from '#lib/windows.svelte';
 	import { beginDrag } from '#lib/drag';
 	import { CATEGORY_OPTIONS, anchorNote, glyphOf, gridStep, hueOf, isCategoryFilter, noMatchLine, shapeLine } from '#lib/sfx-panel';
 	import { timeDisplay } from '#lib/time-display.svelte';
@@ -46,6 +48,30 @@
 	const keys = $derived(settings.shortcut('sfx.add') || undefined);
 
 	let grid = $state<HTMLElement | null>(null);
+
+	// ---- the head is sticky: nothing that takes focus may stay under it -----------------------------------------
+	// The search and the category stay at the top while the sounds and the shape scroll under them. Whatever takes focus
+	// under the head — a tile an arrow moved to, a slider or a moment Tab reached — is scrolled out from under it: the
+	// scroll keeps the head's height free at its top (`scroll-padding-top`, from the head as it is measured), and a focus
+	// asks for it, because the browser's own focus scrolling counts an element behind a sticky head as in view.
+	let head = $state<HTMLElement | null>(null);
+	let headHeight = $state(0);
+	$effect(() => {
+		const el = head;
+		if (!el) return;
+		void windows.version;
+		const ro = resizeObserverFor(el, (entries) => {
+			headHeight = entries.at(-1)?.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height;
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
+	});
+
+	function onFocusIn(e: FocusEvent) {
+		const target = e.target as HTMLElement | null;
+		if (!target || head?.contains(target)) return;
+		target.scrollIntoView({ block: 'nearest' });
+	}
 
 	// ---- the grid's keys: arrows move focus, Space / click pick, Enter adds -----------------------------------
 	function options(): HTMLElement[] {
@@ -153,11 +179,11 @@
 </script>
 
 <div class="fx" data-testid="sound-fx">
-	<div class="scroll">
+	<div class="scroll" style="--sfx-head:{headHeight}px" onfocusin={onFocusIn}>
 		<div class="layout">
 			<!-- Stays at the top while the sounds scroll under it. Where the chips would not fit on one line the category is a
 			     menu beside the search instead (the same choice; only one of the two is ever on screen). -->
-			<header class="head">
+			<header class="head" bind:this={head}>
 				<div class="find">
 					<div class="search">
 						<span class="mag"><Icon n="search" s={13} color="var(--text-muted)" /></span>
@@ -308,6 +334,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
+		scroll-padding-top: var(--sfx-head, 0px);
 	}
 	.layout {
 		display: block;

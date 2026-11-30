@@ -94,6 +94,16 @@ describe('how the panel lays out', () => {
 		expect(panel).toMatch(/\.cat-menu \{\s*display: none;/);
 	});
 
+	test('nothing that takes focus stays hidden under the sticky head', () => {
+		// The scroll keeps the head's measured height free at its top, and a focus under the head (an arrow in the grid, Tab
+		// into the shape or the moments) is scrolled out from under it: the browser counts it as in view and would not.
+		const scroll = panel.slice(panel.indexOf('.scroll {'), panel.indexOf('}', panel.indexOf('.scroll {')));
+		expect(scroll).toContain('scroll-padding-top: var(--sfx-head, 0px)');
+		expect(panel).toContain('<div class="scroll" style="--sfx-head:{headHeight}px" onfocusin={onFocusIn}>');
+		expect(panel).toContain("target.scrollIntoView({ block: 'nearest' });");
+		expect(panel).toContain('resizeObserverFor(el,');
+	});
+
 	test('the buttons in the scrolling part are one size', () => {
 		const auto = readFileSync(join(import.meta.dir, 'components/editor/SfxAuto.svelte'), 'utf8');
 		for (const id of ['sfx-find', 'sfx-add-picked']) {
