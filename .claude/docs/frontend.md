@@ -1074,7 +1074,18 @@ playhead's factor when it moves (`pictureBox` reads `LayerGeometry.stretch`). A 
 to move; `isStretched`) is a snap target, has a motion
 path, and the click area is the box (`topLayerAt`: a squashed picture is found on itself only, a click beside it reaches the clip
 below; the old `hitBox` that grew the unstretched box is gone). A gesture's ghost is placed as the clip the edit would leave
-(`ghostGeometry`, `posedClip`: a zoom crossing 1 changes the order, a move or a zoom the moving frame). Move, corner scale and rotate
+(`ghostGeometry`, `posedClip`: a zoom crossing 1 changes the order, a move or a zoom the moving frame; `poseTransform` on a copy, so a
+number keyed in the legacy bundle is keyed there too), and **snapped against that box** (`dragStep`: the pose is worked out from the box
+pressed, the snap judged on the ghost's extents at the pointer, a guide its edge does not reach once placed in another order dropped),
+so a zoom past 100% under Fill & crop snaps by the cover's edges, not the window's. **A box larger than the frame keeps its handles
+in reach** (`handleSpots`): the outline and the move area are the true box cut by the frame (`data-transform-clip`, `overflow:hidden`);
+a corner off the frame is drawn where its half-diagonal from the centre crosses into it (a corner zooms by its distance from the
+centre, so any point of that line writes the same scale: a drag of it by d is the true corner's by d over its share, tested), an edge
+handle where the edge crosses the frame nearest its middle (a crop reads only how far across it the pointer is), the knob on its ray,
+at most 16 px past the frame (stem drawn only where it is unmoved); a handle with no part of its line on the frame is not drawn; the
+held corner (and the knob while turning) stays under the pointer, wherever the ghost's order puts the box. The transport bar is a
+stacking context of its own above the pane (`data-transport`, `z-index:1`), so nothing an overlay draws past the frame (a mask's puck,
+a motion path's dot) sits over it or takes its clicks. Move, corner scale and rotate
 write `pos_x` / `pos_y`, `scale`, `rotation` only, never the stretch (`toBase`, `scalePose`, `readout` know `scale` only); an edge crops a
 held stretch in place (`cropPose` shifts by the stretched picture's own axes) and not a moving one (`croppable`). **One picture gets no
 box** (`Layer.unplaced`): a stretch that moves on a picture of odd height, whose last row the frame's `pad` covers or copies as the

@@ -416,7 +416,8 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   size; the frame turns and is overlaid). `picture_box` / `mask_box`; an odd last row on a moving stretch's frame is covered
   or copied as the chain's buffers fall (the geometry has it covered). Neutral stretch: corpus's earlier cases byte-identical,
   stretched and ordered ones appended with their boxes (`stretch_frames` pins the port); rendered per pixel against the turned box,
-  1 px plus `rotate`'s overdraw under a non-quarter turn: upright held 0.00, moving 0.75 (`The stretch in the geometry`).
+  1 px plus `rotate`'s overdraw under a non-quarter turn, `skipped` where a side is off the frame, a case that measures
+  nothing fails: upright held 0.00, moving 0.75 (`The stretch in the geometry`).
 
 ## Moving still images
 

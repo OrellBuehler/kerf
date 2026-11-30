@@ -633,6 +633,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - The one boxless picture is `Layer.unplaced`: a moving stretch on an odd-height picture (`pad` covers or copies its last row as
   the chain falls); a note (`TRANSFORM_REFUSED_UNPLACED`), no snap target, no path, a click on it selects and moves nothing
   (`**One picture gets no`).
+- A box larger than the frame: outline / move area cut by the frame (`data-transform-clip`); handles at `handleSpots` (a corner
+  along its half-diagonal into the frame, an edge where it crosses nearest its middle, the knob on its ray at most 16 px out; none
+  where its line misses the frame); the held corner stays under the pointer; the transport bar is its own stacking context above the
+  pane (`data-transport`). A gesture snaps against its ghost (`dragStep`), a guide lost to another fit order dropped
+  (`A box larger than the frame keeps its handles`).
 - Handles: snapping 6 px, Alt inverts; scale stops at 100 %; rotation lands on right angles within 5 deg;
   Shift = 15 deg steps / one axis; one `setTransformAt` (`set_transform_at`) on release at `keyTime`, the
   unrounded clip-local playhead, which the Inspector's keyed writes use too, so both hit one key; only numbers

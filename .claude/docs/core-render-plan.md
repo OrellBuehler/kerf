@@ -540,10 +540,12 @@
   9.0.2 alike), **per pixel**: a white picture with a yellow top left quarter, every pixel held to the geometry's *turned* box (a bright
   pixel outside it, a dark one inside it, per side in the picture's own axes; a bounding box would pass a turn the wrong way) within 1 px,
   plus `rotate`'s own overdraw under a turn that is not a quarter (outside only: 0.5 px left / top, 1.5 right / bottom, measured), and the
-  yellow's centroid within 2 px of where the box puts that quarter. Held in every fit and order, and no stretch folded / uncropped: 0.00
-  px upright; turned 0.45-0.50 left / top and 1.45-1.50 right / bottom (the overdraw), the export's `bound_crop` adding 0.44 on a turned
-  uncropped picture (1.94); moving 0 to 0.75 (bilinear edges); masks on a held / moving / odd stretched picture 0.45 to 0.78 (the `geq`'s
-  pixel-index edges); the yellow within 0.9. A box turned the wrong way fails at once (over 70 px).
+  yellow's centroid within 2 px of where the box puts that quarter when the picture is wholly on the frame. A side off the frame
+  and a centroid not taken print `skipped`, and a case where neither check ran fails. Held in every fit and order 0.00 px upright on
+  the sides that show; no stretch, folded 0.00 on its two side edges (its top and bottom run off the frame) and uncropped 0.00-0.50
+  wholly on the frame; turned 0.44-0.50 left / top and 1.43-1.50 right / bottom (the overdraw); moving 0 to 0.75 (bilinear edges);
+  masks on a held / moving / odd stretched picture 0.45 to 0.78 (the `geq`'s pixel-index edges); the yellow within 0.9 in every
+  turned case. A box turned the wrong way fails at once (over 70 px).
   **What the compositor may draw is data**: `GpuCaps` (`Compositor::caps()`: the bits `motion`, `fades`,
   `transitions`, `dip_white`, `keyed_opacity`, `keyed_zoom`, `keyed_color`, `mask`, `text`, `reframe`, `hdr`, a `GradeKinds` bitset, an
   `EffectKinds` bitset, a `BlendKinds` bitset (`blend`: the modes this FFmpeg's blend probe matched, per matrix) and `BlendExtras` (`blend_extras`:
