@@ -11,7 +11,7 @@
  * (`Placement.stretch`, whose bound `clip-placement.ts`' `stretchFrameOf` works out as the engine's `stretch_frame`). */
 
 import { clampProperty } from './channels';
-import type { Fit, Transform } from './types';
+import { MAX_BEHAVIORS, type Fit, type Transform } from './types';
 
 export interface Rect {
 	x: number;
@@ -93,8 +93,8 @@ export const STILL: Placement = { keyframed: null, offset: [0, 0] };
 
 export const TINY_SCALE = 0.01;
 
-/** `Magnification::MAX`: the zoom, a breath per behaviour (`MAX_BEHAVIORS`, 8), the stretch's reach. */
-export const MAGNIFICATION_MAX = 10;
+/** `Magnification::MAX`: the zoom, a breath per behaviour (`MAX_BEHAVIORS`), the stretch's reach. */
+export const MAGNIFICATION_MAX = 2 + MAX_BEHAVIORS;
 
 /** `Magnification::of`: the factors, ones left out, those past the most a clip can have folded into the last. */
 export function magnification(factors: readonly number[]): number[] {
