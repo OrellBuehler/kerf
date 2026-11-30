@@ -399,7 +399,7 @@ mod tests {
     /// 38400x21600 picture stretched again) and the rotation's square 43982 a side; it is now the circle a 3840x2160
     /// canvas sweeps when it turns, 4420 a side, and the rotation's 6251.
     #[test]
-    fn a_moving_stretchs_frame_is_never_more_than_the_canvas_shows() {
+    fn a_moving_stretch_frame_is_never_more_than_the_canvas_shows() {
         let worst = |w: u32, h: u32, both: bool, zoom: f64| {
             let asset = test_asset(vec![video_stream(w, h, 30.0)]);
             let mut c = make_clip(asset.id, 0.0, 4.0, 0.0);

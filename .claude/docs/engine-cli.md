@@ -1546,7 +1546,7 @@ so the feature is **only** activated through these forwards — which is what ma
   keyed rotation was a 19204x1084 frame and a 19234 square turn (3 frames: 5.98 s, 2.18 GB on 9.0.2); it is 2216x1084 and
   a 2467 square (0.52 s, 165 MB). 4K both axes 1 to 10 was 38404x21604 and ENOMEM under a 4.5 GB cap; it is 3852x2172
   (0.45 s, 411 MB); the worst, both axes 1 to 10 on a static zoom of 10 under a keyed turn at 4K, is 4420 a side and a 6251
-  turn (`a_moving_stretchs_frame_is_never_more_than_the_canvas_shows`). An extreme position (the picture several frames off
+  turn (`a_moving_stretch_frame_is_never_more_than_the_canvas_shows`). An extreme position (the picture several frames off
   the canvas) widens the window with it. Its chain is on an alpha plane (`needs_alpha`), so the planner counts it an
   unmeasured route. A moving stretch, like a moving zoom, is `Fitted`: an overflowing **Cover** clip is cropped to the frame
   before it is stretched, so a squash that moves shows bars where the cover had picture. **Keys held at 1 count as animation**
