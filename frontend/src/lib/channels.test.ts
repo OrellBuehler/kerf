@@ -590,7 +590,8 @@ describe('the stretch (the same numbers as channels.rs)', () => {
 		setPropertyKeys(c, 'scale_y', [key(0, 0.5), key(2, 1.5)]);
 		expect(transformAnimated(c)).toBe(true);
 		expect(transformAt(c, 1).scale_y).toBe(1);
-		expect(transformAt(c, 1).scale_x).toBeUndefined();
+		// The unkeyed axis is `Transform::default()`'s 1, as `transform_at` has it.
+		expect(transformAt(c, 1).scale_x).toBe(1);
 		expect(staticValue(c, 'scale_x')).toBe(1);
 	});
 });

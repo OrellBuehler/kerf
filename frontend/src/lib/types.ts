@@ -1193,8 +1193,12 @@ export interface Framing {
 	crop_bottom: number;
 }
 
+/** `Transform::default()`: the identity, the stretch at 1 included, so a reset to it clears a stretch (the file omits a
+ *  stretch of 1). */
 export const DEFAULT_TRANSFORM: Transform = {
 	scale: 1,
+	scale_x: 1,
+	scale_y: 1,
 	pos_x: 0,
 	pos_y: 0,
 	rotation: 0,
