@@ -156,6 +156,7 @@ fn edited(held: &Clip, drafted: &Clip, assets: &[Asset]) -> Result<Clip, String>
             changed(a.crop_bottom, b.crop_bottom),
         )
         .map_err(fail)?;
+        Transform::check_stretch(changed(a.scale_x, b.scale_x), changed(a.scale_y, b.scale_y)).map_err(fail)?;
         b.check_crop().map_err(fail)?;
         clip.transform = *b;
     }
@@ -370,6 +371,10 @@ mod tests {
         assert!(refused(|c| c.transform.pos_x = f64::INFINITY), "a finite position");
         assert!(refused(|c| c.transform.opacity = 1.5), "opacity within 0..=1");
         assert!(refused(|c| c.transform.crop_left = -0.1), "a crop within 0..1");
+        assert!(refused(|c| c.transform.scale_x = 0.0), "a stretch > 0");
+        assert!(refused(|c| c.transform.scale_y = f64::NAN), "a finite stretch");
+        assert!(refused(|c| c.transform.scale_x = 10.5), "a stretch at most 10");
+        assert!(refused(|c| c.transform.scale_y = -1.0), "a stretch > 0");
         assert!(refused(|c| c.transform.crop_top = 1.0), "a crop within 0..1");
         assert!(
             refused(|c| {
@@ -388,6 +393,8 @@ mod tests {
         assert!(refused(|c| c.volume = 0.5), "nor the volume");
         assert!(!refused(|c| {
             c.transform.crop_left = 0.3;
+            c.transform.scale_x = 1.5;
+            c.transform.scale_y = 10.0;
             c.transform.opacity = 0.5;
             c.color.gamma = 2.0;
             c.fade_out = 1.0;
