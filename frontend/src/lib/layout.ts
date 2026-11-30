@@ -49,7 +49,8 @@ export const PANELS: Record<PanelId, PanelSpec> = {
 	mixer: { title: 'Mixer', minimumWidth: 340, minimumHeight: 230, defaultWidth: 460 },
 	// A grid of three tiles across, the search and the category chips over it; the shape controls scroll under the grid
 	// until the panel is wide enough to put them beside it.
-	sfx: { title: 'Sound FX', minimumWidth: 300, minimumHeight: 220, defaultWidth: 460 },
+	// 260 tall: the head (one line when narrow), two rows of tiles and the bar with the pick and Add.
+	sfx: { title: 'Sound FX', minimumWidth: 300, minimumHeight: 260, defaultWidth: 460 },
 	// A scope reads at a couple of hundred pixels; the readout under it needs the width.
 	scopes: { title: 'Scopes', minimumWidth: 240, minimumHeight: 200, defaultWidth: 340 },
 	// The dope sheet: a label column and enough of a time axis to drag a key along.

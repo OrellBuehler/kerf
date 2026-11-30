@@ -125,7 +125,8 @@ describe('the registry', () => {
 	test('the Sound FX panel is called that, and its minimum fits a grid two tiles across and the controls under it', () => {
 		expect(PANELS.sfx.title).toBe('Sound FX');
 		expect(PANELS.sfx.minimumWidth).toBeGreaterThanOrEqual(280);
-		expect(PANELS.sfx.minimumHeight).toBeGreaterThanOrEqual(200);
+		// The head (one line narrow, `SFX_CHIPS_PX`), two rows of tiles and the pinned bar: at 220 a row and a half showed.
+		expect(PANELS.sfx.minimumHeight).toBeGreaterThanOrEqual(260);
 		expect(PANELS.sfx.defaultWidth).toBeGreaterThan(PANELS.sfx.minimumWidth!);
 		expect(isPanelId('sfx')).toBe(true);
 	});

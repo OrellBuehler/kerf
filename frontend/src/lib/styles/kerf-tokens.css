@@ -2,7 +2,9 @@
    KERF — design tokens (ported from the Kerf design system).
    Dark-first, editor-grade. Color is rationed: mostly neutral slate,
    two saturated accents carry meaning — KERF AMBER (you / the cut /
-   primary action) and AGENT CYAN (the AI / proposals / analysis).
+   primary action, and Kerf's own background work) and AGENT CYAN (the
+   agent: its proposals and what it does). A state or a notice of Kerf's
+   own is never cyan.
    Source of truth: claude.ai/design "Kerf Design System".
 
    These are the defaults — a theme (`lib/theme.ts`) overrides the opaque
@@ -115,7 +117,11 @@
 	--warning-surface: color-mix(in srgb, var(--orange-500) 12%, transparent);
 	--danger: var(--red-500);
 	--danger-surface: color-mix(in srgb, var(--red-500) 12%, transparent);
-	--info: var(--agent-500);
+	/* A notice from Kerf itself is neutral: cyan is the agent's, and a toast that says a track is locked is not the agent. */
+	--info: var(--text-secondary);
+	/* A toast's action (Undo, Review, Show in folder) sits on the kind's wash: the amber that is held to 4.5:1 for text there
+	   (`theme-contrast.ts`, TOAST_WASHES). kerf-400 read 3.5:1 on Kerf Light's washes. */
+	--toast-action: var(--kerf-300);
 
 	/* ---------- AI proposal DIFF states (timeline preview) ---------- */
 	--diff-add: #28c585;

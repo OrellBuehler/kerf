@@ -225,8 +225,9 @@
 			{#if note}
 				<div style={boxCss}>{note}</div>
 			{:else if statusError}
-				<div style="{errCss};font-size:12px;background:color-mix(in srgb,var(--red-600) 14%,transparent);border-radius:var(--radius-sm);padding:8px 10px">
-					⚠ Couldn't check whether the SoundFont is downloaded — {statusError}
+				<div style="{errCss};font-size:12px;display:flex;align-items:flex-start;gap:6px;background:color-mix(in srgb,var(--red-600) 14%,transparent);border-radius:var(--radius-sm);padding:8px 10px">
+					<span style="flex:none;margin-top:1px"><Icon n="alert-triangle" s={13} /></span>
+					<span>Couldn't check whether the SoundFont is downloaded — {statusError}</span>
 				</div>
 			{/if}
 

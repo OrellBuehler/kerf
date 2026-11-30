@@ -24,8 +24,10 @@
 	import { settings } from '#lib/settings.svelte';
 	import { sfxPanel } from '#lib/sfx-panel.svelte';
 	import { popout } from '#lib/popout.svelte';
+	import { resizeObserverFor } from '#lib/realm';
+	import { windows } from '#lib/windows.svelte';
 	import { beginDrag } from '#lib/drag';
-	import { CATEGORY_OPTIONS, anchorNote, glyphOf, gridStep, hueOf, noMatchLine, shapeLine } from '#lib/sfx-panel';
+	import { CATEGORY_OPTIONS, anchorNote, glyphOf, gridStep, hueOf, isCategoryFilter, noMatchLine, shapeLine } from '#lib/sfx-panel';
 	import { timeDisplay } from '#lib/time-display.svelte';
 	import type { SfxPreset } from '#lib/types';
 
@@ -46,6 +48,40 @@
 	const keys = $derived(settings.shortcut('sfx.add') || undefined);
 
 	let grid = $state<HTMLElement | null>(null);
+
+	// ---- the head is sticky: nothing that takes focus may stay under it -----------------------------------------
+	// The search and the category stay at the top while the sounds and the shape scroll under them. Whatever takes focus
+	// under the head — a tile an arrow moved to, a slider or a moment Tab reached — is scrolled out from under it: the
+	// scroll keeps the head's height free at its top (`scroll-padding-top`, from the head as it is measured), and a focus
+	// asks for it, because the browser's own focus scrolling counts an element behind a sticky head as in view.
+	let head = $state<HTMLElement | null>(null);
+	let headHeight = $state(0);
+	$effect(() => {
+		const el = head;
+		if (!el) return;
+		void windows.version;
+		const ro = resizeObserverFor(el, (entries) => {
+			headHeight = entries.at(-1)?.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height;
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
+	});
+
+	// Only a keyboard focus is scrolled: a click lands on what the pointer can see, and scrolling under it made the panel jump. Not
+	// the grid itself (a click in a gap focuses it, and it is taller than the scroll), nor anything taller than the scroll, nor a
+	// focus coming back to where it was (the window regaining focus, a popout or a native dialog closing re-fires `focusin`,
+	// and would snap the panel back to a tile scrolled away from).
+	let lastFocused: HTMLElement | null = null;
+	function onFocusIn(e: FocusEvent) {
+		const target = e.target as HTMLElement | null;
+		const returning = e.relatedTarget === null && target === lastFocused;
+		lastFocused = target;
+		if (!target || returning || target === grid || head?.contains(target)) return;
+		if (!target.matches(':focus-visible')) return;
+		const scroller = e.currentTarget as HTMLElement;
+		if (target.getBoundingClientRect().height > scroller.clientHeight) return;
+		target.scrollIntoView({ block: 'nearest' });
+	}
 
 	// ---- the grid's keys: arrows move focus, Space / click pick, Enter adds -----------------------------------
 	function options(): HTMLElement[] {
@@ -153,26 +189,46 @@
 </script>
 
 <div class="fx" data-testid="sound-fx">
-	<div class="scroll">
+	<div class="scroll" style="--sfx-head:{headHeight}px" onfocusin={onFocusIn}>
 		<div class="layout">
-			<header class="head">
-				<div class="search">
-					<span class="mag"><Icon n="search" s={13} color="var(--text-muted)" /></span>
-					<input
-						type="text"
-						autocomplete="off"
-						spellcheck="false"
-						placeholder="Search sounds"
-						aria-label="Search sound effects"
-						data-testid="sfx-search"
-						bind:value={sfxPanel.query}
-						onkeydown={onSearchKey}
-					/>
-					{#if sfxPanel.query}
-						<span class="clear"><IconBtn size={22} data-tone="quiet" title="Clear the search" onclick={clearSearch}><Icon n="x" s={12} /></IconBtn></span>
-					{/if}
+			<!-- Stays at the top while the sounds scroll under it. Where the chips would not fit on one line the category is a
+			     menu beside the search instead (the same choice; only one of the two is ever on screen). -->
+			<header class="head" bind:this={head}>
+				<div class="find">
+					<div class="search">
+						<span class="mag"><Icon n="search" s={13} color="var(--text-muted)" /></span>
+						<input
+							type="text"
+							autocomplete="off"
+							spellcheck="false"
+							placeholder="Search sounds"
+							aria-label="Search sound effects"
+							data-testid="sfx-search"
+							bind:value={sfxPanel.query}
+							onkeydown={onSearchKey}
+						/>
+						{#if sfxPanel.query}
+							<span class="clear"><IconBtn size={22} data-tone="quiet" title="Clear the search" onclick={clearSearch}><Icon n="x" s={12} /></IconBtn></span>
+						{/if}
+					</div>
+					<select
+						class="k-select cat-menu"
+						aria-label="Category"
+						data-testid="sfx-category-menu"
+						value={sfxPanel.category}
+						onchange={(e) => {
+							const v = e.currentTarget.value;
+							if (isCategoryFilter(v)) sfxPanel.category = v;
+						}}
+					>
+						{#each CATEGORY_OPTIONS as o (o.value)}
+							<option value={o.value}>{o.label}</option>
+						{/each}
+					</select>
 				</div>
-				<ChoiceChips label="Category" options={CATEGORY_OPTIONS} value={sfxPanel.category} onpick={(v) => (sfxPanel.category = v)} testid="sfx-category" />
+				<div class="cats">
+					<ChoiceChips label="Category" options={CATEGORY_OPTIONS} value={sfxPanel.category} onpick={(v) => (sfxPanel.category = v)} testid="sfx-category" />
+				</div>
 			</header>
 
 			<div class="library">
@@ -288,22 +344,51 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
+		scroll-padding-top: var(--sfx-head, 0px);
 	}
 	.layout {
 		display: block;
 	}
 	.head {
+		position: sticky;
+		top: 0;
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
 		padding: 9px 10px 8px;
 		background: var(--surface-panel);
 		border-bottom: var(--line-width) solid var(--border-subtle);
+		container-type: inline-size;
+		container-name: sfxhead;
+	}
+	.find {
+		display: flex;
+		align-items: center;
+		gap: 6px;
 	}
 	.search {
 		position: relative;
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		align-items: center;
+	}
+	.cat-menu {
+		flex: none;
+		max-width: 45%;
+	}
+	.cats {
+		display: none;
+	}
+	/* Room for every chip on one line: the chips, and no menu. */
+	@container sfxhead (min-width: 400px) {
+		.cat-menu {
+			display: none;
+		}
+		.cats {
+			display: block;
+		}
 	}
 	.search .mag {
 		position: absolute;

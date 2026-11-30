@@ -129,6 +129,9 @@ export const SCOPE_GRATICULE: Tint = { css: 'scope-graticule', hue: 'text-on-vid
 /** A graticule is ruled lines you can see, not text: it need only stand off the matte. */
 export const GRATICULE = 1.5;
 
+/** The washes a toast is drawn on: success, error, warning and the agent's (`layout.css`). */
+export const TOAST_WASHES: Tint[] = [SUCCESS_SURFACE, DANGER_SURFACE, WARNING_SURFACE, AGENT_SURFACE];
+
 /** What a tint is once it sits on a surface. */
 export const SURFACES_UNDER_TINTS: ColorToken[] = [...PANELS, 'surface-inset', 'surface-hover'];
 
@@ -150,6 +153,10 @@ export const TINTED: TintPair[] = [
 	{ fg: 'text-secondary', tint: SUCCESS_SURFACE, min: READING, what: 'success toast description', on: ['surface-raised'] },
 	{ fg: 'text-secondary', tint: DANGER_SURFACE, min: READING, what: 'error toast description', on: ['surface-raised'] },
 	{ fg: 'text-secondary', tint: WARNING_SURFACE, min: READING, what: 'warning toast description', on: ['surface-raised'] },
+	{ fg: 'text-primary', tint: AGENT_SURFACE, min: READING, what: 'agent toast', on: ['surface-raised'] },
+	{ fg: 'text-secondary', tint: AGENT_SURFACE, min: READING, what: 'agent toast description', on: ['surface-raised'] },
+	// A toast's action label (`--toast-action`, kerf-300) on each kind's wash.
+	...TOAST_WASHES.map((tint): TintPair => ({ fg: 'kerf-300', tint, min: READING, what: 'toast action (Undo, Review, Show in folder) on its wash', on: ['surface-raised'] })),
 	{ fg: 'text-primary', tint: DANGER_SURFACE, min: READING, what: 'agent connection banner' },
 	{ fg: 'text-primary', tint: WARNING_SURFACE, min: READING, what: 'keyboard conflict prompt' },
 	{ fg: 'text-secondary', tint: DIFF_REMOVE_SURFACE, min: READING, what: 'stale proposal note' },

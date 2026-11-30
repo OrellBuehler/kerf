@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
 	ROW_CAP,
 	clockTime,
 	failedRows,
+	etaText,
 	fmtEta,
+	pipelineLine,
 	fmtRealTime,
 	hudLine,
 	isQueued,
@@ -137,6 +141,32 @@ describe('how fast a build runs', () => {
 	});
 });
 
+describe('one way to say how long', () => {
+	test('is "about … left", over the rounding fmtEta makes', () => {
+		expect(etaText(7)).toBe('about 7 s left');
+		expect(etaText(65 * 60)).toBe('about 1 h 05 min left');
+	});
+
+	test('the queue, the Preview’s chip, the bin’s badge and the Inspector’s strip all say it so', () => {
+		const sources = ['proxy-queue.ts', 'proxy-info.ts', 'background-work.ts'].map((f) =>
+			// etaText's own definition is the one place the words are spelled out
+			readFileSync(join(import.meta.dir, f), 'utf8').replace(/export const etaText = .*\n/, '')
+		);
+		for (const src of sources) {
+			expect(src).not.toMatch(/`about \$\{fmtEta\(/);
+			expect(src).not.toMatch(/done in \$\{/);
+			expect(src).not.toMatch(/\$\{fmtEta\([^)]*\)\} left/);
+		}
+	});
+});
+
+describe('the pipeline', () => {
+	test('is said as what it does', () => {
+		expect(pipelineLine('software')).toBe('built on the CPU');
+		expect(pipelineLine('gpu')).toBe('built on the GPU');
+	});
+});
+
 describe('the header', () => {
 	test('before the first read it says so, with nothing queued it says that', () => {
 		expect(summarize(null, NOW, EN)).toMatchObject({ tone: 'loading', count: 'Reading the queue…', time: '', note: '' });
@@ -153,9 +183,9 @@ describe('the header', () => {
 	});
 
 	test('a queue under way says how long, and when it will be done', () => {
-		expect(summarize(busy(), NOW, EN)).toEqual({ tone: 'building', count: '4 proxies', time: 'about 1 min, done ~14:39', note: '' });
+		expect(summarize(busy(), NOW, EN)).toEqual({ tone: 'building', count: '4 proxies', time: 'about 1 min left, done around 14:39', note: '' });
 		const long = busy({ eta_secs: 42 * 60 });
-		expect(summarize(long, NOW, EN).time).toBe('about 42 min, done ~15:20');
+		expect(summarize(long, NOW, EN).time).toBe('about 42 min left, done around 15:20');
 	});
 
 	test('with no rate yet it estimates, and does not guess', () => {
@@ -192,7 +222,7 @@ describe('the header', () => {
 
 describe('what the Preview’s chip adds', () => {
 	test('how many are queued, and how long when that is known', () => {
-		expect(hudLine(busy({ eta_secs: 42 * 60 }))).toBe('4 in the queue · about 42 min');
+		expect(hudLine(busy({ eta_secs: 42 * 60 }))).toBe('4 in the queue · about 42 min left');
 		expect(hudLine(busy({ eta_secs: undefined }))).toBe('4 in the queue');
 	});
 
@@ -209,7 +239,7 @@ describe('what the Preview’s chip adds', () => {
 
 describe('a sentence for a tooltip', () => {
 	test('is the count with the time, the note, or neither', () => {
-		expect(queueSentence(busy({ eta_secs: 42 * 60 }), NOW, EN)).toBe('4 proxies in the queue: about 42 min, done ~15:20.');
+		expect(queueSentence(busy({ eta_secs: 42 * 60 }), NOW, EN)).toBe('4 proxies in the queue: about 42 min left, done around 15:20.');
 		expect(queueSentence(busy({ eta_secs: undefined }), NOW, EN)).toBe('4 proxies in the queue.');
 		expect(queueSentence(busy({ paused: true }), NOW, EN)).toBe('4 proxies in the queue. Paused. The build under way finishes; nothing new starts until you resume.');
 		expect(queueSentence(null, NOW, EN)).toBe('');
@@ -230,9 +260,9 @@ describe('the rows', () => {
 		expect(rows.map((r) => r.meta)).toEqual(['1920×1080 · 1:40', '1920×1080 · 1:00', '1920×1080 · 10:00', '3840×2160 · 0:30']);
 	});
 
-	test('each has its own time: a build says what is left, a job waiting when it is done', () => {
+	test('each has its own time, in the words every wait on a proxy uses; a job waiting counts the jobs before it, and its tip says so', () => {
 		const { rows } = queueRows(busy(), NOW, ROW_CAP, EN);
-		expect(rows.map((r) => r.eta)).toEqual(['5 s left', 'done in 11 s', 'done in 1 min', 'done in 1 min']);
+		expect(rows.map((r) => r.eta)).toEqual(['about 5 s left', 'about 11 s left', 'about 1 min left', 'about 1 min left']);
 		expect(rows[1].etaTitle).toBe('Done in about 11 s, around 14:38, counting the jobs before it');
 		expect(rows[0].etaTitle).toBe('Done in about 5 s, around 14:38');
 	});
@@ -241,7 +271,7 @@ describe('the rows', () => {
 		const q = busy({ paused: true, eta_secs: undefined });
 		q.jobs = q.jobs.map((j) => (j.state === 'queued' ? { ...j, eta_secs: undefined } : j));
 		const { rows } = queueRows(q, NOW, ROW_CAP, EN);
-		expect(rows.map((r) => r.eta)).toEqual(['5 s left', '', '', '']);
+		expect(rows.map((r) => r.eta)).toEqual(['about 5 s left', '', '', '']);
 		expect(rows[1].etaTitle).toBe('No estimate while the queue is paused');
 		const fresh = queueOf([job({ asset_id: 'a', position: 1, state: 'building', fraction: 0.01 }), job({ asset_id: 'b', position: 2 })]);
 		const rowsFresh = queueRows(fresh, NOW, ROW_CAP, EN).rows;

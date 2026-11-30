@@ -15,7 +15,7 @@ mock.module('svelte-sonner', () => ({ toast: sonner }));
 
 // The query keeps this the real module: other test files `mock.module('./notifications.svelte')`,
 // and a mock outlives its file in bun.
-const { notifications, toast } = (await import('./notifications.svelte?actual' as string)) as typeof import('./notifications.svelte');
+const { notifications, toast, useAgentGlyph } = (await import('./notifications.svelte?actual' as string)) as typeof import('./notifications.svelte');
 
 describe('the notification log keeps the reason', () => {
 	test('a toast’s description is recorded with its line', () => {
@@ -51,6 +51,19 @@ describe('the notification log keeps the reason', () => {
 		toast.warning('d');
 		toast.info('e');
 		expect(notifications.items.map((i) => i.kind)).toEqual(['info', 'warning', 'error', 'success', 'note']);
+	});
+
+	test('what the agent did is its own kind: a toast with the agent’s class and the glyph the toaster handed over', () => {
+		notifications.clear();
+		const glyph = (() => {}) as never;
+		toast.agent('The agent proposed 3 changes', { id: 'proposal-arrived' });
+		expect(notifications.items[0]).toMatchObject({ kind: 'agent', text: 'The agent proposed 3 changes' });
+		expect(shown.at(-1)).toMatchObject({ type: 'default', opts: { class: 'k-agent-toast', id: 'proposal-arrived' } });
+		expect(shown.at(-1)!.opts!.icon).toBeUndefined();
+		useAgentGlyph(glyph);
+		toast.agent('Ripple mode turned on by the agent');
+		expect(shown.at(-1)!.opts!.icon).toBe(glyph);
+		expect(notifications.unreadProblem).toBe(false);
 	});
 
 	test('only a failure that is unread makes the badge shout', () => {

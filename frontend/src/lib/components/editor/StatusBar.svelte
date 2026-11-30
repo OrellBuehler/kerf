@@ -8,6 +8,8 @@
 	import { previewSourceNote } from '#lib/proxy-info';
 	import { OPEN_QUEUE_HINT } from '#lib/proxy-queue';
 	import { workspace } from '#lib/workspace.svelte';
+	import { popout } from '#lib/popout.svelte';
+	import { detachedNote } from '#lib/popouts';
 	import { inTauri, revealLogs } from '#lib/api';
 	import { toast } from '#lib/notifications.svelte';
 	import { tip } from '#lib/tip';
@@ -84,6 +86,26 @@
 			: ''
 	);
 
+	/** The panels in windows of their own: named here, so a panel that left the dock is not simply missing from it, with a
+	 *  way to raise their windows and one to give them back. */
+	const detached = $derived(detachedNote(popout.detached, popout.count));
+	function raiseDetached(e: MouseEvent) {
+		popout.revealAll();
+		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
+	}
+	/** Give them back. A pointer click does not leave focus on the button (a focused button swallows Space, the transport's
+	 *  key); from the keyboard, focus goes to the tab of the first panel given back once it is in the dock, since the button
+	 *  goes with the note. */
+	function returnDetached(e: MouseEvent) {
+		const ids = [...popout.detached];
+		const [only, ...rest] = ids;
+		const button = e.currentTarget as HTMLElement | null;
+		if (e.detail > 0) button?.blur();
+		if (only && rest.length === 0) popout.dockBack(only);
+		else popout.dockAll();
+		if (e.detail === 0 && only) void popout.focusWhenBack(only, button);
+	}
+
 	/** A note about a proxy that is building or waiting is a way into the queue of them. */
 	function openQueue(e: MouseEvent) {
 		workspace.show('proxyQueue');
@@ -111,6 +133,29 @@
 		>
 	{/if}
 	<div style="flex:1"></div>
+	{#if detached}
+		<!-- Where the panels that left the dock went: a press raises their windows, Return gives them back. -->
+		<button
+			type="button"
+			data-testid="detached-note"
+			use:tip={detached.tip}
+			onclick={raiseDetached}
+			style="min-width:0;display:inline-flex;align-items:center;gap:5px;overflow:hidden;white-space:nowrap;font-family:inherit;font-size:var(--text-xs);color:var(--text-secondary);background:none;border:none;border-radius:var(--radius-sm);cursor:pointer;height:24px;padding:0 6px"
+		>
+			<Icon n="app-window" s={11} />
+			<span style="min-width:0;overflow:hidden;text-overflow:ellipsis">{detached.text}</span>
+		</button>
+		<button
+			type="button"
+			data-testid="detached-return"
+			use:tip={detached.backTip}
+			onclick={returnDetached}
+			style="flex:none;background:none;border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);cursor:pointer;color:var(--text-secondary);font-size:var(--text-xs);height:24px;padding:0 8px"
+		>
+			{detached.back}
+		</button>
+		<span style="width:1px;height:12px;background:var(--border-default)"></span>
+	{/if}
 	{#if sourceNote}
 		<!-- Which file this frame was decoded from: the preview proxy, or the original and why. While that proxy is building
 		     or waiting, the note is a button to the queue it is in. -->
@@ -122,7 +167,7 @@
 				data-queue
 				use:tip={{ text: sourceNote.title, detail: OPEN_QUEUE_HINT }}
 				onclick={openQueue}
-				style="max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:inherit;font-size:var(--text-xs);color:{noteColor};background:none;border:none;border-radius:var(--radius-sm);cursor:pointer;height:24px;padding:0 6px"
+				style="max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:inherit;font-size:var(--text-xs);color:{noteColor};background:none;border:none;border-radius:var(--radius-sm);cursor:pointer;height:24px;padding:0 6px;text-decoration:underline dotted;text-underline-offset:3px"
 			>
 				{sourceNote.text}
 			</button>
@@ -221,7 +266,7 @@
 	<span style="width:1px;height:12px;background:var(--border-default)"></span>
 	<span
 		use:tip={editor.currentPath ?? 'In-memory project — not yet saved'}
-		style="font-family:var(--font-mono);font-size:var(--text-xs);color:var(--text-muted);max-width:min(320px,40vw);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+		style="font-size:var(--text-xs);color:var(--text-muted);max-width:min(320px,40vw);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 		>{editor.currentPath ?? 'local · in-memory'}</span
 	>
 	{#if showLogs}

@@ -7,11 +7,14 @@ import {
 	describeFailure,
 	detachBlocked,
 	detachSize,
+	detachedNote,
 	mirrorRoot,
 	positionCorrection,
 	windowTitle
 } from './popouts';
 import { PANEL_IDS, PANELS } from './layout';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 describe('the size of a detached window', () => {
 	test('is what the panel had, floored at what it needs', () => {
@@ -162,5 +165,57 @@ describe('a window that opened a little off from where it was asked to', () => {
 	test('is left alone for numbers that are not', () => {
 		expect(positionCorrection([NaN, 0], [1, 1])).toBeNull();
 		expect(positionCorrection([0, 0], [Infinity, 1])).toBeNull();
+	});
+});
+
+describe('what the status bar says about panels in windows of their own', () => {
+	test('nothing with none detached', () => {
+		expect(detachedNote([])).toBeNull();
+	});
+
+	test('one is named, with a way to raise it and a way back', () => {
+		expect(detachedNote(['inspector'])).toEqual({
+			text: 'Inspector in its own window',
+			tip: 'The Inspector panel is in a window of its own. Click to bring that window to the front.',
+			back: 'Return',
+			backTip: 'Put the Inspector panel back in this window'
+		});
+	});
+
+	test('two are named, more are counted, and the tip names them all', () => {
+		expect(detachedNote(['inspector', 'mixer'], 2)!.text).toBe('Inspector and Mixer in their own windows');
+		const three = detachedNote(['inspector', 'mixer', 'scopes'], 3)!;
+		expect(three.text).toBe('3 panels in their own windows');
+		expect(three.tip).toBe('Inspector, Mixer and Scopes are in windows of their own. Click to bring them to the front.');
+		expect(three.back).toBe('Return all');
+	});
+
+	test('panels tabbed in one window are in a window, and three in two windows say two', () => {
+		const one = detachedNote(['inspector', 'mixer'], 1)!;
+		expect(one.text).toBe('Inspector and Mixer in a window of their own');
+		expect(one.tip).toBe('Inspector and Mixer are in a window of their own. Click to bring it to the front.');
+		expect(one.backTip).toBe('Put them back in this window');
+		const two = detachedNote(['inspector', 'mixer', 'scopes'], 2)!;
+		expect(two.text).toBe('3 panels in 2 windows of their own');
+		expect(two.tip).toBe('Inspector, Mixer and Scopes are in 2 windows of their own. Click to bring them to the front.');
+		// A count that cannot be (no window, more windows than panels) is held to what can.
+		expect(detachedNote(['inspector', 'mixer'], 0)!.text).toBe('Inspector and Mixer in a window of their own');
+		expect(detachedNote(['inspector', 'mixer'], 5)!.text).toBe('Inspector and Mixer in their own windows');
+	});
+
+	test('the status bar draws it from the panels that are detached, raises their windows and gives them back', () => {
+		const bar = readFileSync(join(import.meta.dir, 'components/editor/StatusBar.svelte'), 'utf8');
+		expect(bar).toContain('detachedNote(popout.detached, popout.count)');
+		expect(bar).toContain('popout.revealAll()');
+		expect(bar).toContain('popout.dockBack(only)');
+		expect(bar).toContain('popout.dockAll()');
+		// A pointer click lets go of the button; a key press follows the panel back to its tab.
+		const back = bar.slice(bar.indexOf('function returnDetached'), bar.indexOf('/** A note about a proxy'));
+		expect(back).toContain('if (e.detail > 0) button?.blur();');
+		expect(back).toContain('if (e.detail === 0 && only) void popout.focusWhenBack(only, button);');
+		// …and only while focus is still nowhere or on that button: a field the user went to meanwhile keeps it.
+		const state = readFileSync(join(import.meta.dir, 'popout.svelte.ts'), 'utf8');
+		const focus = state.slice(state.indexOf('async focusWhenBack('), state.indexOf('tab.focus();'));
+		expect(focus).toContain('if (!tab || (active && active !== document.body && active !== from)) return false;');
 	});
 });
