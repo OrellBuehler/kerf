@@ -412,7 +412,7 @@
 	opacity: 1;
 }
 
-/* ---------- Select, checkbox, overline ---------- */
+/* ---------- Select, checkbox ---------- */
 
 /* A native select drawn as a field: the chevron is two gradients of the muted ink, so it follows the
    theme (an image could not take a token). `background-color`, never the `background` shorthand, in any
@@ -471,16 +471,6 @@
 .k-check:has(input[aria-disabled='true']) {
 	color: var(--text-disabled);
 	cursor: default;
-}
-
-/* The small caps label over a group of controls, drawn by hand. Every heading is `SectionHead` now; this is
-   left for the library's Titles tab alone (`TitlesControls`, on another branch while this lands), and
-   `controls-kit-guard.test.ts` holds it to that one file. */
-.k-overline {
-	font: var(--type-overline);
-	letter-spacing: var(--tracking-caps);
-	text-transform: uppercase;
-	color: var(--text-muted);
 }
 
 /* ---------- SectionHead: the heading over a group of controls ---------- */

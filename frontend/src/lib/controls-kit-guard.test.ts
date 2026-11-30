@@ -60,20 +60,31 @@ describe('a number is typed into the kit’s NumberField', () => {
 		['FaderMeter.svelte', 'the mixer’s typed level, a key run with its fader'],
 		['TimecodeField.svelte', 'the playhead’s timecode, a readout you can type a place into'],
 		['BehaviorsSection.svelte', 'a shake’s seed: a whole number that names a shake, refused (not held) when it is not one'],
-		['Inspector.svelte', 'a title colour’s opacity, a `%` the title-colour port reads (the canvas-text branch’s ground)'],
+		['Inspector.svelte', 'a title colour’s opacity: a `%` that `title-color.ts` reads into the colour’s alpha, written with the swatch and the hex as one colour edit (`commitTitleField`)'],
 		['ComposeMusicDialog.svelte', 'a form: its numbers are a draft, checked on Compose and each problem said beside its field'],
 		['MarkerDialog.svelte', 'a form: the length is a draft, checked on Save'],
 		['FitMusicDialog.svelte', 'a form: the length is a draft, checked on Fit'],
-		['TemplateControlEditor.svelte', 'a form: the range is a draft, checked on Save'],
-		['TextSection.svelte', 'the canvas-text branch’s, until it lands'],
-		['TitlesControls.svelte', 'the canvas-text branch’s, until it lands']
+		['TemplateControlEditor.svelte', 'a form: the range is a draft, checked on Save']
 	]);
-	const NUMBER_INPUT = /<input\b[^>]*?(?:type="number"|inputmode="(?:decimal|numeric)")/g;
+	// No `g`: a global pattern keeps its `lastIndex` between `.test()` calls, and the next file is then searched from the
+	// middle (a hand-built field at the top of a file after one that matched went unseen).
+	const NUMBER_INPUT = /<input\b[^>]*?(?:type="number"|inputmode="(?:decimal|numeric)")/;
+	const numberInputs = (files: { name: string; source: string }[]) =>
+		files.filter((f) => NUMBER_INPUT.test(f.source) && !OWN_NUMBER.has(f.name)).map((f) => f.name);
 
 	test('no other number input', () => {
-		const offenders = svelte.filter((f) => NUMBER_INPUT.test(read(f)) && !OWN_NUMBER.has(name(f)));
-		NUMBER_INPUT.lastIndex = 0;
-		expect(offenders).toEqual([]);
+		expect(numberInputs(svelte.map((f) => ({ name: name(f), source: read(f) })))).toEqual([]);
+	});
+
+	test('the scan finds a hand-built field at the top of every file, one after another', () => {
+		const planted = '<input type="number" />\n';
+		const files = svelte.map((f) => ({ name: name(f), source: read(f) }));
+		const two = files.findIndex((f, i) => !OWN_NUMBER.has(f.name) && files[i + 1] && !OWN_NUMBER.has(files[i + 1].name));
+		const changed = files.map((f, i) => (i === two || i === two + 1 ? { ...f, source: planted + f.source } : f));
+		expect(numberInputs(changed)).toEqual([files[two].name, files[two + 1].name]);
+		// …and right after a file that is allowed one
+		const own = files.findIndex((f, i) => OWN_NUMBER.has(f.name) && files[i + 1] && !OWN_NUMBER.has(files[i + 1].name));
+		expect(numberInputs(files.map((f, i) => (i === own + 1 ? { ...f, source: planted + f.source } : f)))).toEqual([files[own + 1].name]);
 	});
 
 	test('the Inspector keeps one, the title colour’s opacity', () => {
@@ -83,7 +94,7 @@ describe('a number is typed into the kit’s NumberField', () => {
 	});
 
 	test('the adopted fields are the kit’s', () => {
-		for (const f of ['MotionTab', 'ExportDialog', 'TemplateSection', 'SettingsEditing', 'Inspector', 'TransitionsTab'])
+		for (const f of ['MotionTab', 'ExportDialog', 'TemplateSection', 'SettingsEditing', 'Inspector', 'TransitionsTab', 'TitlesControls', 'TextSection'])
 			expect(read(`${EDITOR}${f}.svelte`), f).toContain('<NumberField');
 		expect(read(`${EDITOR}SettingsEditing.svelte`)).not.toContain('<Btn');
 	});
@@ -100,13 +111,8 @@ describe('a number is typed into the kit’s NumberField', () => {
 });
 
 describe('a heading over a group is SectionHead', () => {
-	// `.k-overline` stays for the library's Titles tab alone (its headings and the Templates heading it draws), which
-	// another branch has open; it moves to SectionHead when that lands.
-	const TITLES_TAB = ['TitlesControls.svelte', 'TemplatesSection.svelte'];
-
-	test('no hand-drawn overline outside the Titles tab', () => {
-		const offenders = svelte.filter((f) => /\bk-overline\b/.test(read(f)) && !TITLES_TAB.includes(name(f)));
-		expect(offenders).toEqual([]);
+	test('no hand-drawn overline anywhere', () => {
+		expect(sources.filter((f) => /\bk-overline\b/.test(read(f)))).toEqual([]);
 		expect(sources.filter((f) => /\bOVERLINE\b/.test(read(f)))).toEqual([]);
 		// the settings' own copy of the overline: small caps in the label face, tracked .06em
 		expect(svelte.filter((f) => /text-transform:\s*uppercase;\s*letter-spacing:\s*\.06em/.test(read(f)))).toEqual([]);

@@ -11,6 +11,8 @@
 	import CheckRow from './CheckRow.svelte';
 	import Icon from './Icon.svelte';
 	import Tile from './Tile.svelte';
+	import SectionHead from './SectionHead.svelte';
+	import NumberField from './NumberField.svelte';
 	import TemplatesSection from './TemplatesSection.svelte';
 	import { documentOf } from '#lib/realm';
 	import { editor } from '#lib/state.svelte';
@@ -146,22 +148,20 @@
 	};
 	const TEXT_HINT = 'Plain words near the bottom of the frame, in the font Kerf ships. One line.';
 
-	const fieldCss =
-		'box-sizing:border-box;height:var(--control-sm);background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-size:var(--text-sm);padding:0 8px';
 	const fieldLabel = 'font-size:12px;color:var(--text-muted)';
 </script>
 
 <div style="font-size:12px;color:var(--text-muted);line-height:1.4;margin-bottom:10px">
 	Titles sit on their own lane in the timeline, apart from the clips.
 </div>
-<div class="k-overline" style="margin-bottom:6px">Add text</div>
+<SectionHead label="Add text" />
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;margin-bottom:14px">
 	{#each TEXT_STYLES as s (s.id)}
 		<Btn size="sm" icon="plus" iconSize={12} pending={editor.locked} title={STYLE_HINTS[s.id]} onclick={() => void addStyledTitle(s)}>{s.label}</Btn>
 	{/each}
 	<Btn size="sm" icon="plus" iconSize={12} pending={editor.locked} title={TEXT_HINT} onclick={() => void addTextHere()}>Text</Btn>
 </div>
-<div class="k-overline" style="margin-bottom:6px">Animated</div>
+<SectionHead label="Animated" />
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;margin-bottom:{animatedOpen ? 6 : 14}px">
 	<Btn
 		size="sm"
@@ -221,7 +221,7 @@
 	</div>
 {/if}
 <TemplatesSection />
-<div class="k-overline" style="margin-bottom:6px">Captions</div>
+<SectionHead label="Captions" />
 <div role="group" aria-label="Caption style" style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:6px">
 	<span style="font-size:12px;color:var(--text-muted)">Style</span>
 	{#each CAPTION_LOOKS as c (c.id)}
@@ -314,13 +314,14 @@
 			</div>
 			<label style="display:flex;align-items:center;gap:8px">
 				<span style="{fieldLabel};flex:none">Shift times</span>
-				<input
-					type="number"
-					step="0.1"
-					bind:value={ui.captionImportOffset}
+				<NumberField
+					label="Shift every time in the file by this many seconds"
+					value={ui.captionImportOffset}
+					step={0.1}
+					snap={false}
+					optional
 					placeholder="0"
-					aria-label="Shift every time in the file by this many seconds"
-					style="{fieldCss};width:84px;min-width:0"
+					onCommit={(v) => (ui.captionImportOffset = v)}
 				/>
 				<span style={fieldLabel}>seconds</span>
 			</label>
@@ -343,7 +344,7 @@
 		</div>
 	</div>
 {/if}
-<div class="k-overline" style="margin:4px 0 6px">On the cut{overlays.length + svgOverlays.length > 0 ? ` · ${overlays.length + svgOverlays.length}` : ''}</div>
+<SectionHead label="On the cut{overlays.length + svgOverlays.length > 0 ? ` · ${overlays.length + svgOverlays.length}` : ''}" />
 {#if overlays.length === 0 && svgOverlays.length === 0}
 	<div style="font-size:12px;color:var(--text-muted);line-height:1.4">
 		No titles or captions yet. Add text, caption the whole cut from the transcripts of the clips on
