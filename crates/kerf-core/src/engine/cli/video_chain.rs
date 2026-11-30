@@ -603,20 +603,6 @@ pub(super) fn video_clip_chain_stamped(
             p.push(fit_scale(fmt.width, fmt.height, held, "increase", tone_mapped, &sf));
             // (Stretched first: the window kept is in the frame's pixels, which the stretch's are.)
             p.extend(held_stretch.map(|s| stretch_scale(None, s, stretch_tiny(1.0, s), tone_mapped, &sf)));
-            let rotation = if anim_rotation {
-                Rotated::Keyed
-            } else if !rotation_keyed && t.rotation != 0.0 {
-                Rotated::By(t.rotation.to_radians())
-            } else {
-                Rotated::No
-            };
-            // (A drift keeps moving while the clip plays on under a transition: judge its whole window.)
-            let (mut px, mut py) = clip.pan_extent_over(timing.window().1 - clip.timeline_start);
-            if let Some(travel) = timing.motion_keys() {
-                let reach = |pts: &[(f64, f64)]| pts.iter().fold(0.0_f64, |m, p| m.max(p.1.abs()));
-                px += reach(&travel.x);
-                py += reach(&travel.y);
-            }
             // A blur reads about three sigma past a pixel, so the window keeps that much margin.
             let sigma = clip
                 .effects
@@ -628,8 +614,8 @@ pub(super) fn video_clip_chain_stamped(
                 .fold(0.0_f64, f64::max);
             p.push(bound_crop(
                 (fmt.width, fmt.height),
-                (px, py),
-                rotation,
+                pan_reach(clip, &timing),
+                turned(clip),
                 8.0 + (3.0 * sigma).ceil(),
             ));
         }
@@ -658,8 +644,9 @@ pub(super) fn video_clip_chain_stamped(
             p.push(format!("crop={w}:{h}", w = fmt.width, h = fmt.height));
         }
     }
-    // A transformed clip's own zoom rides on top of that base fit.
-    if !geom_identity && order == FitOrder::Fitted && still_motion.is_none() {
+    // A transformed clip's own zoom rides on top of that base fit. (A clip whose stretch moves is zoomed on the
+    // stretch's own frame, below: one magnification, bounded by what the canvas shows.)
+    if !geom_identity && order == FitOrder::Fitted && still_motion.is_none() && !stretch_moves {
         if scale_keyed {
             // A keyed zoom that holds still: re-evaluated every frame, at one size. One that
             // moves is the placement's, at the end of the chain (a stretch that holds still is
@@ -769,9 +756,18 @@ pub(super) fn video_clip_chain_stamped(
     if !opacity_keyed && t.opacity < 1.0 {
         p.push(opacity_filter(t.opacity));
     }
-    // A stretch that moves: on a frame of its own, the picture's own axes, ahead of the turn.
+    // A stretch that moves: on a frame of its own, the picture's own axes and the whole zoom, ahead of the turn.
     if stretch_moves {
-        p.extend(stretch_box_filters(clip, crop_rate, crop_first));
+        if p.last().map(String::as_str) != Some("format=yuva420p") {
+            p.push("format=yuva420p".to_string());
+        }
+        p.extend(stretch_box_filters(
+            clip,
+            &timing,
+            (fmt.width, fmt.height),
+            crop_rate,
+            crop_first,
+        ));
     }
     // Rotation: animated angle expression (degrees → radians), else a constant
     // rotate. Animated rotation uses a fixed bounding box (the frame diagonal).

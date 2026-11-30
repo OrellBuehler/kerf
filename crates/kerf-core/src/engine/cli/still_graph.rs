@@ -168,10 +168,9 @@ pub(super) fn build_still_args_rendered(
     let clips: Vec<&Clip> = timeline.tracks.iter().flat_map(|t| t.clips.iter()).collect();
     for (n, layer) in active.iter().enumerate() {
         let (ac, clip) = (&layer.active, layer.active.clip);
+        let flat = clips.iter().position(|c| std::ptr::eq(*c, clip));
         // A still the export draws through `still_motion` is drawn through it here, at this moment.
-        let still_motion = clips
-            .iter()
-            .position(|c| std::ptr::eq(*c, clip))
+        let still_motion = flat
             .and_then(|flat| still_motion_for(clip, assets, &fmt, &fx[flat]))
             .and_then(|_| {
                 StillMotion::new(
@@ -244,12 +243,15 @@ pub(super) fn build_still_args_rendered(
                 },
                 (still_motion.is_none() && clip.placement_animated()).then(|| {
                     (
-                        clip.zoom_animated().then_some(tf.scale),
+                        // (A clip whose stretch moves is zoomed on the stretch's frame: the placement only moves it.)
+                        (clip.zoom_animated() && !clip.stretch_moves()).then_some(tf.scale),
                         (tf.pos_x + layer.motion.0, tf.pos_y + layer.motion.1),
                     )
                 }),
                 still_motion.as_deref(),
-                (still_motion.is_none() && clip.stretch_moves()).then(|| clip.stretch_reach()),
+                // The export's frame for a stretch that moves, judged on this canvas with the clip's timing in the cut.
+                flat.filter(|_| still_motion.is_none() && clip.stretch_moves())
+                    .map(|flat| stretch_bound(clip, &ClipTiming::new(clip, &fx[flat]), (ow, oh))),
             )
         ));
         let out = format!("ov{n}");
@@ -351,10 +353,10 @@ pub(super) struct StillCanvas {
 /// chain then ends in the export's placement ([`placement_chain`], with these numbers), and the
 /// overlay puts its canvas-sized frame at the origin.
 ///
-/// `stretch_reach` is a clip whose stretch moves ([`Clip::stretch_moves`]): the most each axis is ever
-/// stretched. The pose's stretch is then drawn as the export draws it, on a frame of that reach ahead of
-/// the rotation ([`stretch_box`], with this moment's numbers); a stretch that holds still is the pose's
-/// own (`tf`), on the zoom's `scale`.
+/// `stretch` is a clip whose stretch moves ([`Clip::stretch_moves`]): what bounds its frame ([`StretchBound`]).
+/// The pose's stretch and zoom are then drawn as the export draws them, on that frame ahead of the rotation
+/// ([`stretch_box`], with this moment's numbers), and no `scale` zooms the picture before it; a stretch that
+/// holds still is the pose's own (`tf`), on the zoom's `scale`.
 #[allow(clippy::too_many_arguments)]
 fn still_clip_chain_graded(
     tf: &Transform,
@@ -374,14 +376,14 @@ fn still_clip_chain_graded(
     blend: StillBlend,
     placement: Option<(Option<f64>, (f64, f64))>,
     still_motion: Option<&str>,
-    stretch_reach: Option<(f64, f64)>,
+    stretch: Option<StretchBound>,
 ) -> String {
     let StillCanvas { w: ow, h: oh, fit, sf } = canvas;
     let (ow, oh, fit) = (*ow, *oh, *fit);
     let grade = grade_filters(grade, frame_matrix);
     // A stretch that moves is never the plain fit, whatever it samples to (the export draws its frame).
-    let identity = tf.is_identity() && stretch_reach.is_none();
-    let held_stretch = Some(tf.stretch()).filter(|s| stretch_reach.is_none() && *s != (1.0, 1.0));
+    let identity = tf.is_identity() && stretch.is_none();
+    let held_stretch = Some(tf.stretch()).filter(|s| stretch.is_none() && *s != (1.0, 1.0));
     let letterboxed = still_motion.is_none() && identity && (fit == Fit::Contain || (fit == Fit::Blur && blur_label.is_none()));
     let clear_bars = letterboxed && keeps_clear_bars(blend.blended, blend.tone_mapped, effects, &grade);
     let chroma = effects.iter().any(|e| e.produces_alpha());
@@ -390,7 +392,7 @@ fn still_clip_chain_graded(
         || mask.is_some()
         || fades.needs_alpha()
         || clear_bars
-        || stretch_reach.is_some();
+        || stretch.is_some();
     let mut p: Vec<String> = Vec::new();
     if label_bt709 {
         p.push(BT709_LABEL.to_string());
@@ -474,7 +476,7 @@ fn still_clip_chain_graded(
             if zoom_last && (tf.scale - 1.0).abs() > 1e-9 && placement.is_none() {
                 late_zoom = Some(zoom_scale(&tf.scale.to_string(), false, tf.scale < TINY_SCALE, false, sf));
             }
-        } else if (tf.scale - 1.0).abs() > 1e-9 && order == FitOrder::Fitted {
+        } else if (tf.scale - 1.0).abs() > 1e-9 && order == FitOrder::Fitted && stretch.is_none() {
             let zoom = zoom_scale(&tf.scale.to_string(), false, tf.scale < TINY_SCALE, false, sf);
             if !zoom_last {
                 p.push(zoom);
@@ -507,9 +509,17 @@ fn still_clip_chain_graded(
     if tf.opacity < 1.0 {
         p.push(opacity_filter(tf.opacity));
     }
-    if let Some(reach) = stretch_reach {
+    if let Some(bound) = &stretch {
+        if p.last().map(String::as_str) != Some("format=yuva420p") {
+            p.push("format=yuva420p".to_string());
+        }
         let (sx, sy) = tf.stretch();
-        p.extend(stretch_box((&fnum(sx), &fnum(sy)), reach, false));
+        let zoom = Some(Property::Scale.clamp(tf.scale)).filter(|z| *z != 1.0).map(fnum);
+        let (fx, fy) = (
+            frame_factor(zoom.as_deref(), &fnum(sx)),
+            frame_factor(zoom.as_deref(), &fnum(sy)),
+        );
+        p.extend(stretch_box((&fx, &fy), bound, false));
     }
     if tf.rotation != 0.0 {
         p.push(static_rotate(tf.rotation, blend.blended));
