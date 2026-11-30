@@ -388,7 +388,9 @@ fold — it has no width of its own to give back.
 editor window*, `window.dockAll`) or the tab's right-click menu (*Move to new window* / *Return to the
 editor window*, dockview's `getTabContextMenuItems`). **The editor window says where they went**: a panel that left the dock is not
 simply missing from it — the status bar names it (`detachedNote`, pure in `popouts.ts`: `Inspector in its own window`, two by name,
-more counted), a press raises its window (`popout.revealAll`) and **Return** / **Return all** gives it back (`dockBack` / `dockAll`).
+more counted; `popout.count` says how many windows, so two panels tabbed in one are *in a window of their own*), a press raises its
+window (`popout.revealAll`) and **Return** / **Return all** gives it back (`dockBack` / `dockAll`): a pointer click lets go of the button,
+and from the keyboard focus follows the panel back to its tab once it is in the dock (`popout.focusWhenBack`), not to the page.
 The editor window keeps at least one panel
 (`detachBlocked`, pure; the menu entry is greyed out with its reason). A window that failed to open
 gives its label up (`#failed`), unless dockview refused the URL before the backend saw it. Every open goes through `PopoutState.#open`, which **announces** the window
@@ -939,7 +941,12 @@ tabs — dockview's own was a 1 px outline in the divider colour, invisible), an
 same colour and width as a ring (`--focus-ring`); `outline-ring/50` is gone from the base layer. **Toasts
 are in the theme** (`ui/sonner`): Kerf's scheme (not the OS's, since `ModeWatcher` is not mounted), an
 offset above the status bar, the menu's surface / shadow / radius, a ghost accent action instead of
-sonner's inverse pill, and — one list shared with the notification log, `status-look.ts`: a circle-check, circle-x, triangle, info — a glyph and a 3 px edge in the kind's `-400` hue, with a 12 % wash of it over the toast for success / error / warning (`layout.css`; `status-look.test.ts` holds the stylesheet and both components to the list, and the contrast guard holds the text on those washes to 4.5:1). **An info notice is neutral**: it is Kerf talking (a locked track, a refusal, a hint), and cyan is the agent's, so its glyph and edge are `--info`, which is `--text-secondary` (it was `--agent-300`, so every refusal read as the agent's); no kind is cyan, which the test holds. A plain note is a speech bubble (`message-square`) in the log, not the bell that opens the log. **Titles are their own items, not part of a clip.** `Timeline.overlays` has always
+sonner's inverse pill, and — one list shared with the notification log, `status-look.ts`: a circle-check, circle-x, triangle, info — a glyph and a 3 px edge in the kind's `-400` hue, with a 12 % wash of it over the toast for success / error / warning (`layout.css`; `status-look.test.ts` holds the stylesheet and both components to the list, and the contrast guard holds the text on those washes to 4.5:1). **An info notice is neutral**: it is Kerf talking (a locked track, a refusal, a hint), and cyan is the agent's, so its glyph and edge are `--info`, which is `--text-secondary` (it was `--agent-300`, so every refusal read as the agent's); and **what the agent did is a kind of its own**, `toast.agent` (a proposal arrived, the project it switched to, the ripple mode it
+moved): the one kind drawn in the agent's cyan (`--agent-300`, the agent's 10 % wash, a `bot` glyph), recorded as `agent` in the log;
+sonner has no type for it, so it is the class `k-agent-toast`, and its glyph is a component the toaster hands over when it mounts
+(`useAgentGlyph`: the module does not import one itself, since bun's tests load it without Svelte). `status-look.test.ts` holds that only
+the agent kind is cyan and that the three agent notices of `+page.svelte` use it. A plain note is a speech bubble (`message-square`) in
+the log, not the bell that opens the log. **Titles are their own items, not part of a clip.** `Timeline.overlays` has always
 been timeline-level, and the UI now says so: the Timeline has a **titles lane**
 (`T`, above V1; `data-title-lane`) where every title / lower-third / caption is a
 block from `start` to `end` (generated captions dashed and dimmer; overlapping
@@ -1920,7 +1927,9 @@ nothing answers to, fails a test. **A row says what it does in two lines**: its 
 the same test, about two lines in the narrowest text column; what else there is to know is the row's `detail`, behind a **More** button at the
 end of the hint (`aria-expanded`, `aria-controls`; *Less* closes it) — the Inspector's notes' button, not a tooltip a keyboard cannot reach — and
 a check of this machine or the server's state is the row's `now` snippet, under the words and their More (descriptions ran to four and five
-lines). A lone button on the right of a row takes a 128 px column (`SettingRow`'s `.ctl.side:has(> .k-btn:only-child)`), so Open logs / Show
+lines). The guard counts each `{…}` at its longest string literal (a sentence held in a ternary is measured, not skipped) and reads
+the table a `hint={TABLE[key]}` looks up in; the transcription's on / off line is the speech-model row's `now`. Each More is named for its
+row (`More about Reset all settings`). A lone button on the right of a row takes a 128 px column (`SettingRow`'s `.ctl.side:has(> .k-btn:only-child)`), so Open logs / Show
 file / Reset layout… / Reset all… line up instead of four ragged left edges. The Keyboard page opens under the same heading and blurb as every
 other section (`SettingsDialog` hands it its `sectionHead` snippet; its own search, for actions and keys, stays, since the dialog's search does
 not index shortcuts). Where each setting lives (**every control is wired end to end**):
@@ -1938,7 +1947,9 @@ Inspector's, the empty Preview's and a bin drag — *Append all* is the backend'
 title* (`addTitleHere` — the titles lane's +, *Edit › Add title at playhead* — and *Add text*). **Preview & playback** — proxy size and preview source (`ChoiceChips`, the one radio-chip
 component: one tab stop, arrows move; proxy size only moves focus because choosing one rebuilds every proxy), safe areas, the GPU preview
 and its status line. **Performance** — the CPU limit as three named budgets over the kit's `SliderRow` (a field to type in, one write on release, double-click back
-to Balanced; it was a bare range with a readout), read back as "9 of 12 cores for Kerf · 3 left".
+to Balanced; it was a bare range with a readout), read back as "9 of 12 cores for Kerf · 3 left"; while it is dragged or stepped the presets,
+the cores and the words follow it (`onLive`, counted by `threadsFor` in `cpu-budget.ts`, the mirror of the engine's `threads_for` that
+replays its tests), and what is written is on the presets' 5 % steps (`snapPercent`: a typed 33 is 35).
 **Analysis** — a master "analyze on import" and one switch per kind (`auto_analysis`; the same set decides what an agent's `analyze_asset`
 runs when it names no steps), the **speech model** (select, status, *Download now* with a progress bar showing bytes and a **Stop**:
 `ui.fetchSpeechModel` / `ui.stopModelDownload` over `model-progress`, a stopped download is a notice, not an error) and the voiceover
@@ -2008,7 +2019,9 @@ repeats the title): with an unsaved project the three-button *Save… · Install
 "Couldn't check for updates", never "up to date", says so in a sentence with the raw error under a
 *Details* disclosure, and the AppImage fallback note shows only for a failed install on Linux
 (`isLinux`, `keymap.ts`) — `update-copy.ts`). **The card does not move between available, downloading and installed**: the Modal
-centres it, so the body keeps the tallest height it has had while the dialog is up (a `ResizeObserver` floor, never less than
+centres it, so while an update is on offer (`u.update`; checking, up to date and a failed check keep their own height) the body keeps the
+tallest height it has had (a `ResizeObserver` floor read unrounded from `borderBoxSize` — `offsetHeight` rounds, and a floor half a pixel
+over the body grew it and logged a ResizeObserver loop as an error — never less than
 `BODY_MIN_PX` = 140, the tallest of downloading and installed with the unsaved warning on two lines) and the footer keeps the buttons' height
 while the download leaves it empty; its warnings are `Icon`s, not a typed ⚠. The
 dialog auto-opens the first time a given version is seen (remembered under
@@ -2529,7 +2542,7 @@ change. The harness answers colour bars (`harnessScopes`).
 
 ## Sound FX panel
 
-`SoundFx.svelte`, dock id `sfx`, title **Sound FX** (minimum 300 × 220), a tab of the mixer's group in the Audio preset (a layout saved
+`SoundFx.svelte`, dock id `sfx`, title **Sound FX** (minimum 300 × 260), a tab of the mixer's group in the Audio preset (a layout saved
 before it is given it there by the same migration as the mixer; `UNSTAMPED_OFFERED` leaves it out) and in the Window menu. Its state is the
 singleton `sfxPanel` (`sfx-panel.svelte.ts`: the catalogue, search and category, the picked kind and its draft spec, gain, the audition, the
 auto-design list and its ticks) because a workspace switch rebuilds the panel. The catalogue is read **once, from `onMount`** (never an
@@ -2542,9 +2555,11 @@ are `sfx.ts`'s catalogue and spec rules, the bridge is `api.ts`' (see *Sound eff
 Transitions / Impacts / Builds / UI / Textures over a grid of `SfxTile`s. **The head stays in sight and is one line when narrow**: it is
 `position: sticky` at the top of the scroll, so a short panel scrolls the sounds under the search; it is a container of its own (`sfxhead`:
 side by side it is only the sounds' column wide), and under `SFX_CHIPS_PX` (400 px of its content) the chips — which would wrap to a second
-line — give way to a category `select` beside the search (`.k-select`, the same choice; only one of the two is on screen). At the
-registry minimum (300 × 220) that left about 88 px of sounds between the head and the bar where two rows of chips had left 17
-(`sfx-panel.test.ts` holds the container queries to `SFX_SIDE_BY_SIDE_PX` / `SFX_CHIPS_PX`). An `SfxTile` is a `Tile` made taller (the grid is a `role=listbox`, one tab stop,
+line — give way to a category `select` beside the search (`.k-select`, the same choice; only one of the two is on screen). At 300 × 220 that left about 88 px of sounds between the head and the bar where two rows of chips had left 17
+(`sfx-panel.test.ts` holds the container queries to `SFX_SIDE_BY_SIDE_PX` / `SFX_CHIPS_PX`). **Nothing that takes focus stays under the
+sticky head**: a browser counts an element behind it as in view, so an arrow up the grid or a Tab into the shape could land out of sight;
+the scroll keeps the head's measured height free at its top (`scroll-padding-top: var(--sfx-head)`) and a focus under it is scrolled out
+(`focusin` → `scrollIntoView({ block: 'nearest' })`). The panel's minimum is 260 tall: the head, two rows of tiles and the bar. An `SfxTile` is a `Tile` made taller (the grid is a `role=listbox`, one tab stop,
 arrows / Home / End move focus by what is drawn per row — `gridStep`). A tile is a glyph (`SFX_GLYPHS`, an `icons.ts` key), the name and an
 envelope **sketch** (`sketchOf`: a mirrored path from a small per-kind envelope — nothing is rendered and nothing is random — with a
 dashed tick at the hit point, mirrored by Reverse), drawn in the category's theme token (`CATEGORY_HUES`). Click picks and auditions;
@@ -2613,7 +2628,8 @@ queue's rows and header, the Preview's chip, the bin's badge, the Inspector's st
 duration as it is sure of); they said `3 s left`, `done in 21 s`, `about 2 min, done ~2:51` and `about 0:43 left`. A header of three short lines at most,
 so a short panel keeps its height for the list (64 px at 280 and 380 wide, where it was 100): `214 proxies · built on the CPU` (`pipelineLine`; it said
 `Encoder [Software]`, whose meaning was only in its tooltip, which `pipelineHint` still is; under 340 px of panel it goes rather than end in an
-ellipsis) with **Pause / Resume** and **Cancel all** beside it, then across the width `about 42 min left, done around 15:20` (the clock time to the
+ellipsis, and with nothing queued it is not said) with **Pause / Resume** and **Cancel all** beside it (Cancel all only with something
+to cancel, so a paused, empty queue reads on one line beside Resume), then across the width `about 42 min left, done around 15:20` (the clock time to the
 minute in the user's own way of writing one, with the day when it is not today: `clockTime`) or `estimating…` while the engine has no rate; with
 nothing queued and nothing paused there is nothing to steer, so the two buttons are not drawn (a keyboard Resume that empties the header puts focus on the
 panel); and one line that says why nothing moves — paused (the build under way finishes, nothing new starts) or `Waiting on an export or another job you started.`
@@ -2624,7 +2640,8 @@ run order: position, name, `3840×2160 · 1:30`, `about 5 min left` (the same wo
 `42% · about 12× real time`; a waiting job's time counts the jobs before it, and its tip says so). The speed is
 `rate / (width × height)`, the rate the estimates themselves use, and is **only said for a build running on the pipeline that rate was measured on** with a
 picture size to weigh it by (`realTimeSpeed`); a job on another pipeline than the queue's says which instead. Row actions: **Build next**
-(`prioritize_proxy`, an arrow up to a line — to the front — not a bare arrow; not on the first job waiting nor on a build — `canPrioritize`) and **Cancel** (`cancel_proxy`, icon buttons whose names carry the
+(`prioritize_proxy`, an arrow up to a line and its words where the panel has room — from 360 px; the glyph and its tooltip below that —
+its name beginning with them; not on the first job waiting nor on a build — `canPrioritize`) and **Cancel** (`cancel_proxy`, icon buttons whose names carry the
 asset's); **Failed (N)** lists `FailedProxy` with the reason as a sentence and **Rebuild**. Cancel all asks first (`cancelProxyQueueCopy`, buttons *Cancel all* /
 *Keep building*; destructive, `data-quiet`). A queue of hundreds draws `ROW_CAP` (100) rows and `and 114 more` with **Show 100 more**: rows are keyed by asset,
 so a job that moves keeps its element, but a moved element loses focus, so after a keyboard Build next focus is put back on the job and after a keyboard Cancel it goes to the row now in its place. A pointer click blurs the button

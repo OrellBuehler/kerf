@@ -230,8 +230,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `settle` forgets unclaimed announcements; each workspace has its own windows (`announces them first`).
 - Preview in a popout routes to the JPEG (`routePreview` `detached`), bounds observers stand down, surface
   hidden; its width is measured with the panel's window (`the panel is in a window of its own`).
-- The status bar names what is detached (`detachedNote` in `popouts.ts`): a press raises the windows (`popout.revealAll`), Return /
-  Return all gives them back (`The editor window says where they went`).
+- The status bar names what is detached (`detachedNote(panels, popout.count)` in `popouts.ts`, counting windows): a press raises the
+  windows (`popout.revealAll`), Return / Return all gives them back, a keyboard Return puts focus on the returned panel's tab
+  (`popout.focusWhenBack`) (`The editor window says where they went`).
 
 ## Title bar and menus
 
@@ -570,9 +571,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   inset in dense strips; `.k-field` wrapper carries it via `:has(input:focus-visible)`
   (`One keyboard focus indicator`).
 - Toasts are themed (`ui/sonner`) on Kerf's scheme; one status list shared with the notification log
-  (`status-look.ts`); text on the washes is held to 4.5:1 (`one list shared with the notification log`). No kind is cyan: an info
-  notice is Kerf's own, drawn in the neutral `--info` (`--text-secondary`); a plain note is a speech bubble in the log, never the bell
-  that opens it (`An info notice is neutral`).
+  (`status-look.ts`); text on the washes is held to 4.5:1 (`one list shared with the notification log`). An info notice is Kerf's own,
+  drawn in the neutral `--info` (`--text-secondary`); what the agent did is `toast.agent`, the only cyan kind (class `k-agent-toast`, its
+  glyph handed over by the toaster, `useAgentGlyph`); a plain note is a speech bubble in the log, never the bell that opens it
+  (`An info notice is neutral`; `what the agent did is a kind of its own`).
 
 ## Titles lane, Preview title boxes, transform handles, motion
 
@@ -1095,9 +1097,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `addressNotice` says what happened, never what was hoped for (`a `token_problem``).
 - `settings-changed` carries the `SettingsView` (`settings.noteChanged(view)`); with `null` re-read; every on
   / off setting is a `Switch` and its `SettingRow` takes `for` (`settings.noteChanged(view)`).
-- A row says what it does in two lines: `hint` at most 190 characters (`settings-index.test.ts`), the rest is `detail` behind a More
-  button (`aria-expanded`), a live check is the `now` snippet under them; a lone side button takes a 128 px column; Keyboard opens under
-  the section heading; the CPU limit is a `SliderRow` (`A row says what it does in two lines`).
+- A row says what it does in two lines: `hint` at most 190 characters, each `{…}` counted at its longest literal and a looked-up table
+  read (`settings-index.test.ts`); the rest is `detail` behind a More button (`aria-expanded`, named `More about <label>`), a live check
+  or state is the `now` snippet; a lone side button takes a 128 px column; Keyboard opens under the section heading; the CPU limit is a
+  `SliderRow` that the presets and cores follow live (`threadsFor`, mirror of `threads_for`) and writes 5 % steps (`snapPercent`)
+  (`A row says what it does in two lines`).
 - Advanced: `reset_settings` keeps the old file and the agent door (address, token); `settings.resetAll()`
   re-reads what is read once and `workspace.rebuild()`; the engine clamps the CPU percentage so the returned
   view is what renders; the harness answers from `localStorage` (keys `kerf.settings.*`)
@@ -1149,8 +1153,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - A failed check is titled "Couldn't check for updates", never "up to date"; the AppImage note only for a
   failed Linux install; the dialog auto-opens once per version (`kerf.update.seen`); the plugin's `Update`
   handle stays module-local in `api.ts` (`never "up to date"`).
-- The card does not move between available, downloading and installed: the body keeps the tallest height it had (floor at
-  `BODY_MIN_PX`), the footer keeps the buttons' height; nothing repeats the title (`downloadingNote` is the Windows note, in the body,
+- The card does not move between available, downloading and installed: while an update is on offer the body keeps the tallest height
+  it had, read from `borderBoxSize` (never `offsetHeight`, which rounds and loops the observer), floor at `BODY_MIN_PX`; the footer keeps the
+  buttons' height; nothing repeats the title (`downloadingNote` is the Windows note, in the body,
   else null); warnings are `Icon`s (`The card does not move`).
 
 ## api.ts bridge, harness mirrors, bridges
@@ -1357,7 +1362,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   panel in a window of its own does not drag (`popout.isDetached('sfx')`)
   (`so an effect that only runs into the front of a clip`).
 - The head is sticky and a container of its own (`sfxhead`); under `SFX_CHIPS_PX` of it the category chips give way to a select beside
-  the search; content buttons are `Btn sm`; a row's unit follows its number with no space (`3st`) (`The head stays in sight`).
+  the search; nothing that takes focus stays behind the head (`scroll-padding-top` from its measured height, `focusin` scrolls the target
+  out); minimum 260 tall; content buttons are `Btn sm`; a row's unit follows its number with no space (`3st`)
+  (`The head stays in sight`; `Nothing that takes focus stays under the`).
 - Panel changes go to a draft only; nothing is written until Add; the audition context is made and run
   synchronously from the press (`Auditioner.prime`), because a webview lets audio start only from a gesture; a
   `resume()` unanswered for 750 ms is given up on with a toast
@@ -1390,7 +1397,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - A job's `eta_secs` counts from the read: the clock time is anchored at `readAt`; a job with no estimate makes none
   up; with `waiting_on` the time is "then about …" with no clock time (`does not drift while the answer ages`).
 - Every wait on a proxy says `about 5 min left` (`etaText`), rows, header, chip, badge and strip alike; the header is three short lines
-  at most (`N proxies · built on the CPU` with Pause / Cancel all, the time, the note) and the buttons go with nothing to steer
+  at most (`N proxies · built on the CPU` with Pause / Cancel all, the time, the note; the encoder only with something queued, Cancel all
+  only with something to cancel) and the buttons go with nothing to steer; Build next shows its words from 360 px of panel
   (`One way to say how long`).
 - "N× real time" is `rate / (width × height)`, said only for a build on the pipeline the rate was measured on
   (`pipeline that rate was measured on`).
