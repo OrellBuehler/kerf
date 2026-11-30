@@ -47,6 +47,7 @@
 		isNavAction,
 		liftMarked,
 		linkSelection,
+		parkPlayheadOn,
 		pasteClips,
 		reattachSelection,
 		copyKeyframesOf,
@@ -768,6 +769,7 @@
 			e.stopPropagation();
 			editor.selectClip(c.id, mode, alone);
 			void editor.select(c.asset_id);
+			if (mode === 'replace') parkPlayheadOn(c.id);
 			return;
 		}
 		if (ui.tool === 'razor') {
@@ -1492,8 +1494,10 @@
 		drag = null;
 		if (!d.moved) {
 			// A click on one clip of a selection narrows it to that clip. It selects and nothing more: the
-			// playhead stays where it was parked, so a clip can be picked and then cut at the playhead.
+			// playhead stays where it was parked, so a clip can be picked and then cut at the playhead — but in Color
+			// and Motion, where the Preview is what the work is judged by, it goes to a clip it is not on.
 			if (d.group) editor.selectClip(d.clipId, 'replace', d.alone);
+			parkPlayheadOn(d.clipId);
 			return;
 		}
 		// Asked again, as the ghosts were: the cut, the pointer's last place and Alt are what count now.
@@ -2176,7 +2180,10 @@
 
 	function onClipContextMenu(e: MouseEvent, c: Clip, t: Track) {
 		// Right-clicking inside a multi-selection keeps it, so the menu can act on all.
-		if (!editor.isSelected(c.id)) editor.selectClip(c.id);
+		if (!editor.isSelected(c.id)) {
+			editor.selectClip(c.id);
+			parkPlayheadOn(c.id);
+		}
 		void editor.select(c.asset_id);
 		const asset = editor.assets.find((a) => a.id === c.asset_id);
 		const lp = selectionLinkPlans();
@@ -3681,6 +3688,7 @@
 									// already selected leaves the selection (a group, a linked pair) as it is.
 									editor.selectClip(c.id);
 									void editor.select(c.asset_id);
+									parkPlayheadOn(c.id);
 								}
 							}}
 							style="--bw:{selected ? 'var(--line-emphasis)' : 'var(--line-width)'};position:absolute;left:{left}px;top:5px;height:calc(100% - 10px);width:{width}px;border-radius:2px;overflow:clip;display:flex;align-items:center;padding:0 {clipPadding(width)}px;touch-action:none;filter:{off

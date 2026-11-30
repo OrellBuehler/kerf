@@ -45,9 +45,11 @@ import type { VoiceoverPrefill } from './voiceover';
 import type { ComposePrefill } from './compose-form';
 import type { SfxDrag } from './sfx-panel';
 import type { TrimMonitor, TrimTool } from './trim-tools';
+import { clipDuration } from './types';
 import { ZOOM_DEFAULT, stepZoom } from './zoom';
 import type { Gap } from './gaps';
 import { seekTime, stepPoint, type SeekOptions } from './frames';
+import { playheadInside } from './playhead-park';
 import { loadMotionPath, saveMotionPath } from './motion-path';
 import {
 	heightOf,
@@ -854,6 +856,17 @@ class EditorUi {
 		this.time = Math.min(Math.max(0, Number.isFinite(t) ? t : 0), Math.max(0, editor.duration));
 		this.seekEpoch++;
 		if (this.playing) this.#startAudio();
+	}
+
+	/** The selected clip, when the playhead is not on it (what the Preview shows is another clip's frame), else null. */
+	get selectionOffPlayhead(): string | null {
+		const clip = editor.selectedClip;
+		return clip && !playheadInside(clip, this.time) ? clip.id : null;
+	}
+	/** Put the playhead on a clip's first frame (Go to clip; a selection that parks the playhead, `playhead-park.ts`). */
+	goToClip(clipId: string) {
+		const clip = editor.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+		if (clip) this.seek(clip.timeline_start, { snap: 'up', end: clip.timeline_start + clipDuration(clip) });
 	}
 
 	/** Jump to the nearest marker before (-1) or after (+1) the playhead. */

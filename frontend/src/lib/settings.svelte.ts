@@ -434,7 +434,8 @@ class SettingsStore {
 		const next: EditingPrefs = {
 			snap: change.snap ?? this.editing.snap,
 			still_seconds: clampSeconds(change.still_seconds ?? this.editing.still_seconds, DEFAULT_EDITING.still_seconds),
-			title_seconds: clampSeconds(change.title_seconds ?? this.editing.title_seconds, DEFAULT_EDITING.title_seconds)
+			title_seconds: clampSeconds(change.title_seconds ?? this.editing.title_seconds, DEFAULT_EDITING.title_seconds),
+			park_playhead: change.park_playhead ?? this.editing.park_playhead
 		};
 		if (JSON.stringify(next) === JSON.stringify(this.editing)) return;
 		this.editing = next;
