@@ -312,7 +312,18 @@ playhead back exactly where it was (`ui.restoreTime`, not re-rounded to a frame)
 (no 75 % page flip); a jump off screen scrolls there smoothly (instantly under `prefers-reduced-motion`); never while a gesture
 is held.
 **A click selects and nothing more**: a plain click on a clip (a locked one too), a title, or a roll / slip / slide press that
-never drags leaves the playhead where it was parked, so a clip can be picked and then trimmed or cut at the playhead. The ruler
+never drags leaves the playhead where it was parked, so a clip can be picked and then trimmed or cut at the playhead — **except in
+the Color and Motion workspaces**, where the Preview and the scopes are what a look or a move is judged by and both show the frame
+under the playhead (a look put on another clip than the one under it showed nothing and read as broken, J-H2): there a plain
+selection of a clip the playhead is not on — a click that never became a drag, a right-click that selects it, Enter / Space on a
+focused clip, the select keys (`selectTo`) — **parks the playhead on the clip's first frame** (`parkPlayheadOn` in `ops.ts` over the
+pure `playhead-park.ts`: `parkTime`, `playheadInside` from the first frame up to, not including, the end; `ui.goToClip` seeks
+`{ snap: 'up' }`), and so does entering Color or Motion with a clip selected (an effect on `workspace.shown` in `+page.svelte`). An
+Alt-click parks: it is a plain selection of the clip without its linked partners, not a selection gesture. A playhead already on the
+clip stays; **never while playing** (a selection must not jump the play); a Ctrl / Cmd or Shift click (which toggles or extends the
+selection), a marquee and the press that starts a drag never park; a saved workspace reads as Edit and does not; Settings ›
+Editing's *Move the playhead to the clip you select in Color and Motion* (`Settings.editing.park_playhead`, on by default) turns it
+off. The ruler
 (and the scrub bar, the minimap) seek. A click on empty lane space that has a selection to clear clears it and does not seek;
 with nothing selected it seeks. **The playhead is on a frame**: `ui.seek` rounds to the *nearest* frame of the cut (`frames.ts`
 `seekTime`; the end of the cut stays exactly the end), so a scrub or a click lands on `k / fps`, and
@@ -403,9 +414,11 @@ start, end, cut}` in timeline seconds, drawn only for the part in view; the tran
 this branch yet**, the contract and the drawing are here ahead of it): the removal tint
 (`--diff-remove`, solid) where `cut`, the same hue at a fifth of the strength and dashed where the same footage plays again. *The
 clip menu* is `clip-menu.ts` (pure; `Timeline.svelte` only gathers the facts): the daily verbs on top (split, add edit to all tracks,
-copy, duplicate, disable, remove, ripple delete) and `Trim to playhead ›`, `Audio ›`, `Link ›`, `Keyframes ›`, `Fades ›`, `Only this
-clip ›` one level down, a group of one row being that row; an off row is one line with its reason as the tooltip beside the menu
-(`ContextMenu.svelte`; 444 px for a linked pair where it was 805), and `menuHeight` holds it under the window in a test.
+copy, duplicate, disable, remove, ripple delete) and `Trim to playhead ›`, `Audio ›`, `Link ›`, `Keyframes ›`, `Look ›`, `Fades ›`,
+`Only this clip ›` one level down, a group of one row being that row; an off row is one line with its reason as the tooltip beside the menu
+(`ContextMenu.svelte`; 444 px for a linked pair where it was 805), and `menuHeight` holds it under the window in a test. `Look ›`
+(Copy look / Paste look) and the end of `Audio ›` (Copy / Paste audio effects) are `look-menu.ts`'s rows, built in `look-ops.ts`
+(`lookMenuFor`) and handed in as `ClipMenuInput.look`, so `Timeline.svelte` adds one line (`frontend.md`, *Looks on a selection*).
 **Track order is drawn, not stored**: the lanes and headers show the video group highest layer first, then the audio
 (`track-order.ts` `displayTracks`: V3, V2, V1, A1, A2 — a later video track composites on top, and now it is drawn on top), with
 a 2 px rule between the groups; the overview strip follows. `Timeline.tracks`, every edit, the export and the agent's tools keep

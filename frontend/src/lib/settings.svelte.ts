@@ -16,6 +16,7 @@ import { mediaStatus } from './media-status.svelte';
 import { timeDisplay } from './time-display.svelte';
 import { CONFIRM } from './confirm-copy';
 import { DEFAULT_EDITING, clampSeconds, parseEditing, type EditingPrefs } from './editing-prefs';
+import { parseUserLooks, serializeUserLooks, type UserLook } from './user-looks';
 import { gpuPreview } from './gpu-preview.svelte';
 import { blockNotice, told } from './gpu-block';
 import type { Theme } from './theme';
@@ -199,6 +200,13 @@ class SettingsStore {
 		await this.write({ theme: blob }, 'theme');
 	});
 	private themesRead = false;
+	/** The looks the user saved (`user-looks.ts`), the chips after the library's own. Read once, like `workspaces`; from then
+	 *  on this is the live copy, every change written through (newest wins), replaced and never mutated. */
+	looks = $state.raw<UserLook[]>([]);
+	private looksRead = false;
+	private writeLooks = singleFlight(async () => {
+		await this.write({ looks: serializeUserLooks(this.looks) }, 'looks');
+	});
 
 	/** The preset the current percentage *is*, or null when it sits between them. */
 	get cpuPreset() {
@@ -254,6 +262,10 @@ class SettingsStore {
 			this.themes.read(view.theme);
 			this.themesRead = true;
 		}
+		if (!this.looksRead) {
+			this.looks = parseUserLooks(view.looks);
+			this.looksRead = true;
+		}
 		this.loaded = true;
 	}
 
@@ -291,6 +303,7 @@ class SettingsStore {
 		} finally {
 			this.workspacesRead = true;
 			this.keysRead = true;
+			this.looksRead = true;
 			this.loaded = true;
 		}
 	}
@@ -434,12 +447,19 @@ class SettingsStore {
 		const next: EditingPrefs = {
 			snap: change.snap ?? this.editing.snap,
 			still_seconds: clampSeconds(change.still_seconds ?? this.editing.still_seconds, DEFAULT_EDITING.still_seconds),
-			title_seconds: clampSeconds(change.title_seconds ?? this.editing.title_seconds, DEFAULT_EDITING.title_seconds)
+			title_seconds: clampSeconds(change.title_seconds ?? this.editing.title_seconds, DEFAULT_EDITING.title_seconds),
+			park_playhead: change.park_playhead ?? this.editing.park_playhead
 		};
 		if (JSON.stringify(next) === JSON.stringify(this.editing)) return;
 		this.editing = next;
 		if (change.snap !== undefined) ui.snap = next.snap;
 		await this.write({ editing: next }, 'editing defaults');
+	}
+
+	/** Replace the saved looks with `next` (built by `user-looks.ts`) and write them through. */
+	setLooks(next: UserLook[]) {
+		this.looks = next;
+		this.writeLooks.request();
 	}
 
 	/** Hold an agent's edits for review (the default) or let them land directly. The write goes through the agent
@@ -465,6 +485,7 @@ class SettingsStore {
 			this.workspacesRead = false;
 			this.keysRead = false;
 			this.editingRead = false;
+			this.looksRead = false;
 			this.absorb(view);
 			await Promise.all([ui.loadTranscriptionStatus(), mediaStatus.refresh()]);
 			ui.refreshPreview();

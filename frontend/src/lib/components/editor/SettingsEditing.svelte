@@ -60,6 +60,21 @@
 </SettingRow>
 
 <SettingRow
+	id="park-playhead"
+	for="sw-park-playhead"
+	label="Move the playhead to the clip you select in Color and Motion"
+	hint="There the Preview and the scopes are what you judge a look or a move by, and they show the frame under the playhead: selecting a clip the playhead is not on, or entering Color or Motion with one selected, puts the playhead on its first frame (not while playing). In the other workspaces a click only selects, so you can pick a clip and cut it at the playhead."
+>
+	<Switch
+		id="sw-park-playhead"
+		label="Move the playhead to the clip you select in Color and Motion"
+		testid="editing-park-playhead"
+		checked={settings.editing.park_playhead}
+		onchange={(on) => void settings.setEditing({ park_playhead: on })}
+	/>
+</SettingRow>
+
+<SettingRow
 	id="still-length"
 	label="Length of a still image"
 	hint="How long a photo or graphic lasts when it is added to the timeline. A still has no footage to run out of, so it can be trimmed to any length afterwards."

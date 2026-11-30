@@ -161,7 +161,8 @@ export const ENGINE_COLOR_NAMES: Readonly<Record<string, readonly [number, numbe
 const HEX = /^(#|0x)([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/;
 
 const nameRgb = (name: string): readonly [number, number, number] | undefined =>
-	/^[A-Za-z]+$/.test(name) ? ENGINE_COLOR_NAMES[name.toLowerCase()] : undefined;
+	// Own keys only: `constructor`, `toString` and `__proto__` are letters too, and no colour.
+	/^[A-Za-z]+$/.test(name) && Object.hasOwn(ENGINE_COLOR_NAMES, name.toLowerCase()) ? ENGINE_COLOR_NAMES[name.toLowerCase()] : undefined;
 
 /** The text and the `@alpha` of a spelling, split at the first `@` as the engine does. */
 function split(text: string): [base: string, alpha: string | null] {

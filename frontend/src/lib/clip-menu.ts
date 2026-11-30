@@ -5,8 +5,8 @@
 //
 //  - the daily verbs are at the top level: split, add an edit to every track, copy, duplicate, disable, remove,
 //    ripple delete;
-//  - what is done less often sits one level down — trims, audio, link, keyframes, fades, "only this clip" — and a
-//    group of one row is that row, not a submenu around it;
+//  - what is done less often sits one level down — trims, audio, link, keyframes, look, fades, "only this clip" — and a
+//    group of one row is that row, not a submenu around it (the look rows are `look-menu.ts`'s);
 //  - a row that is off is one line, like the rest, and says why as its tooltip (`reason`);
 //  - every key shown is the registry's (`key`), never written here.
 
@@ -53,6 +53,9 @@ export interface ClipMenuInput {
 	key: (actionId: string) => string;
 	/** The analysis rows (what has been analysed, and the way to run more), built where the singletons are. */
 	analysis: MenuItem[];
+	/** Copy / Paste look, and Copy / Paste audio effects (`look-menu.ts`): a *Look* group of their own, and the end of the
+	 *  *Audio* group. They hold their own pastes while a proposal is on screen (the copies only read, and stay on). */
+	look?: { look: MenuItem[]; audio: MenuItem[] };
 }
 
 export interface ClipMenuActions {
@@ -175,7 +178,7 @@ export function clipMenu(i: ClipMenuInput, a: ClipMenuActions): MenuItem[] {
 					} satisfies MenuItem
 				]
 			: [])
-	]);
+	]).concat(i.look?.audio ?? []);
 
 	const link = hold([
 		{
@@ -303,6 +306,7 @@ export function clipMenu(i: ClipMenuInput, a: ClipMenuActions): MenuItem[] {
 		...group('Audio', 'audio-waveform', audio),
 		sub('Link', 'link', link),
 		sub('Keyframes', 'diamond', keyframes),
+		...group('Look', 'palette', i.look?.look ?? []),
 		...group('Fades', undefined, fades),
 		...music,
 		{ type: 'separator' },

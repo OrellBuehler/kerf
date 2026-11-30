@@ -17,9 +17,23 @@ describe('parseEditing', () => {
 	});
 
 	test('a good value is kept and a bad one is that field alone', () => {
-		expect(parseEditing({ snap: false, still_seconds: 8, title_seconds: 4.5 })).toEqual({ snap: false, still_seconds: 8, title_seconds: 4.5 });
-		expect(parseEditing({ snap: 'no', still_seconds: 'long', title_seconds: 4 })).toEqual({ snap: true, still_seconds: 5, title_seconds: 4 });
+		expect(parseEditing({ snap: false, still_seconds: 8, title_seconds: 4.5, park_playhead: false })).toEqual({
+			snap: false,
+			still_seconds: 8,
+			title_seconds: 4.5,
+			park_playhead: false
+		});
+		expect(parseEditing({ snap: 'no', still_seconds: 'long', title_seconds: 4, park_playhead: 1 })).toEqual({
+			snap: true,
+			still_seconds: 5,
+			title_seconds: 4,
+			park_playhead: true
+		});
 		expect(parseEditing({ snap: false })).toEqual({ ...DEFAULT_EDITING, snap: false });
+	});
+
+	test('a value stored before the playhead parked parks it: the Color and Motion workspaces do by default', () => {
+		expect(parseEditing({ snap: true, still_seconds: 5, title_seconds: 3 }).park_playhead).toBe(true);
 	});
 
 	test('lengths are held to the range and to half seconds', () => {
