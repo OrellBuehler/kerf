@@ -741,17 +741,24 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - The transcript's selection is drawn on the timeline from `ui.transcriptSpans` (`{clip_id, track_id, start, end, cut}[]`, timeline
   seconds): the panel publishes its cut plan's spans and clears them when it goes; the timeline only draws (`ui.transcriptSpans`).
 - `TranscriptPanel` (`transcript-select.ts`) is text: pieces are words where a line has word times, else the line; the list is one
-  tab stop (roving tabindex; a line's × / Restore are pointer-only, the bar under the list is the keyboard's way); arrows move,
-  Shift extends, Enter plays, Escape clears; Delete / Select all / Copy are the registry's `edit.*` keys (`listIntent`); a
-  drag-select writes nothing, Escape / pointercancel / blur put the old selection back (`is text you select and cut`).
+  tab stop (roving tabindex; a line's × / Restore are pointer-only and give the focus back after a click, the bar under the
+  list is the keyboard's way); arrows move, Shift extends, Enter moves the playhead (a click too: neither plays), Escape
+  clears; Delete / Select all / Copy are the registry's `edit.*` keys (`listIntent`), Copy swallowed even with nothing
+  selected; options named by `aria-labelledby`; a drag-select writes nothing, Escape / pointercancel / blur put the old
+  selection back (`is text you select and cut`).
 - A selection is ONE `editor.applyEdits` revision of `cut_clip_range` ops (`planCut`): a run is one span, first word's start to
   last word's end; each part is cut from the first clip showing it by track then time (a linked cut closes only the named clip's
   track), partners follow, other copies stay (`cut: false`); latest op on the timeline first, so ids hold without `"$K"`; over
   `MAX_EDITS` ops or a locked track is refused before asking (`not "the sound first"`).
-- Gone pieces are struck word by word; Restore is one rippling `trim` of the clip ending in the pause before the run (else starting
-  in the one after), forward / unramped / unlocked, only when nothing next to the run is gone too (`planRestore`); the filter is
-  `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip showing most of its
-  cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads as cut`).
+- Gone = no clip shows more than `SHOWN_EPS` (1e-6 s) of a piece, in `goneTokens` and `clipShowing` alike: a cut leaves float
+  slivers (`SHOWN_EPS`). Clip lookups read one `indexClips` per timeline (`a long transcript`).
+- Restore only where it is exactly the cut undone (`restorePlans`): two clips of the asset adjacent on one track, one forward
+  unramped speed, unlocked, footage stopping and restarting; the gap holds only gone pieces, one run; each partner shares the
+  edge, has its tail right behind, and no unlinked clip follows on its track. It trims the clip before to the next one's start
+  and puts back the whole cut. Never-cut footage, pieces apart, a gap left by a trim: none (`Restore is offered only where`).
+- The filter is `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip
+  showing most of its cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads
+  as cut`).
 - The agent panel is a real MCP task queue, no in-app chat; `agent.svelte.ts` is a runes singleton over the
   `tasks` table; with review off a finished task is `done` straight away (`complete_task`); a `ready` task's
   card offers Apply only when no proposal of its own is in the review card (`readyCard`); `queueEmptyHint` /

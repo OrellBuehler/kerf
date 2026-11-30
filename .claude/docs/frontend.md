@@ -1349,14 +1349,17 @@ adds `rendering part 2 of 5 ·` / `encoding ·` in front of the percentage (the 
 the dialog's toast repeats. The
 **Transcript tab** of the library (`TranscriptPanel.svelte`, over the pure, bun-tested `src/lib/transcript.ts` and
 `src/lib/transcript-select.ts`) **is text you select and cut**. Its pieces are a line's words when the line has word times, else
-the whole line (`layoutTranscript`; both it and the filter draw `wordsOf`, so a match is a word on screen). Click a word to play
-from it, drag or Shift-click to select a run, a line's time selects the line, a double-click too; the drag is `beginDrag`, writes
+the whole line (`layoutTranscript`; both it and the filter draw `wordsOf`, so a match is a word on screen). Click a word to move the
+playhead to it (it does not play), drag or Shift-click to select a run, a line's time selects the line, a double-click too; the drag is `beginDrag`, writes
 nothing, and Escape / pointercancel / blur put back the selection there was. **The list is one tab stop** (roving tabindex on the
 `role="option"` lines; the × and Restore on a line are pointer-only, `tabindex=-1`, and the bar under the list is the keyboard's
 way to them — it was a button per line plus an × per line): ↑ ↓ take the line before / after whole, ← → step a word or collapse a
-selection, Shift extends (a line at a time from the anchor, a whole line staying whole), Enter plays from the selection, Escape
-lets it go; Delete, Select all and Copy are whatever keys `edit.delete` / `edit.rippleDelete`, `edit.selectAll` and `edit.copy`
-are bound to (`listIntent` asks `settings.actionFor`) and are taken before the page sees them. **A selection is cut as ONE
+selection, Shift extends (a line at a time from the anchor, a whole line staying whole), Enter moves the playhead to the selection,
+Escape lets it go; Delete, Select all and Copy are whatever keys `edit.delete` / `edit.rippleDelete`, `edit.selectAll` and
+`edit.copy` are bound to (`listIntent` asks `settings.actionFor`) and are taken before the page sees them (Copy with nothing
+selected too: it is not the timeline's from here). A pointer-pressed × / Restore / Cut gives the focus back
+(`e.detail > 0`), or Space (play) pressed it again. The option is named by `aria-labelledby` (its time and words), not by
+the buttons in it; the bar's count is a polite live region. **A selection is cut as ONE
 revision** (`planCut` → `editor.applyEdits`): each run of selected pieces (a line the filter hides ends a run) is one source span
 from its first word's start to its last word's end — the pauses inside it go, those either side stay — and every part of it on the
 timeline is a `cut_clip_range` of one clip that shows it, the first by track, then time, its linked partners losing the same
@@ -1365,12 +1368,26 @@ cut closes up only the named clip's own track and on its partners' tracks moves 
 on A1 left the b-roll on V1 standing behind a gap. The ops run latest on the timeline first, so the piece before each cut keeps
 its clip's id and no op needs a `"$K"` reference; it is one op per clip a run touches, so only a selection over more than
 `MAX_EDITS` (300, `MAX_USER_OPS`) pieces of the cut is refused, before asking, as is one on a locked track. The plan's spans are
-`ui.transcriptSpans` while something is selected, cleared when the panel goes. **What is gone is struck through word by word**
-(`goneTokens`: no clip of the asset shows any of it), and a gone run is **restored** with no engine op of its own (`planRestore`):
-one rippling `trim` of the clip that ends in the pause before the run, to the run's end (else of the one that starts in the pause
-after it, to the run's start), its linked partners following the edge they share — only for a forward, unramped clip on an
-unlocked track, and only when nothing of the piece before (after) the run is gone too, so it is the inverse of the cut above; a
-struck line shows Restore when that holds, a gone selection offers it in the bar, else Undo is the way back. The filter
+`ui.transcriptSpans` while something is selected, cleared when the panel goes. Everything that looks clips up reads one
+`indexClips` per timeline (clips by footage start for halving, link groups, each track's last unlinked clip); the plan
+subtracts only the stretches a part overlaps — the first version re-scanned every clip per part and per partner, 226–498 ms a
+timeline change on 2,000 lines over 600 linked pairs, now a few ms (`a long transcript` in the test bounds it loosely).
+**What is gone is struck through word by word** (`goneTokens`: no clip of the asset shows more than `SHOWN_EPS` = 1e-6 s of it
+— `clipShowing` holds the same — because a linked partner's piece comes out of a cut at `0.30000000000000004` or
+`4.899999999999999`, and with "any overlap" the last cut word stayed unstruck and read "1 word · 0.0 s").
+**Restore is offered only where it is exactly the cut undone** (`restorePlans`, once per timeline): two clips of the asset side by side on one
+track with no gap, at one forward speed with no ramp, the track unlocked, whose footage stops at `x` and starts again at `y`
+(a seam, as `cut_clip_range` leaves it); every token overlapping `(x, y)` is gone and they are one run; and the ripple moves
+nothing the cut did not — each linked partner of the clip before shares its edge (1 ms), has the partner of the clip after
+right behind it, and its track has no unlinked clip after that edge (the cut moved only linked clips there; a rippling trim
+moves every one: music on A1 at 14.00 went to 20.65). It is one rippling `trim` of the clip before to `y`, and puts back the
+whole cut — from any of its lines, the line's Restore says so when the cut was more than the line. Footage never in the cut,
+pieces moved apart, a trim that left a gap, an unlinked clip after a partner: no Restore (the first version offered one by
+"a clip ends in the pause before the run" and put footage in the wrong clip, pushed b-roll, and offered it on lines that were
+never in the cut). Not covered, and Undo is the way back: reversed or ramped clips, a cut made by naming a clip on a later
+track (a cut named on A1 leaves V1's unlinked clips standing, which a trim on V1 cannot tell from a closed-up V1), and
+anything moved since. A core op re-inserting a cut span into the clip it came from (with the tracks the cut closed) would
+cover those. The filter
 (`filterTranscript`) is `search_transcripts`' phrase match and folding (`transcript-search.ts`'s `matches`, its last word a
 prefix so it narrows while typing): it narrows the lines and underlines the words. A line still resolves to the clip showing most
 of its cut range (not its midpoint), so a line whose words are gone reads as cut. With two or more speakers a label heads each
