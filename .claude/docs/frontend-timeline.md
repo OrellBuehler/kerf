@@ -742,8 +742,8 @@ returns, dimmed when the cut changed after (and named so: the strip's and the po
 stays. In the browser harness, `sample-audio.ts`
 synthesizes a voice-like signal per asset at its analysed loudness, so playback,
 meters and faders are drivable under `bun run dev`. The old
-`@xyflow/svelte` `TimelineCanvas`/`clip-node` scaffold was removed (the
-dep is still in `package.json`, now unused).
+`@xyflow/svelte` `TimelineCanvas`/`clip-node` scaffold was removed, and the
+dependency with it.
 
 **Fit to video** (music with a bar grid). `AssetAnalysis.music` (the engine's `MusicAnalysis`: a
 fitted `BeatGrid`, one chroma per bar, repeating 4 / 8-bar phrases) makes a clip on an audio track
