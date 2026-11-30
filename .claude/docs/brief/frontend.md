@@ -624,9 +624,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   the export puts it (`layer-geometry.ts` = port of `layer_geometry.rs`, replayed against a Rust-written
   corpus); body moves, corners scale, knob rotates, edges crop (only under Contain with position / scale /
   rotation unkeyed) (`where the export puts it`).
-- A stretched picture is placed with its stretch: `placementOf` (`clip-placement.ts`: `fitOrder` = `Clip::fit_order`, and a
-  moving stretch's frame, `stretchFrameOf` = `engine::stretch_frame`, the clip on its own) goes to the geometry; unstretched clips
-  get `STILL` as before. Its box is a snap target with a motion path, the click area is the box (a squashed picture only; `hitBox`
+- Every clip is placed in its fit order: `placementOf` (`clip-placement.ts`: `fitOrder` = `Clip::fit_order`, and a moving
+  stretch's frame, `stretchFrameOf` = `engine::stretch_frame`, the clip on its own) goes to the geometry; `STILL` only for fit then
+  zoom with no moving stretch. A zoomed Cover clip's box is the whole cover. A stretched picture's box is a snap target with a
+  motion path, the click area is the box (a squashed picture only; `hitBox`
   is gone); the ghost is placed as the clip the edit leaves (`ghostGeometry`); gestures never write the stretch; a held one crops
   in place (`cropPose` stretch-aware), a moving one not (`croppable`) (`A stretched picture is placed with its stretch`).
 - The one boxless picture is `Layer.unplaced`: a moving stretch on an odd-height picture (`pad` covers or copies its last row as
@@ -1515,8 +1516,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 ## Open ends the full file states
 
 - Transform handles: not done are stretch handles (edge handles / Inspector rows for Scale X / Y), a box on a moving stretch's
-  odd-height picture, an unstretched clip's box in its fit order, and a live GPU picture during the drag (A3) (`Not done: handles
-  that stretch`).
+  odd-height picture, and a live GPU picture during the drag (A3) (`Not done: handles that stretch`).
 - No size warnings on the platform check until an engine estimate exists (`There are no size rules`).
 - WebKit and WebView2 are unmeasured for the playback transport; `CANVAS_PAINTER` stays off
   (`WebKit and WebView2`).

@@ -514,13 +514,14 @@
   a moving zoom or position and colour, a grade, an effect, a mask, a rotation, an opacity below 1, a dip to white, or a picture kind no chain
   was measured for) **is refused as `StillMotion`**: the footage placement would draw it from the compositor's decode and scaler, which no case
   holds a still to (only the two routes above are held, exact on 6.1.1 and 9.0.2).
-  `LayerGeometry` is **fit-then-zoom by default** (`Placement::order` `Fitted`, every caller's but the Preview's for a stretched clip: the
-  compositor's order, and `layer-geometry.ts`'s for every other clip): a Contain zoom's picture is within a pixel or two of the file's, and
-  for Cover the handles show the zoomed *frame* where the file now has the larger cover, cut by the canvas. **Told the order**
+  `LayerGeometry` is **fit-then-zoom by default** (`Placement::order` `Fitted`, every caller's but the Preview's: the compositor's order):
+  a Contain zoom's picture is within a pixel or two of the file's, and a Cover one is the zoomed *frame* where the file has the larger
+  cover, cut by the canvas. The Preview passes every clip's own order (`clip-placement.ts`' `placementOf`). **Told the order**
   (`Placement::order` `Folded` / `Uncropped`) it places the one-stage fit the graph writes (`fit_scale`: `scale=W*z:H*z:force_original_aspect_ratio=..`,
   `fold_side`: truncated, a pixel under `TINY_SCALE`, the window's side where it is 0; Cover not cut to the frame, `keep` whole) and a held
-  stretch as a stage after it; the export's `bound_crop` after an `Uncropped` picture is not modelled (it moves the overlay's rounding only where
-  the picture is wider than the window; the still has none). The plan still passes `Fitted` and refuses `FoldedFit`: drawing these layers
+  stretch as a stage after it. The export's `bound_crop` after an `Uncropped` picture is not modelled: it moves nothing for an upright
+  picture (both overlay offsets are negative, so truncation does not cross 0) and up to about 2 px for a turned one (its `rotate` box is
+  of the cut picture); the geometry follows the still, which has no `bound_crop` and is what the paused Preview shows. The plan still passes `Fitted` and refuses `FoldedFit`: drawing these layers
   needs the compositor's one-stage pass and parity cases on both FFmpegs. **The stretch in the geometry** (`resolve_with`): the sampled
   `Transform::stretch` held still is a factor per side on the zoom's stage (`iw*z*sx`, left to right as FFmpeg evaluates it, `stretch_tiny`
   keeping a pixel; the zoom left out under a moving zoom), a stage of its own after a folded fit, and a second `scale` for the Cover crop's
@@ -531,11 +532,18 @@
   moving stretch's picture is its whole 4:2:0 blocks times the factor (`pad` always covers an odd last column; an odd last row it covers
   when it fills the frame in place, an `eq` / mask / opacity before it, and copies under a plain chain or a chroma key, a grayscale differing
   between export and still: measured, the geometry has it covered), its mask's frame the whole picture (cut before the frame). A neutral
-  stretch changes nothing: the corpus's 482 earlier cases are byte-identical and the stretched ones are appended
-  (`layer_geometry/corpus.rs`: 23 by hand, 240 from a second generator, 160 clips pinning `stretch_frame` for the port's `stretchFrameOf`).
+  stretch changes nothing: the corpus's 482 earlier cases are byte-identical and the new ones are appended
+  (`layer_geometry/corpus.rs`: 25 stretched by hand, 240 from a second generator, 160 folded / uncropped with no stretch from a third,
+  160 clips pinning `stretch_frame` for the port's `stretchFrameOf`); every appended case with a stretch or an order also writes its `picture_box` and `mask_box`
+  (`boxes`), which the port's `pictureBox` / `maskFrame` replay (an odd width's and height's mask frame past the drawn box included).
   **Rendered** (`stretch_rendered.rs`, `the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_draw_it`, 4.4.2 and
-  9.0.2 alike): held in every fit and order 0.00 px off on export and still (0.19 turned), moving 0 to 1.35 px (bilinear edges, a turn's
-  corners), masks on a held / moving / odd stretched picture within 1.3 px (the `geq`'s pixel-index edges).
+  9.0.2 alike), **per pixel**: a white picture with a yellow top left quarter, every pixel held to the geometry's *turned* box (a bright
+  pixel outside it, a dark one inside it, per side in the picture's own axes; a bounding box would pass a turn the wrong way) within 1 px,
+  plus `rotate`'s own overdraw under a turn that is not a quarter (outside only: 0.5 px left / top, 1.5 right / bottom, measured), and the
+  yellow's centroid within 2 px of where the box puts that quarter. Held in every fit and order, and no stretch folded / uncropped: 0.00
+  px upright; turned 0.45-0.50 left / top and 1.45-1.50 right / bottom (the overdraw), the export's `bound_crop` adding 0.44 on a turned
+  uncropped picture (1.94); moving 0 to 0.75 (bilinear edges); masks on a held / moving / odd stretched picture 0.45 to 0.78 (the `geq`'s
+  pixel-index edges); the yellow within 0.9. A box turned the wrong way fails at once (over 70 px).
   **What the compositor may draw is data**: `GpuCaps` (`Compositor::caps()`: the bits `motion`, `fades`,
   `transitions`, `dip_white`, `keyed_opacity`, `keyed_zoom`, `keyed_color`, `mask`, `text`, `reframe`, `hdr`, a `GradeKinds` bitset, an
   `EffectKinds` bitset, a `BlendKinds` bitset (`blend`: the modes this FFmpeg's blend probe matched, per matrix) and `BlendExtras` (`blend_extras`:

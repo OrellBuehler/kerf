@@ -1064,12 +1064,14 @@ delivery frame, else the first picture of the rendered cut, even sides, the deli
 rounding, chroma grids, `pix_fmt_subsampling`) replayed against a Rust-written corpus (`core-render-plan.md`), at the
 clip's picture at the playhead (`transformAt`, live behaviours included; a drag writes the pose under them, see below). A translucent picture of odd size has the box it has opaque (the geometry
 resolves it; whether the GPU draws its pixels is the render's, `GpuCaps::translucent_odd`): opacity moves nothing; only a picture nothing draws (an empty
-crop) has no box. **A stretched picture is placed with its stretch** (Scale X / Scale Y held off 1, or keyed to move;
-`isStretched`): `layersAt` hands the geometry `placementOf` (`clip-placement.ts`) — the clip's fit order (`fitOrder` = `Clip::fit_order`:
-a zoom in under Contain is the fit's own `scale`, a Cover picture with more to show is not cut first, so a squash under Cover is the
-whole cover squashed) and, for a stretch that moves, the frame the still draws it on (`stretchFrameOf` = `engine::stretch_frame`, the clip
-on its own) — so the box is the stretched picture where the file draws it, at the playhead's factor for a moving one (`pictureBox`
-reads `LayerGeometry.stretch`). An unstretched clip gets `STILL` (fit then zoom) exactly as before. It is a snap target, has a motion
+crop) has no box. **Every clip is placed in its fit order, a stretched one with its stretch**: `layersAt` hands the geometry
+`placementOf` (`clip-placement.ts`) — the clip's fit order (`fitOrder` = `Clip::fit_order`: a zoom in under Contain is the fit's own
+`scale`, a Cover picture with more to show zoomed, moved or stretched is the whole cover, not the frame's window) and, for a stretch that
+moves, the frame the still draws it on (`stretchFrameOf` = `engine::stretch_frame`, the clip on its own); a clip fitted then zoomed with
+no moving stretch gets the plain `STILL`. So the box is the picture where the still draws it in every fit order (a 16:9 shot zoomed to
+0.6 under a 9:16 Fill & crop frame is 2048x1152, found anywhere on it, where fit-then-zoom said 648x1152), a stretched one at the
+playhead's factor when it moves (`pictureBox` reads `LayerGeometry.stretch`). A stretched picture (Scale X / Scale Y held off 1, or keyed
+to move; `isStretched`) is a snap target, has a motion
 path, and the click area is the box (`topLayerAt`: a squashed picture is found on itself only, a click beside it reaches the clip
 below; the old `hitBox` that grew the unstretched box is gone). A gesture's ghost is placed as the clip the edit would leave
 (`ghostGeometry`, `posedClip`: a zoom crossing 1 changes the order, a move or a zoom the moving frame). Move, corner scale and rotate
@@ -1077,14 +1079,14 @@ write `pos_x` / `pos_y`, `scale`, `rotation` only, never the stretch (`toBase`, 
 held stretch in place (`cropPose` shifts by the stretched picture's own axes) and not a moving one (`croppable`). **One picture gets no
 box** (`Layer.unplaced`): a stretch that moves on a picture of odd height, whose last row the frame's `pad` covers or copies as the
 clip's other filters fall (`engine-cli.md`, "The frame's `pad` and an odd picture"), so its bottom edge is not known to a row times the
-factor: the handles show a note (*Stretch on an odd-height picture: transform in the Inspector*, `TRANSFORM_REFUSED_UNPLACED`), it is no
+factor: the handles show a note (*Moving stretch, odd-height picture: transform in the Inspector*, `TRANSFORM_REFUSED_UNPLACED`; the Inspector's stretch note says the same under *More*), it is no
 snap target and has no motion path, and a click on it stops there (`onHitDown` selects it and starts no gesture; a locked layer still
 passes the click through). When the clip under a picture is already selected, that clip's transform box sits above the hit layer, so a
 press there is the box's and a drag moves the lower clip, as wherever two pictures overlap. The port's identity counts the stretch as
 `Transform::is_identity` does (a bun test reads the struct's fields from `look.rs`). (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
-(`engine-cli.md`, "A zoom is part of the fit"): for an unstretched clip the port still places fit-then-zoom, within a pixel or two for
-Contain and, for Cover, as the zoomed *frame* where the file has the larger cover cut by the canvas; a stretched clip is placed in its
-order, so the same zoomed Cover clip's box jumps to the whole cover when a stretch is held on it.) A click on a picture selects the topmost clip under it (later video tracks
+(`engine-cli.md`, "A zoom is part of the fit"): the port places both in that order, the Cover clip's box the whole cover the canvas
+cuts; a mask on an overflowing cover keeps it cut to the frame first, `Fitted`, and a same-shape cover zoomed in under a mask stays refused
+for the mask, below.) A click on a picture selects the topmost clip under it (later video tracks
 on top) and can carry straight into a move. Body = move, corners = scale about the centre, the knob = rotate, edges =
 crop — only under a Contain fit with position / scale / rotation unkeyed, and it moves the scale and position so the rest
 of the picture stays put (the export re-fits and re-centres a cropped window). Snapping (on with the timeline's snap
@@ -1102,8 +1104,7 @@ The handles count as page overlays for `routePreview` (`handles`), so on an X11 
 to the JPEG while they show (a click on the surface itself never reaches the page there: select the clip in the timeline);
 under a transparent webview they draw over the surface. Not done: handles that stretch (edge handles writing `scale_x` / `scale_y`, the
 Inspector's Scale X / Y rows: the box and the mask already place a stretched picture), a box on a moving stretch's odd-height picture
-(`Layer.unplaced`), an unstretched clip's box in its fit order (fit then zoom still: the Cover window, not the cover), and a live GPU
-picture during the drag (A3).
+(`Layer.unplaced`), and a live GPU picture during the drag (A3).
 
 **Motion presets** (B8a) are the library's **Motion** tab (`MotionTab.svelte`, rail icon `move`, between Transitions and Audio; the Motion
 workspace opens on it; its Mode / Length / Strength are fields with the label above, not a label column, because beside the 40 px rail a
@@ -1212,7 +1213,7 @@ drag anywhere else on the picture still moves the clip (a mask handle wins where
 guessed** — no handles, only a note to set the mask in the Inspector (`maskRefusal`). (A **stretched** clip is placed: a stretch that
 holds still is drawn before the mask is cut, so the frame is the stretched picture, the transform box; one that moves after it, the masked
 picture stretched about its frame's centre, so the frame is that whole picture times the factor, `maskFrame` = `LayerGeometry::mask_box`:
-the box, and on an odd picture one pixel times the factor past its right / bottom edge, which `pad` covers after the mask —
+the box, and on an odd picture one pixel times the factor past its right / bottom edge, which `pad` covers or copies after the mask —
 `video_chain.rs`, `still_graph.rs`; a bun test pins the order; rendered within the `geq`'s pixel-index edges, 1.3 px. A moving stretch is
 `Fitted`, so the zoom rule below skips it; a held one is refused by that rule exactly where `fit_order` makes it `Uncropped`.) (1) a
 **letterboxed layer whose transform
