@@ -10,7 +10,7 @@
 	import { containRect } from '#lib/titles';
 	import { keyTime } from '#lib/channels';
 	import { DEFAULT_TRANSFORM, clipDuration, type PropertyTrack } from '#lib/types';
-	import { layersAt, readout, renderCanvas, snapTargets, type Chrome, type Guide } from '#lib/transform-handles';
+	import { layersAt, otherBoxes, readout, renderCanvas, snapTargets, type Chrome, type Guide } from '#lib/transform-handles';
 	import {
 		addKeyTracks,
 		dragKey,
@@ -65,10 +65,11 @@
 	const layers = $derived(active && ui.motionPath ? layersAt(editor.timeline, editor.assets, canvas, ui.time) : []);
 	const lockedTrack = (clipId: string) => editor.timeline.tracks.some((t) => t.locked && t.clips.some((c) => c.id === clipId));
 
-	/** The one selected picture under the playhead, when its position moves. */
+	/** The one selected picture under the playhead, when its position moves (not a stretched one: its box, which the
+	 *  path is drawn through, is not where it is drawn). */
 	const layer = $derived.by(() => {
 		const mine = layers.filter((l) => editor.selectedSet.has(l.clip.id));
-		return mine.length === 1 && !lockedTrack(mine[0].clip.id) && positionKeyed(mine[0].clip) ? mine[0] : null;
+		return mine.length === 1 && !mine[0].stretched && !lockedTrack(mine[0].clip.id) && positionKeyed(mine[0].clip) ? mine[0] : null;
 	});
 	const clip = $derived(layer?.clip ?? null);
 	const duration = $derived(clip ? clipDuration(clip) : 0);
@@ -147,7 +148,7 @@
 		ui.pause();
 		const k = canvas.width / r.width;
 		const from: [number, number] = [e.clientX, e.clientY];
-		const targets = snapTargets(canvas, layers.filter((l) => l.clip.id !== c.id).map((l) => l.box), chrome);
+		const targets = snapTargets(canvas, otherBoxes(layers, c.id), chrome);
 		const times = keyTimes(c, duration);
 		let d: Drag = {
 			clipId: c.id,

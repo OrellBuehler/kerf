@@ -7,6 +7,7 @@ import {
 	geometryOf,
 	layersAt,
 	movePose,
+	otherBoxes,
 	pictureBox,
 	readout,
 	renderCanvas,
@@ -108,6 +109,24 @@ describe('layers at the playhead', () => {
 		expect(topLayerAt(layers, pip.cx, pip.cy)?.clip.id).toBe('pip');
 		expect(topLayerAt(layers, 100, 100)?.clip.id).toBe('base');
 		expect(topLayerAt(layers, pip.cx, pip.cy, (c) => c.id === 'pip')?.clip.id).toBe('base');
+	});
+
+	test('a stretched picture is not placed: passed over by a click, no snap target', () => {
+		const stretchedTl: Timeline = { tracks: [track('v1', [clip('base', 'a')]), track('v2', [clip('pip', 'b', 0, { scale: 0.25, pos_x: 0.3, pos_y: 0.3, scale_x: 1.5 })])] };
+		const placed = layersAt(stretchedTl, assets, W169, 1);
+		expect(placed.map((l) => [l.clip.id, l.stretched])).toEqual([
+			['base', false],
+			['pip', true]
+		]);
+		const pip = placed[1].box;
+		expect(topLayerAt(placed, pip.cx, pip.cy)?.clip.id).toBe('base');
+		expect(otherBoxes(placed, 'base')).toEqual([]);
+		expect(otherBoxes(placed, 'pip')).toEqual([placed[0].box]);
+		expect(otherBoxes(layers, 'base')).toEqual([layers[1].box]);
+		// A moving stretch is one; keys holding it at 1 are none.
+		const keyed = (values: number[]): Clip => ({ ...clip('k', 'a'), channels: [{ prop: 'scale_x', keys: values.map((value, i) => ({ time: i * 2, value })) }] });
+		expect(layersAt({ tracks: [track('v1', [keyed([1, 2])])] }, assets, W169, 1)[0].stretched).toBe(true);
+		expect(layersAt({ tracks: [track('v1', [keyed([1, 1])])] }, assets, W169, 1)[0].stretched).toBe(false);
 	});
 
 	test('a keyed clip is placed at its pose at the time', () => {
@@ -263,6 +282,17 @@ test('readouts', () => {
 	expect(readout('move', tf({ pos_x: 0.125, pos_y: -0.05 }))).toBe('x 12.5% · y -5%');
 	expect(readout('rotate', tf({ rotation: 44.96 }))).toBe('45°');
 	expect(readout('crop', tf({ crop_right: 0.2 }), 'right')).toBe('crop right 20%');
+	expect(readout('scale', tf({ scale: 0.5, scale_x: 1.5 }))).toBe('50%');
+});
+
+test('a gesture never writes the stretch, nor folds it into the scale', () => {
+	const pose = tf({ scale: 0.5, scale_x: 1.5, scale_y: 0.8 });
+	const box = { cx: 960, cy: 540, w: 720, h: 216, angle: 0 };
+	const scaled = scalePose(pose, box, [1320, 540], [1680, 540], off).patch;
+	expect(scaled).toEqual({ scale: 1 });
+	expect(changed(pose, toBase({ pose, base: pose }, scaled))).toEqual({ scale: 1 });
+	expect(Object.keys(changed(pose, toBase({ pose, base: pose }, rotatePose(pose, 30, false).patch)))).toEqual(['rotation']);
+	expect(Object.keys(changed(pose, toBase({ pose, base: pose }, movePose(pose, box, 96, 54, W169, off).patch)))).toEqual(['pos_x', 'pos_y']);
 });
 
 describe('live behaviours: the box is at the picture, a drag writes the pose', () => {

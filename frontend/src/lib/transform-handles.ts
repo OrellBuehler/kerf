@@ -3,13 +3,14 @@
  * box is `layer-geometry.ts`'s port of the engine's own integer geometry, so a handle sits on the
  * edge the file has. Gestures work in canvas pixels and answer the transform numbers they change;
  * snapping, the 90° detent and the Shift constraints are here, the pointer plumbing is
- * `TransformHandles.svelte`'s. One edit is written per gesture, on release (`set_transform_at`).
+ * `TransformHandles.svelte`'s. One edit is written per gesture, on release (`set_transform_at`). A stretched picture
+ * (Scale X / Scale Y) is not in that geometry, so it gets no box, rather than one where it is not drawn (`Layer.stretched`).
  *
  * A clip's live behaviours (a sway, a shake, ...) move the picture, so the box is drawn **at the picture** (the pose
  * with the behaviours on top, where the frame on screen has it) and the gesture is worked out there, but what is
  * written is the pose they ride on (`toBase`): a drag moves the pose, and the behaviour goes on moving it. */
 
-import { baseTransformAt, isDriven, keyTime, transformAt } from './channels';
+import { baseTransformAt, isDriven, isStretched, keyTime, transformAt } from './channels';
 import { pixFmtSubsampling, resolveLayer, resolveLayerAnyGrid, YUV420, type LayerGeometry, type Resolved } from './layer-geometry';
 import { trackRenders } from './levels';
 import { clipDuration, DEFAULT_TRANSFORM, type Asset, type Clip, type Fit, type Timeline, type Transform } from './types';
@@ -69,7 +70,15 @@ export interface Layer {
 	base: Transform;
 	geometry: LayerGeometry;
 	box: Box;
+	/** The picture is stretched (`isStretched`, `Clip::is_stretched`): the export draws it at a size kerf-core's
+	 *  `layer_geometry.rs`, which `layer-geometry.ts` ports, does not work out, so `geometry` and `box` are the picture
+	 *  unstretched, where it is not drawn. Nothing is placed on them: no box, no hit (`topLayerAt`), no snap target
+	 *  (`otherBoxes`), no mask frame (`maskRefusal`), no motion path; the handles say why instead (`TRANSFORM_REFUSED_STRETCHED`). */
+	stretched: boolean;
 }
+
+export const TRANSFORM_REFUSED_STRETCHED =
+	'This clip is stretched (Scale X / Scale Y), and the Preview cannot yet place a stretched picture where the export draws it, so it draws no box: set its transform in the Inspector.';
 
 /** Where the geometry puts the picture: the letterboxed picture of an identity layer (its
  *  matte is the canvas), else the picture centred in the overlaid (rotated) layer. */
@@ -108,7 +117,7 @@ export function layersAt(timeline: Timeline, assets: readonly Asset[], canvas: C
 		const base = { ...DEFAULT_TRANSFORM, ...baseTransformAt(clip, local) };
 		const geometry = geometryOf(src, grid, canvas, pose);
 		if (!geometry) continue;
-		out.push({ clip, local, src, grid, pose, base, geometry, box: pictureBox(geometry) });
+		out.push({ clip, local, src, grid, pose, base, geometry, box: pictureBox(geometry), stretched: isStretched(clip) });
 	}
 	return out;
 }
@@ -127,12 +136,19 @@ export function contains(box: Box, x: number, y: number): boolean {
 	return Math.abs(lx) <= box.w / 2 && Math.abs(ly) <= box.h / 2;
 }
 
-/** The topmost picture under a point, skipping the clips `skip` says no to (a locked track). */
+/** The topmost picture under a point, skipping the clips `skip` says no to (a locked track) and a stretched picture,
+ *  whose box is not where it is drawn. */
 export function topLayerAt(layers: readonly Layer[], x: number, y: number, skip: (c: Clip) => boolean = () => false): Layer | null {
 	for (let i = layers.length - 1; i >= 0; i--) {
-		if (!skip(layers[i].clip) && contains(layers[i].box, x, y)) return layers[i];
+		if (!layers[i].stretched && !skip(layers[i].clip) && contains(layers[i].box, x, y)) return layers[i];
 	}
 	return null;
+}
+
+/** The boxes of the pictures other than `clipId`'s, which a gesture snaps to: a stretched picture's box is not where it
+ *  is drawn, so it is none. */
+export function otherBoxes(layers: readonly Layer[], clipId: string): Box[] {
+	return layers.filter((l) => l.clip.id !== clipId && !l.stretched).map((l) => l.box);
 }
 
 /** Half the width and height of the box's axis-aligned bounds. */
