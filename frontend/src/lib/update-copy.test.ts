@@ -91,11 +91,12 @@ describe('the version line', () => {
 describe('what the dialog says while it works', () => {
 	test('the quiet and the busy lines', () => {
 		expect(CURRENT_LINE).toBe("You're on the latest version.");
-		expect(downloadingNote(true)).toBe('Downloading the update. Kerf may close when it is done.');
-		expect(downloadingNote(false)).toBe('Downloading the update…');
-		for (const windows of [true, false]) expect(downloadingNote(windows)).not.toMatch(/background/);
+		expect(downloadingNote(true)).toBe('Kerf may close when the download is done, to install it.');
+		for (const windows of [true, false]) expect(downloadingNote(windows) ?? '').not.toMatch(/background/);
 	});
-	test('"Kerf may close" is said only where the installer really closes it', () => {
-		expect(downloadingNote(false)).not.toMatch(/close/);
+	test('"Kerf may close" is said only where the installer really closes it, and nothing repeats the title', () => {
+		expect(downloadingNote(false)).toBeNull();
+		expect(downloadingNote(true)).not.toMatch(/^Downloading/);
+		expect(updateTitle('downloading', found)).toBe('Downloading update');
 	});
 });
