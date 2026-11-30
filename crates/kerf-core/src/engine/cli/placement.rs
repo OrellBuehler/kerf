@@ -180,7 +180,7 @@ pub(super) fn crop_remap_filter(clip: &Clip, rate: Rational, first: i64) -> Stri
 
 /// The time a `perspective` evaluates output frame `first + in - 1` at (it has no clock, only
 /// `in`, its count of frames from 1; see [`keyed_crop_fps`]).
-fn perspective_time(rate: Rational, first: i64) -> String {
+pub(super) fn perspective_time(rate: Rational, first: i64) -> String {
     let frame = match first - 1 {
         0 => "in".to_string(),
         a if a > 0 => format!("in+{a}"),

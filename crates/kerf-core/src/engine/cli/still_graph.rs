@@ -249,6 +249,7 @@ pub(super) fn build_still_args_rendered(
                     )
                 }),
                 still_motion.as_deref(),
+                (still_motion.is_none() && clip.stretch_moves()).then(|| clip.stretch_reach()),
             )
         ));
         let out = format!("ov{n}");
@@ -349,6 +350,11 @@ pub(super) struct StillCanvas {
 /// moves (`None` when only the position does) and the position with any travel, at this moment. The
 /// chain then ends in the export's placement ([`placement_chain`], with these numbers), and the
 /// overlay puts its canvas-sized frame at the origin.
+///
+/// `stretch_reach` is a clip whose stretch moves ([`Clip::stretch_moves`]): the most each axis is ever
+/// stretched. The pose's stretch is then drawn as the export draws it, on a frame of that reach ahead of
+/// the rotation ([`stretch_box`], with this moment's numbers); a stretch that holds still is the pose's
+/// own (`tf`), on the zoom's `scale`.
 #[allow(clippy::too_many_arguments)]
 fn still_clip_chain_graded(
     tf: &Transform,
@@ -368,15 +374,23 @@ fn still_clip_chain_graded(
     blend: StillBlend,
     placement: Option<(Option<f64>, (f64, f64))>,
     still_motion: Option<&str>,
+    stretch_reach: Option<(f64, f64)>,
 ) -> String {
     let StillCanvas { w: ow, h: oh, fit, sf } = canvas;
     let (ow, oh, fit) = (*ow, *oh, *fit);
     let grade = grade_filters(grade, frame_matrix);
-    let letterboxed =
-        still_motion.is_none() && tf.is_identity() && (fit == Fit::Contain || (fit == Fit::Blur && blur_label.is_none()));
+    // A stretch that moves is never the plain fit, whatever it samples to (the export draws its frame).
+    let identity = tf.is_identity() && stretch_reach.is_none();
+    let held_stretch = Some(tf.stretch()).filter(|s| stretch_reach.is_none() && *s != (1.0, 1.0));
+    let letterboxed = still_motion.is_none() && identity && (fit == Fit::Contain || (fit == Fit::Blur && blur_label.is_none()));
     let clear_bars = letterboxed && keeps_clear_bars(blend.blended, blend.tone_mapped, effects, &grade);
     let chroma = effects.iter().any(|e| e.produces_alpha());
-    let needs_alpha = (!tf.is_identity() && tf.needs_alpha()) || chroma || mask.is_some() || fades.needs_alpha() || clear_bars;
+    let needs_alpha = (!tf.is_identity() && tf.needs_alpha())
+        || chroma
+        || mask.is_some()
+        || fades.needs_alpha()
+        || clear_bars
+        || stretch_reach.is_some();
     let mut p: Vec<String> = Vec::new();
     if label_bt709 {
         p.push(BT709_LABEL.to_string());
@@ -416,15 +430,19 @@ fn still_clip_chain_graded(
         // one shape you were never going to ship.
         // A pose the still samples to the identity is the plain fit, whatever the clip's chain in the
         // export is (a keyed clip is never padded there).
-        let order = if tf.is_identity() { FitOrder::Fitted } else { order };
+        let order = if identity { FitOrder::Fitted } else { order };
+        // A stretch that holds still after a fit that zooms (or covers) in one resample: its own stage.
+        let stretched =
+            |p: &mut Vec<String>| p.extend(held_stretch.map(|s| stretch_scale(None, s, stretch_tiny(1.0, s), false, sf)));
         match fit {
-            Fit::Blur if tf.is_identity() && blur_label.is_some() => {
+            Fit::Blur if identity && blur_label.is_some() => {
                 // The still tone-maps ahead of the chain: its picture is 8-bit SDR here.
                 p.push(blur_fill(ow, oh, "", sf, false, blur_label.unwrap_or_default()));
             }
             // The zoom in is the fit's own scale, as the export draws it.
             Fit::Contain | Fit::Blur if order == FitOrder::Folded => {
                 p.push(fit_scale(ow, oh, tf.scale, "decrease", false, sf));
+                stretched(&mut p);
             }
             Fit::Contain | Fit::Blur => p.push(format!("scale={ow}:{oh}:force_original_aspect_ratio=decrease{sf}")),
             // The cover of the frame times the zoom, whole: the overlay cuts what hangs over the canvas, as
@@ -432,18 +450,29 @@ fn still_clip_chain_graded(
             // is cheap, and the crop shows nothing the canvas does not.)
             Fit::Cover if order == FitOrder::Uncropped => {
                 p.push(fit_scale(ow, oh, tf.scale, "increase", false, sf));
+                stretched(&mut p);
             }
             Fit::Cover => {
                 p.push(format!("scale={ow}:{oh}:force_original_aspect_ratio=increase{sf}"));
                 p.push(format!("crop={ow}:{oh}"));
             }
         }
-        if tf.is_identity() {
+        if identity {
             // Cover already fills the frame; padding it would be a no-op that still
             // costs a filter, so only the letterboxed path needs it (a blurred fill is the
             // frame; a clip that does not take one is letterboxed as under Contain).
             if letterboxed {
                 p.push(letterbox_pad(ow, oh, clear_bars));
+            }
+        } else if let (Some(s), FitOrder::Fitted) = (held_stretch, order) {
+            // The stretch on the zoom's own `scale`; under a moving zoom (which comes last) a stage of
+            // its own here, as the export has it.
+            let zoomed = (tf.scale - 1.0).abs() > 1e-9 && !zoom_last;
+            let zoom = zoomed.then(|| tf.scale.to_string());
+            let tiny = stretch_tiny(if zoomed { tf.scale } else { 1.0 }, s);
+            p.push(stretch_scale(zoom.as_deref().map(|z| (z, false)), s, tiny, false, sf));
+            if zoom_last && (tf.scale - 1.0).abs() > 1e-9 && placement.is_none() {
+                late_zoom = Some(zoom_scale(&tf.scale.to_string(), false, tf.scale < TINY_SCALE, false, sf));
             }
         } else if (tf.scale - 1.0).abs() > 1e-9 && order == FitOrder::Fitted {
             let zoom = zoom_scale(&tf.scale.to_string(), false, tf.scale < TINY_SCALE, false, sf);
@@ -477,6 +506,10 @@ fn still_clip_chain_graded(
     }
     if tf.opacity < 1.0 {
         p.push(opacity_filter(tf.opacity));
+    }
+    if let Some(reach) = stretch_reach {
+        let (sx, sy) = tf.stretch();
+        p.extend(stretch_box((&fnum(sx), &fnum(sy)), reach, false));
     }
     if tf.rotation != 0.0 {
         p.push(static_rotate(tf.rotation, blend.blended));
@@ -542,6 +575,7 @@ pub(super) fn still_clip_chain(
         label_bt709,
         Some("bf0"),
         StillBlend::default(),
+        None,
         None,
         None,
     )

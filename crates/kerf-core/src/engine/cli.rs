@@ -216,6 +216,15 @@ mod blend_fold_checker;
 mod behavior;
 use behavior::driven_expr;
 
+/// A clip's width and height scaled apart: a `scale` while it holds still, a frame of its own and a
+/// `perspective` while it moves.
+mod stretch;
+use stretch::{stretch_box, stretch_box_filters, stretch_scale, stretch_tiny};
+
+/// Non-uniform scale through the real `ffmpeg`: the drawn box, still and keyed, export and still (`#[ignore]`d).
+#[cfg(test)]
+mod stretch_rendered;
+
 /// A still whose picture moves (keyed zoom, position, crop) drawn in one sub-pixel resample of a
 /// copy scaled once.
 mod still_motion;
