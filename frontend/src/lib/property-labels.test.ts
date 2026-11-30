@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROPERTIES, STRETCH_PROPERTIES } from './channels';
-import { PROPERTY_NAMES, clipProperties, inspectorLabel, rowName } from './property-labels';
+import { PANEL_ORDER, PROPERTY_NAMES, clipProperties, inspectorLabel, rowName } from './property-labels';
 
 const INSPECTOR = readFileSync(join(import.meta.dir, 'components/editor/Inspector.svelte'), 'utf8');
 
@@ -69,6 +69,10 @@ describe('the numbers a clip has', () => {
 
 	test('is in the Inspector’s order', () => {
 		const all = clipProperties({ picture: true, hasAudio: true, soundDetached: false });
-		expect(all).toEqual([...PROPERTIES]);
+		expect(all).toEqual([...PANEL_ORDER]);
+		// Every number once, kerf-core's order but for the stretch, which follows the zoom it multiplies.
+		expect([...PANEL_ORDER].sort()).toEqual([...PROPERTIES].sort());
+		expect(PANEL_ORDER.slice(0, 4)).toEqual(['scale', 'scale_x', 'scale_y', 'pos_x']);
+		expect(PANEL_ORDER.filter((p) => !STRETCH_PROPERTIES.includes(p))).toEqual(PROPERTIES.filter((p) => !STRETCH_PROPERTIES.includes(p)));
 	});
 });

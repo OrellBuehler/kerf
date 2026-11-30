@@ -4,7 +4,7 @@
 // name alone would not (`rowName`). `property-labels.test.ts` reads the Inspector's source and fails when a row there
 // is called something else, so the two vocabularies cannot drift apart.
 
-import { PROPERTIES } from './channels';
+import { PROPERTIES, STRETCH_PROPERTIES } from './channels';
 import type { Property } from './types';
 
 export type PropertyGroup = 'Transform' | 'Color' | 'Volume' | 'Mask' | 'Crop';
@@ -52,6 +52,12 @@ export function rowName(p: Property): string {
 	return `${group} · ${label}`;
 }
 
+/** The order the panels list a clip's numbers in: kerf-core's (`PROPERTIES`), the stretch right after the zoom it multiplies.
+ *  Display only: what is stored and sent keeps `PROPERTIES`' order (the core sorts a clip's tracks by its own). */
+export const PANEL_ORDER: readonly Property[] = PROPERTIES.flatMap((p) =>
+	p === 'scale' ? ['scale', ...STRETCH_PROPERTIES] : STRETCH_PROPERTIES.includes(p) ? [] : [p]
+);
+
 /** What decides which numbers a clip has rows for in the Inspector (`clipBlocks`): something is drawn from it (its footage
  *  has a picture and it sits on a picture track), its footage has sound, and that sound was not detached to a clip of its own. */
 export interface ClipKind {
@@ -67,5 +73,5 @@ export interface ClipKind {
  */
 export function clipProperties(k: ClipKind): Property[] {
 	const sound = k.hasAudio && !k.soundDetached;
-	return PROPERTIES.filter((p) => (p === 'volume' ? sound : k.picture));
+	return PANEL_ORDER.filter((p) => (p === 'volume' ? sound : k.picture));
 }

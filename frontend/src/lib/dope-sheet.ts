@@ -6,10 +6,10 @@
 // A key is named by its number and its time (`KeyRef`), not by its index: an edit re-sorts the
 // rows, and the selection that comes back is the keys where the gesture put them.
 
-import { PROPERTIES, clampProperty, isKeyed, ownEasing, propertyKeys } from './channels';
+import { clampProperty, isKeyed, ownEasing, propertyKeys } from './channels';
 import { EASING_CHOICES, easedPoints, easingId } from './easing';
 import { snapToFrame } from './frames';
-import { rowName } from './property-labels';
+import { PANEL_ORDER, rowName } from './property-labels';
 import { fmtSpeed, keysOf, speedPath } from './speed-ramp-edit';
 import type { Animatable } from './channels';
 import type { Windowed } from './speed-ramp';
@@ -54,7 +54,7 @@ export const rowLabel = (p: Property): string => rowName(p);
 
 /** The rows of a clip: every keyed number, in the order the Inspector lists them. */
 export function dopeRows(clip: Animatable): DopeRow[] {
-	return PROPERTIES.filter((p) => isKeyed(clip, p)).map((prop) => ({ prop, label: rowLabel(prop), keys: propertyKeys(clip, prop) }));
+	return PANEL_ORDER.filter((p) => isKeyed(clip, p)).map((prop) => ({ prop, label: rowLabel(prop), keys: propertyKeys(clip, prop) }));
 }
 
 export const isSelected = (sel: readonly KeyRef[], prop: Property, time: number) =>
@@ -129,7 +129,7 @@ export function dragMagnets(rows: readonly DopeRow[], sel: readonly KeyRef[], du
 }
 
 function touched(sel: readonly KeyRef[]): Property[] {
-	return PROPERTIES.filter((p) => sel.some((r) => r.prop === p));
+	return PANEL_ORDER.filter((p) => sel.some((r) => r.prop === p));
 }
 
 /** Put `placed` into `keys`: a key of `keys` at the same moment as one of them gives way. */
@@ -195,7 +195,7 @@ export function copyKeys(clip: Animatable, sel: readonly KeyRef[]): KeyClipboard
  */
 export function fitBoard(board: KeyClipboard, allowed: readonly Property[]): { board: KeyClipboard | null; dropped: Property[] } {
 	const keep = board.keys.filter((k) => allowed.includes(k.prop));
-	const dropped = PROPERTIES.filter((p) => board.keys.some((k) => k.prop === p) && !allowed.includes(p));
+	const dropped = PANEL_ORDER.filter((p) => board.keys.some((k) => k.prop === p) && !allowed.includes(p));
 	if (keep.length === 0) return { board: null, dropped };
 	const first = Math.min(...keep.map((k) => k.offset));
 	return { board: { keys: keep.map((k) => ({ ...k, offset: k.offset - first })) }, dropped };
@@ -208,7 +208,7 @@ export function pasteKeys(clip: Animatable, copied: KeyClipboard, at: number, al
 	const start = Math.max(0, Number.isFinite(at) ? at : 0);
 	const tracks: PropertyTrack[] = [];
 	const selected: KeyRef[] = [];
-	for (const prop of PROPERTIES) {
+	for (const prop of PANEL_ORDER) {
 		const mine = board.keys.filter((k) => k.prop === prop);
 		if (mine.length === 0) continue;
 		const placed = mine.map((k) => {
@@ -481,7 +481,7 @@ export function keyIds(keys: readonly PropertyKey[]): string[] {
  * number nearest in the sheet's order (up before down on a tie, earlier before later), else null (the panel itself).
  */
 export function nearestKey(rows: readonly DopeRow[], from: KeyRef): KeyRef | null {
-	const at = (p: Property) => PROPERTIES.indexOf(p);
+	const at = (p: Property) => PANEL_ORDER.indexOf(p);
 	const own = rows.find((r) => r.prop === from.prop && r.keys.length > 0);
 	const pool = own
 		? [own]
