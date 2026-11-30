@@ -604,19 +604,11 @@ pub(super) fn video_clip_chain_stamped(
             // (Stretched first: the window kept is in the frame's pixels, which the stretch's are.)
             p.extend(held_stretch.map(|s| stretch_scale(None, s, stretch_tiny(1.0, s), tone_mapped, &sf)));
             // A blur reads about three sigma past a pixel, so the window keeps that much margin.
-            let sigma = clip
-                .effects
-                .iter()
-                .filter_map(|e| match e {
-                    VideoEffect::Blur { sigma } if sigma.is_finite() => Some(sigma.clamp(0.0, 4096.0)),
-                    _ => None,
-                })
-                .fold(0.0_f64, f64::max);
             p.push(bound_crop(
                 (fmt.width, fmt.height),
                 pan_reach(clip, &timing),
                 turned(clip),
-                8.0 + (3.0 * sigma).ceil(),
+                bound_margin(&clip.effects),
             ));
         }
         // Fit inside the frame; the identity case then pads out to full size so

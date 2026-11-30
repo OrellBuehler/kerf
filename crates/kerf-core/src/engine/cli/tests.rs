@@ -8451,6 +8451,100 @@ fn the_scrubbed_still_crops_like_the_export_when_the_delivery_covers() {
     assert!(!covered.contains("pad="), "and never letterboxes: {covered}");
 }
 
+/// The `-filter_complex` of an argv.
+fn graph_in(args: &[String]) -> String {
+    let at = args.iter().position(|a| a == "-filter_complex").unwrap();
+    args[at + 1].clone()
+}
+
+/// The filter graph of `tl`'s still at `t`, `width` wide.
+fn still_graph_of(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, t: f64, width: u32) -> String {
+    graph_in(&build_still_args(tl, assets, opts, t, width, None, &StillOutput::JpegPipe { quality: 3 }).unwrap())
+}
+
+/// The filter graph of `tl`'s export.
+fn export_graph_of(tl: &Timeline, assets: &[Asset], opts: &ExportOptions) -> String {
+    graph_in(&build_export_args(tl, assets, "out.mp4", opts).unwrap())
+}
+
+/// The still pads a clip no more than the export does: one with a transform number keyed is centred bare by the
+/// overlay in both, whatever the still's moment samples it to, so its mask is cut on the fitted picture and the
+/// tracks below show beside it (`still_pad_rendered.rs` holds the pixels). An unkeyed clip is padded in both.
+#[test]
+fn the_still_of_a_keyed_clip_at_the_identity_pose_is_not_padded() {
+    use crate::model::{Mask, PropertyKey};
+    let asset = test_asset(vec![video_stream(1440, 1080, 30.0)]);
+    let mut keyed = make_clip(asset.id, 0.0, 4.0, 0.0);
+    keyed.mask = Some(Mask::default());
+    let plain = keyed.clone();
+    keyed.set_property_keys(
+        Property::Opacity,
+        vec![PropertyKey::new(0.0, 0.0), PropertyKey::new(1.0, 1.0)],
+    );
+    assert!(keyed.transform_at(3.0).is_identity());
+    let assets = [asset];
+    for fit in [Fit::Contain, Fit::Blur] {
+        let opts = ExportOptions {
+            resolution: Some((1920, 1080)),
+            fit,
+            ..ExportOptions::default()
+        };
+        let keyed = single(vec![keyed.clone()]);
+        for graph in [
+            still_graph_of(&keyed, &assets, &opts, 3.0, 1920),
+            export_graph_of(&keyed, &assets, &opts),
+        ] {
+            assert!(
+                graph.contains("scale=1920:1080:force_original_aspect_ratio=decrease") && !graph.contains("pad="),
+                "{fit:?}: {graph}"
+            );
+        }
+        let plain = single(vec![plain.clone()]);
+        for graph in [
+            still_graph_of(&plain, &assets, &opts, 3.0, 1920),
+            export_graph_of(&plain, &assets, &opts),
+        ] {
+            assert!(graph.contains("pad=1920:1080:"), "{fit:?}: {graph}");
+        }
+    }
+}
+
+/// A Cover clip zoomed in is taken in one resample and bounded round its centre ([`FitOrder::Uncropped`]); the
+/// still bounds it with the export's window, every length of it (the blur's margin too) scaled to the still's canvas,
+/// so a mask is laid over the same part of the picture at a preview's size too.
+#[test]
+fn the_still_bounds_an_uncropped_cover_with_the_exports_window_on_its_canvas() {
+    use crate::model::Mask;
+    let asset = test_asset(vec![video_stream(1920, 1080, 30.0)]);
+    let mut zoomed = make_clip(asset.id, 0.0, 4.0, 0.0);
+    zoomed.transform.scale = 2.0;
+    zoomed.mask = Some(Mask::default());
+    zoomed.effects = vec![VideoEffect::Blur { sigma: 4.0 }];
+    assert_eq!(zoomed.fit_order(Fit::Cover, false), crate::model::FitOrder::Uncropped);
+    let opts = ExportOptions {
+        resolution: Some((1920, 1080)),
+        fit: Fit::Cover,
+        ..ExportOptions::default()
+    };
+    let tl = single(vec![zoomed]);
+    let assets = [asset];
+    // Half the frame and a margin of 8 + 3 sigma on each side of the centre.
+    let window = "crop=w='iw-4*floor(max(0,iw-1960)/4)':h='ih-4*floor(max(0,ih-1120)/4)'";
+    let fitted = format!("scale=1920*2:1080*2:force_original_aspect_ratio=increase,{window},");
+    let export = export_graph_of(&tl, &assets, &opts);
+    assert!(export.contains(&fitted), "{export}");
+    let still = still_graph_of(&tl, &assets, &opts, 1.0, 1920);
+    assert!(still.contains(&fitted), "{still}");
+    // At half the size the window is half the export's, margin and all.
+    let half = still_graph_of(&tl, &assets, &opts, 1.0, 960);
+    assert!(
+        half.contains(
+            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-980)/4)':h='ih-4*floor(max(0,ih-560)/4)',"
+        ),
+        "{half}"
+    );
+}
+
 #[test]
 fn fit_defaults_to_the_historical_letterbox() {
     assert_eq!(ExportOptions::default().fit, Fit::Contain);

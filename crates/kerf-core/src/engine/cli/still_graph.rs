@@ -193,6 +193,29 @@ pub(super) fn build_still_args_rendered(
             composite = matrix;
         }
         let steady = stabs[n].as_ref().map(|s| format!("{},", s.filters())).unwrap_or_default();
+        let order = clip.fit_order(
+            fmt.fit,
+            // (Judged at the delivery frame, as the export judges it, not at the preview's size.)
+            crate::layer_geometry::cover_overflows(
+                if rf.is_some() {
+                    Some((fmt.width, fmt.height))
+                } else {
+                    picture_size(asset_of(clip.asset_id))
+                },
+                (fmt.width, fmt.height),
+                &tf,
+            ),
+        );
+        // The window the export keeps of an uncropped cover, on this canvas: every length of it (the margin too) scaled
+        // with the canvas, so a mask or a vignette laid over it is laid over the part of the picture the file's is.
+        let bound = flat.filter(|_| order == FitOrder::Uncropped).map(|flat| {
+            bound_crop(
+                (ow, oh),
+                pan_reach(clip, &ClipTiming::new(clip, &fx[flat])),
+                turned(clip),
+                bound_margin(&clip.effects) * f64::from(ow) / f64::from(fmt.width),
+            )
+        });
         chains.push(format!(
             "[{n}:v]{tone}{steady}{chain}[v{n}]",
             chain = still_clip_chain_graded(
@@ -213,19 +236,9 @@ pub(super) fn build_still_args_rendered(
                     )
                 }),
                 clip.zoom_animated(),
-                clip.fit_order(
-                    fmt.fit,
-                    // (Judged at the delivery frame, as the export judges it, not at the preview's size.)
-                    crate::layer_geometry::cover_overflows(
-                        if rf.is_some() {
-                            Some((fmt.width, fmt.height))
-                        } else {
-                            picture_size(asset_of(clip.asset_id))
-                        },
-                        (fmt.width, fmt.height),
-                        &tf,
-                    ),
-                ),
+                clip.is_animated(),
+                order,
+                bound.as_deref(),
                 &layer.fades,
                 layer.label_bt709,
                 (fmt.fit == Fit::Blur
@@ -327,8 +340,15 @@ pub(super) struct StillCanvas {
 /// the frame you scrub to would be sharper than the file at a zoom-in and softer at a
 /// zoom-out. Every other clip zooms first, as it always did.
 ///
-/// `order` is [`Clip::fit_order`] (a pose sampled to the identity is `Fitted` whatever it says): a
-/// zoom in under Contain is taken in the fit's own `scale`, as the export's chain takes it.
+/// `animated` is [`Clip::is_animated`]: the export decides from the clip, not from a moment, whether its
+/// picture is the plain fit padded to the frame (`geom_identity` in [`video_clip_chain`]). A clip with a
+/// transform number keyed or moved by a behaviour is never padded there, whatever it samples to, so its
+/// mask, its effects and the tracks below it see the fitted picture; the still draws it the same.
+///
+/// `order` is [`Clip::fit_order`] (the identity of a clip that is not animated is `Fitted`): a zoom
+/// in under Contain is taken in the fit's own `scale`, as the export's chain takes it. `bound` is the
+/// export's centred `crop` of an [`FitOrder::Uncropped`] picture on this canvas ([`bound_crop`]): a mask
+/// or a vignette is laid over the window the file lays it over.
 ///
 /// `fades` are the clip's fades still changing the picture at the still's frame
 /// ([`still_fx`]): where the export's chain applies its `fade` steps, after the rotation and
@@ -369,7 +389,9 @@ fn still_clip_chain_graded(
     mask: Option<&Mask>,
     keyed_crop: Option<(f64, f64, f64)>,
     zoom_last: bool,
+    animated: bool,
     order: FitOrder,
+    bound: Option<&str>,
     fades: &StillFades,
     label_bt709: bool,
     blur_label: Option<&str>,
@@ -381,8 +403,9 @@ fn still_clip_chain_graded(
     let StillCanvas { w: ow, h: oh, fit, sf } = canvas;
     let (ow, oh, fit) = (*ow, *oh, *fit);
     let grade = grade_filters(grade, frame_matrix);
-    // A stretch that moves is never the plain fit, whatever it samples to (the export draws its frame).
-    let identity = tf.is_identity() && stretch.is_none();
+    // The plain fit is the export's: the identity of a clip that is not animated. A pose that only samples to the
+    // identity (a stretch that moves included) is centred bare by the overlay, as the export's is.
+    let identity = tf.is_identity() && !animated && stretch.is_none();
     let held_stretch = Some(tf.stretch()).filter(|s| stretch.is_none() && *s != (1.0, 1.0));
     let letterboxed = still_motion.is_none() && identity && (fit == Fit::Contain || (fit == Fit::Blur && blur_label.is_none()));
     let clear_bars = letterboxed && keeps_clear_bars(blend.blended, blend.tone_mapped, effects, &grade);
@@ -430,8 +453,7 @@ fn still_clip_chain_graded(
         // the scrubbed still exactly as it will in the file. Letterboxing here while
         // the export cropped meant the one frame you look at while cutting was the
         // one shape you were never going to ship.
-        // A pose the still samples to the identity is the plain fit, whatever the clip's chain in the
-        // export is (a keyed clip is never padded there).
+        // (The plain fit is `Fitted`, as `Clip::fit_order` says of it.)
         let order = if identity { FitOrder::Fitted } else { order };
         // A stretch that holds still after a fit that zooms (or covers) in one resample: its own stage.
         let stretched =
@@ -447,12 +469,14 @@ fn still_clip_chain_graded(
                 stretched(&mut p);
             }
             Fit::Contain | Fit::Blur => p.push(format!("scale={ow}:{oh}:force_original_aspect_ratio=decrease{sf}")),
-            // The cover of the frame times the zoom, whole: the overlay cuts what hangs over the canvas, as
-            // the export's does. (It does not bound the picture with the export's centred `crop`; one frame
-            // is cheap, and the crop shows nothing the canvas does not.)
+            // The cover of the frame times the zoom, cut to the export's centred window: the overlay cuts what
+            // hangs over the canvas, as the export's does, and a mask or a vignette is laid over that window
+            // (over the whole cover it lands elsewhere: a picture of the frame's own shape zoomed in to 2 has its
+            // default mask over the whole frame there, and over the middle half in the file).
             Fit::Cover if order == FitOrder::Uncropped => {
                 p.push(fit_scale(ow, oh, tf.scale, "increase", false, sf));
                 stretched(&mut p);
+                p.extend(bound.map(str::to_string));
             }
             Fit::Cover => {
                 p.push(format!("scale={ow}:{oh}:force_original_aspect_ratio=increase{sf}"));
@@ -569,6 +593,20 @@ pub(super) fn still_clip_chain(
         }
         _ => FitOrder::Fitted,
     };
+    // (And its window, at a canvas the delivery's size.)
+    let bound = (order == FitOrder::Uncropped).then(|| {
+        let rotation = if tf.rotation != 0.0 {
+            Rotated::By(tf.rotation.to_radians())
+        } else {
+            Rotated::No
+        };
+        bound_crop(
+            (canvas.w, canvas.h),
+            (tf.pos_x.abs(), tf.pos_y.abs()),
+            rotation,
+            bound_margin(effects),
+        )
+    });
     still_clip_chain_graded(
         tf,
         color,
@@ -580,7 +618,9 @@ pub(super) fn still_clip_chain(
         mask,
         None,
         zoom_last,
+        false,
         order,
+        bound.as_deref(),
         fades,
         label_bt709,
         Some("bf0"),

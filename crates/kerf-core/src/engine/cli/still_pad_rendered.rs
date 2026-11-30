@@ -120,9 +120,8 @@ fn export_frame(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, dir: &Pat
     raw.chunks(size).nth(k).expect("the export has the frame").to_vec()
 }
 
-/// The scrubbed still of `tl` at `t`, at the delivery's size.
-fn still_frame(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, t: f64) -> Vec<u8> {
-    let (w, h) = FRAME;
+/// The scrubbed still of `tl` at `t`, `(w, h)` (the delivery's size, or a preview's smaller one).
+fn still_frame(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, t: f64, (w, h): (u32, u32)) -> Vec<u8> {
     let args = build_still_args(tl, assets, opts, t, w, None, &StillOutput::RgbPipe).unwrap();
     let run = command(&ffmpeg_bin()).args(&args).stdin(Stdio::null()).output().unwrap();
     assert!(
@@ -143,10 +142,9 @@ fn distance(a: &[u8], b: &[u8]) -> (u8, f64) {
     (worst, sum as f64 / a.len() as f64)
 }
 
-/// The first and last-plus-one column of the middle row where the picture shows (any channel over
-/// 64: the canvas is black, every quadrant is bright).
-fn cut(frame: &[u8]) -> Option<(u32, u32)> {
-    let (w, h) = FRAME;
+/// The first and last-plus-one column of the middle row of a `(w, h)` frame where the picture shows
+/// (any channel over 64: the canvas is black, every quadrant is bright).
+fn cut(frame: &[u8], (w, h): (u32, u32)) -> Option<(u32, u32)> {
     let y = h / 2;
     let lit = |x: u32| {
         let i = ((y * w + x) * 3) as usize;
@@ -168,6 +166,20 @@ struct Case {
     t: f64,
     /// The case has a hard-edged mask whose cut is measured.
     hard_mask: bool,
+    /// The worst channel the still may be off the export, and the worst mean.
+    tolerance: (u8, f64),
+}
+
+impl Case {
+    /// A `vignette` dithers from a generator that runs on from one frame to the next, so the export's frame
+    /// `k` is `k` frames into it and a still is always its first: a few levels apart however the picture is
+    /// laid out (the clips with nothing animated, `vignette-control*`, measure it).
+    fn dithered(self) -> Self {
+        Self {
+            tolerance: (6, 1.0),
+            ..self
+        }
+    }
 }
 
 fn hard_mask(c: &mut Clip) {
@@ -194,6 +206,7 @@ fn cases() -> Vec<Case> {
         edit,
         t,
         hard_mask,
+        tolerance: (1, 0.1),
     };
     vec![
         // A: a transform keyed somewhere, sampled where it is the identity.
@@ -280,7 +293,8 @@ fn cases() -> Vec<Case> {
             },
             3.0,
             false,
-        ),
+        )
+        .dithered(),
         case(
             "animated-identity-screen-over-a-track",
             Fit::Contain,
@@ -347,6 +361,27 @@ fn cases() -> Vec<Case> {
             1.0,
             false,
         ),
+        // The same vignette on clips with nothing animated and nothing uncropped: the dither alone.
+        case(
+            "vignette-control",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| c.effects = vec![VideoEffect::Vignette],
+            3.0,
+            false,
+        )
+        .dithered(),
+        case(
+            "vignette-control-cover",
+            Fit::Cover,
+            Source::Same,
+            false,
+            |c| c.effects = vec![VideoEffect::Vignette],
+            1.0,
+            false,
+        )
+        .dithered(),
         // B: Cover zoomed in, taken from the source in one resample and bounded round the centre.
         case(
             "uncropped-same-shape-mask",
@@ -371,7 +406,8 @@ fn cases() -> Vec<Case> {
             },
             1.0,
             false,
-        ),
+        )
+        .dithered(),
         case(
             "uncropped-same-shape-plain",
             Fit::Cover,
@@ -415,7 +451,11 @@ struct Measured {
     mean: f64,
     export_cut: Option<(u32, u32)>,
     still_cut: Option<(u32, u32)>,
+    /// The cut of the still at half the delivery's width, the size a preview asks for.
+    half_cut: Option<(u32, u32)>,
 }
+
+const HALF: (u32, u32) = (FRAME.0 / 2, FRAME.1 / 2);
 
 fn run(dir: &Path, case: &Case) -> Measured {
     let wide = picture(dir, "wide", (720, 540), true);
@@ -444,7 +484,8 @@ fn run(dir: &Path, case: &Case) -> Measured {
     let opts = options(case.fit);
     let k = (case.t * FPS).round() as usize;
     let exported = export_frame(&tl, &assets, &opts, dir, case.name, k);
-    let still = still_frame(&tl, &assets, &opts, case.t);
+    let still = still_frame(&tl, &assets, &opts, case.t, FRAME);
+    let half = still_frame(&tl, &assets, &opts, case.t, HALF);
     if let Some(out) = std::env::var_os("KERF_STILL_DUMP").map(PathBuf::from) {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join(format!("{}-export.rgb", case.name)), &exported).unwrap();
@@ -454,8 +495,9 @@ fn run(dir: &Path, case: &Case) -> Measured {
     Measured {
         worst,
         mean,
-        export_cut: cut(&exported),
-        still_cut: cut(&still),
+        export_cut: cut(&exported, FRAME),
+        still_cut: cut(&still, FRAME),
+        half_cut: cut(&half, HALF),
     }
 }
 
@@ -468,9 +510,21 @@ fn check(names: &[&str]) {
         let m = run(&dir, case);
         if verbose {
             eprintln!(
-                "{:<42} worst {:>3}, mean {:>6.2}  cut: export {:?}, still {:?}",
-                case.name, m.worst, m.mean, m.export_cut, m.still_cut
+                "{:<42} worst {:>3}, mean {:>6.2}  cut: export {:?}, still {:?}, half-size still {:?}",
+                case.name, m.worst, m.mean, m.export_cut, m.still_cut, m.half_cut
             );
+        }
+        // At a preview's size the mask lands where the file's does, to the pixel the halving leaves.
+        let halved = m.export_cut.map(|(a, b)| (f64::from(a) / 2.0, f64::from(b) / 2.0));
+        let near = match (halved, m.half_cut) {
+            (Some((a, b)), Some((x, y))) => (a - f64::from(x)).abs() <= 1.0 && (b - f64::from(y)).abs() <= 1.0,
+            (want, got) => want.is_none() && got.is_none(),
+        };
+        if case.hard_mask && !near {
+            failures.push(format!(
+                "{}: at half size the still's mask cuts the middle row at {:?}, the export's halved at {:?}",
+                case.name, m.half_cut, halved
+            ));
         }
         if case.hard_mask && m.export_cut != m.still_cut {
             failures.push(format!(
@@ -478,7 +532,7 @@ fn check(names: &[&str]) {
                 case.name, m.export_cut, m.still_cut
             ));
         }
-        if m.worst > 1 || m.mean > 0.1 {
+        if m.worst > case.tolerance.0 || m.mean > case.tolerance.1 {
             failures.push(format!(
                 "{}: the still is {} levels off the export (mean {:.2})",
                 case.name, m.worst, m.mean
@@ -505,6 +559,7 @@ fn a_still_of_an_animated_clip_at_the_identity_pose_is_the_exports_frame() {
         "animated-identity-moving-position-mask",
         "animated-identity-moving-zoom-mask",
         "animated-identity-cover-pan",
+        "vignette-control",
     ]);
 }
 
@@ -517,5 +572,6 @@ fn a_still_of_an_uncropped_cover_clip_is_the_exports_frame() {
         "uncropped-same-shape-plain",
         "uncropped-same-shape-blur",
         "uncropped-overhang-pan-blur",
+        "vignette-control-cover",
     ]);
 }
