@@ -3899,6 +3899,57 @@ fn smart_crop_plans_every_video_clip_for_a_vertical_delivery() {
 }
 
 #[test]
+fn a_stretched_clip_is_planned_for_the_shape_its_stretch_lands_on() {
+    let project = Project::sample().unwrap();
+    // 16:9 footage on the frame it gives (Contain): nothing to reframe, until a clip is stretched 1.33 wide, whose
+    // frame-shaped picture then hangs its sides over the frame: a 4:3 window of it fills the frame instead.
+    assert!(project.smart_crop_inputs(None).is_err());
+    let clip = first_video_clip(&project);
+    project
+        .set_transform_patch(
+            clip,
+            TransformPatch {
+                scale_x: Some(4.0 / 3.0),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let plan = project.smart_crop_inputs(None).unwrap();
+    assert_eq!((plan.fit, plan.jobs.len()), (Fit::Contain, 1));
+    let job = &plan.jobs[0];
+    assert_eq!((job.clip_id, job.stretch.stretch), (clip, (4.0 / 3.0, 1.0)));
+    let (aspect, seen) = job.stretch.frame(plan.target_aspect, plan.fit);
+    assert!((aspect - 4.0 / 3.0).abs() < 1e-9 && seen == (1.0, 1.0), "{aspect} {seen:?}");
+
+    // Cut 9:16 with Cover, every clip is planned: the stretched one keeps the frame's shape, of which the frame shows
+    // the middle 3/4 of the width; the others are framed as they always were.
+    project
+        .set_delivery_format(Some(Delivery::new(1080, 1920, Fit::Cover)))
+        .unwrap();
+    let plan = project.smart_crop_inputs(None).unwrap();
+    assert_eq!(plan.fit, Fit::Cover);
+    for job in &plan.jobs {
+        let (aspect, seen) = job.stretch.frame(plan.target_aspect, plan.fit);
+        assert_eq!(aspect, plan.target_aspect);
+        if job.clip_id == clip {
+            assert!((seen.0 - 0.75).abs() < 1e-9 && seen.1 == 1.0, "{seen:?}");
+        } else {
+            assert_eq!((job.stretch, seen), (crate::model::FramingStretch::NONE, (1.0, 1.0)));
+        }
+    }
+
+    // The framing pass for other shapes carries the stretch, and each shape's fit decides what it does: the 16:9
+    // Contain delivery frames a 4:3 window of the stretched clip.
+    let framing = project
+        .framing_inputs(&[Delivery::new(1080, 1080, Fit::Cover), Delivery::new(1920, 1080, Fit::Contain)])
+        .unwrap();
+    assert_eq!(framing.fits, vec![Fit::Cover, Fit::Contain]);
+    let job = framing.jobs.iter().find(|j| j.clip_id == clip).unwrap();
+    let (aspect, seen) = job.stretch.frame(16.0 / 9.0, framing.fits[1]);
+    assert!((aspect - 4.0 / 3.0).abs() < 1e-9 && seen == (1.0, 1.0), "{aspect} {seen:?}");
+}
+
+#[test]
 fn smart_crop_can_be_narrowed_to_one_clip() {
     let project = Project::sample().unwrap();
     project
@@ -3987,6 +4038,7 @@ fn framing_plans_every_shape_but_the_projects_own() {
         .unwrap();
     // 9:16 is the project frame (and 720x1280 the same shape); the rest dedupe.
     assert_eq!(plan.ratios, vec![(1, 1), (16, 9)]);
+    assert_eq!(plan.fits, vec![Fit::Cover, Fit::Contain]);
     let video_clips: usize = project
         .timeline()
         .unwrap()

@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import corpus from './fixtures/layer-geometry-corpus.json';
 import { ffmpegAlpha, pixFmtSubsampling, resolveLayer, resolveLayerAnyGrid, type Keyed, type Subsampling } from './layer-geometry';
-import type { Fit, Transform } from './types';
+import { DEFAULT_TRANSFORM, type Fit, type Transform } from './types';
 
 // The differential test for the port of kerf-core's `layer_geometry.rs`: kerf-core writes what it
 // answered for each picture, canvas, fit, transform, grid and placement (`layer_geometry/corpus.rs`
@@ -36,6 +38,21 @@ describe('layer geometry corpus', () => {
 	test('pixel formats', () => {
 		for (const p of corpus.pix_fmts) expect([p.name, pixFmtSubsampling(p.name)]).toEqual([p.name, p.sub as Subsampling | null]);
 	});
+});
+
+test('the identity is every number of kerf-core`s Transform at its default, the stretch`s included (`Transform::is_identity`)', () => {
+	const look = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/model/look.rs'), 'utf8');
+	expect(look).toContain('*self == Transform::default()');
+	const body = /pub struct Transform \{([\s\S]*?)\n\}/.exec(look)![1];
+	const fields = [...body.matchAll(/pub (\w+): f64,/g)].map((m) => m[1] as keyof Transform);
+	expect(fields).toContain('scale_x');
+	expect(fields).toContain('scale_y');
+	// A 4:3 picture in a 16:9 Contain frame: the identity is padded to the frame (a matte), anything else is not.
+	expect(resolveLayer([1440, 1080], [1920, 1080], 'contain', { ...DEFAULT_TRANSFORM })).toMatchObject({ ok: { matte: true } });
+	for (const f of fields) {
+		const v = (DEFAULT_TRANSFORM[f] ?? 1) === 0 ? 0.1 : 0.9;
+		expect([f, resolveLayer([1440, 1080], [1920, 1080], 'contain', { ...DEFAULT_TRANSFORM, [f]: v })]).toMatchObject([f, { ok: { matte: false } }]);
+	}
 });
 
 test('the alpha FFmpeg writes: 50% is 129, not 128', () => {

@@ -299,6 +299,8 @@ fn transform_changes(before: &Transform, after: &Transform) -> Vec<String> {
     let mut parts = Vec::new();
     for (label, a, b) in [
         ("scale", before.scale, after.scale),
+        ("scale x", before.scale_x, after.scale_x),
+        ("scale y", before.scale_y, after.scale_y),
         ("x", before.pos_x, after.pos_x),
         ("y", before.pos_y, after.pos_y),
         ("rotation", before.rotation, after.rotation),

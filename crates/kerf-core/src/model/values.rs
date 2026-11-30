@@ -2,7 +2,7 @@
 //! these before they change anything, and whatever shows a value before it is written (the GPU
 //! preview's drag frames) calls the same ones, so it never shows a value the edit would refuse.
 
-use super::{Asset, Clip, Color, TextKeyframe, TextOverlay, Transform, TransformPatch};
+use super::{Asset, Clip, Color, TextKeyframe, TextOverlay, Transform, TransformPatch, MAX_STRETCH};
 use crate::error::{Error, Result};
 
 /// How far the footage of a clip may be asked past the asset's length (seconds): the float noise
@@ -46,6 +46,21 @@ impl Transform {
         Ok(())
     }
 
+    /// The stretch `Project::set_transform_patch` takes ([`Transform::scale_x`] / `scale_y`), each `None`
+    /// left as it is: a finite factor above 0 and at most [`MAX_STRETCH`].
+    pub fn check_stretch(scale_x: Option<f64>, scale_y: Option<f64>) -> Result<()> {
+        if [scale_x, scale_y]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v <= 0.0 || v > MAX_STRETCH)
+        {
+            return Err(Error::InvalidArgument(format!(
+                "scale_x and scale_y must be finite values > 0 and <= {MAX_STRETCH}"
+            )));
+        }
+        Ok(())
+    }
+
     /// A transform an edit leaves is refused when its crop takes the whole picture away.
     pub fn check_crop(&self) -> Result<()> {
         if self.crop_left + self.crop_right >= 1.0 || self.crop_top + self.crop_bottom >= 1.0 {
@@ -68,7 +83,8 @@ impl TransformPatch {
             self.crop_right,
             self.crop_top,
             self.crop_bottom,
-        )
+        )?;
+        Transform::check_stretch(self.scale_x, self.scale_y)
     }
 }
 

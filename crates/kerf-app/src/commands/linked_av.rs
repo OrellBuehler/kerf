@@ -169,49 +169,16 @@ pub(crate) fn set_speed_ramp(
     project.timeline().map_err(|e| e.to_string())
 }
 
+/// The static transform numbers named, each `None` left as it is; `scale_x` / `scale_y` are the
+/// stretch (the width / height alone, factors on `scale`, (0, 10], 1 clears it). One revision.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn set_transform(
     state: State<'_, AppState>,
     clip_id: String,
     scale: Option<f64>,
-    pos_x: Option<f64>,
-    pos_y: Option<f64>,
-    rotation: Option<f64>,
-    opacity: Option<f64>,
-    crop_left: Option<f64>,
-    crop_right: Option<f64>,
-    crop_top: Option<f64>,
-    crop_bottom: Option<f64>,
-) -> CmdResult<Timeline> {
-    let id = id(&clip_id, "clip_id")?;
-    let project = state.project();
-    project
-        .set_transform(
-            id,
-            scale,
-            pos_x,
-            pos_y,
-            rotation,
-            opacity,
-            crop_left,
-            crop_right,
-            crop_top,
-            crop_bottom,
-        )
-        .map_err(|e| e.to_string())?;
-    project.timeline().map_err(|e| e.to_string())
-}
-
-/// The transform as it should look `time` seconds into the clip, one revision: keyed numbers
-/// get a key there, the rest (the crop always) their static value. A Preview drag writes it.
-#[tauri::command(async)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn set_transform_at(
-    state: State<'_, AppState>,
-    clip_id: String,
-    time: f64,
-    scale: Option<f64>,
+    scale_x: Option<f64>,
+    scale_y: Option<f64>,
     pos_x: Option<f64>,
     pos_y: Option<f64>,
     rotation: Option<f64>,
@@ -225,6 +192,47 @@ pub(crate) fn set_transform_at(
     let project = state.project();
     let patch = kerf_core::TransformPatch {
         scale,
+        scale_x,
+        scale_y,
+        pos_x,
+        pos_y,
+        rotation,
+        opacity,
+        crop_left,
+        crop_right,
+        crop_top,
+        crop_bottom,
+    };
+    project.set_transform_patch(id, patch).map_err(|e| e.to_string())?;
+    project.timeline().map_err(|e| e.to_string())
+}
+
+/// The transform as it should look `time` seconds into the clip, one revision: keyed numbers
+/// get a key there, the rest (the crop always) their static value. A Preview drag writes it.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn set_transform_at(
+    state: State<'_, AppState>,
+    clip_id: String,
+    time: f64,
+    scale: Option<f64>,
+    scale_x: Option<f64>,
+    scale_y: Option<f64>,
+    pos_x: Option<f64>,
+    pos_y: Option<f64>,
+    rotation: Option<f64>,
+    opacity: Option<f64>,
+    crop_left: Option<f64>,
+    crop_right: Option<f64>,
+    crop_top: Option<f64>,
+    crop_bottom: Option<f64>,
+) -> CmdResult<Timeline> {
+    let id = id(&clip_id, "clip_id")?;
+    let project = state.project();
+    let patch = kerf_core::TransformPatch {
+        scale,
+        scale_x,
+        scale_y,
         pos_x,
         pos_y,
         rotation,
@@ -382,8 +390,9 @@ pub(crate) fn set_keyframe_easing(
     project.timeline().map_err(|e| e.to_string())
 }
 
-/// Replace the keys of one animatable number — a transform number, a colour number or the
-/// clip's volume. No keys leaves it static.
+/// Replace the keys of one animatable number — a transform number (the stretch's `scale_x` /
+/// `scale_y` among them: factors on `scale`, (0, 10]), a colour number, the clip's volume, a mask
+/// number or the animated crop. No keys leaves it static.
 #[tauri::command(async)]
 pub(crate) fn set_property_keyframes(
     state: State<'_, AppState>,

@@ -89,8 +89,11 @@ export function ffmpegAlpha(op: number): number {
 	return Math.min(Math.floor((mixed * 256 + 127) / 255), 255);
 }
 
-const isIdentity = (t: Transform) =>
+/** `Transform::is_identity`: every number at its default, the stretch included (absent is 1). */
+export const isIdentity = (t: Transform) =>
 	t.scale === 1 &&
+	(t.scale_x ?? 1) === 1 &&
+	(t.scale_y ?? 1) === 1 &&
 	t.pos_x === 0 &&
 	t.pos_y === 0 &&
 	t.rotation === 0 &&

@@ -630,6 +630,11 @@ pub struct Animated {
     /// which no pass draws to the sample. Every frame of a layer that a compositor does not take is refused
     /// (`Unsupported::Behavior`).
     pub behaves: bool,
+    /// The clip's stretch moves ([`Clip::stretch_moves`]): the export draws its width and height scaled apart on a frame of
+    /// its own, through a `perspective` per frame, which no compositor pass draws; every frame of such a layer is refused
+    /// (`Unsupported::Stretch`), whatever this frame's stretch samples to. (A stretch that holds still is the sampled
+    /// [`PlanLayer::transform`]'s own, refused the same way.)
+    pub stretches: bool,
 }
 
 /// What a clip's transitions and fades do to one layer at this frame, **per layer
@@ -1910,6 +1915,10 @@ impl RenderPlan {
             // nothing the compositor draws is that picture, so FFmpeg draws it.
             if layer.timing.stabilized {
                 out.push(Unsupported::Stabilized(at()));
+            }
+            // The width and height scaled apart: no pass draws a stretch, so FFmpeg draws the layer, whatever the caps.
+            if layer.transform.is_stretched() || layer.animated.is_some_and(|a| a.stretches) {
+                out.push(Unsupported::Stretch(at()));
             }
             // A blend mode is FFmpeg's `blend` over the composite in RGB, through two placements and a conversion
             // each way (`engine::blend_chains`): drawn for the modes in `caps.blend`, in the matrix the graph names

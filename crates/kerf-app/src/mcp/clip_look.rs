@@ -136,6 +136,14 @@ pub(super) struct TransformParams {
         description = "Uniform scale after fitting to the frame (1.0 = fit, < 1.0 = picture-in-picture); omit to leave unchanged"
     )]
     scale: Option<f64>,
+    #[schemars(
+        description = "Stretch: the picture's WIDTH alone multiplied by this, on top of `scale` (2 with scale 0.5 is as wide as the fit, half as tall), before any rotation. Greater than 0 and at most 10; 1 = no stretch, so 1 clears it; omit to leave unchanged"
+    )]
+    scale_x: Option<f64>,
+    #[schemars(
+        description = "Stretch: the picture's HEIGHT alone multiplied by this, on top of `scale`. Greater than 0 and at most 10; 1 = no stretch, so 1 clears it; omit to leave unchanged"
+    )]
+    scale_y: Option<f64>,
     #[schemars(description = "Horizontal offset as a fraction of frame width (0.0 = centered); omit to leave unchanged")]
     pos_x: Option<f64>,
     #[schemars(description = "Vertical offset as a fraction of frame height (0.0 = centered); omit to leave unchanged")]
@@ -162,6 +170,14 @@ pub(super) struct TransformAtParams {
     time: f64,
     #[schemars(description = "Uniform scale after fitting to the frame (1.0 = fit); omit to leave unchanged")]
     scale: Option<f64>,
+    #[schemars(
+        description = "Stretch: the picture's WIDTH alone multiplied by this, on top of `scale`. Greater than 0 and at most 10; 1 = no stretch; omit to leave unchanged"
+    )]
+    scale_x: Option<f64>,
+    #[schemars(
+        description = "Stretch: the picture's HEIGHT alone multiplied by this, on top of `scale`. Greater than 0 and at most 10; 1 = no stretch; omit to leave unchanged"
+    )]
+    scale_y: Option<f64>,
     #[schemars(description = "Horizontal offset as a fraction of frame width (0.0 = centered); omit to leave unchanged")]
     pos_x: Option<f64>,
     #[schemars(description = "Vertical offset as a fraction of frame height (0.0 = centered); omit to leave unchanged")]
@@ -396,35 +412,35 @@ impl KerfMcp {
     }
 
     #[tool(
-        description = "Set a clip's geometric transform — scale / position (pos_x, pos_y as fractions of the frame) / rotation / opacity / per-edge crop. Use a sub-1.0 scale with a position for picture-in-picture. Omit a field to leave it unchanged. A number that is animated (set_keyframes / add_keyframe, or set_property_keyframes) is read from its keys, not from this static value, which only applies once its keys are cleared; the crop edges are never animated."
+        description = "Set a clip's geometric transform — scale / position (pos_x, pos_y as fractions of the frame) / rotation / opacity / per-edge crop, and the stretch: scale_x / scale_y multiply `scale` along the picture's width / height alone (an anamorphic squeeze, a squash), each greater than 0 and at most 10, 1 = none (pass 1 to clear a stretch). Use a sub-1.0 scale with a position for picture-in-picture. Omit a field to leave it unchanged. A number that is animated (set_keyframes / add_keyframe, or set_property_keyframes, which also keys scale_x / scale_y) is read from its keys, not from this static value, which only applies once its keys are cleared; the crop edges are never animated."
     )]
-    fn set_transform(&self, Parameters(p): Parameters<TransformParams>) -> Result<String, McpError> {
+    pub(super) fn set_transform(&self, Parameters(p): Parameters<TransformParams>) -> Result<String, McpError> {
         self.edit(|project| Self::set_transform_op(project, p))
     }
 
     pub(super) fn set_transform_op(project: &Project, p: TransformParams) -> Result<String, McpError> {
         let clip_id = parse_arg("clip_id", &p.clip_id)?;
-        let out = project
-            .set_transform(
-                clip_id,
-                p.scale,
-                p.pos_x,
-                p.pos_y,
-                p.rotation,
-                p.opacity,
-                p.crop_left,
-                p.crop_right,
-                p.crop_top,
-                p.crop_bottom,
-            )
-            .map_err(core_err)?;
+        let patch = kerf_core::TransformPatch {
+            scale: p.scale,
+            scale_x: p.scale_x,
+            scale_y: p.scale_y,
+            pos_x: p.pos_x,
+            pos_y: p.pos_y,
+            rotation: p.rotation,
+            opacity: p.opacity,
+            crop_left: p.crop_left,
+            crop_right: p.crop_right,
+            crop_top: p.crop_top,
+            crop_bottom: p.crop_bottom,
+        };
+        let out = project.set_transform_patch(clip_id, patch).map_err(core_err)?;
         json(&out)
     }
 
     #[tool(
-        description = "Set how a clip looks at one moment of it (`time`, seconds from the clip's start), in one edit, whether or not it is animated: each named number that has keyframes (set_keyframes / add_keyframe, or set_property_keyframes) gets a key at that time — the rest of the animation is kept — and every other named number, the crop edges always, is set as set_transform sets it. Use it to change a pose without first finding out which numbers are animated. Returns the clip."
+        description = "Set how a clip looks at one moment of it (`time`, seconds from the clip's start), in one edit, whether or not it is animated: each named number that has keyframes (set_keyframes / add_keyframe, or set_property_keyframes) gets a key at that time — the rest of the animation is kept — and every other named number, the crop edges always, is set as set_transform sets it (the stretch, scale_x / scale_y, included: a keyed axis gets a key, an unkeyed one its static value, (0, 10], 1 = none). Use it to change a pose without first finding out which numbers are animated. Returns the clip."
     )]
-    fn set_transform_at(&self, Parameters(p): Parameters<TransformAtParams>) -> Result<String, McpError> {
+    pub(super) fn set_transform_at(&self, Parameters(p): Parameters<TransformAtParams>) -> Result<String, McpError> {
         self.edit(|project| Self::set_transform_at_op(project, p))
     }
 
@@ -432,6 +448,8 @@ impl KerfMcp {
         let clip_id = parse_arg("clip_id", &p.clip_id)?;
         let patch = kerf_core::TransformPatch {
             scale: p.scale,
+            scale_x: p.scale_x,
+            scale_y: p.scale_y,
             pos_x: p.pos_x,
             pos_y: p.pos_y,
             rotation: p.rotation,
@@ -685,5 +703,59 @@ impl KerfMcp {
         })
         .await?;
         json(&statuses)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KerfMcp, TransformAtParams, TransformParams};
+    use rmcp::model::ErrorCode;
+
+    /// A factor that is not a number never reaches the cut: JSON cannot carry one, and the op itself refuses it
+    /// as the caller's mistake (`Transform::check_stretch`), for either axis and either tool.
+    #[test]
+    fn a_stretch_that_is_not_a_number_is_refused() {
+        let project = kerf_core::Project::sample().unwrap();
+        let clip = project.timeline().unwrap().tracks[0].clips[0].clone();
+        let revisions = project.history().unwrap().len();
+        let at = |scale_x: Option<f64>, scale_y: Option<f64>| TransformAtParams {
+            clip_id: clip.id.to_string(),
+            time: 1.0,
+            scale: None,
+            scale_x,
+            scale_y,
+            pos_x: None,
+            pos_y: None,
+            rotation: None,
+            opacity: None,
+            crop_left: None,
+            crop_right: None,
+            crop_top: None,
+            crop_bottom: None,
+        };
+        let set = |scale_x: Option<f64>, scale_y: Option<f64>| TransformParams {
+            clip_id: clip.id.to_string(),
+            scale: None,
+            scale_x,
+            scale_y,
+            pos_x: None,
+            pos_y: None,
+            rotation: None,
+            opacity: None,
+            crop_left: None,
+            crop_right: None,
+            crop_top: None,
+            crop_bottom: None,
+        };
+        for (x, y) in [(Some(f64::NAN), None), (None, Some(f64::NAN)), (Some(f64::INFINITY), None)] {
+            let e = KerfMcp::set_transform_op(&project, set(x, y)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::INVALID_PARAMS, "{x:?} {y:?}");
+            assert!(e.message.contains("scale_x and scale_y must be finite"), "{}", e.message);
+            let e = KerfMcp::set_transform_at_op(&project, at(x, y)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::INVALID_PARAMS, "{x:?} {y:?}");
+        }
+        assert_eq!(project.history().unwrap().len(), revisions, "nothing changed");
+        KerfMcp::set_transform_op(&project, set(Some(2.0), None)).unwrap();
+        assert_eq!(project.timeline().unwrap().tracks[0].clips[0].transform.stretch(), (2.0, 1.0));
     }
 }

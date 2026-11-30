@@ -384,6 +384,12 @@ pub(super) fn video_clip_chain_stamped(
     // sub-pixel positions (`placement_filters`), which counts its frames from a pinned `fps`.
     // (A moving still is drawn into the frame by `still_motion` instead.)
     let placed = clip.placement_animated() && still_motion.is_none();
+    // The stretch (width and height scaled apart, `stretch`): one that moves is drawn on a frame of its
+    // own ahead of the rotation, which counts its frames from a pinned `fps` and leaves transparent
+    // margins; one that holds still rides on the zoom's `scale`. (A moving still never takes the
+    // route with a stretch: `StillStatic::of_clip`.)
+    let stretch_moves = clip.stretch_moves() && still_motion.is_none();
+    let held_stretch = clip.held_stretch().filter(|s| *s != (1.0, 1.0));
     let chroma = clip.effects.iter().any(|e| e.produces_alpha());
     // Alpha is needed for static opacity/rotation, animated opacity/rotation, a
     // chroma key, or a crossfade dissolve.
@@ -391,8 +397,11 @@ pub(super) fn video_clip_chain_stamped(
         (!rotation_keyed && t.rotation != 0.0) || (!opacity_keyed && t.opacity < 1.0) || anim_rotation || anim_opacity || chroma;
     let timing = ClipTiming::new(clip, fx);
     // A blended clip's fades are alpha fades (`ClipTiming::fades`).
-    let needs_alpha =
-        transform_alpha || fx.xfade_in > 0.0 || clip.mask.is_some() || timing.fades().iter().any(|s| s.tint == FadeTint::Alpha);
+    let needs_alpha = transform_alpha
+        || fx.xfade_in > 0.0
+        || clip.mask.is_some()
+        || timing.fades().iter().any(|s| s.tint == FadeTint::Alpha)
+        || stretch_moves;
     let dur = timing.duration();
     // A crossfade tail borrows unused source: forward clips extend past source_out,
     // reversed clips extend below source_in (reverse plays high->low, so the visible
@@ -504,7 +513,7 @@ pub(super) fn video_clip_chain_stamped(
         // Hoisted above `v360` so a 50 fps source exporting at 30 reprojects 30
         // frames a second rather than reprojecting 50 and discarding 20 — each
         // of which would have rebuilt the remap LUT.
-        if crop_keyed || placed {
+        if crop_keyed || placed || stretch_moves {
             p.push(crop_fps.clone());
         } else {
             p.push(format!("fps={}", fmt.fps));
@@ -584,6 +593,7 @@ pub(super) fn video_clip_chain_stamped(
         // in, so it is taken from the source once rather than fitted to the frame and enlarged.
         Fit::Contain | Fit::Blur if order == FitOrder::Folded => {
             p.push(fit_scale(fmt.width, fmt.height, held, "decrease", tone_mapped, &sf));
+            p.extend(held_stretch.map(|s| stretch_scale(None, s, stretch_tiny(1.0, s), tone_mapped, &sf)));
         }
         // Fill the frame times the zoom and keep all of it: the overlay cuts what hangs over the
         // canvas, so a position pans across the picture (cropped to the frame first, there is
@@ -591,20 +601,8 @@ pub(super) fn video_clip_chain_stamped(
         // centre, so the overlay is not handed the whole cover of a wide shot in a tall frame.
         Fit::Cover if order == FitOrder::Uncropped => {
             p.push(fit_scale(fmt.width, fmt.height, held, "increase", tone_mapped, &sf));
-            let rotation = if anim_rotation {
-                Rotated::Keyed
-            } else if !rotation_keyed && t.rotation != 0.0 {
-                Rotated::By(t.rotation.to_radians())
-            } else {
-                Rotated::No
-            };
-            // (A drift keeps moving while the clip plays on under a transition: judge its whole window.)
-            let (mut px, mut py) = clip.pan_extent_over(timing.window().1 - clip.timeline_start);
-            if let Some(travel) = timing.motion_keys() {
-                let reach = |pts: &[(f64, f64)]| pts.iter().fold(0.0_f64, |m, p| m.max(p.1.abs()));
-                px += reach(&travel.x);
-                py += reach(&travel.y);
-            }
+            // (Stretched first: the window kept is in the frame's pixels, which the stretch's are.)
+            p.extend(held_stretch.map(|s| stretch_scale(None, s, stretch_tiny(1.0, s), tone_mapped, &sf)));
             // A blur reads about three sigma past a pixel, so the window keeps that much margin.
             let sigma = clip
                 .effects
@@ -616,8 +614,8 @@ pub(super) fn video_clip_chain_stamped(
                 .fold(0.0_f64, f64::max);
             p.push(bound_crop(
                 (fmt.width, fmt.height),
-                (px, py),
-                rotation,
+                pan_reach(clip, &timing),
+                turned(clip),
                 8.0 + (3.0 * sigma).ceil(),
             ));
         }
@@ -646,16 +644,38 @@ pub(super) fn video_clip_chain_stamped(
             p.push(format!("crop={w}:{h}", w = fmt.width, h = fmt.height));
         }
     }
-    // A transformed clip's own zoom rides on top of that base fit.
-    if !geom_identity && order == FitOrder::Fitted && still_motion.is_none() {
+    // A transformed clip's own zoom rides on top of that base fit. (A clip whose stretch moves is zoomed on the
+    // stretch's own frame, below: one magnification, bounded by what the canvas shows.)
+    if !geom_identity && order == FitOrder::Fitted && still_motion.is_none() && !stretch_moves {
         if scale_keyed {
             // A keyed zoom that holds still: re-evaluated every frame, at one size. One that
-            // moves is the placement's, at the end of the chain.
+            // moves is the placement's, at the end of the chain (a stretch that holds still is
+            // then a stage of its own here, ahead of everything a moving zoom magnifies).
+            let least = clip
+                .property_keys(Property::Scale)
+                .iter()
+                .map(|k| k.value)
+                .fold(f64::INFINITY, f64::min);
             if !zoom_keyed {
                 let expr = driven_expr(clip, Property::Scale, "t");
-                let tiny = clip.property_keys(Property::Scale).iter().any(|k| k.value < TINY_SCALE);
-                p.push(zoom_scale(&expr, true, tiny, tone_mapped, &sf));
+                match held_stretch {
+                    None => p.push(zoom_scale(&expr, true, least < TINY_SCALE, tone_mapped, &sf)),
+                    Some(s) => p.push(stretch_scale(
+                        Some((&expr, true)),
+                        s,
+                        stretch_tiny(least, s),
+                        tone_mapped,
+                        &sf,
+                    )),
+                }
+            } else if let Some(s) = held_stretch {
+                p.push(stretch_scale(None, s, stretch_tiny(1.0, s), tone_mapped, &sf));
             }
+        } else if let Some(s) = held_stretch {
+            let zoomed = (t.scale - 1.0).abs() > 1e-9;
+            let zoom = zoomed.then(|| t.scale.to_string());
+            let tiny = stretch_tiny(if zoomed { t.scale } else { 1.0 }, s);
+            p.push(stretch_scale(zoom.as_deref().map(|z| (z, false)), s, tiny, tone_mapped, &sf));
         } else if (t.scale - 1.0).abs() > 1e-9 {
             p.push(zoom_scale(
                 &t.scale.to_string(),
@@ -668,7 +688,7 @@ pub(super) fn video_clip_chain_stamped(
     }
     p.push("setsar=1".to_string());
     if reframe.is_none() && !crop_keyed && still_motion.is_none() {
-        if placed {
+        if placed || stretch_moves {
             p.push(crop_fps);
         } else {
             p.push(format!("fps={}", fmt.fps));
@@ -735,6 +755,19 @@ pub(super) fn video_clip_chain_stamped(
     }
     if !opacity_keyed && t.opacity < 1.0 {
         p.push(opacity_filter(t.opacity));
+    }
+    // A stretch that moves: on a frame of its own, the picture's own axes and the whole zoom, ahead of the turn.
+    if stretch_moves {
+        if p.last().map(String::as_str) != Some("format=yuva420p") {
+            p.push("format=yuva420p".to_string());
+        }
+        p.extend(stretch_box_filters(
+            clip,
+            &timing,
+            (fmt.width, fmt.height),
+            crop_rate,
+            crop_first,
+        ));
     }
     // Rotation: animated angle expression (degrees → radians), else a constant
     // rotate. Animated rotation uses a fixed bounding box (the frame diagonal).

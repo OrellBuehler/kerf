@@ -649,7 +649,26 @@ is in the corner above the row labels (`sheetStatus`: *3 selected*, else *6 numb
 chips, *Easing* and copy / paste / delete, so nothing is truncated at the 300 px minimum (the bar's "5 a…" and "No key…" were the first
 thing the row lost). Row labels are the Inspector's (`property-labels.ts`: `PROPERTY_NAMES`, with the section said where the label alone
 would not: *Mask · Width*, *Crop · Pan X*, *Volume*); `property-labels.test.ts` reads `Inspector.svelte` and fails when a row there is
-called something else (the Inspector still spells its labels inline: it can import the table). A clip with nothing animated offers an
+called something else (the Inspector still spells its labels inline: it can import the table). The stretch's *Scale X* / *Scale Y*
+(`scale_x` / `scale_y`, GAP-2) are in the table and the Keyframes panel lists them (the engine keys and draws them), but the Inspector
+has no rows for them yet: the test skips `STRETCH_PROPERTIES` until it does (take the skip out with the rows). Until then the Inspector **admits the stretch** without controls: `transformKeyRows` counts the stretch's keys with the five's (a
+moment held by a stretch key alone is a transform key, as `set_keyframe_easing` / `clear_keyframes` have it), so a clip keyed only
+there reads its keyframes, its rows carry the stretch (`stretch`, drawn `· stretch 1.5 × 1`) and *Clear keyframes* is offered; the
+Transform summary says it (`transformSummary`: `100% · 0° · stretched 1.5 × 1`, `· stretched` for one that moves); and a static or
+keyed stretch gets ONE read-only line at the top of the Transform section (`stretchNote`: `Stretch 1.5 × 1`, `Stretch 1 × 1.3 ·
+keyed`, `Stretch keyed, changing over the clip`; `data-stretch-note`) with a More (how to change it) and **Reset stretch**
+(`editor.resetStretch` → `stretchResetEdits`: `set_transform` with both at 1 plus `set_property_tracks` emptying both axes'
+tracks, ONE `apply_edits` named *Reset stretch*; both always, not only the axes the page's copy shows keyed, so a key an edit
+lands in between cannot stay behind, and an empty track is pruned). No slider and no ◇ for it: those are the next package. *Reset transform* (the
+Inspector's context menu) is one `set_transform` of `DEFAULT_TRANSFORM`, which is `Transform::default()` with `scale_x` /
+`scale_y` at 1, so it clears a static stretch; like the other numbers it leaves keys alone. The harness's `setTransform` /
+`setTransformAt` check a patch as `TransformPatch::check_values` does (the stretch's `(0, 10]` included, and the crop) and leave a
+stretch of 1 out of the stored transform as the backend's JSON does (`storedTransform`). The panels list a clip's
+numbers in `PANEL_ORDER` (`property-labels.ts`: kerf-core's order with the stretch right after *Scale*, which it multiplies; the dope
+sheet's rows, selections, paste and focus walk it, `clipProperties` returns it). It is display only: `PROPERTIES` stays the mirror of
+`Property::ALL`, which the core sorts a clip's tracks by on write and lists the diff in, and the harness's `pruneChannels` with it. The
+harness's `setKeyframeEasing` without a property shapes the stretch's keys at that moment as `set_keyframe_easing` does (a moment held by a
+stretch key alone is a transform key). A clip with nothing animated offers an
 action that works from where the playhead is: *Key the pose here* (the Animation section's own `addKeyframe`: scale, position, rotation and
 opacity together) when the playhead is on the clip, *Go to the clip* when it is not, *Paste keys* when the clipboard holds some; nothing is
 keyed while the playhead is off the clip: the button, the toolbar and key-menu pastes and the key press all refuse (`keyRefusal`, the
@@ -721,8 +740,11 @@ next, read `1e-9 s` either side of the step because `(start + t) - start` can fa
 as the export's `if(lt(t,..))` does — but the timeline's volume line and
 waveform scaling still draw the static gain), a **Framing** section
 (a `Smart crop` button that frames *this* shot for the delivery frame, plus
-`Reset crop`, above the crop sliders it writes — greyed out with a reason when the
-shot already matches the frame or is 360), a **Mask** section (pictures only — as is every picture section, Transform to Animation: `picture` is a
+`Reset crop`, above the crop sliders it writes — greyed out with a reason when the shot is 360 or already lands on the frame's
+shape: its own, or the one its held stretch makes of it, `framedAspect` = `FramingStretch::of(clip).frame(aspect, fit).0`, the
+shape `smart_crop_inputs` asks `needs_crop` of, so the button is offered exactly when the core has a window to choose — a 16:9
+shot stretched 1.33 wide in a 16:9 Contain cut gets a 4:3 one, a 1440×1080 anamorphic shot stretched 4/3 there has nothing to
+reframe, *Stretched as it is, this shot already lands on the project frame*), a **Mask** section (pictures only — as is every picture section, Transform to Animation: `picture` is a
 picture asset *on a picture track*, so the sound half of a linked pair has none; None / Rectangle /
 Ellipse chips, then centre / size / feather / invert; picking a shape starts from
 a visible default rather than a collapsed one, and the caption carries the recipe
@@ -1035,7 +1057,20 @@ delivery frame, else the first picture of the rendered cut, even sides, the deli
 rounding, chroma grids, `pix_fmt_subsampling`) replayed against a Rust-written corpus (`core-render-plan.md`), at the
 clip's picture at the playhead (`transformAt`, live behaviours included; a drag writes the pose under them, see below). A translucent picture of odd size has the box it has opaque (the geometry
 resolves it; whether the GPU draws its pixels is the render's, `GpuCaps::translucent_odd`): opacity moves nothing; only a picture nothing draws (an empty
-crop) has no box. (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
+crop) has no box. **A stretched picture has none either** (`Layer.stretched` = `isStretched`, `Clip::is_stretched`: Scale X / Scale Y
+held off 1, or keyed to move): `layer_geometry.rs` has no stretch, so the port's box is the picture unstretched, where the export does
+not draw it. Rather than a box in the wrong place the handles show a note (*Stretched: transform in the Inspector, stretch in Keyframes*; its
+tooltip, `TRANSFORM_REFUSED_STRETCHED`: position / scale / rotation / opacity are set in the Inspector, the stretch is keyed in the
+Keyframes panel or cleared with *Reset stretch*), it is no snap target (`otherBoxes`) and it gets no motion path. **A click on it
+stops there**: `topLayerAt` returns the stretched layer (found by `hitBox`: its unstretched box grown by the stretch at the
+moment along each axis it widens, never shrunk) and `onHitDown` selects it and starts no gesture. It used to pass over it as over
+a locked track, so the click selected the clip hidden under it and a 3 px drag wrote `set_transform_at` on that one; a locked
+layer still passes the click through. Two limits, until the port can place a stretched picture: the click area of a squashed
+picture is its unsquashed box, so a click a little beside it (where the clip under it shows) still finds it, and selects and moves
+nothing; and when the clip under it is already selected, that clip's transform box sits above the hit layer, so a press there is
+the box's and a drag moves the lower clip, as it does wherever two pictures overlap. The port's identity counts the
+stretch as `Transform::is_identity` does (a bun test reads the struct's fields from `look.rs`), and no gesture writes the stretch or
+folds it into `scale` (`toBase`, `scalePose`, `readout` know `scale` only). (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
 (`engine-cli.md`, "A zoom is part of the fit"): the port still places fit-then-zoom, within a pixel or two for Contain and, for
 Cover, as the zoomed *frame* where the file has the larger cover cut by the canvas.) A click on a picture selects the topmost clip under it (later video tracks
 on top) and can carry straight into a move. Body = move, corners = scale about the centre, the knob = rotate, edges =
@@ -1053,8 +1088,8 @@ number whose value, rounded as the gesture writes it, differs from the start is 
 gets no key and a drag back to the start writes nothing; Escape / pointercancel / lost capture / blur abandon it.
 The handles count as page overlays for `routePreview` (`handles`), so on an X11 child-window surface the frame falls back
 to the JPEG while they show (a click on the surface itself never reaches the page there: select the clip in the timeline);
-under a transparent webview they draw over the surface. Not done: separate X / Y scale (the model has one `scale`; it
-needs a model, export-graph and GPU change), a live GPU picture during the drag (A3).
+under a transparent webview they draw over the surface. Not done: the stretch in the Preview (the model and the export have
+it; its box needs the stretch in `layer_geometry.rs` and its port, then handles to stretch with), a live GPU picture during the drag (A3).
 
 **Motion presets** (B8a) are the library's **Motion** tab (`MotionTab.svelte`, rail icon `move`, between Transitions and Audio; the Motion
 workspace opens on it; its Mode / Length / Strength are fields with the label above, not a label column, because beside the 40 px rail a
@@ -1160,15 +1195,22 @@ own) for those that are not keyed, a key at `keyTime` (`set_property_tracks`, `u
 gesture's bookkeeping is `MaskGesture`, which ends once and clears its draft when abandoned). **Precedence:** title boxes and the title field are above the
 mask handles, the mask handles above the transform handles; only the puck, the edge handles and the knob take the pointer, so a
 drag anywhere else on the picture still moves the clip (a mask handle wins where it sits on a crop handle). **Refused, not
-guessed** — no handles, only a note to set the mask in the Inspector (`maskRefusal`): (1) a **letterboxed layer whose transform
-is animated** (a transform number keyed or moved by a behaviour, `Clip::is_animated` = `transformAnimated`) whose pose at the
+guessed** — no handles, only a note to set the mask in the Inspector (`maskRefusal`): (0) a **stretched** clip, held or moving
+(`isStretched`): a stretch that holds still is drawn before the mask is cut, so the frame is the stretched picture, one that moves
+after it, stretching the mask with the picture (`video_chain.rs`, `still_graph.rs`; a bun test pins the order) — either way a box the
+port does not place (see the transform handles). It is checked first, so the zoom rule below never meets `fit_order`'s two stretch
+rules; its note sits above the transform handles' own, and its tooltip (`MASK_REFUSED_STRETCHED`) says the stretch itself is keyed in the Keyframes panel and *Reset stretch* clears it,
+which brings the handles back; (1) a **letterboxed layer whose transform
+is animated** (a transform number keyed, the stretch's included, or moved by a behaviour, `Clip::is_animated` = `transformAnimated`,
+pinned by a bun test reading `clip.rs` / `channels.rs`) whose pose at the
 playhead is the identity: the export never pads such a clip (`geom_identity = t.is_identity() && !anim`) and cuts its mask on the
 fitted picture, while the scrubbed still and the plan's still mode pad a pose they sample to the identity and cut it on the whole
 frame (`still_graph.rs`' `letterboxed` reads the sampled `tf` alone) — an engine discrepancy, so the paused picture and the file
 put the mask in different places and no handle can be right for both; (2) a Fill & crop picture of the frame's own shape held
 zoomed in (`FitOrder::Uncropped`: the cover is cut to a window around the overlay's reach, `bound_crop`, before the mask is laid
-over it; `coverOverflows` and `heldScale` ported). The handles count as page overlays for `routePreview`. Besides the geometry
-(`pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`heldScale`, `coverOverflows`, `transformAnimated`).
+over it; `coverOverflows` and `heldScale` ported, `coverOverflows` reading the crop alone as `cover_overflows` does, the stretch
+neutral). The handles count as page overlays for `routePreview`. Besides the geometry
+(`pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`isStretched`, `heldScale`, `coverOverflows`, `transformAnimated`).
 
 
 **The delivery frame has a frame rate** (`Delivery.fps`, optional, 1..240): what exports, the playback and the stills default
@@ -1287,10 +1329,12 @@ caps are prose in its `notes`), so a size warning would need an engine estimate 
 `kerf_core::platform` decides what each platform accepts; `platform-verdict.ts` only decides which of
 its answers to show. `src/lib/platforms.ts` is a bun-tested
 mirror used **only** by the browser harness, so the panel is drivable under
-`bun run dev`. `src/lib/smart-crop.ts` is the same arrangement for smart crop: only
-the *shape* arithmetic is mirrored (bun-tested), because the harness has no decoder
-to sample with and so lands on the centre window — which part of the shot survives
-is the half that only exists with media behind it. `src/lib/captions.ts` is the
+`bun run dev`. `src/lib/smart-crop.ts` mirrors smart crop's *shape* arithmetic
+(`needs_crop`, `FramingStretch::frame` as `frameStretch`, `FramingStretch::of` as `framingStretchOf`, whose `coverCutFirst` is
+`Clip::fit_order(Cover, true) == Fitted` for a held stretch, pinned to the Rust's clauses by a bun test that reads them), and it is
+not the harness's alone: the Inspector's *Smart crop* button gates on it (`framedAspect`). The harness frames with it too, but has
+no decoder to sample with and so lands on the centre window — which part of the shot survives is the half that only exists with
+media behind it. `src/lib/captions.ts` is the
 same arrangement again, but *faithful* rather than approximate — captioning is
 arithmetic all the way down, so the harness produces exactly the captions the
 backend would (the mirror caught the two-captions-at-once collision the Rust

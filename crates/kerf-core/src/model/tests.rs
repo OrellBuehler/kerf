@@ -1790,6 +1790,300 @@ fn a_degenerate_aspect_is_refused_rather_than_guessed() {
     assert!(map.crop_for(0, 1080, 1.0).is_none());
 }
 
+/// A map with a patch of content round a point the seed picks, over faint noise: enough for the search to
+/// land off centre.
+fn seeded_map(seed: u64, cols: usize, rows: usize) -> SalienceMap {
+    let mut s = seed;
+    let (bx, by) = ((seed as usize * 7) % cols, (seed as usize * 5) % rows);
+    let cells = (0..cols * rows)
+        .map(|i| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let (c, r) = (i % cols, i / cols);
+            let near = (c as f64 - bx as f64).abs() < cols as f64 / 6.0 && (r as f64 - by as f64).abs() < rows as f64 / 5.0;
+            ((s >> 33) % 1000) as f32 / 20000.0 + if near { 1.0 + (c as f32) * 0.03 } else { 0.0 }
+        })
+        .collect();
+    SalienceMap::new(cols, rows, cells)
+}
+
+/// The crops of an unstretched clip, pinned to the bit as they were before the stretch was framed for: the
+/// plain search, `crop_seen` showing all of the crop, and a clip framed with no stretch are one answer.
+#[test]
+fn an_unstretched_framing_is_the_one_made_before_the_stretch_to_the_bit() {
+    type Pin = ((u64, usize, usize, u32, u32, u64), [u64; 5]);
+    let pins: [Pin; 8] = [
+        (
+            (1, 48, 27, 1920, 1080, 0x3fe2000000000000),
+            [0x0, 0x3fe5e00000000000, 0x0, 0x0, 0xbff0000000000000],
+        ),
+        (
+            (2, 48, 27, 1920, 1080, 0x3ff0000000000000),
+            [0x3fc2aaaaaaaaaaab, 0x3fd2aaaaaaaaaaaa, 0x0, 0x0, 0xbfd5555555555554],
+        ),
+        (
+            (3, 48, 27, 1920, 1080, 0x3fe999999999999a),
+            [0x3fd1999999999999, 0x3fd199999999999a, 0x0, 0x0, 0x0],
+        ),
+        (
+            (4, 27, 48, 1080, 1920, 0x3ffc71c71c71c71c),
+            [0x0, 0x0, 0x3fd3b00000000000, 0x3fd8100000000000, 0xbfb9999999999998],
+        ),
+        (
+            (5, 32, 24, 1440, 1080, 0x3fe2000000000000),
+            [0x0, 0x3fe2800000000000, 0x0, 0x0, 0xbff0000000000000],
+        ),
+        (
+            (6, 32, 24, 1440, 1080, 0x3ffc71c71c71c71c),
+            [0x0, 0x0, 0x3fb5555555555555, 0x3fc5555555555554, 0xbfd5555555555556],
+        ),
+        (
+            (7, 16, 9, 3840, 2160, 0x3fdb000000000000),
+            [0x3f8a088888888889, 0x3fe7ffddddddddde, 0x0, 0x0, 0xbfeeeeeeeeeeeeef],
+        ),
+        (
+            (8, 16, 9, 1920, 1080, 0x3fdb1152c454b115),
+            [0x3fd86320b8c82e32, 0x3fd86320b8c82e32, 0x0, 0x0, 0x0],
+        ),
+    ];
+    for ((seed, cols, rows, w, h, aspect), want) in pins {
+        let (map, aspect) = (seeded_map(seed, cols, rows), f64::from_bits(aspect));
+        let bits = |c: CropFrame| [c.left, c.right, c.top, c.bottom, c.offset].map(f64::to_bits);
+        assert_eq!(bits(map.crop_for(w, h, aspect).unwrap()), want, "seed {seed}");
+        assert_eq!(bits(map.crop_seen(w, h, aspect, (1.0, 1.0)).unwrap()), want, "seed {seed}");
+        for fit in [Fit::Contain, Fit::Cover, Fit::Blur] {
+            for cut_first in [false, true] {
+                let none = FramingStretch {
+                    cover_cut_first: cut_first,
+                    ..FramingStretch::NONE
+                };
+                let (framed, seen) = none.frame(aspect, fit);
+                assert_eq!((framed.to_bits(), seen), (aspect.to_bits(), (1.0, 1.0)));
+                assert_eq!(bits(map.crop_seen(w, h, framed, seen).unwrap()), want, "seed {seed}");
+            }
+        }
+    }
+}
+
+/// The picture the export draws from a crop of `crop` aspect on a frame of `aspect`, as the graph builds it: the
+/// crop fitted to the frame (`force_original_aspect_ratio=increase` for Cover, `decrease` for Contain; a cut-first
+/// Cover then cut to the frame), then the width times `sx` and the height times `sy`. As fractions of the frame.
+fn drawn(crop: f64, aspect: f64, fit: Fit, cut_first: bool, (sx, sy): (f64, f64)) -> (f64, f64) {
+    let (frame_w, frame_h) = (aspect * 1000.0, 1000.0);
+    let (crop_w, crop_h) = (crop * 700.0, 700.0);
+    let k = match fit {
+        Fit::Cover => (frame_w / crop_w).max(frame_h / crop_h),
+        Fit::Contain | Fit::Blur => (frame_w / crop_w).min(frame_h / crop_h),
+    };
+    let (mut w, mut h) = (crop_w * k / frame_w, crop_h * k / frame_h);
+    if fit == Fit::Cover && cut_first {
+        (w, h) = (w.min(1.0), h.min(1.0));
+    }
+    (w * sx, h * sy)
+}
+
+/// A held stretch is framed for: the crop is of the shape the fit and the stretch turn into the frame's where a crop
+/// can (`aspect * sy / sx` exactly for a Cover squash and a Contain stretch, the drawn picture then the frame), what
+/// hangs over the edge whatever the crop is said as the part shown (whose stretched shape is the frame's), and the
+/// part of the stretch both axes share is a zoom.
+#[test]
+fn a_stretched_clip_is_framed_for_the_shape_that_lands_on_the_frame() {
+    let held = |sx: f64, sy: f64| FramingStretch {
+        stretch: (sx, sy),
+        cover_cut_first: false,
+    };
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    let near2 = |(a, b): (f64, f64), (c, d): (f64, f64)| near(a, c) && near(b, d);
+    let vertical = 9.0 / 16.0;
+    let wide = 16.0 / 9.0;
+
+    // A squash under Cover: a crop that much wider fills the 9:16 frame exactly; one of the frame's shape left bars.
+    let (crop, seen) = held(0.75, 1.0).frame(vertical, Fit::Cover);
+    assert!(near(crop, vertical / 0.75) && seen == (1.0, 1.0), "{crop} {seen:?}");
+    assert!(near2(drawn(crop, vertical, Fit::Cover, false, (0.75, 1.0)), (1.0, 1.0)));
+    assert!(near2(drawn(vertical, vertical, Fit::Cover, false, (0.75, 1.0)), (0.75, 1.0)));
+    // A squash of the height: a crop that much taller.
+    let (crop, seen) = held(1.0, 0.8).frame(vertical, Fit::Cover);
+    assert!(near(crop, vertical * 0.8) && seen == (1.0, 1.0));
+
+    // A stretch under Contain: a crop that much narrower fills the 16:9 frame exactly; one of the frame's shape drew
+    // 33 % too wide, its sides cut.
+    let (crop, seen) = held(4.0 / 3.0, 1.0).frame(wide, Fit::Contain);
+    assert!(near(crop, wide * 0.75) && seen == (1.0, 1.0));
+    assert!(near2(drawn(crop, wide, Fit::Contain, false, (4.0 / 3.0, 1.0)), (1.0, 1.0)));
+    assert!(near2(
+        drawn(wide, wide, Fit::Contain, false, (4.0 / 3.0, 1.0)),
+        (4.0 / 3.0, 1.0)
+    ));
+    // 4:3 anamorphic footage de-squashed into 16:9 is already the shape: nothing to crop.
+    assert!(!needs_crop(1440, 1080, crop));
+    assert!(needs_crop(1440, 1080, wide));
+
+    // A stretch under Cover hangs over the frame's edge whatever the crop (the cover reaches the edge before it):
+    // the frame's own shape shows the most of the scene, the middle 1 / 1.33 of its width, and that middle,
+    // stretched, is the frame's shape.
+    let (crop, seen) = held(4.0 / 3.0, 1.0).frame(vertical, Fit::Cover);
+    assert_eq!(crop, vertical);
+    assert!(near(seen.0, 0.75) && seen.1 == 1.0, "{seen:?}");
+    assert!(near(crop * seen.0 / seen.1 * (4.0 / 3.0), vertical));
+    // A squash under Contain leaves bars whatever the crop: the frame's own shape keeps the most of the picture.
+    assert_eq!(held(0.75, 1.0).frame(wide, Fit::Contain), (wide, (1.0, 1.0)));
+    // Under Cover a chain that cuts the cover to the frame before stretching (a mask, a vignette, a moving zoom)
+    // draws the same from any crop, so it is framed for the frame's shape.
+    let cut = FramingStretch {
+        cover_cut_first: true,
+        ..held(0.75, 1.0)
+    };
+    assert_eq!(cut.frame(vertical, Fit::Cover), (vertical, (1.0, 1.0)));
+    assert_eq!(cut.frame(wide, Fit::Contain), held(0.75, 1.0).frame(wide, Fit::Contain));
+    // An even stretch is a zoom: framed as none, as `scale` is.
+    for s in [0.5, 2.0] {
+        for fit in [Fit::Cover, Fit::Contain] {
+            assert_eq!(held(s, s).frame(vertical, fit).0, vertical);
+        }
+    }
+
+    // Every stretch, both fits: the part said to be shown is what the drawn picture leaves inside the frame; the
+    // shown part stretched is the frame's shape wherever the picture covers the frame; the crop is
+    // `aspect * sy / sx` wherever the drawn picture is exactly the frame; the part both axes share is a zoom; and
+    // with none shared no crop of another shape leaves fewer bars, nor, leaving as few, hangs less over the edge.
+    let factors = [0.25, 0.5, 0.75, 0.9, 1.0, 1.1, 4.0 / 3.0, 2.0, 10.0];
+    for fit in [Fit::Cover, Fit::Contain, Fit::Blur] {
+        for cut_first in [false, true] {
+            for sx in factors {
+                for sy in factors {
+                    for aspect in [vertical, 1.0, 0.8, wide] {
+                        let case = format!("{fit:?} {cut_first} {sx} {sy} {aspect}");
+                        let stretch = FramingStretch {
+                            stretch: (sx, sy),
+                            cover_cut_first: cut_first,
+                        };
+                        let (crop, seen) = stretch.frame(aspect, fit);
+                        let (w, h) = drawn(crop, aspect, fit, cut_first, (sx, sy));
+                        let shown = |d: f64| if d > 1.0 + 1e-9 { 1.0 / d } else { 1.0 };
+                        assert!(near2(seen, (shown(w), shown(h))), "{case}: {seen:?} {w} {h}");
+                        if w >= 1.0 - 1e-9 && h >= 1.0 - 1e-9 {
+                            assert!(near(crop * seen.0 / seen.1 * sx / sy, aspect), "{case}");
+                        }
+                        if near2((w, h), (1.0, 1.0)) {
+                            assert!(near(crop, aspect * sy / sx), "{case}");
+                        }
+                        let shared = if sx >= 1.0 && sy >= 1.0 {
+                            sx.min(sy)
+                        } else if sx <= 1.0 && sy <= 1.0 {
+                            sx.max(sy)
+                        } else {
+                            1.0
+                        };
+                        let rest = FramingStretch {
+                            stretch: (sx / shared, sy / shared),
+                            cover_cut_first: cut_first,
+                        };
+                        assert!(near(crop, rest.frame(aspect, fit).0), "{case}: the shared part is a zoom");
+                        if shared != 1.0 {
+                            continue;
+                        }
+                        for other in [
+                            aspect * 0.5,
+                            aspect * 0.8,
+                            aspect,
+                            aspect * 1.25,
+                            aspect * 2.0,
+                            aspect * sy / sx,
+                        ] {
+                            let (ow, oh) = drawn(other, aspect, fit, cut_first, (sx, sy));
+                            let bars = |a: f64, b: f64| a.min(1.0) * b.min(1.0);
+                            let over = |a: f64, b: f64| a.max(1.0) * b.max(1.0);
+                            assert!(bars(ow, oh) <= bars(w, h) + 1e-9, "{case}: {other} leaves fewer bars");
+                            if near(bars(ow, oh), bars(w, h)) {
+                                assert!(over(ow, oh) >= over(w, h) - 1e-9, "{case}: {other} hangs less over");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where a stretch hangs part of the crop over the frame, the window is placed by the part the frame shows: a
+/// subject at the edge of the best 9:16 window is cut by a 1.33 stretch under Cover, so the window moves to keep
+/// it in the middle that is shown; across the window, content the stretch hangs above or below the frame counts
+/// for nothing.
+#[test]
+fn a_stretched_crop_is_placed_by_the_part_the_frame_shows() {
+    let map = map_with_column_band(48, 4, 8);
+    let vertical = 1080.0 / 1920.0;
+    let keep = vertical / (16.0 / 9.0);
+    let (crop, seen) = FramingStretch {
+        stretch: (4.0 / 3.0, 1.0),
+        cover_cut_first: false,
+    }
+    .frame(vertical, Fit::Cover);
+    let shown_from = |c: &CropFrame| c.left + 0.5 * (1.0 - seen.0) * keep;
+    let plain = map.crop_for(1920, 1080, crop).unwrap();
+    assert!(
+        shown_from(&plain) > 4.0 / 48.0 + 0.01,
+        "the plain window shows part of the subject: {plain:?}"
+    );
+    let placed = map.crop_seen(1920, 1080, crop, seen).unwrap();
+    assert!(
+        (placed.left + placed.right - (1.0 - keep)).abs() < 1e-9,
+        "the same width: {placed:?}"
+    );
+    assert!(shown_from(&placed) <= 4.0 / 48.0 + 1.0 / 240.0, "{placed:?}");
+    assert!(placed.left < plain.left);
+
+    // Two subjects: one high on the left, one at mid height on the right, the left one brighter. Showing all of the
+    // height the window goes left; a stretch of the height hangs the top over the frame, so it goes right.
+    let (cols, rows) = (48, 24);
+    let mut cells = vec![0.0f32; cols * rows];
+    for r in 0..3 {
+        for c in 4..10 {
+            cells[r * cols + c] = 3.0;
+        }
+    }
+    for r in 10..14 {
+        for c in 38..44 {
+            cells[r * cols + c] = 1.0;
+        }
+    }
+    let two = SalienceMap::new(cols, rows, cells);
+    assert!(two.crop_seen(1920, 1080, vertical, (1.0, 1.0)).unwrap().offset < 0.0);
+    let (crop, seen) = FramingStretch {
+        stretch: (1.0, 4.0 / 3.0),
+        cover_cut_first: false,
+    }
+    .frame(vertical, Fit::Cover);
+    assert_eq!(crop, vertical);
+    assert!(two.crop_seen(1920, 1080, crop, seen).unwrap().offset > 0.0);
+}
+
+/// The stretch a clip is framed for is the one it holds: none for a clip with no stretch, keys at 1 or a stretch
+/// that moves (no one shape lands on the frame); the held value of its keys; and whether its chain cuts a Cover
+/// fit before stretching (a mask).
+#[test]
+fn a_clip_is_framed_for_the_stretch_it_holds() {
+    let mut clip = clip_at(0.0, 4.0);
+    assert_eq!(FramingStretch::of(&clip), FramingStretch::NONE);
+    clip.transform.scale_x = 1.5;
+    let held = FramingStretch {
+        stretch: (1.5, 1.0),
+        cover_cut_first: false,
+    };
+    assert_eq!(FramingStretch::of(&clip), held);
+    clip.mask = Some(Mask::default());
+    assert!(FramingStretch::of(&clip).cover_cut_first);
+    clip.mask = None;
+    clip.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 0.5), PropertyKey::new(2.0, 0.5)]);
+    assert_eq!(FramingStretch::of(&clip).stretch, (1.5, 0.5));
+    clip.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 0.5), PropertyKey::new(2.0, 0.8)]);
+    assert_eq!(FramingStretch::of(&clip), FramingStretch::NONE);
+    clip.set_property_keys(Property::ScaleY, Vec::new());
+    clip.transform.scale_x = 1.0;
+    clip.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(2.0, 1.0)]);
+    assert_eq!(FramingStretch::of(&clip), FramingStretch::NONE);
+}
+
 fn seg(start: f64, end: f64, text: &str) -> TranscriptSegment {
     TranscriptSegment {
         start,

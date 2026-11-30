@@ -62,7 +62,9 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   silence analysis (`EDGE_SILENCE_MARGIN`); pairs without analysis are not guessed (all unjudged = `skipped`, some = one
   tip counting them). (`sounding clips meeting on a lane`)
 - `jump_cut` (tip): one asset resuming on a video lane more than a frame and at most `JUMP_MAX_SOURCE_GAP` (8 s) later,
-  no transition, no scene change between, no reframing (`PUNCH_IN_SCALE`, move, crop, keyed transform, other 360 view);
+  no transition, no scene change between, no reframing (`PUNCH_IN_SCALE` of the drawn size per axis, zoom times that
+  axis's stretch, `size_jump`: a zoom and a stretch are judged together, so ones that cancel are the same framing; move, crop,
+  keyed transform, other 360 view);
   a live behaviour is a look over the same framing and does not count; `reframed` reads the clips' keys, not
   `is_animated`. (`one asset's footage resuming`)
 - `stale_captions`: the model keeps no caption options/revision stamp, so it compares words; only generated captions whose
@@ -400,6 +402,10 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   every cap until the compositor draws the one-stage picture with parity cases. A still sampling a keyed pose to identity,
   a moving zoom, zoom out under Contain, a same-shape Cover clip that moves/zooms out, masked or vignetted clips stay
   `Fitted` (so a webcam PiP over 16:9 keeps drawing). (`A zoom that is part of the fit is refused`)
+- A stretch (`Transform.scale_x` / `scale_y`) is refused whatever the caps: `Unsupported::Stretch(layer)` (kind `stretch`) in
+  both modes when the sampled `PlanLayer.transform.is_stretched()` or `Animated.stretches` (a moving one, every frame, also
+  where it samples to 1, 1); keys at 1 throughout refuse nothing; a moving stretch's chain is an unmeasured route. Lifting it
+  is the GPU package's (drawing + parity cases). (`A stretch is refused whatever the caps`)
 - `LayerGeometry` is unchanged (still fit-then-zoom, also `layer-geometry.ts`); drawing folded fits needs a one-stage
   `LayerGeometry` (`scaled` = folded box, `keep` = centred window), the port and corpus following, parity on both FFmpegs.
   (`is **unchanged**`)

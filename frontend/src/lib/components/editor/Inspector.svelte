@@ -40,7 +40,7 @@
 	import { planLook } from '#lib/looks';
 	import { SVG_PRESETS, svgDisplayName, takesParam } from '#lib/svg-titles';
 	import { tick, untrack } from 'svelte';
-	import { needsCrop } from '#lib/smart-crop';
+	import { framedAspect, framingStretchOf, needsCrop } from '#lib/smart-crop';
 	import { EASING_CHOICES, easingId } from '#lib/easing';
 	import {
 		channelOf,
@@ -89,6 +89,8 @@
 		keyRefusal,
 		keyRemoval,
 		onClipAt,
+		stretchNote,
+		stretchWords,
 		transformKeyRows,
 		transformSummary,
 		type TransformKeyRow,
@@ -117,6 +119,7 @@
 	/** Whether the longer explanation under a one-line note is showing (the selection's, the detached sound's). */
 	let showSelectionWhy = $state(false);
 	let showDetachedWhy = $state(false);
+	let showStretchWhy = $state(false);
 	/** Rename the title clip the name field took focus on (one edit; an unchanged name writes nothing). */
 	function renameTitle({ scope: at, text }: { scope: Edit; text: string }) {
 		const c = clipOf(at);
@@ -301,8 +304,11 @@
 	function refuseOffClip(c: Clip, playhead: number) {
 		if (keyRefusal(c, playhead)) throw new Error(OFF_CLIP_EDIT);
 	}
-	/** Every moment the pose is keyed at, whichever way (the bundle's *Keyframe at playhead*, a number's own ◇). */
+	/** Every moment the pose is keyed at, whichever way (the bundle's *Keyframe at playhead*, a number's own ◇, the stretch's
+	 *  keys from the Keyframes panel). */
 	const keyRows = $derived(clip ? transformKeyRows(clip) : []);
+	/** The one line the Transform section has for the stretch (Scale X / Scale Y), which it has no rows for: null without one. */
+	const stretch = $derived(clip ? stretchNote(clip) : null);
 	// Every keyed number as the eased polyline the export draws, whichever of the legacy bundle and
 	// the numbers' own tracks drives it (`baseTransformAt`). The pose **without** the live behaviours: they ride on
 	// top (the Behaviours section), and what these sliders write is the pose, so a sway does not make the numbers
@@ -753,7 +759,10 @@
 	// are different shapes — a 16:9 interview headed for a 9:16 Reel loses most
 	// of its width, and which half survives is the whole question. When they
 	// already match there is nothing to choose, so say so instead of offering a
-	// button that would refuse.
+	// button that would refuse. The shape is the one the shot lands on: a held
+	// stretch changes it (`framedAspect`, the core's `FramingStretch`), so a 16:9
+	// shot stretched 1.33 wide in a 16:9 cut has a 4:3 window to choose, and a
+	// 4:3 anamorphic shot stretched back to 16:9 has none.
 	const deliveryAspect = $derived.by(() => {
 		const fmt = editor.timeline.format;
 		if (fmt?.width && fmt?.height) return fmt.width / fmt.height;
@@ -767,8 +776,13 @@
 		return v?.width && v?.height ? { w: v.width, h: v.height } : null;
 	});
 	const reframable = $derived(
-		!!shotAspect && !clip?.reframe && needsCrop(shotAspect.w, shotAspect.h, deliveryAspect)
+		!!clip &&
+			!!shotAspect &&
+			!clip.reframe &&
+			needsCrop(shotAspect.w, shotAspect.h, framedAspect(clip, deliveryAspect, editor.timeline.format?.fit ?? 'contain'))
 	);
+	/** The clip is framed for a stretch it holds: "already matches" is then the shape it lands on, not its own. */
+	const framedStretched = $derived(!!clip && framingStretchOf(clip).stretch.some((s) => s !== 1));
 	const hasCrop = $derived(
 		tf.crop_left > 0 || tf.crop_right > 0 || tf.crop_top > 0 || tf.crop_bottom > 0
 	);
@@ -1703,6 +1717,27 @@
 				</InspectorSection>
 	{:else if id === 'transform'}
 				<InspectorSection title="Transform" summary={transformSummary(clip, tf)}>
+				{#if stretch}
+					<!-- The stretch has no rows here yet (they come with its controls): one line says it is there and offers to take it
+					     off; how to change it is behind More, a button (`aria-expanded`), not a tooltip a keyboard cannot reach. -->
+					<div data-stretch-note style="display:flex;align-items:flex-start;gap:8px;margin:0 0 6px">
+						<p style="flex:1;min-width:0;font-size:12px;line-height:1.45;color:var(--text-muted);margin:2px 0 0">
+							{stretch}
+							<button type="button" class="more" aria-expanded={showStretchWhy} aria-controls="stretch-why" onclick={() => (showStretchWhy = !showStretchWhy)}
+								>{showStretchWhy ? 'Less' : 'More'}</button
+							>
+						</p>
+						<Btn size="sm" pending={editor.locked} onclick={() => run(() => editor.resetStretch(clip.id))}>Reset stretch</Btn
+						>
+					</div>
+					{#if showStretchWhy}
+						<p id="stretch-why" style="font-size:12px;line-height:1.45;color:var(--text-muted);margin:0 0 6px">
+							Scale X and Scale Y scale the picture's width and height apart, on top of Scale. Key them in the Keyframes panel;
+							Reset stretch puts both back to 1 and takes out their keys. The Preview draws no box on a stretched clip, so set
+							its position, scale, rotation and opacity here.
+						</p>
+					{/if}
+				{/if}
 				{@render rangeRow('Scale', tf.scale, { min: 0.1, max: 2, step: 0.05, neutral: DEFAULT_TRANSFORM.scale, ...PERCENT }, (v, at) =>
 					setTf({ scale: v }, at), 'scale', liveTf((v) => ({ scale: v })))}
 				{@render rangeRow('Position X', tf.pos_x, { min: -0.5, max: 0.5, step: 0.01, neutral: DEFAULT_TRANSFORM.pos_x }, (v, at) =>
@@ -1769,7 +1804,9 @@
 					<div style="font:var(--type-caption);color:var(--text-muted);margin:-2px 0 6px">
 						{clip.reframe
 							? 'A 360 clip is framed by its virtual camera, above.'
-							: 'This shot already matches the project frame.'}
+							: framedStretched
+								? 'Stretched as it is, this shot already lands on the project frame.'
+								: 'This shot already matches the project frame.'}
 					</div>
 				{/if}
 				{@render rangeRow('Left', tf.crop_left, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_left }, (v, at) => setTf({ crop_left: v }, at), undefined, liveTf((v) => ({ crop_left: v })))}
@@ -1955,7 +1992,7 @@
 								<span style="flex:1 1 96px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 									>{Math.round(k.scale * 100)}% · ({k.pos_x.toFixed(2)},{k.pos_y.toFixed(2)}) · {Math.round(
 										k.rotation
-									)}° · {Math.round(k.opacity * 100)}%</span
+									)}° · {Math.round(k.opacity * 100)}%{k.stretch ? ` · stretch ${stretchWords(k.stretch)}` : ''}</span
 								>
 								{#if i < keyRows.length - 1}
 									{@const current = easingId(k.easing)}

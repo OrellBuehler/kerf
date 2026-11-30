@@ -17,9 +17,11 @@ import {
 	toFraction,
 	MaskGesture,
 	MASK_REFUSED_ANIMATED,
+	MASK_REFUSED_STRETCHED,
 	featherKnobOffset,
 	type MaskSnap
 } from './mask-handles';
+import { STRETCH_PROPERTIES, TRANSFORM_PROPERTIES, transformAnimated } from './channels';
 import { geometryOf, layersAt, pictureBox, type Canvas } from './transform-handles';
 import { DEFAULT_MASK, DEFAULT_TRANSFORM, type Asset, type Clip, type Mask, type Timeline, type Transform } from './types';
 
@@ -295,6 +297,94 @@ describe('where the handles are refused', () => {
 		expect(coverOverflows([1440, 1080], [1920, 1080], tf())).toBe(true);
 		expect(coverOverflows([3840, 2160], [1920, 1080], tf({ crop_left: 0.2 }))).toBe(true);
 		expect(coverOverflows(null, [1920, 1080], tf())).toBe(true);
+		// The crop alone counts, as `cover_overflows` reads only it: a zoom, a move or a stretch changes nothing.
+		for (const src of [[3840, 2160], [1440, 1080]] as [number, number][]) {
+			const plain = coverOverflows(src, [1920, 1080], tf());
+			expect(coverOverflows(src, [1920, 1080], tf({ scale: 2, pos_x: 0.3, rotation: 45, scale_x: 0.4, scale_y: 3 }))).toBe(plain);
+		}
+	});
+
+	test('the engine`s overflow test reads the crop and the frame alone', () => {
+		const geometry = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/layer_geometry.rs'), 'utf8');
+		const body = /pub fn cover_overflows\([\s\S]*?\n\}/.exec(geometry)![0];
+		expect(body).toContain('crop_window(iw, ih, tf, Subsampling::YUV420)');
+		expect([...body.matchAll(/\btf\b/g)].length).toBe(2);
+	});
+
+	test('a stretched clip, held or moving, is refused: its mask is cut on a stretched picture the page does not place', () => {
+		const stretched = clip({ transform: tf({ scale_x: 1.5 }), mask: mask() });
+		const g = geometryOf([1920, 1080], [1, 1], W169, stretched.transform!)!;
+		for (const canvas of [W169, cover]) {
+			expect(maskRefusal(stretched, [1920, 1080], canvas, g)).toBe(MASK_REFUSED_STRETCHED);
+			expect(maskRefusal(stretched, [1440, 1080], canvas)).toBe(MASK_REFUSED_STRETCHED);
+		}
+		const keyed = (values: number[]) =>
+			clip({ mask: mask(), channels: [{ prop: 'scale_y', keys: values.map((value, i) => ({ time: i * 2, value })) }] });
+		// Held by its keys, or moving.
+		expect(maskRefusal(keyed([0.8, 0.8]), [1920, 1080], W169)).toBe(MASK_REFUSED_STRETCHED);
+		expect(maskRefusal(keyed([1, 2]), [1920, 1080], W169)).toBe(MASK_REFUSED_STRETCHED);
+		// Keys at 1 throughout draw no stretch: drawn, as an animated transform (refused only where letterboxed).
+		expect(maskRefusal(keyed([1, 1]), [1920, 1080], W169, geometryOf([1920, 1080], [1, 1], W169, tf())!)).toBeNull();
+		expect(maskRefusal(keyed([1, 1]), [1440, 1080], W169, geometryOf([1440, 1080], [1, 1], W169, tf())!)).toBe(MASK_REFUSED_ANIMATED);
+		// And the layer at the playhead says so, for the page.
+		const asset: Asset = {
+			id: 'a',
+			path: '/a.mp4',
+			name: 'a.mp4',
+			duration: 60,
+			imported_at: '',
+			streams: [{ index: 0, kind: 'video', codec: 'h264', width: 1920, height: 1080, pix_fmt: 'yuv420p' }]
+		};
+		const [layer] = layersAt({ tracks: [{ id: 'v1', kind: 'video', name: 'V1', clips: [stretched] }] }, [asset], W169, 1);
+		expect(layer.stretched).toBe(true);
+	});
+
+	test('the engine cuts the mask after a stretch that holds still and before one that moves', () => {
+		const chain = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/engine/cli/video_chain.rs'), 'utf8');
+		const held = chain.indexOf('p.extend(held_stretch.map(|s| stretch_scale(');
+		const cut = chain.indexOf('(Some(mask), None) => p.push(mask_filter(mask)),');
+		const moving = chain.indexOf('if stretch_moves {\n        if p.last()');
+		expect(held).toBeGreaterThan(0);
+		expect(held).toBeLessThan(cut);
+		expect(cut).toBeLessThan(moving);
+		const still = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/engine/cli/still_graph.rs'), 'utf8');
+		const stillHeld = still.indexOf('p.push(stretch_scale(zoom.as_deref()');
+		const stillCut = still.indexOf('if let Some(mask) = mask {\n        p.push(mask_filter(mask));');
+		const stillMoving = still.indexOf('p.extend(stretch_box((&fx, &fy), bound, false));');
+		expect(stillHeld).toBeGreaterThan(0);
+		expect(stillHeld).toBeLessThan(stillCut);
+		expect(stillCut).toBeLessThan(stillMoving);
+	});
+
+	test('the zoom rule is `fit_order`s Uncropped for a clip with a mask, which a stretch never reaches', () => {
+		const clipRs = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/model/clip.rs'), 'utf8');
+		const body = /pub fn fit_order\([\s\S]*?\n {4}\}/.exec(clipRs)![0];
+		// A moving stretch is Fitted and a held one reveals as a zoom: both stretched, so refused before the zoom rule.
+		expect(body).toContain('|| self.zoom_animated() || self.stretch_moves()');
+		expect(body).toContain('let stretched = self.held_stretch()');
+		// A mask is picture-relative: an overflowing cover is Fitted, so only a same-shape one held zoomed in is Uncropped.
+		expect(body).toContain('let picture_relative = self.mask.is_some()');
+		expect(body).toContain('if cover_overflows && picture_relative {');
+		const zoomed = clip({ transform: tf({ scale: 1.5, scale_x: 2 }), mask: mask() });
+		expect(maskRefusal(zoomed, [3840, 2160], cover)).toBe(MASK_REFUSED_STRETCHED);
+	});
+
+	test('a transform is animated by its keys, the stretch`s included, or a behaviour: `Clip::is_animated`', () => {
+		const clipRs = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/model/clip.rs'), 'utf8');
+		const body = /pub fn is_animated\(&self\) -> bool \{([\s\S]*?)\n {4}\}/.exec(clipRs)![1];
+		expect(body.replace(/\s+/g, '')).toBe('Property::TRANSFORM.iter().chain(&Property::STRETCH).any(|p|self.is_driven(*p))');
+		const channelsRs = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/model/channels.rs'), 'utf8');
+		const list = (name: string) =>
+			[...new RegExp(`pub const ${name}: \\[Property; \\d+\\] = \\[([^\\]]*)\\];`).exec(channelsRs)![1].matchAll(/Property::(\w+)/g)].map((m) =>
+				m[1].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
+			);
+		expect(list('TRANSFORM')).toEqual([...TRANSFORM_PROPERTIES]);
+		expect(list('STRETCH')).toEqual([...STRETCH_PROPERTIES]);
+		// A behaviour never drives the stretch (`behaves` is for `is_transform()` numbers): its keys alone animate it.
+		for (const prop of STRETCH_PROPERTIES) {
+			expect(transformAnimated(clip({ channels: [{ prop, keys: [{ time: 0, value: 1 }] }] }))).toBe(true);
+		}
+		expect(transformAnimated(clip({ transform: tf({ scale_x: 1.5 }) }))).toBe(false);
 	});
 
 	test('only a same-shape Fill & crop picture held zoomed in is refused', () => {

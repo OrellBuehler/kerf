@@ -242,6 +242,7 @@ import { normalize, pruneSelection, type PickMode, type Modifiers, type Selectio
 import { collapsed, pickAsset as pickAssetSelection, restrictToVisible, selectionOf } from './bin-selection';
 import { tagsSignature } from './tag-ui';
 import { clickSelectLinked } from './link-ui';
+import { stretchResetEdits } from './inspector-summary';
 import { locateIndex, withLinkPartners } from './link-groups';
 
 /** What an edit refused for the page's own reasons says while a proposal is being previewed. */
@@ -1539,6 +1540,11 @@ class EditorState {
 	}
 	clearKeyframes(clipId: string) {
 		return this.#apply(() => clearKeyframes(clipId));
+	}
+	/** *Reset stretch*: the clip's Scale X / Scale Y back to 1 and their keys taken out, as ONE revision
+	 *  (`stretchResetEdits` through `apply_edits`). */
+	async resetStretch(clipId: string) {
+		await this.applyEdits(stretchResetEdits(clipId), 'Reset stretch');
 	}
 	setReframe(clipId: string, patch: Partial<Reframe>) {
 		return this.#apply(() => setReframe(clipId, patch));

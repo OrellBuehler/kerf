@@ -15,6 +15,7 @@
 		geometryOf,
 		layersAt,
 		movePose,
+		otherBoxes,
 		pictureBox,
 		readout,
 		ROTATE_STEP,
@@ -26,6 +27,7 @@
 		sweep,
 		toBase,
 		topLayerAt,
+		TRANSFORM_REFUSED_STRETCHED,
 		type Box,
 		type Chrome,
 		type Edge,
@@ -61,7 +63,10 @@
 	const rect = $derived(containRect(canvas.width / canvas.height, frameAspect));
 	const layers = $derived(active ? layersAt(editor.timeline, editor.assets, canvas, ui.time) : []);
 	const lockedTrack = (clipId: string) => editor.timeline.tracks.some((t) => t.locked && t.clips.some((c) => c.id === clipId));
-	const selected = $derived(layers.find((l) => l.clip.id === editor.selectedClipId && !lockedTrack(l.clip.id)) ?? null);
+	const picked = $derived(layers.find((l) => l.clip.id === editor.selectedClipId && !lockedTrack(l.clip.id)) ?? null);
+	// A stretched picture gets no box, since its geometry is not where the export draws it: a note says so instead.
+	const selected = $derived(picked && !picked.stretched ? picked : null);
+	const refused = $derived(picked?.stretched ?? false);
 
 	type Kind = 'move' | 'scale' | 'rotate' | 'crop';
 	type Drag = {
@@ -89,7 +94,7 @@
 	const box = $derived(live?.ghost ?? selected?.box ?? null);
 	const crop = $derived(selected ? croppable(selected.clip, canvas) : false);
 	$effect(() => {
-		shown = box !== null;
+		shown = box !== null || refused;
 	});
 
 	function release() {
@@ -140,6 +145,13 @@
 		const hit = topLayerAt(layers, (e.clientX - r.left) * k, (e.clientY - r.top) * k, (c) => lockedTrack(c.id));
 		if (!hit) return;
 		if (editor.selectedClipId !== hit.clip.id) editor.selectClip(hit.clip.id);
+		// A stretched picture has no box to move (`Layer.stretched`): the click selects it and stops here, so nothing
+		// under it is selected or moved.
+		if (hit.stretched) {
+			e.stopPropagation();
+			e.preventDefault();
+			return;
+		}
 		begin(e, hit, 'move');
 	}
 
@@ -151,7 +163,7 @@
 			return;
 		}
 		const at = toCanvas(d, e);
-		const snap = { on: ui.snap !== e.altKey, targets: snapTargets(canvas, layers.filter((l) => l.clip.id !== d.layer.clip.id).map((l) => l.box), chrome), threshold: 6 * d.k };
+		const snap = { on: ui.snap !== e.altKey, targets: snapTargets(canvas, otherBoxes(layers, d.layer.clip.id), chrome), threshold: 6 * d.k };
 		const start = d.layer.pose;
 		const b = d.layer.box;
 		let swept = d.swept;
@@ -254,6 +266,9 @@
 	>
 		<!-- A click on a picture selects its clip and can carry straight on into a move. -->
 		<div role="presentation" data-transform-hit onpointerdown={onHitDown} style="position:absolute;inset:0;pointer-events:auto"></div>
+		{#if refused}
+			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_STRETCHED}>Stretched: transform in the Inspector, stretch in Keyframes</span>
+		{/if}
 		{#if live}
 			{#each live.guides as g (`${g.axis}${g.at}`)}
 				<div
@@ -309,3 +324,23 @@
 		{/if}
 	</div>
 {/if}
+
+<style>
+	/* The mask handles' note, where theirs goes; theirs sits above this one when both show (`MaskHandles.svelte`). */
+	.note {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		height: 19px;
+		padding: 0 7px;
+		display: inline-flex;
+		align-items: center;
+		border-radius: var(--radius-sm);
+		font-size: 10px;
+		font-weight: 600;
+		white-space: nowrap;
+		color: var(--text-on-video);
+		background: color-mix(in srgb, var(--scrim) 60%, transparent);
+		pointer-events: auto;
+	}
+</style>

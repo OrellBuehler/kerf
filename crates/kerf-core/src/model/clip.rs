@@ -203,10 +203,13 @@ impl Clip {
     }
 
     /// True when any number of the clip's transform is keyed (the bundle's keys or a
-    /// property's own track) or moved by a live behaviour ([`Clip::behaves`]), i.e. the picture is
-    /// animated.
+    /// property's own track, the stretch's included) or moved by a live behaviour
+    /// ([`Clip::behaves`]), i.e. the picture is animated.
     pub fn is_animated(&self) -> bool {
-        Property::TRANSFORM.iter().any(|p| self.is_driven(*p))
+        Property::TRANSFORM
+            .iter()
+            .chain(&Property::STRETCH)
+            .any(|p| self.is_driven(*p))
     }
 
     /// True when the keyframes move the clip's *scale*, i.e. the picture the
@@ -269,8 +272,9 @@ impl Clip {
     /// nothing past the frame to reveal, so only a zoom in changes its chain.
     pub fn fit_order(&self, fit: Fit, cover_overflows: bool) -> FitOrder {
         // The identity transform is the fit alone, and a moving zoom is the chain's last stage,
-        // at the fit size: both keep the order they always had.
-        if (self.transform.is_identity() && !self.is_animated()) || self.zoom_animated() {
+        // at the fit size: both keep the order they always had. A stretch that moves is drawn at the
+        // fit size too, on a frame of its own (`engine::cli::stretch`).
+        if (self.transform.is_identity() && !self.is_animated()) || self.zoom_animated() || self.stretch_moves() {
             return FitOrder::Fitted;
         }
         let Some(scale) = self.held_scale().filter(|s| s.is_finite() && *s > 0.0) else {
@@ -289,7 +293,10 @@ impl Clip {
                     return FitOrder::Fitted;
                 }
                 let (px, py) = self.pan_extent();
-                let reveals = cover_overflows && ((scale - 1.0).abs() > 1e-9 || px > 1e-9 || py > 1e-9);
+                // (A held stretch reveals as a zoom does: a squash of the cover cropped to the frame first
+                // would leave bars where the picture goes on.)
+                let stretched = self.held_stretch().is_some_and(|s| s != (1.0, 1.0));
+                let reveals = cover_overflows && ((scale - 1.0).abs() > 1e-9 || stretched || px > 1e-9 || py > 1e-9);
                 if reveals || zooms_in {
                     FitOrder::Uncropped
                 } else {
@@ -364,7 +371,7 @@ impl Clip {
 
     /// Sample the (possibly animated) transform at `local` seconds from the
     /// clip's start: the static [`Transform`] with its animatable numbers
-    /// (scale / position / rotation / opacity) overridden by the interpolated
+    /// (scale / stretch / position / rotation / opacity) overridden by the interpolated
     /// value of every one that is keyed ([`Clip::property_at`]), with the clip's live behaviours
     /// applied on top. Used by the still / preview path, which cannot evaluate the export's per-frame
     /// expressions. An edit that writes keys samples [`Clip::base_transform_at`] instead.
@@ -374,6 +381,8 @@ impl Clip {
             return t;
         }
         t.scale = self.property_at(Property::Scale, local);
+        t.scale_x = self.property_at(Property::ScaleX, local);
+        t.scale_y = self.property_at(Property::ScaleY, local);
         t.pos_x = self.property_at(Property::PosX, local);
         t.pos_y = self.property_at(Property::PosY, local);
         t.rotation = self.property_at(Property::Rotation, local);

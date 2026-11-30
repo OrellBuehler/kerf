@@ -2409,6 +2409,10 @@ mod range_ops_tests;
 #[cfg(test)]
 mod review_tests;
 
+/// A clip's stretch (width and height scaled apart): one revision, refused whole, staged, keyed per axis.
+#[cfg(test)]
+mod stretch_tests;
+
 /// Task work with review off (it lands live, no proposal) and on, and the switch flipping with a
 /// proposal open.
 #[cfg(test)]

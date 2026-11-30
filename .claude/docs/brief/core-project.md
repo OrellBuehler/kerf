@@ -158,7 +158,9 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   `data-kerf-animate`; v10 `StreamInfo.color_range`; v11 animation `curves`; v12 `Delivery.fps`; v13
   `Timeline.thumbnails`;
   v14 `Clip.speed_ramp`; v15 `assets.tags` + `tag_edit`; v16 `AudioEffect::Denoise`; v17 `Clip.blend_mode`; v18
-  `Clip.stabilize`; v19 `assets.sound_effect`; v20 `Clip.behaviors`; v21 `StreamInfo.time_base`.
+  `Clip.stabilize`; v19 `assets.sound_effect`; v20 `Clip.behaviors`; v21 `StreamInfo.time_base`; v22 the stretch
+  (`Transform.scale_x` / `scale_y`, `Property::ScaleX` / `ScaleY`; set by `Project::set_transform_patch` /
+  `set_transform_at`, keyed by the channel ops).
 - `needed_to_read` is true where reads name the column (v1, v2, v4, v15, v19), false for `fonts` (reads tolerate
   its
   absence) so a write-protected v2 project opens as it is (`needed_to_read` says whether).
@@ -211,6 +213,14 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   crop per clip as one `Smart crop` revision; skips clips already the delivery shape and 360-reframed clips;
   writes no
   revision when nothing changes (`Split three ways for the lock-free pattern`).
+- A held stretch is framed for (`FramingStretch::of` on each job, `::frame(aspect, fit)`; plans carry the fit:
+  `SmartCropPlan.fit`, `FramingPlan.fits`): the chain fits then stretches, so a crop takes back only what the fit
+  leaves room for (Cover: a squash, crop `1/s` longer; Contain: a factor over 1, crop `s` shorter; `aspect * sy / sx`
+  where the picture then is the frame); a factor the fit leaves hanging over keeps the frame's shape, placed by the
+  middle shown (`SalienceMap::crop_seen`); the shared part is a zoom; a cut-first Cover chain frames the frame's shape.
+  A moving stretch is framed as none (limit). No stretch: bit for bit as before. A delivery framing made before a stretch
+  waits for the next framing pass; the project-frame smart crop skips a clip already landing on the frame and keeps its old crop
+  (only Reset crop clears it) (`A held stretch is framed for`).
 - Multi-format: `Clip.framings` keeps a crop per delivery shape (keyed by reduced `Delivery::ratio`);
   `Timeline::for_delivery` renders the cut at another frame by changing the timeline, not the graph. A clip with
   no framing
