@@ -341,7 +341,7 @@ mod tests {
     /// The box's corners, evaluated as FFmpeg evaluates them, stretch the padded picture about its centre
     /// by the curve's value at the time of the frame `perspective` counts.
     #[test]
-    fn the_boxs_corners_are_the_curve_at_the_frames_time() {
+    fn the_corners_of_the_frame_are_the_curve_at_the_frames_time() {
         let mut c = clip();
         c.timeline_start = 2.0;
         c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 0.5), PropertyKey::new(1.0, 2.0)]);
