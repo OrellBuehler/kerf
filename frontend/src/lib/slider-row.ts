@@ -30,6 +30,16 @@ export interface RowSpec {
 /** Width of a row's number column, px: `10.00s` and `-1.00×` in the row's mono type, with room for `100.00s`. */
 export const NUMBER_COL = 60;
 
+/** px: a labelled row narrower than this stacks — its label and number on one line, the slider the whole width under
+ *  them — so the travel is not squeezed to a few pixels at a panel's minimum (it was 46 px in a 250 px Inspector). At
+ *  this width a row on one line still has about 100 px of track (72 label, 60 number, 24 slot, three 8 px gaps).
+ *  `SliderRow.svelte`'s container query says the same number. */
+export const STACK_BELOW = 280;
+
+/** The Inspector's row for what is not a slider (a field, a select, a read-out): the slider rows' columns — label,
+ *  control, number, keyframe slot — so a field's label and edges line up with the sliders around it. */
+export const ROW_GRID = `display:grid;grid-template-columns:72px minmax(0,1fr) ${NUMBER_COL}px 24px;align-items:center;column-gap:8px;padding:3px 0`;
+
 /** The units rows are shown in, to spread into a spec: a fraction as a percentage, an angle, a rate, a time. */
 export const PERCENT = { scale: 100, digits: 0, unit: '%' } as const;
 export const DEGREES = { digits: 0, unit: '°' } as const;

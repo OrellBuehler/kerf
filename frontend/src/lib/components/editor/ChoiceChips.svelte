@@ -1,11 +1,13 @@
 <script lang="ts" generics="T extends string | number">
 	// A radio group drawn as chips: one tab stop, the arrows move through it (`roving`), the chosen chip is
 	// `aria-checked`. `follow: false` is for a choice that is expensive to make (Proxy size rebuilds every
-	// proxy): the arrows only move focus and Space / Enter choose.
+	// proxy): the arrows only move focus and Space / Enter choose. Each chip is the kit's `Chip` (`.k-chip`): one
+	// height, one on look and one off look with every other chip in the panels; an option that cannot be chosen is
+	// `disabled` (out of the tab order and the arrows' way), `pending` holds the whole row while an edit is in flight
+	// without dropping focus.
+	import Chip from './Chip.svelte';
 	import { roving } from '#lib/roving';
 	import { tabStop } from '#lib/menu-nav';
-	import { chip } from '#lib/settings-ui';
-	import { tip } from '#lib/tip';
 
 	let {
 		label,
@@ -13,6 +15,7 @@
 		value,
 		onpick,
 		follow = true,
+		pending = false,
 		testid = undefined
 	}: {
 		label: string;
@@ -20,6 +23,8 @@
 		value: T;
 		onpick: (value: T) => void;
 		follow?: boolean;
+		/** An edit is in flight: the chips ignore a press but keep focus. */
+		pending?: boolean;
 		/** `data-testid` is `<testid>-<value>`. */
 		testid?: string;
 	} = $props();
@@ -29,16 +34,15 @@
 
 <div role="radiogroup" aria-label={label} use:roving={{ follow }} style="display:flex;flex-wrap:wrap;gap:6px">
 	{#each options as o, i (o.value)}
-		<button
-			type="button"
+		<Chip
 			role="radio"
-			aria-checked={o.value === value}
+			pressed={o.value === value}
 			tabindex={i === stop ? 0 : -1}
 			data-testid={testid ? `${testid}-${o.value}` : undefined}
-			use:tip={o.hint}
+			title={o.hint}
 			disabled={o.disabled}
-			onclick={() => onpick(o.value)}
-			style="{chip(o.value === value)};{o.disabled ? 'opacity:.45;cursor:not-allowed' : ''}">{o.label}</button
+			{pending}
+			onclick={() => onpick(o.value)}>{o.label}</Chip
 		>
 	{/each}
 </div>

@@ -310,7 +310,9 @@
 /* ---------- Chip: a toggle in a row of choices ---------- */
 
 /* One height, one radius: a chip is for what is on or off (a look, a style, a shape); an action is a
-   `Btn`. `aria-pressed` is the on state, so the theme and the screen reader agree on it. */
+   `Btn`. `aria-pressed` is the on state, so the theme and the screen reader agree on it; a chip of a radio
+   group (`ChoiceChips`) is `role="radio"` and says it with `aria-checked`, in the same look. Off (`disabled`,
+   or `aria-disabled` while an edit is in flight) is the disabled ink, never a dimmed copy. */
 .k-chip {
 	display: inline-flex;
 	align-items: center;
@@ -343,15 +345,18 @@
 	background: var(--surface-active);
 	color: var(--text-primary);
 }
-.k-chip[aria-pressed='true'] {
+.k-chip[aria-pressed='true'],
+.k-chip[aria-checked='true'] {
 	border-color: var(--kerf-500);
 	background: color-mix(in srgb, var(--kerf-500) 22%, transparent);
 	color: var(--text-primary);
 }
-.k-chip[aria-pressed='true']:hover:not(:disabled):not([aria-disabled='true']) {
+.k-chip[aria-pressed='true']:hover:not(:disabled):not([aria-disabled='true']),
+.k-chip[aria-checked='true']:hover:not(:disabled):not([aria-disabled='true']) {
 	background: color-mix(in srgb, var(--kerf-500) 32%, transparent);
 }
-.k-chip[aria-pressed='true']:active:not(:disabled) {
+.k-chip[aria-pressed='true']:active:not(:disabled):not([aria-disabled='true']),
+.k-chip[aria-checked='true']:active:not(:disabled):not([aria-disabled='true']) {
 	background: color-mix(in srgb, var(--kerf-500) 42%, transparent);
 }
 .k-chip:disabled,
@@ -468,12 +473,207 @@
 	cursor: default;
 }
 
-/* The small caps label over a group of controls. */
+/* The small caps label over a group of controls, drawn by hand. Every heading is `SectionHead` now; this is
+   left for the library's Titles tab alone (`TitlesControls`, on another branch while this lands), and
+   `controls-kit-guard.test.ts` holds it to that one file. */
 .k-overline {
 	font: var(--type-overline);
 	letter-spacing: var(--tracking-caps);
 	text-transform: uppercase;
 	color: var(--text-muted);
+}
+
+/* ---------- SectionHead: the heading over a group of controls ---------- */
+
+/* One heading for every panel and dialog: small caps in the muted ink, a rule out to the edge (`data-rule`,
+   off in a dense spot) and whatever the heading carries at its end (a Reset, a count, a menu). One margin
+   above and below; none above the first thing in its box and none below the last, so a heading that is
+   the only thing in a bar or the top of a panel does not push it open. */
+.k-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	margin: 12px 0 8px;
+}
+.k-head:first-child {
+	margin-top: 0;
+}
+.k-head:last-child {
+	margin-bottom: 0;
+}
+.k-head-label {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-overline);
+	letter-spacing: var(--tracking-caps);
+	text-transform: uppercase;
+	color: var(--text-muted);
+}
+.k-head:not([data-rule]) > .k-head-label {
+	flex: 1 1 auto;
+}
+.k-head-rule {
+	flex: 1 1 0;
+	min-width: 8px;
+	height: var(--line-width);
+	background: var(--border-subtle);
+}
+
+/* ---------- NumberField: a number typed into a box ---------- */
+
+/* One box for a number in a row: 28 px, the mono face right-aligned, its unit inside the box after the digits,
+   in three widths (`xs` 58, `sm` 90, `tc` 110 for a time). The input fills the box, so a press anywhere in it
+   (the unit too, which lets the pointer through) puts the caret in; the unit sits in the input's right padding,
+   `--k-unit` characters wide. The edge is the quiet one at rest and the strong one under the pointer and while
+   typing, as the slider rows' number is; the focus ring is the box's, not the input's. An edit in flight
+   (`data-pending`: the input read-only and `aria-disabled`) changes nothing to the eye, as the Inspector's other
+   fields do not; `disabled`, for a real reason, is the disabled ink. */
+.k-num {
+	--k-num-w: 90px;
+	--k-num-pad: 7px;
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	box-sizing: border-box;
+	width: var(--k-num-w);
+	max-width: 100%;
+	height: var(--control-sm);
+	border: var(--line-width) solid var(--border-default);
+	border-radius: var(--radius-sm);
+	background: var(--surface-inset);
+	color: var(--text-primary);
+	transition:
+		background-color var(--dur-fast) var(--ease-out),
+		border-color var(--dur-fast) var(--ease-out);
+}
+.k-num[data-size='xs'] {
+	--k-num-w: 58px;
+	--k-num-pad: 5px;
+}
+.k-num[data-size='tc'] {
+	--k-num-w: 110px;
+}
+.k-num input {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	height: 100%;
+	margin: 0;
+	padding: 0 calc(var(--k-num-pad) + var(--k-unit, 0ch)) 0 var(--k-num-pad);
+	border: 0;
+	border-radius: inherit;
+	outline: none;
+	background: transparent;
+	color: inherit;
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+.k-num input::placeholder {
+	color: var(--text-muted);
+}
+.k-num-unit {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	right: var(--k-num-pad);
+	display: flex;
+	align-items: center;
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+	pointer-events: none;
+	user-select: none;
+}
+.k-num:hover:not([data-pending]):not(:has(input:disabled)),
+.k-num:has(input:focus) {
+	border-color: var(--border-strong);
+}
+.k-num:has(input:focus-visible) {
+	outline: var(--focus-outline);
+	outline-offset: var(--focus-offset);
+}
+.k-num[data-pending] input {
+	cursor: default;
+}
+.k-num:has(input:disabled) {
+	background: transparent;
+	border-color: var(--border-subtle);
+	color: var(--text-disabled);
+}
+.k-num:has(input:disabled) .k-num-unit {
+	color: var(--text-disabled);
+}
+
+/* ---------- Switch: an on / off setting ---------- */
+
+/* A checkbox drawn as a switch: a track with a knob that sits left when off and right, on the amber, when on. It is
+   still the native checkbox (`role="switch"`), so Space flips it and its label's click does too. The track's corners
+   follow the theme's roundness (a pill at the default, square at 0) and the knob is the theme's ink: muted on the
+   inset track when off, the label colour on the amber fill when on (pairs the contrast guard already holds). */
+.k-switch {
+	appearance: none;
+	-webkit-appearance: none;
+	position: relative;
+	flex: none;
+	box-sizing: border-box;
+	width: 28px;
+	height: 16px;
+	margin: 0;
+	border: var(--line-width) solid var(--border-strong);
+	border-radius: calc(var(--radius-sm) * 2);
+	background: var(--surface-inset);
+	cursor: inherit;
+	transition:
+		background-color var(--dur-fast) var(--ease-out),
+		border-color var(--dur-fast) var(--ease-out);
+}
+.k-switch::before {
+	content: '';
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 2px;
+	aspect-ratio: 1;
+	border-radius: calc(var(--radius-sm) * 1.5);
+	background: var(--text-muted);
+	transition:
+		transform var(--dur-fast) var(--ease-out),
+		background-color var(--dur-fast) var(--ease-out);
+}
+.k-switch:checked {
+	border-color: var(--kerf-500);
+	background: var(--kerf-500);
+}
+.k-switch:checked::before {
+	transform: translateX(12px);
+	background: var(--text-on-accent);
+}
+.k-switch:hover:not(:disabled):not([aria-disabled='true']):not(:checked) {
+	background: var(--surface-hover);
+}
+.k-switch:hover:not(:disabled):not([aria-disabled='true']):not(:checked)::before {
+	background: var(--text-secondary);
+}
+.k-switch:disabled,
+.k-switch[aria-disabled='true'] {
+	border-color: var(--border-subtle);
+	background: transparent;
+}
+.k-switch:disabled::before,
+.k-switch[aria-disabled='true']::before {
+	background: var(--text-disabled);
+}
+@media (prefers-reduced-motion: reduce) {
+	.k-switch::before {
+		transition: none;
+	}
 }
 
 /* ---------- Workspace tabs ---------- */
