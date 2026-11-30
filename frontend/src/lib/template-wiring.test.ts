@@ -130,6 +130,16 @@ describe('the Inspector', () => {
 		expect(section).toContain('if (editor.busy) {');
 		expect(section).toMatch(/\$effect\(\(\) => \{\s*if \(editor\.busy \|\| held\.length === 0\) return;/);
 		expect(section).not.toMatch(/if \(editor\.locked\) return back/);
+		// The number box hands a number typed before the running edit to the section, which holds it (it does not drop it
+		// as a box with nothing to hold it would), and its promise settles when the held change is made.
+		const field = /<NumberField[\s\S]*?\/>/.exec(section)![0];
+		expect(field).toContain('pending={editor.locked}');
+		expect(field).toContain('whilePending="hand"');
+		expect(section).toContain('return new Promise<void>((done) => {');
+		expect(section).toContain('.finally(() => next.done?.())');
+		const box = read(`${EDITOR}NumberField.svelte`);
+		expect(box.match(/if \(pending && whilePending === 'drop'\)/g)?.length).toBe(2);
+		expect(box).toContain("whilePending = 'drop'");
 	});
 
 	test('an edit in flight keeps the focus: pending, never a native disabled', () => {

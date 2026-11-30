@@ -8,7 +8,8 @@
 	// did not change (`number-field.ts`, which has the tests). A write goes to what the field was on when it took focus
 	// (`scope`): the click that selects another clip blurs the field after the selection has moved. The box keeps
 	// showing the written value until `onCommit`'s promise settles, while it is still on what that went to. While an
-	// edit is in flight (`pending`) Enter and leaving write nothing.
+	// edit is in flight (`pending`) Enter and leaving write nothing, unless the host takes such a change to make it
+	// later (`whilePending="hand"`: a template's number is held until the edit in flight is done).
 	import { tip, type TipInput } from '#lib/tip';
 	import { NumberEdit, format, refusalText, sameScope, type NumberSpec } from '#lib/number-field';
 
@@ -28,6 +29,7 @@
 		placeholder = undefined,
 		disabled = false,
 		pending = false,
+		whilePending = 'drop',
 		id = undefined,
 		testid = undefined,
 		title = undefined,
@@ -64,6 +66,9 @@
 		disabled?: boolean;
 		/** An edit is in flight: read-only and `aria-disabled`, but it keeps keyboard focus (see `Btn`). */
 		pending?: boolean;
+		/** What Enter or leaving does with a number typed before the edit in flight began: `drop` it (the box goes back), or
+		 *  `hand` it to `onCommit` as any other, for a host that holds a change and makes it when that edit is done. */
+		whilePending?: 'drop' | 'hand';
 		id?: string;
 		testid?: string;
 		title?: TipInput;
@@ -119,8 +124,8 @@
 	};
 	function leave() {
 		editing = false;
-		// An edit in flight holds the field: what was typed before it began is dropped, as the fields it replaced did.
-		if (pending) {
+		// An edit in flight holds the field: what was typed before it began is dropped, unless the host holds it for later.
+		if (pending && whilePending === 'drop') {
 			text = edit.drop(spec);
 			return;
 		}
@@ -144,7 +149,7 @@
 			el.value = text;
 			el.select();
 		} else if (e.key === 'Enter') {
-			if (pending) {
+			if (pending && whilePending === 'drop') {
 				text = edit.abandon(spec);
 				el.value = text;
 				el.select();

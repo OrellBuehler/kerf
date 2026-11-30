@@ -228,6 +228,7 @@
 							snap={false}
 							read={(typed) => (valueRefusal(c, typed) === null ? Number(typed.trim()) : null)}
 							pending={editor.locked}
+							whilePending="hand"
 							scope={o.id}
 							onRefuse={(typed) => report(new Error(`${c.label}: ${valueRefusal(c, typed)}`))}
 							onCommit={(v, id) => writeNumber(c, v, id)}
