@@ -1119,4 +1119,32 @@ mod tests {
         );
         assert_eq!(live(&project), before, "the edit before it is undone");
     }
+
+    #[test]
+    fn nothing_under_the_lock_looks_at_the_lut_file_again() {
+        let (project, ids) = sample();
+        // The reader vouches for a file that is not there: were anything under the lock to open, parse or even stat it,
+        // the batch would fail.
+        let nowhere = std::env::temp_dir()
+            .join(format!("kerf-nowhere-{}", uuid::Uuid::new_v4().simple()))
+            .join("x.cube")
+            .to_string_lossy()
+            .into_owned();
+        let out = apply_reading(
+            &project,
+            json!({"ops": [
+                {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": "luts/film.cube"}},
+                {"tool": "set_grade", "args": {"clip_id": ids[1], "lut_path": "luts/film.cube", "lut_intensity": 0.3}},
+            ]}),
+            |_| Ok(nowhere.clone()),
+        )
+        .unwrap();
+        assert_eq!(out["staged"], true);
+        let staged = project.lock().unwrap().staged_timeline().unwrap().unwrap();
+        for (id, intensity) in [(&ids[0], 1.0), (&ids[1], 0.3)] {
+            let lut = lut_of(&staged, id).unwrap();
+            assert_eq!((lut.path.as_str(), lut.intensity), (nowhere.as_str(), intensity));
+        }
+        assert!(!std::path::Path::new(&nowhere).exists());
+    }
 }

@@ -376,10 +376,12 @@ pub(crate) fn apply_edits_now(
     apply_edits_within(project, ops, label, dry_run, Some(batch::USER_DEADLINE), read_lut)
 }
 
-/// A LUT file the page's batch names, read and checked as the GUI's own `set_grade` checks a newly chosen one
-/// (`color_lut::check_grade`, whose check is `inspect_lut`): once a file, with the project unlocked
-/// ([`batch::read_luts`]). The page's user picked the file, so the agent's workspace and local-file rules
-/// (`KerfMcp::lut_file`) are not this one's, as they are not the GUI `set_grade`'s.
+/// A LUT file the page's batch names, read and checked with the check the GUI's own `set_grade` makes of a newly
+/// chosen one (`color_lut::check_grade`, whose check is `inspect_lut`): once a file, with the project unlocked
+/// ([`batch::read_luts`]). Unlike that command, which skips the check when the clip keeps the path it has, a batch
+/// checks **every** non-empty `lut_path` it names (it does not know the clips before the lock): a caller leaves out a
+/// path it is not changing, as the looks do (`lut_intensity` alone). The page's user picked the file, so the agent's
+/// workspace and local-file rules (`KerfMcp::lut_file`) are not this one's, as they are not the GUI `set_grade`'s.
 fn read_lut(path: &str) -> Result<String, rmcp::ErrorData> {
     kerf_core::color_lut::inspect_lut(path)
         .map(|_| path.to_string())
@@ -1194,5 +1196,34 @@ mod tests {
             .iter()
             .all(|id| done.timeline.clip(id.parse().unwrap()).unwrap().grade.lut.is_some()));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn nothing_under_the_lock_looks_at_the_lut_file_again() {
+        let (project, ids) = sample();
+        // The reader vouches for a file that is not there: were anything under the lock to open, parse or even stat it,
+        // the batch would fail.
+        let nowhere = std::env::temp_dir()
+            .join(format!("kerf-nowhere-{}", Uuid::new_v4().simple()))
+            .join("x.cube")
+            .to_string_lossy()
+            .into_owned();
+        let done = apply_edits_within(
+            &project,
+            edits(json!([
+                {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": "/looks/film.cube"}},
+                {"tool": "set_grade", "args": {"clip_id": ids[1], "lut_path": "/looks/film.cube", "lut_intensity": 0.3}},
+            ])),
+            None,
+            false,
+            None,
+            |_| Ok(nowhere.clone()),
+        )
+        .unwrap();
+        for (id, intensity) in [(&ids[0], 1.0), (&ids[1], 0.3)] {
+            let lut = done.timeline.clip(id.parse().unwrap()).unwrap().grade.lut.clone().unwrap();
+            assert_eq!((lut.path.as_str(), lut.intensity), (nowhere.as_str(), intensity));
+        }
+        assert!(!std::path::Path::new(&nowhere).exists());
     }
 }
