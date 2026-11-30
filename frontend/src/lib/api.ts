@@ -6787,7 +6787,8 @@ export async function getSettings(): Promise<SettingsView> {
 			workspaces: readBrowserJson(WORKSPACES_KEY),
 			keybindings: readBrowserJson(KEYBINDINGS_KEY),
 			...harnessAgentSettings(),
-			editing: readBrowserJson(EDITING_KEY)
+			editing: readBrowserJson(EDITING_KEY),
+			looks: readBrowserJson(LOOKS_KEY)
 		});
 	}
 	return invoke<SettingsView>('get_settings');
@@ -6819,6 +6820,7 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsView> {
 			if ('keybindings' in patch) writeBrowserJson(KEYBINDINGS_KEY, patch.keybindings);
 			applyHarnessAgentSettings(patch);
 			if ('editing' in patch) writeBrowserJson(EDITING_KEY, patch.editing);
+			if ('looks' in patch) writeBrowserJson(LOOKS_KEY, patch.looks);
 		} catch {
 			// A private window with storage blocked still gets a working dialog.
 		}
@@ -6839,6 +6841,7 @@ const THEME_KEY = 'kerf.settings.theme';
 const WORKSPACES_KEY = 'kerf.settings.workspaces';
 const KEYBINDINGS_KEY = 'kerf.settings.keybindings';
 const EDITING_KEY = 'kerf.settings.editing';
+const LOOKS_KEY = 'kerf.settings.looks';
 const TIME_DISPLAY_KEY = 'kerf.settings.timeDisplay';
 const REOPEN_KEY = 'kerf.settings.reopenLastProject';
 const ASK_TAGS_KEY = 'kerf.settings.askTagsOnImport';
@@ -6989,6 +6992,7 @@ export async function resetSettings(): Promise<SettingsView> {
 				WORKSPACES_KEY,
 				KEYBINDINGS_KEY,
 				EDITING_KEY,
+				LOOKS_KEY,
 				TIME_DISPLAY_KEY,
 				REOPEN_KEY,
 				ASK_TAGS_KEY

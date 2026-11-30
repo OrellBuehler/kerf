@@ -180,6 +180,10 @@ pub struct Settings {
     /// when one is placed: `{ snap, still_seconds, title_seconds }`. Opaque like the rest: the
     /// frontend owns the shape and clamps what it reads.
     pub editing: Option<serde_json::Value>,
+    /// The looks the user saved (a clip's colour, grade and video effects, kept under a name to put on other clips):
+    /// `{ version, looks: [{ id, name, color, grade, effects }] }`. Opaque like the rest: the frontend owns the shape and
+    /// reads it field by field.
+    pub looks: Option<serde_json::Value>,
     // ---- agent / MCP server (owned by `mcp.rs`; keep together) ----
     /// Whether an agent's edits are held back for the user to review before they reach the cut
     /// (the default). The agent-facing `set_settings` tool cannot change it.
@@ -278,6 +282,7 @@ impl Default for Settings {
             workspaces: None,
             keybindings: None,
             editing: None,
+            looks: None,
             agent_review: true,
             mcp_enabled: true,
             mcp_addr: None,
@@ -358,6 +363,7 @@ pub struct SettingsView {
     pub workspaces: Option<serde_json::Value>,
     pub keybindings: Option<serde_json::Value>,
     pub editing: Option<serde_json::Value>,
+    pub looks: Option<serde_json::Value>,
     pub agent_review: bool,
     pub mcp_enabled: bool,
     pub mcp_addr: Option<String>,
@@ -394,6 +400,7 @@ impl SettingsView {
             workspaces: stored.workspaces.clone(),
             keybindings: stored.keybindings.clone(),
             editing: stored.editing.clone(),
+            looks: stored.looks.clone(),
             agent_review: stored.agent_review,
             mcp_enabled: stored.mcp_enabled,
             mcp_addr: stored.mcp_addr.clone(),
@@ -410,7 +417,7 @@ static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The keys a patch may carry — every field of [`Settings`] but `recent_projects`,
 /// which the app keeps itself.
-const KEYS: [&str; 21] = [
+const KEYS: [&str; 22] = [
     "cpu_percent",
     "auto_analysis",
     "proxy_size",
@@ -427,6 +434,7 @@ const KEYS: [&str; 21] = [
     "workspaces",
     "keybindings",
     "editing",
+    "looks",
     "agent_review",
     "mcp_enabled",
     "mcp_addr",
@@ -436,7 +444,7 @@ const KEYS: [&str; 21] = [
 
 /// Every key of the settings file this build understands: the patchable ones, the two the app
 /// keeps itself, and the retired `transcribe`. Any other key is kept as found ([`Settings::kept`]).
-const STORED_KEYS: [&str; 25] = [
+const STORED_KEYS: [&str; 26] = [
     "cpu_percent",
     "auto_analysis",
     "proxy_size",
@@ -454,6 +462,7 @@ const STORED_KEYS: [&str; 25] = [
     "workspaces",
     "keybindings",
     "editing",
+    "looks",
     "agent_review",
     "mcp_enabled",
     "mcp_addr",
@@ -983,6 +992,7 @@ mod tests {
         assert!(s.workspaces.is_none());
         assert!(s.keybindings.is_none());
         assert!(s.editing.is_none());
+        assert!(s.looks.is_none());
     }
 
     #[test]
@@ -1096,6 +1106,26 @@ mod tests {
         let cleared = merge(&merged, &serde_json::json!({"editing": null})).unwrap();
         assert!(cleared.editing.is_none());
         assert!(reset_keep(&merged).editing.is_none(), "a reset puts them back");
+    }
+
+    #[test]
+    fn saved_looks_round_trip_untouched_patch_alone_and_reset() {
+        let looks = serde_json::json!({"version": 1, "looks": [{"id": "l-00000000", "name": "Teal", "color": {"contrast": 1.1}}]});
+        let s = Settings {
+            looks: Some(looks.clone()),
+            ..Settings::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.looks, Some(looks.clone()));
+        assert_eq!(SettingsView::current(&back).looks, Some(looks.clone()));
+
+        let merged = merge(&Settings::default(), &serde_json::json!({ "looks": looks })).unwrap();
+        assert_eq!(merged.looks, Some(looks));
+        let other = merge(&merged, &serde_json::json!({"editing": {"snap": false}})).unwrap();
+        assert_eq!(other.looks, merged.looks, "another patch leaves the looks alone");
+        let cleared = merge(&merged, &serde_json::json!({"looks": null})).unwrap();
+        assert!(cleared.looks.is_none());
+        assert!(reset_keep(&merged).looks.is_none(), "a reset clears them, as it does the theme library");
     }
 
     /// `update_file` and `reset_file` put preferences into force in process-wide statics (the safe areas, the agent-review
@@ -1574,6 +1604,7 @@ mod tests {
             workspaces: Some(serde_json::json!({"active": "color"})),
             keybindings: Some(serde_json::json!({"version": 1, "bindings": {"tool.razor": ["B"]}})),
             editing: Some(serde_json::json!({"snap": false, "still_seconds": 8, "title_seconds": 4})),
+            looks: Some(serde_json::json!({"version": 1, "looks": [{"id": "l-00000000", "name": "Teal"}]})),
             agent_review: false,
             mcp_enabled: false,
             mcp_addr: Some("127.0.0.1:7788".to_string()),
