@@ -63,7 +63,7 @@
 	import { clipDuration } from '#lib/types';
 	import { timelineToSource } from '#lib/speed-ramp';
 	import type { PreviewDraft, SvgOverlay, TextOverlay } from '#lib/types';
-	import { dragRect, rectOf, rectPatch, roundRect, svgDisplayName, type Rect, type RectHandle } from '#lib/svg-titles';
+	import { dragRect, rectOf, rectPatch, roundRect, svgDisplayName, svgFrame, type Rect, type RectHandle } from '#lib/svg-titles';
 	import { boxPadding, containRect, dragPosition, inkBox, isVisibleAt, sampleOverlay, scaledSize, titleFamily } from '#lib/titles';
 	import { tip } from '#lib/tip';
 	import { draftHolds, draftTouches, titleMoveDraft, titleSizeDraft } from '#lib/preview-draft';
@@ -73,7 +73,17 @@
 	import { renderCanvas } from '#lib/transform-handles';
 	import { titleName, titleOf } from '#lib/title-clips';
 	import { svgPresetInfos } from '#lib/title-actions';
-	import { PLAIN_TITLE_NOTE, fitLines, plainTitleEdit, presetEdit, presetLines, presetText } from '#lib/title-editor';
+	import {
+		PLAIN_TITLE_NOTE,
+		artworkPoint,
+		drawnTitleText,
+		fitLines,
+		plainTitleEdit,
+		presetEdit,
+		presetLines,
+		presetText,
+		presetTextAnchor
+	} from '#lib/title-editor';
 	import type { SvgPresetInfo } from '#lib/types';
 
 	/** The dockview panel this is mounted in; absent when rendered on its own. */
@@ -809,7 +819,9 @@
 	// undo key undoes typing). It writes ONE edit when it is left — Enter, or focus going elsewhere in the window — and
 	// none on Escape. A window that loses focus keeps the field open. Only while the box is on screen: paused, no proposal
 	// previewed; the field goes, unwritten, with its box.
-	type TextEdit = { kind: 'title' | 'svg'; id: string; lines: 1 | 2; value: string; from: string };
+	/** `from` is what the field opened on (the text as it is drawn); `refused` the engine's reason the last try to leave
+	 *  it could not be written — the field stays open with what was typed. */
+	type TextEdit = { kind: 'title' | 'svg'; id: string; lines: 1 | 2; value: string; from: string; refused: string | null };
 	let textEdit = $state<TextEdit | null>(null);
 	/** What each preset takes (`list_svg_presets`, read once): whether its field has a second line. */
 	let presetInfos = $state<SvgPresetInfo[] | null>(null);
@@ -826,13 +838,15 @@
 	function openTitleEditor(o: TextOverlay) {
 		if (textEdit || tdrag || sdrag || ui.playing || holdForPreview()) return;
 		editor.selectOverlay(o.id);
-		textEdit = { kind: 'title', id: o.id, lines: 1, value: o.text, from: o.text };
+		// The text as drawtext draws it: a stored break (an agent's `Name\nRole`) is the space it is drawn as.
+		const value = drawnTitleText(o.text);
+		textEdit = { kind: 'title', id: o.id, lines: 1, value, from: value, refused: null };
 	}
 	function openSvgEditor(o: SvgOverlay) {
 		const lines = svgLines(o);
 		if (lines === 0 || textEdit || tdrag || sdrag || ui.playing || holdForPreview()) return;
 		const value = presetText(o, lines);
-		textEdit = { kind: 'svg', id: o.id, lines, value, from: value };
+		textEdit = { kind: 'svg', id: o.id, lines, value, from: value, refused: null };
 	}
 	/** The field takes the keyboard as it opens, everything selected (typing replaces it). */
 	const focusField = (el: HTMLInputElement | HTMLTextAreaElement) => {
@@ -846,29 +860,42 @@
 			box?.focus({ preventScroll: true });
 		});
 	}
-	/** Leave the field: with `write`, ONE edit if what it holds differs from the title it began on; without, nothing. */
+	/** What leaving the field would write, worked out before it closes: an edit, nothing (it draws what the title draws),
+	 *  or the engine's refusal. */
+	function planTextEdit(t: TextEdit): { run: () => Promise<unknown> } | { refused: string } | null {
+		if (t.value === t.from) return null;
+		if (t.kind === 'title') {
+			const o = editor.overlays.find((x) => x.id === t.id);
+			const text = o ? plainTitleEdit(o, t.value) : null;
+			return o && text !== null ? { run: () => editor.updateOverlay(o.id, { text }) } : null;
+		}
+		const o = editor.svgOverlays.find((x) => x.id === t.id);
+		const got = o ? presetEdit(o, t.value, t.lines) : null;
+		if (!o || !got) return null;
+		return 'refused' in got ? got : { run: () => editor.updateSvgOverlay(o.id, got.patch) };
+	}
+	/** Leave the field: with `write`, ONE edit if what it holds draws differently from the title; without, nothing. What
+	 *  the engine would refuse (a preset with no text, a line over its limit) keeps the field open with the reason. */
 	async function closeTextEdit(write: boolean, refocus = false) {
 		const t = textEdit;
 		if (!t) return;
+		const planned = write ? planTextEdit(t) : null;
+		if (planned && 'refused' in planned) {
+			textEdit = { ...t, refused: planned.refused };
+			return;
+		}
 		textEdit = null;
 		if (refocus) refocusBox(t);
-		if (!write || t.value === t.from) return;
-		if (holdForPreview()) return;
+		if (!planned || holdForPreview()) return;
 		try {
-			if (t.kind === 'title') {
-				const o = editor.overlays.find((x) => x.id === t.id);
-				const text = o ? plainTitleEdit(o, t.value) : null;
-				if (o && text !== null) await editor.updateOverlay(o.id, { text });
-			} else {
-				const o = editor.svgOverlays.find((x) => x.id === t.id);
-				const got = o ? presetEdit(o, t.value, t.lines) : null;
-				if (got && 'refused' in got) throw new Error(got.refused);
-				if (o && got) await editor.updateSvgOverlay(o.id, got.patch);
-			}
+			await planned.run();
 		} catch (err) {
 			report(err);
 		}
 	}
+	/** The note under a field: why it could not be written, else what it holds. */
+	const fieldNote = (t: TextEdit, note: string) =>
+		t.refused ? `Not written: ${t.refused}. Escape puts the title back.` : note;
 	function onFieldInput(e: Event) {
 		const el = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
 		if (!textEdit) return;
@@ -879,11 +906,12 @@
 			el.value = value;
 			el.setSelectionRange(Math.min(at, value.length), Math.min(at, value.length));
 		}
-		textEdit = { ...textEdit, value };
+		textEdit = { ...textEdit, value, refused: null };
 	}
 	function onFieldKey(e: KeyboardEvent) {
 		const t = textEdit;
-		if (!t || e.isComposing) return;
+		// A key that is part of an input method's composition (Enter choosing a candidate, Escape dropping it) is the IME's.
+		if (!t || e.isComposing || e.keyCode === 229) return;
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			e.stopPropagation();
@@ -1642,10 +1670,14 @@
 								{/each}
 							</div>
 							{#if textEdit?.kind === 'svg' && textEdit.id === svgBox.id}
-								<!-- The animated title's words, over its box: the text, and the subtitle on a second line where the preset draws one. -->
+								<!-- The animated title's words, where the preset draws them (its own layout, the artwork fitted into the
+								     box): the text, and the subtitle on a second line where the preset draws one. -->
+								{@const anchor = svgBox.preset ? presetTextAnchor(svgBox.preset.kind) : null}
+								{@const at = anchor ? artworkPoint(r, canvas, svgFrame(editor.timeline.format), anchor) : { x: r.x + r.width / 2, y: r.y + r.height / 2 }}
+								{@const start = anchor?.align === 'start'}
 								<div
 									data-svg-editor
-									style="position:absolute;left:{r.x * 100}%;top:{(r.y + r.height / 2) * 100}%;width:{Math.max(r.width, 0.3) * 100}%;transform:translateY(-50%);pointer-events:auto"
+									style="position:absolute;left:{at.x * 100}%;top:{at.y * 100}%;width:{(start ? Math.max(0.3, Math.min(0.6, 0.97 - at.x)) : 0.7) * 100}%;transform:{start ? 'none' : 'translate(-50%,-50%)'};pointer-events:auto"
 								>
 									<textarea
 										aria-label={textEdit.lines === 2 ? 'Animated title text, then its subtitle' : 'Animated title text'}
@@ -1659,7 +1691,9 @@
 										onblur={onFieldBlur}
 										style="display:block;width:100%;box-sizing:border-box;resize:none;overflow:hidden;margin:0;padding:0.4em 0.6em;border:1.5px solid var(--kerf-400);border-radius:2px;background:color-mix(in srgb,var(--scrim) 78%,transparent);color:var(--text-on-video);font-family:{titleFamily({ font: svgBox.preset?.params.font })};font-size:max(12px,4cqh);font-weight:600;line-height:1.3;white-space:pre"
 									></textarea>
-									<span class="edit-note">{textEdit.lines === 2 ? 'The second line is the subtitle; each is one line.' : 'One line.'}</span>
+									<span class="edit-note" data-refused={textEdit.refused ? '' : undefined}
+										>{fieldNote(textEdit, textEdit.lines === 2 ? 'The second line is the subtitle; each is one line.' : 'One line.')}</span
+									>
 								</div>
 							{/if}
 						{/if}
@@ -1690,7 +1724,7 @@
 											style="position:absolute;inset:0;width:100%;box-sizing:border-box;margin:0;padding:0;border:0;background:transparent;font:inherit;color:{ghostColor(o.color)}"
 										/>
 									</span>
-									<span class="edit-note">{PLAIN_TITLE_NOTE}</span>
+									<span class="edit-note" data-refused={textEdit.refused ? '' : undefined}>{fieldNote(textEdit, PLAIN_TITLE_NOTE)}</span>
 								</div>
 							{:else}
 							<div
@@ -1873,6 +1907,9 @@
 		color: var(--text-on-video);
 		background: color-mix(in srgb, var(--scrim) 70%, transparent);
 		pointer-events: none;
+	}
+	.edit-note[data-refused] {
+		box-shadow: inset 0 0 0 1.5px var(--orange-500);
 	}
 	.hud .dot {
 		flex: none;
