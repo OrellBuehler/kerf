@@ -68,7 +68,7 @@
 		larger.
 	{/snippet}
 	{#snippet now()}
-		<span data-testid="fast-gpu-status" style="display:block;margin-top:8px;color:var(--text-muted);font-family:var(--font-mono)">
+		<span data-testid="fast-gpu-status" style="display:block;color:var(--text-muted);font-family:var(--font-mono)">
 			{#if !fast || !fast.checked}
 				Checking this machine…
 			{:else if fast.available}
@@ -132,7 +132,7 @@
 		{#if gpuStatus}
 			<span
 				data-testid="gpu-preview-status"
-				style="display:block;margin-top:8px;color:var(--text-muted);font-family:var(--font-mono)"
+				style="display:block;color:var(--text-muted);font-family:var(--font-mono)"
 			>
 				{#if !gpuStatus.supported}
 					Not available here: {gpuStatus.reason ?? 'no native surface on this platform'}

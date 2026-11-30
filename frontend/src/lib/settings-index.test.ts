@@ -114,22 +114,85 @@ describe('searching', () => {
 	});
 });
 
-/** The words of a row as a person reads them: a `hint="…"` attribute, or a `{#snippet hint()}` with its markup and expressions
- *  taken out (a status line drawn inside one is not prose). */
+/** What a `{…}` in a row's words can print at most: its longest string literal (a `${…}` in one counted as a value), else
+ *  a value's worth (a time, a count); a block tag (`{#if}`, `{:else}`, `{/if}`, `{@render}`) prints nothing. */
+const VALUE = 8;
+const LITERAL = /'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
+const literals = (code: string): string[] => [...code.matchAll(LITERAL)].map((m) => (m[1] ?? m[2] ?? m[3]).replace(/\$\{[^}]*\}/g, 'x'.repeat(VALUE)));
+function longestPrint(expr: string): number {
+	if (/^[#:/@]/.test(expr)) return 0;
+	const lits = literals(expr).map((l) => l.length);
+	return lits.length ? Math.max(...lits) : VALUE;
+}
+
+/** `text` with every top-level `{…}` replaced by as many characters as it can print at most: the worst case a reader meets. */
+function worstCase(text: string): string {
+	let out = '';
+	for (let i = 0; i < text.length; i++) {
+		if (text[i] !== '{') {
+			out += text[i];
+			continue;
+		}
+		let depth = 0;
+		let quote = '';
+		let j = i;
+		for (; j < text.length; j++) {
+			const c = text[j];
+			if (quote) {
+				if (c === '\\') j++;
+				else if (c === quote) quote = '';
+				continue;
+			}
+			if (c === "'" || c === '"' || c === '`') quote = c;
+			else if (c === '{') depth++;
+			else if (c === '}' && --depth === 0) break;
+		}
+		out += 'x'.repeat(longestPrint(text.slice(i + 1, j)));
+		i = j;
+	}
+	return out;
+}
+
+/** The words of a row as a person reads them, at their longest: a `hint="…"` attribute, a `hint={…}` (its literals, or each
+ *  string of the table it looks up in, `KIND_HELP[k.kind]`), or a `{#snippet hint()}` with its markup taken out and every
+ *  expression counted at the longest it can print — so a sentence held in a ternary is measured, not skipped. */
 function hintsIn(file: string): string[] {
 	const src = readFileSync(join(EDITOR, file), 'utf8');
-	const out = [...src.matchAll(/\bhint="([^"]*)"/g)].map((m) => m[1].replace(/\{[^{}]*\}/g, 'x'));
+	const out = [...src.matchAll(/\bhint="([^"]*)"/g)].map((m) => worstCase(m[1]));
+	for (const m of src.matchAll(/\bhint=\{([^}]*)\}/g)) {
+		const expr = m[1];
+		const table = /^([A-Za-z_][\w]*)\[/.exec(expr)?.[1];
+		if (literals(expr).length || !table) {
+			out.push(worstCase(`{${expr}}`));
+			continue;
+		}
+		const decl = new RegExp(`const ${table}\\b[^=]*=\\s*\\{([\\s\\S]*?)\\n\\t?\\};`).exec(src);
+		expect(decl, `${file}: ${table}, which a hint reads, is declared in the file`).not.toBeNull();
+		out.push(...literals(decl![1]));
+	}
 	for (const m of src.matchAll(/\{#snippet hint\(\)\}([\s\S]*?)\{\/snippet\}/g)) {
 		out.push(
-			m[1]
-				.replace(/<([a-z]+)[^>]*>[\s\S]*?<\/\1>/g, '')
-				.replace(/\{[^{}]*\}/g, '')
+			worstCase(m[1].replace(/<[^>]*>/g, ''))
 				.replace(/\s+/g, ' ')
 				.trim()
 		);
 	}
 	return out;
 }
+
+describe('the measure of a row’s words', () => {
+	test('counts a sentence held in an expression at its longest, and a value at a value’s worth', () => {
+		expect(worstCase("A {on ? 'short' : 'a good deal longer'} B")).toBe(`A ${'x'.repeat(18)} B`);
+		expect(worstCase('{#if x}one{:else}two{/if}')).toBe('onetwo');
+		expect(worstCase('{example(mode)}')).toBe('x'.repeat(VALUE));
+		expect(worstCase("{`${n} s left`}")).toBe('x'.repeat(VALUE + 7));
+	});
+
+	test('reads the table a hint looks up in', () => {
+		const analysis = hintsIn(FILES.analysis);
+		expect(analysis.some((h) => h.startsWith('Finds the silent spans'))).toBe(true);
+	});
+});
 
 describe('a row says what it does in two lines', () => {
 	// About 90 characters a line at 12 px in the dialog's narrowest text column (a row with a switch, 780 px wide), and

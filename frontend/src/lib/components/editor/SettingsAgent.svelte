@@ -178,9 +178,9 @@
 	{/snippet}
 	{#snippet now()}
 		{#if loadError}
-			<span style="display:block;margin-top:6px;color:var(--red-400)">Couldn't read the server's state: {loadError}</span>
+			<span style="display:block;color:var(--red-400)">Couldn't read the server's state: {loadError}</span>
 		{:else if status && info}
-			<span data-testid="mcp-status" data-tone={status.tone} style="display:flex;align-items:center;gap:6px;margin-top:8px;color:{TONE[status.tone]}">
+			<span data-testid="mcp-status" data-tone={status.tone} style="display:flex;align-items:center;gap:6px;color:{TONE[status.tone]}">
 				<Icon n={status.tone === 'ok' ? 'circle-check' : status.tone === 'danger' ? 'circle-alert' : 'plug'} s={13} />
 				{status.text}
 			</span>

@@ -65,7 +65,7 @@
 				{/if}
 			{/if}
 			{#if now}
-				<div data-setting-now style="font-size:12px;line-height:1.55;color:var(--text-secondary)">{@render now()}</div>
+				<div data-setting-now style="margin-top:6px;font-size:12px;line-height:1.55;color:var(--text-secondary)">{@render now()}</div>
 			{/if}
 		</div>
 		{#if children}
