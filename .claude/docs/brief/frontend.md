@@ -614,6 +614,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   the export puts it (`layer-geometry.ts` = port of `layer_geometry.rs`, replayed against a Rust-written
   corpus); body moves, corners scale, knob rotates, edges crop (only under Contain with position / scale /
   rotation unkeyed) (`where the export puts it`).
+- A stretched picture (`Layer.stretched` = `isStretched`, held or moving) gets no box but a note: `layer_geometry.rs` has no
+  stretch, so the box would be the unstretched picture; clicks pass over it, it is no snap target (`otherBoxes`), no motion path;
+  the port's `isIdentity` counts the stretch (`Transform::is_identity`); no gesture writes the stretch or folds it into `scale`
+  (`A stretched picture has none either`).
 - Handles: snapping 6 px, Alt inverts; scale stops at 100 %; rotation lands on right angles within 5 deg;
   Shift = 15 deg steps / one axis; one `setTransformAt` (`set_transform_at`) on release at `keyTime`, the
   unrounded clip-local playhead, which the Inspector's keyed writes use too, so both hit one key; only numbers
@@ -656,8 +660,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   side on screen) softens along its axis; snapping as the handles';
   one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
   Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
-  handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a letterboxed clip whose transform is
-  animated (the export never pads it, the still does: an engine discrepancy) and a same-shape Fill & crop picture held zoomed in;
+  handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a stretched clip, held (cut after the
+  stretch) or moving (cut before it), first, its note above the transform handles'; a letterboxed clip whose transform is
+  animated (the export never pads it, the still does: an engine discrepancy; `transformAnimated` pinned to `Clip::is_animated`) and a
+  same-shape Fill & crop picture held zoomed in (`coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).
 
 ## Delivery frame, export dialog, platform check
@@ -1463,8 +1469,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 ## Open ends the full file states
 
-- Transform handles: separate X / Y scale is not done (needs model, export-graph and GPU change); a live GPU
-  picture during the handle drag (A3) is not done (`Not done: separate X / Y scale`).
+- Transform handles: the stretch in the Preview is not done (its box needs the stretch in `layer_geometry.rs` and its port, then
+  stretch handles); a live GPU picture during the handle drag (A3) is not done (`Not done: the stretch in the Preview`).
 - No size warnings on the platform check until an engine estimate exists (`There are no size rules`).
 - WebKit and WebView2 are unmeasured for the playback transport; `CANVAS_PAINTER` stays off
   (`WebKit and WebView2`).

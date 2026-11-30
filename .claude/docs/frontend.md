@@ -1042,7 +1042,12 @@ delivery frame, else the first picture of the rendered cut, even sides, the deli
 rounding, chroma grids, `pix_fmt_subsampling`) replayed against a Rust-written corpus (`core-render-plan.md`), at the
 clip's picture at the playhead (`transformAt`, live behaviours included; a drag writes the pose under them, see below). A translucent picture of odd size has the box it has opaque (the geometry
 resolves it; whether the GPU draws its pixels is the render's, `GpuCaps::translucent_odd`): opacity moves nothing; only a picture nothing draws (an empty
-crop) has no box. (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
+crop) has no box. **A stretched picture has none either** (`Layer.stretched` = `isStretched`, `Clip::is_stretched`: Scale X / Scale Y
+held off 1, or keyed to move): `layer_geometry.rs` has no stretch, so the port's box is the picture unstretched, where the export does
+not draw it. Rather than a box in the wrong place the handles show a note (*Transform: set it in the Inspector*), a click passes over it
+as over a locked track (`topLayerAt`), it is no snap target (`otherBoxes`) and it gets no motion path. The port's identity counts the
+stretch as `Transform::is_identity` does (a bun test reads the struct's fields from `look.rs`), and no gesture writes the stretch or
+folds it into `scale` (`toBase`, `scalePose`, `readout` know `scale` only). (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
 (`engine-cli.md`, "A zoom is part of the fit"): the port still places fit-then-zoom, within a pixel or two for Contain and, for
 Cover, as the zoomed *frame* where the file has the larger cover cut by the canvas.) A click on a picture selects the topmost clip under it (later video tracks
 on top) and can carry straight into a move. Body = move, corners = scale about the centre, the knob = rotate, edges =
@@ -1060,8 +1065,8 @@ number whose value, rounded as the gesture writes it, differs from the start is 
 gets no key and a drag back to the start writes nothing; Escape / pointercancel / lost capture / blur abandon it.
 The handles count as page overlays for `routePreview` (`handles`), so on an X11 child-window surface the frame falls back
 to the JPEG while they show (a click on the surface itself never reaches the page there: select the clip in the timeline);
-under a transparent webview they draw over the surface. Not done: separate X / Y scale (the model has one `scale`; it
-needs a model, export-graph and GPU change), a live GPU picture during the drag (A3).
+under a transparent webview they draw over the surface. Not done: the stretch in the Preview (the model and the export have
+it; its box needs the stretch in `layer_geometry.rs` and its port, then handles to stretch with), a live GPU picture during the drag (A3).
 
 **Motion presets** (B8a) are the library's **Motion** tab (`MotionTab.svelte`, rail icon `move`, between Transitions and Audio; the Motion
 workspace opens on it; its Mode / Length / Strength are fields with the label above, not a label column, because beside the 40 px rail a
@@ -1167,15 +1172,21 @@ own) for those that are not keyed, a key at `keyTime` (`set_property_tracks`, `u
 gesture's bookkeeping is `MaskGesture`, which ends once and clears its draft when abandoned). **Precedence:** title boxes and the title field are above the
 mask handles, the mask handles above the transform handles; only the puck, the edge handles and the knob take the pointer, so a
 drag anywhere else on the picture still moves the clip (a mask handle wins where it sits on a crop handle). **Refused, not
-guessed** — no handles, only a note to set the mask in the Inspector (`maskRefusal`): (1) a **letterboxed layer whose transform
-is animated** (a transform number keyed or moved by a behaviour, `Clip::is_animated` = `transformAnimated`) whose pose at the
+guessed** — no handles, only a note to set the mask in the Inspector (`maskRefusal`): (0) a **stretched** clip, held or moving
+(`isStretched`): a stretch that holds still is drawn before the mask is cut, so the frame is the stretched picture, one that moves
+after it, stretching the mask with the picture (`video_chain.rs`, `still_graph.rs`; a bun test pins the order) — either way a box the
+port does not place (see the transform handles). It is checked first, so the zoom rule below never meets `fit_order`'s two stretch
+rules; its note sits above the transform handles' own; (1) a **letterboxed layer whose transform
+is animated** (a transform number keyed, the stretch's included, or moved by a behaviour, `Clip::is_animated` = `transformAnimated`,
+pinned by a bun test reading `clip.rs` / `channels.rs`) whose pose at the
 playhead is the identity: the export never pads such a clip (`geom_identity = t.is_identity() && !anim`) and cuts its mask on the
 fitted picture, while the scrubbed still and the plan's still mode pad a pose they sample to the identity and cut it on the whole
 frame (`still_graph.rs`' `letterboxed` reads the sampled `tf` alone) — an engine discrepancy, so the paused picture and the file
 put the mask in different places and no handle can be right for both; (2) a Fill & crop picture of the frame's own shape held
 zoomed in (`FitOrder::Uncropped`: the cover is cut to a window around the overlay's reach, `bound_crop`, before the mask is laid
-over it; `coverOverflows` and `heldScale` ported). The handles count as page overlays for `routePreview`. Besides the geometry
-(`pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`heldScale`, `coverOverflows`, `transformAnimated`).
+over it; `coverOverflows` and `heldScale` ported, `coverOverflows` reading the crop alone as `cover_overflows` does, the stretch
+neutral). The handles count as page overlays for `routePreview`. Besides the geometry
+(`pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`isStretched`, `heldScale`, `coverOverflows`, `transformAnimated`).
 
 
 **The delivery frame has a frame rate** (`Delivery.fps`, optional, 1..240): what exports, the playback and the stills default
