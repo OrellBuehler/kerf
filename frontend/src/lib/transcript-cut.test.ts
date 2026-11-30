@@ -141,7 +141,7 @@ describe('restoring what was cut', () => {
 		expect(layoutOf(back)).toEqual(layoutOf(before));
 	});
 
-	test('footage that was never in the cut has no restore', async () => {
+	test('the line past the interview’s end, with the b-roll after it, is no seam: no restore', async () => {
 		const before = await getTimeline();
 		expect(goneOf(before)[12]).toBe(true);
 		expect(restoreFor(before, 12)).toBeNull();
