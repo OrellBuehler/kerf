@@ -133,7 +133,7 @@ describe('every panel is inset by --panel-pad', () => {
 		'MotionTab.svelte': [`overflow-y:auto;padding:${PAD}`],
 		'TranscriptPanel.svelte': [`overflow-y:auto;padding:${PAD}`, `padding:4px ${PAD} ${PAD}`],
 		'AgentPanel.svelte': [`padding:0 ${PAD} ${PAD}`, `margin: 0 calc(${PAD} * -1)`],
-		'DeliverPanel.svelte': [`<ScrollArea padding="4px ${PAD} ${PAD}">`, `padding:10px ${PAD}`]
+		'DeliverPanel.svelte': [`<ScrollArea padding="${PAD}">`, `padding:10px ${PAD}`]
 	};
 	const RULES: Record<string, string[]> = {
 		'Scopes.svelte': ['.scopes'],

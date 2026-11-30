@@ -529,10 +529,10 @@
 /* One box for a number in a row: 28 px, the mono face right-aligned, its unit inside the box after the digits,
    in three widths (`xs` 58, `sm` 90, `tc` 110 for a time). The input fills the box, so a press anywhere in it
    (the unit too, which lets the pointer through) puts the caret in; the unit sits in the input's right padding,
-   `--k-unit` characters wide. The edge is the quiet one at rest and the strong one under the pointer and while
-   typing, as the slider rows' number is; the focus ring is the box's, not the input's. An edit in flight
-   (`data-pending`: the input read-only and `aria-disabled`) changes nothing to the eye, as the Inspector's other
-   fields do not; `disabled`, for a real reason, is the disabled ink. */
+   `--k-unit` characters wide. Its edge is the one every field and select in a panel has (`--border-strong`), so a
+   number sits in a row of them as one of them; under the pointer it takes the select's wash, and the focus ring is the
+   box's, not the input's. An edit in flight (`data-pending`: the input read-only and `aria-disabled`) changes nothing
+   to the eye, as the Inspector's other fields do not; `disabled`, for a real reason, is the disabled ink. */
 .k-num {
 	--k-num-w: 90px;
 	--k-num-pad: 7px;
@@ -543,13 +543,11 @@
 	width: var(--k-num-w);
 	max-width: 100%;
 	height: var(--control-sm);
-	border: var(--line-width) solid var(--border-default);
+	border: var(--line-width) solid var(--border-strong);
 	border-radius: var(--radius-sm);
 	background: var(--surface-inset);
 	color: var(--text-primary);
-	transition:
-		background-color var(--dur-fast) var(--ease-out),
-		border-color var(--dur-fast) var(--ease-out);
+	transition: background-color var(--dur-fast) var(--ease-out);
 }
 .k-num[data-size='xs'] {
 	--k-num-w: 58px;
@@ -591,9 +589,8 @@
 	pointer-events: none;
 	user-select: none;
 }
-.k-num:hover:not([data-pending]):not(:has(input:disabled)),
-.k-num:has(input:focus) {
-	border-color: var(--border-strong);
+.k-num:hover:not([data-pending]):not(:has(input:disabled)):not(:has(input:focus)) {
+	background: var(--surface-hover);
 }
 .k-num:has(input:focus-visible) {
 	outline: var(--focus-outline);

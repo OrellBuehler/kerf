@@ -53,7 +53,7 @@
 </script>
 
 <div style="flex:1;min-height:0;background:var(--surface-panel);display:flex;flex-direction:column;overflow:hidden">
-	<ScrollArea padding="4px var(--panel-pad) var(--panel-pad)">
+	<ScrollArea padding="var(--panel-pad)">
 		<SectionHead label="This cut" />
 		<div style="display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--text-secondary)">
 			<span style="color:var(--text-muted)">Length</span>

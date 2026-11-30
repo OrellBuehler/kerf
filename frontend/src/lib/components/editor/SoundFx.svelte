@@ -431,8 +431,9 @@
 		line-height: 1.45;
 		color: var(--text-muted);
 	}
+	/* Its first heading sits at the top of the column (a heading has no margin above the first thing in its box). */
 	.side {
-		padding: 0 var(--panel-pad) 14px;
+		padding: 12px var(--panel-pad) 14px;
 	}
 	.env {
 		padding: 5px 7px;
@@ -525,7 +526,6 @@
 			grid-column: 2;
 			grid-row: 1 / span 2;
 			overflow-y: auto;
-			padding-top: 4px;
 			border-left: var(--line-width) solid var(--border-subtle);
 		}
 	}
