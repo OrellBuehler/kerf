@@ -136,7 +136,8 @@ export const TINTED: TintPair[] = [
 	{ fg: 'red-400', tint: DANGER_SURFACE, min: READING, what: 'danger badge, failed analysis chip' },
 	{ fg: 'agent-300', tint: AGENT_SURFACE, min: READING, what: 'agent badge' },
 	{ fg: 'kerf-200', tint: SELECTION_FILL, min: READING, what: "amber badge (a running proxy or analysis, the preview's file name)" },
-	{ fg: 'text-primary', tint: SELECTION_FILL, min: READING, what: 'selected words in the transcript' },
+	// The transcript's selected words carry a wash of their own, stronger than the timeline's (`TranscriptPanel`).
+	{ fg: 'text-primary', tint: { hue: 'kerf-500', weight: 0.28 }, min: READING, what: 'selected words in the transcript' },
 	// The timeline toolbar's lit toggles (snap, ripple, fades, heights, overview, delivery frame) draw
 	// kerf-300 on the selection wash; the toolbar is a panel, so the hover surface is not under it.
 	{ fg: 'kerf-300', tint: SELECTION_FILL, min: READING, what: 'lit toggle in the timeline toolbar', on: PANELS },

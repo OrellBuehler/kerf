@@ -1,8 +1,9 @@
 <script lang="ts">
-	// The transcript as text you edit. Click a word to play from it; drag, or Shift-click, to select a run of words (a
-	// line without word times is one piece); Delete or × cuts the selection from the timeline as one revision, and a
-	// stretch that is gone reads struck through with a way to put it back. The list is one tab stop: the arrows move
-	// through it (Shift extends), Enter plays, Escape lets go. A filter narrows the lines, speakers label and filter
+	// The transcript as text you edit. Click a word to move the playhead to it; drag, or Shift-click, to select a run of
+	// words (a line without word times is one piece); Delete or × cuts the selection from the timeline as one revision,
+	// and a stretch that is gone reads struck through, with a way to put it back where that is exactly the cut undone.
+	// The list is one tab stop: the arrows move through it (Shift extends), Enter moves the playhead to the selection,
+	// Escape lets go. A filter narrows the lines, speakers label and filter
 	// them, and the selection is drawn on the timeline (`ui.transcriptSpans`). Empty, it says which of five reasons
 	// applies. The rules are `transcript-select.ts`; this draws them.
 	import { tick } from 'svelte';
@@ -28,16 +29,18 @@
 		batchReason,
 		filterTranscript,
 		goneTokens,
+		indexClips,
 		layoutTranscript,
 		listIntent,
 		moveSelection,
+		onTimeline,
 		planCut,
-		planRestore,
-		playFrom,
 		quoted,
+		restorePlans,
 		selectedTokens,
 		tokenText,
 		wholeLine,
+		type RestorePlan,
 		type TxCursor,
 		type TxSelection
 	} from '#lib/transcript-select';
@@ -48,10 +51,11 @@
 	const tracks = $derived(editor.timeline.tracks);
 	const txLines = $derived(transcriptLines(segments, assetId, tracks));
 	const layout = $derived(layoutTranscript(segments));
-	const gone = $derived(goneTokens(layout, assetId, tracks));
+	/** The asset's clips, read once per timeline for everything below that looks them up. */
+	const clipIndex = $derived(indexClips(assetId, tracks));
+	const gone = $derived(goneTokens(layout, clipIndex));
 	const activeTx = $derived(activeLineIndex(txLines, ui.time));
 	const speakers = $derived(speakersOf(segments));
-	const duration = $derived(editor.assets.find((a) => a.id === assetId)?.duration);
 	let speakerFilter = $state<string | null>(null);
 	$effect(() => {
 		if (speakerFilter && !speakers.includes(speakerFilter)) speakerFilter = null;
@@ -68,12 +72,17 @@
 	/** The line the keyboard is on: the list's one tab stop. */
 	let cursor = $state<number | null>(null);
 	const picked = $derived(selectedTokens(sel, layout, shownSet));
-	const pickedSet = $derived(new Set(picked));
-	const plan = $derived(picked.length ? planCut(layout, picked, gone, assetId, tracks) : null);
-	/** The selection put back, when all of it is gone and it is one run. */
+	/** The selection's ends: a token on a line shown is selected when it lies between them. */
+	const selLo = $derived(sel ? Math.min(sel.anchor, sel.focus) : -1);
+	const selHi = $derived(sel ? Math.max(sel.anchor, sel.focus) : -2);
+	const plan = $derived(picked.length ? planCut(layout, picked, gone, clipIndex) : null);
+	/** The cuts that can be put back exactly, once per timeline. */
+	const restores = $derived(restorePlans(layout, gone, clipIndex));
+	/** The cut a selection of gone words went in, when all of it went in that one. */
 	const selRestore = $derived.by(() => {
-		if (!picked.length || picked.some((t, i) => !gone[t] || (i > 0 && t !== picked[i - 1] + 1))) return null;
-		return planRestore(layout, [picked[0], picked[picked.length - 1]], gone, assetId, tracks, duration);
+		if (!picked.length) return null;
+		const at = restores.of[picked[0]];
+		return at >= 0 && picked.every((t) => restores.of[t] === at) ? restores.plans[at] : null;
 	});
 	const lineGone = $derived(layout.lines.map(([a, b]) => gone.slice(a, b + 1).every(Boolean)));
 	const tabLine = $derived(
@@ -95,6 +104,9 @@
 		ui.transcriptSpans = [];
 	});
 
+	const uid = $props.id();
+	const cutSelectionTip = $derived(settings.tip('Cut the selection', 'edit.delete'));
+
 	let list = $state<HTMLElement | null>(null);
 	let scroller = $state<HTMLElement | null>(null);
 	let refining = $state(false);
@@ -115,13 +127,18 @@
 
 	// ---- playing and cutting -----------------------------------------------------------------------------------
 
-	/** Play from a token: the start of the part of it the timeline shows. */
+	/** Move the playhead to a token: the start of the part of it the timeline shows. */
 	function seekToken(t: number) {
-		const at = playFrom(layout.tokens[t], assetId, tracks);
+		const at = onTimeline(layout.tokens[t], assetId, tracks);
 		if (at) ui.seek(at.at, { snap: 'up', end: Math.max(at.at, at.end) });
 	}
 
-	/** Enter: play from the start of the selection that is still on the timeline, or from the line the keyboard is on. */
+	/** A button pressed by the pointer gives the focus back, so Space (play) does not press it again. */
+	function pointerOnly(e: MouseEvent) {
+		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
+	}
+
+	/** Enter: the playhead to the start of the selection that is still on the timeline, or of the keyboard's line. */
 	function seekSelection() {
 		const from = picked.length ? picked : tabLine !== null ? range(layout.lines[tabLine]) : [];
 		const t = from.find((t) => !gone[t]);
@@ -134,7 +151,7 @@
 	/** Cut `tokens` from the timeline: one revision, whatever it touches. */
 	async function cut(tokens: readonly number[]) {
 		if (holdForPreview() || editor.busy) return;
-		const p = planCut(layout, tokens, gone, assetId, tracks);
+		const p = planCut(layout, tokens, gone, clipIndex);
 		if (p.ops.length === 0) {
 			toast.info(tokens.length ? 'That is already cut from the timeline' : 'Select words to cut them', { id: 'transcript-cut', duration: 1800 });
 			return;
@@ -158,15 +175,13 @@
 		}
 	}
 
-	/** Put a gone run back where it was cut out. */
-	async function restore(run: [number, number]) {
+	/** Put a cut back where it was cut out: the one trim that undoes it (`restorePlans`). */
+	async function restore(r: RestorePlan) {
 		if (holdForPreview() || editor.busy) return;
-		const r = planRestore(layout, run, gone, assetId, tracks, duration);
-		if (!r) return;
 		try {
 			await editor.applyEdits([r.op], r.label);
 			sel = null;
-			toast(`Restored ${quoted(tokenText(layout, range(run)), 32)}`, { action: undoAction() });
+			toast(`Restored ${quoted(tokenText(layout, range([r.first, r.last])), 32)}`, { action: undoAction() });
 		} catch (e) {
 			report(e instanceof PreviewReadOnly ? e : new Error(failure('Restoring failed', batchReason(e))));
 		}
@@ -197,9 +212,9 @@
 				if (!e.repeat) void cut(picked);
 				break;
 			case 'copy': {
+				// With nothing selected there is nothing to copy — and the key is still the list's, not the timeline's.
 				const text = tokenText(layout, picked);
-				if (!text) return;
-				copyText(text, 'Transcript text');
+				if (text) copyText(text, 'Transcript text');
 				break;
 			}
 			case 'seek':
@@ -251,7 +266,7 @@
 		else if (y > r.bottom - 24) scroller.scrollTop += 16;
 	}
 
-	/** Press a word to select it (and play from it, if the press is a click), a line's time to select the line; drag to
+	/** Press a word to select it (and move the playhead to it, if the press is a click), a line's time to select the line; drag to
 	 *  run the selection to where the pointer goes, Shift to extend it. Escape, a cancelled pointer or the window losing
 	 *  focus put back the selection there was (`beginDrag`); nothing is edited until Delete. */
 	function onPointerDown(e: PointerEvent) {
@@ -485,36 +500,35 @@
 					{@const [t0, t1] = layout.lines[i]}
 					{@const struck = lineGone[i]}
 					{@const lit = filter?.words.get(i)}
-					{@const lineRestore = struck ? planRestore(layout, [t0, t1], gone, assetId, tracks, duration) : null}
+					{@const inSel = sel !== null && t0 <= selHi && t1 >= selLo}
+					{@const back = struck && restores.of[t0] >= 0 ? restores.plans[restores.of[t0]] : null}
 					{#if speakers.length > 1 && l.speaker && (k === 0 || txLines[shown[k - 1]].speaker !== l.speaker)}
 						<div class="speaker" role="presentation">{l.speaker}</div>
 					{/if}
+					<!-- The option is named by its time and words only: the pointer's × / Restore inside it are not part of it. -->
 					<div
 						class="line"
 						role="option"
-						aria-selected={range([t0, t1]).some((t) => pickedSet.has(t))}
+						aria-selected={inSel}
+						aria-labelledby="{uid}-t{i} {uid}-w{i}"
 						tabindex={i === tabLine ? 0 : -1}
 						data-line={i}
 						data-active={i === activeTx ? '' : undefined}
 						data-gone={struck ? '' : undefined}
-						use:tip={struck ? { text: 'Not on the timeline', detail: lineRestore ? 'Restore puts it back where it was' : undefined } : undefined}
+						use:tip={struck ? { text: 'Not on the timeline', detail: back ? 'Restore puts back the cut it went in' : undefined } : undefined}
 					>
-						<span class="time">{fmtClock(l.start)}</span>
-						<span class="words">
+						<span class="time" id="{uid}-t{i}">{fmtClock(l.start)}</span>
+						<span class="words" id="{uid}-w{i}">
 							{#each range([t0, t1]) as t (t)}
 								{@const tok = layout.tokens[t]}
+								{@const on = inSel && t >= selLo && t <= selHi}
 								<!-- The space after a word is the word's (a drag over it stays on it), and lit with it only when the
 								     next word is selected too, so a selection reads as one run. -->
-								<span
-									class="tok"
-									data-tok={t}
-									data-sel={pickedSet.has(t) ? '' : undefined}
-									data-gone={gone[t] ? '' : undefined}
+								<span class="tok" data-tok={t} data-sel={on ? '' : undefined} data-gone={gone[t] ? '' : undefined}
 									>{#each layout.words[i].slice(tok.from, tok.to) as word, j (j)}{#if j > 0}<span class="sp" data-join=""
 												>{' '}</span
 											>{/if}<span class="w" data-hit={lit?.has(tok.from + j) ? '' : undefined}>{word}</span
-										>{/each}{#if t < t1}<span class="sp" data-join={pickedSet.has(t) && pickedSet.has(t + 1) ? '' : undefined}
-											>{' '}</span
+										>{/each}{#if t < t1}<span class="sp" data-join={on && t + 1 <= selHi ? '' : undefined}>{' '}</span
 										>{/if}</span
 								>
 							{/each}
@@ -525,18 +539,26 @@
 								class="act"
 								data-tone="quiet"
 								tabindex={-1}
-								title={settings.tip(range([t0, t1]).some((t) => pickedSet.has(t)) ? 'Cut the selection' : 'Cut this line', 'edit.delete')}
-								onclick={() => void cut(range([t0, t1]).some((t) => pickedSet.has(t)) ? picked : range([t0, t1]))}
+								title={inSel ? cutSelectionTip : 'Cut this line'}
+								onclick={(e: MouseEvent) => {
+									pointerOnly(e);
+									void cut(inSel ? picked : range([t0, t1]));
+								}}
 								style="margin:-4px 0"><Icon n="x" s={12} /></IconBtn
 							>
-						{:else if lineRestore}
+						{:else if back}
 							<IconBtn
 								size={24}
 								class="act restore"
 								data-tone="quiet"
 								tabindex={-1}
-								title={{ text: 'Restore this line', detail: 'Put it back where it was cut out' }}
-								onclick={() => void restore([t0, t1])}
+								title={back.first === t0 && back.last === t1
+									? { text: 'Restore this line', detail: 'Put it back where it was cut out' }
+									: { text: 'Restore the cut this line went in', detail: `Puts back ${plural(back.last - back.first + 1, 'piece')} where they were cut out` }}
+								onclick={(e: MouseEvent) => {
+									pointerOnly(e);
+									void restore(back);
+								}}
 								style="margin:-4px 0"><Icon n="rotate-ccw" s={12} /></IconBtn
 							>
 						{/if}
@@ -547,15 +569,18 @@
 		{#if picked.length}
 			<!-- What Delete would cut, and the ways to act on it without the keys. -->
 			<div class="selbar" data-testid="transcript-selection" role="group" aria-label="Selection">
-				<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{selectionLabel}</span>
+				<span aria-live="polite" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{selectionLabel}</span>
 				{#if selRestore}
 					<Btn
 						size="sm"
 						icon="rotate-ccw"
 						iconSize={12}
 						pending={editor.busy}
-						title={{ text: 'Restore', detail: 'Put the selection back where it was cut out' }}
-						onclick={() => void restore([picked[0], picked[picked.length - 1]])}>Restore</Btn
+						title={{ text: 'Restore', detail: 'Put back the cut the selection went in, where it was cut out' }}
+						onclick={(e: MouseEvent) => {
+							pointerOnly(e);
+							if (selRestore) void restore(selRestore);
+						}}>Restore</Btn
 					>
 				{/if}
 				{#if plan && plan.words > 0}
@@ -563,7 +588,10 @@
 						size="sm"
 						pending={editor.busy}
 						title={settings.tip('Cut the selection from the timeline', 'edit.delete', 'One edit, however many clips it runs over')}
-						onclick={() => void cut(picked)}>Cut</Btn
+						onclick={(e: MouseEvent) => {
+							pointerOnly(e);
+							void cut(picked);
+						}}>Cut</Btn
 					>
 				{/if}
 				<IconBtn size={24} data-tone="quiet" title={settings.tip('Clear the selection', 'edit.clearSelection')} onclick={() => (sel = null)}
@@ -634,10 +662,15 @@
 	.tok[data-sel] {
 		color: var(--text-primary);
 	}
+	/* A text selection's wash, stronger than the timeline's `--selection-fill` (16 %), which on the playhead's line — on
+	   `surface-hover` — all but vanished in Kerf Light. The 28 % is a contrast pair of its own (`theme-contrast.ts`). */
 	.tok[data-sel] .w,
 	.tok[data-sel] .sp[data-join] {
-		background: var(--selection-fill);
-		box-shadow: 0 1px 0 0 var(--selection-fill), 0 -1px 0 0 var(--selection-fill);
+		--tx-sel: color-mix(in srgb, var(--kerf-500) 28%, transparent);
+		background: var(--tx-sel);
+		box-shadow:
+			0 1px 0 0 var(--tx-sel),
+			0 -1px 0 0 var(--tx-sel);
 	}
 	/* What is no longer on the timeline is struck through, word by word (muted unless selected: the
 	   selection's wash is held to 4.5:1 for primary text only). */

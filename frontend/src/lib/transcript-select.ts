@@ -1,12 +1,12 @@
 // The Transcript panel as text you select and cut. A line's words are what a selection runs over when it has word
 // times; a line without them is one piece. The keys move the selection, a filter narrows the lines, and a selection
-// becomes the `cut_clip_range` ops of ONE `apply_edits` revision — or, for a run that is gone, the one `trim` that
-// puts it back where it was cut out. The panel draws what this returns; nothing here reads the page.
+// becomes the `cut_clip_range` ops of ONE `apply_edits` revision; a cut on the timeline that can be undone exactly is
+// the one `trim` that puts it back (`restorePlans`). The panel draws what this returns; nothing here reads the page.
 
 import { MAX_EDITS } from './batch-edits';
 import type { TranscriptSpan } from './editor-ui.svelte';
 import { isRamped } from './speed-ramp';
-import { clipShowing, srcToTimeline } from './transcript';
+import { clipShowing, SHOWN_EPS, srcToTimeline } from './transcript';
 import { matches, terms, wordsOf } from './transcript-search';
 import { clipDuration } from './types';
 import type { Clip, EditOp, Track, TranscriptSegment, Word } from './types';
@@ -31,6 +31,9 @@ export interface TxLayout {
 	tokens: TxToken[];
 	/** Each line's tokens, `[first, last]`. */
 	lines: [number, number][];
+	/** The tokens by their start, and the longest, to find those over a span of footage by halving. */
+	order: number[];
+	longest: number;
 }
 
 const timedWord = (w: Word) => Number.isFinite(w.start) && Number.isFinite(w.end);
@@ -52,7 +55,9 @@ export function layoutTranscript(segments: readonly TranscriptSegment[]): TxLayo
 		}
 		lines.push([first, tokens.length - 1]);
 	});
-	return { words, tokens, lines };
+	const order = tokens.map((_, i) => i).sort((a, b) => tokens[a].start - tokens[b].start || a - b);
+	const longest = tokens.reduce((n, t) => Math.max(n, t.end - t.start), 0);
+	return { words, tokens, lines, order, longest };
 }
 
 // ---- the selection ----------------------------------------------------------------------------------------------
@@ -105,7 +110,7 @@ interface KeyLike {
 const ARROWS: Record<string, 'up' | 'down' | 'left' | 'right'> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
 
 /** The list's keys. The arrows move through the text as they would in a text field (with Shift they extend), Enter
- *  plays from the selection, Escape lets it go; Delete, Select all and Copy are whatever keys the user has bound to
+ *  moves the playhead to the selection, Escape lets it go; Delete, Select all and Copy are whatever keys the user has bound to
  *  those actions. Anything else is the page's (Space still plays). */
 export function listIntent(e: KeyLike, action: string | null): TxIntent | null {
 	if (e.key === 'Escape' || action === 'edit.clearSelection') return { kind: 'clear' };
@@ -212,14 +217,94 @@ export function filterTranscript(segments: readonly TranscriptSegment[], query: 
 
 const windowOf = (c: Clip): [number, number] => [Math.min(c.source_in, c.source_out), Math.max(c.source_in, c.source_out)];
 
-/** Whether each token is gone from the timeline: no clip of the asset shows any of it (the rule a line is struck
- *  through by, `clipShowing`). */
-export function goneTokens(layout: TxLayout, assetId: string | null, tracks: readonly Track[]): boolean[] {
-	const spans = tracks
-		.flatMap((t) => t.clips)
-		.filter((c) => c.asset_id === assetId)
-		.map(windowOf)
-		.sort((a, b) => a[0] - b[0]);
+/** One clip of the asset, with its footage window. */
+export interface Placed {
+	clip: Clip;
+	track: Track;
+	/** The track's place on the timeline. */
+	order: number;
+	w0: number;
+	w1: number;
+}
+
+/** The asset's clips on one timeline, read once per timeline: what a cut plan and the restores look things up in. */
+export interface TxClips {
+	assetId: string | null;
+	tracks: readonly Track[];
+	/** By track, then time — the order `clipShowing` breaks a tie in, and a part of a span is cut from. */
+	placed: Placed[];
+	/** `placed` by the start of its window, with the longest window, to find the clips a span runs over by halving. */
+	byStart: Placed[];
+	longest: number;
+	/** Every clip of a link group (of any asset), with its track. */
+	groups: Map<string, { clip: Clip; track: Track }[]>;
+	/** Where the last clip of each track (by id) that is in no link group starts: -Infinity for none. */
+	lastUnlinked: Map<string, number>;
+}
+
+export function indexClips(assetId: string | null, tracks: readonly Track[]): TxClips {
+	const placed: Placed[] = [];
+	const groups = new Map<string, { clip: Clip; track: Track }[]>();
+	const lastUnlinked = new Map<string, number>();
+	tracks.forEach((track, order) => {
+		lastUnlinked.set(track.id, track.clips.reduce((n, c) => (c.link_id ? n : Math.max(n, c.timeline_start)), -Infinity));
+		for (const clip of track.clips) {
+			if (clip.link_id) {
+				const g = groups.get(clip.link_id);
+				if (g) g.push({ clip, track });
+				else groups.set(clip.link_id, [{ clip, track }]);
+			}
+			if (clip.asset_id !== assetId) continue;
+			const [w0, w1] = windowOf(clip);
+			placed.push({ clip, track, order, w0, w1 });
+		}
+	});
+	placed.sort((p, q) => p.order - q.order || p.clip.timeline_start - q.clip.timeline_start);
+	const byStart = [...placed].sort((p, q) => p.w0 - q.w0);
+	const longest = placed.reduce((n, p) => Math.max(n, p.w1 - p.w0), 0);
+	return { assetId, tracks, placed, byStart, longest, groups, lastUnlinked };
+}
+
+/** The first index of `list` whose `key` is at least `at`, by halving (`list` ordered by `key`). */
+function lowerBound<T>(list: readonly T[], at: number, key: (item: T) => number): number {
+	let lo = 0;
+	let hi = list.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (key(list[mid]) < at) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo;
+}
+
+/** The first index of `list` whose `key` is more than `at`. */
+function upperBound<T>(list: readonly T[], at: number, key: (item: T) => number): number {
+	let lo = 0;
+	let hi = list.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (key(list[mid]) <= at) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo;
+}
+
+/** The asset's clips whose footage overlaps `[a, b]` by more than `SHOWN_EPS`, by track then time. */
+function clipsOver(clips: TxClips, a: number, b: number): Placed[] {
+	const from = lowerBound(clips.byStart, a - clips.longest - SHOWN_EPS, (p) => p.w0);
+	const to = lowerBound(clips.byStart, b, (p) => p.w0);
+	const out: Placed[] = [];
+	for (let i = from; i < to; i++) {
+		const p = clips.byStart[i];
+		if (Math.min(b, p.w1) - Math.max(a, p.w0) > SHOWN_EPS) out.push(p);
+	}
+	return out.sort((p, q) => p.order - q.order || p.clip.timeline_start - q.clip.timeline_start);
+}
+
+/** Whether each token is gone from the timeline: no clip of the asset shows more than `SHOWN_EPS` of it (the rule a
+ *  line is struck through by, `clipShowing` — float noise at a cut is not footage). */
+export function goneTokens(layout: TxLayout, clips: TxClips): boolean[] {
+	const spans = clips.placed.map((p): [number, number] => [p.w0, p.w1]).sort((a, b) => a[0] - b[0]);
 	const union: [number, number][] = [];
 	for (const [a, b] of spans) {
 		const tail = union[union.length - 1];
@@ -227,22 +312,17 @@ export function goneTokens(layout: TxLayout, assetId: string | null, tracks: rea
 		else union.push([a, b]);
 	}
 	return layout.tokens.map(({ start, end }) => {
-		// The first stretch that ends after the token starts, by halving.
-		let lo = 0;
-		let hi = union.length;
-		while (lo < hi) {
-			const mid = (lo + hi) >> 1;
-			if (union[mid][1] > start) hi = mid;
-			else lo = mid + 1;
+		// The stretches that end after the token starts and start before it ends: a sliver of one is not enough.
+		for (let i = upperBound(union, start, (s) => s[1]); i < union.length && union[i][0] <= end; i++) {
+			const [u0, u1] = union[i];
+			if (end > start ? Math.min(end, u1) - Math.max(start, u0) > SHOWN_EPS : start > u0 + SHOWN_EPS && start < u1 - SHOWN_EPS) return false;
 		}
-		const u = union[lo];
-		if (!u) return true;
-		return end > start ? !(Math.min(end, u[1]) - Math.max(start, u[0]) > 0) : !(start > u[0] && start < u[1]);
+		return true;
 	});
 }
 
-/** Where to play from for a token: the start of the part of it the timeline shows, and the end of that part. */
-export function playFrom(token: TxToken, assetId: string | null, tracks: readonly Track[]): { at: number; end: number } | null {
+/** Where a token is on the timeline: the start of the part of it the timeline shows, and the end of that part. */
+export function onTimeline(token: TxToken, assetId: string | null, tracks: readonly Track[]): { at: number; end: number } | null {
 	const clip = clipShowing(token, assetId, tracks);
 	if (!clip) return null;
 	const a = srcToTimeline(clip, Math.max(token.start, clip.source_in));
@@ -293,37 +373,30 @@ export interface CutPlan {
 	tooMany: boolean;
 }
 
-interface Placed {
-	clip: Clip;
-	track: Track;
-	order: number;
-}
-
-/** The clips of the asset in the order a selection is cut from them: by track, then time — the order `clipShowing`
- *  breaks a tie in. The track matters: a linked cut closes up the named clip's own track, while on its partners' tracks
- *  only the linked clips follow and the rest stay put, so naming the interview's sound on A1 rather than its picture on
- *  V1 would leave the b-roll after it standing behind a gap. */
-function placed(assetId: string | null, tracks: readonly Track[]): Placed[] {
-	const out: Placed[] = [];
-	tracks.forEach((track, order) => {
-		for (const clip of track.clips) if (clip.asset_id === assetId) out.push({ clip, track, order });
-	});
-	return out.sort((p, q) => p.order - q.order || p.clip.timeline_start - q.clip.timeline_start);
-}
-
-/** `[lo, hi]` less every stretch of `taken`. */
+/** `[lo, hi]` less the stretches of `taken` (ordered, apart), looking only at those it overlaps. */
 function subtract(lo: number, hi: number, taken: readonly [number, number][]): [number, number][] {
-	let free: [number, number][] = [[lo, hi]];
-	for (const [a, b] of taken) {
-		free = free.flatMap(([x, y]): [number, number][] => {
-			if (b <= x || a >= y) return [[x, y]];
-			return [
-				[x, Math.min(a, y)],
-				[Math.max(b, x), y]
-			].filter(([p, q]) => q - p > EPS) as [number, number][];
-		});
+	const free: [number, number][] = [];
+	let at = lo;
+	for (let i = upperBound(taken, lo, (s) => s[1]); i < taken.length && taken[i][0] < hi; i++) {
+		if (taken[i][0] - at > EPS) free.push([at, taken[i][0]]);
+		at = Math.max(at, taken[i][1]);
 	}
-	return free.filter(([p, q]) => q - p > EPS);
+	if (hi - at > EPS) free.push([at, hi]);
+	return free;
+}
+
+/** Put `[lo, hi]` into `taken`, keeping it ordered and its stretches apart. */
+function take(taken: [number, number][], lo: number, hi: number): void {
+	const i = lowerBound(taken, lo, (s) => s[1]);
+	let j = i;
+	let a = lo;
+	let b = hi;
+	while (j < taken.length && taken[j][0] <= b) {
+		a = Math.min(a, taken[j][0]);
+		b = Math.max(b, taken[j][1]);
+		j++;
+	}
+	taken.splice(i, j - i, [a, b]);
 }
 
 const stretch = (c: Clip, from: number, to: number): [number, number] => {
@@ -332,29 +405,25 @@ const stretch = (c: Clip, from: number, to: number): [number, number] => {
 	return [Math.min(a, b), Math.max(a, b)];
 };
 
+const endOf = (c: Clip) => c.timeline_start + clipDuration(c);
+
 /**
  * The selection as one revision of cuts. Each run of selected tokens (a line the filter hides ends a run) is a span of
  * the asset's footage, from its first word's start to its last word's end — the pauses inside it go, those either side
- * stay. Every part of that span on the timeline is cut from one clip that shows it, the first by track and time; the
- * clips linked to it lose the same stretch with it (the op's own sync lock), and any other clip showing the same
- * footage again is left alone and drawn as such. One op per clip a run touches.
+ * stay. Every part of that span on the timeline is cut from one clip that shows it, the first by track and time (a
+ * linked cut closes up the named clip's own track, while on its partners' tracks only the linked clips follow and the
+ * rest stay put, so naming the interview's sound on A1 rather than its picture on V1 would leave the b-roll after it
+ * behind a gap); the clips linked to it lose the same stretch with it (the op's own sync lock), and any other clip
+ * showing the same footage again is left alone and drawn as such. One op per clip a run touches.
  */
-export function planCut(
-	layout: TxLayout,
-	selected: readonly number[],
-	gone: readonly boolean[],
-	assetId: string | null,
-	tracks: readonly Track[]
-): CutPlan {
+export function planCut(layout: TxLayout, selected: readonly number[], gone: readonly boolean[], clips: TxClips): CutPlan {
 	const runs: [number, number][] = [];
 	for (const t of selected) {
 		const tail = runs[runs.length - 1];
 		if (tail && t === tail[1] + 1) tail[1] = t;
 		else runs.push([t, t]);
 	}
-	const clips = placed(assetId, tracks);
-	const all = tracks.flatMap((track) => track.clips.map((clip) => ({ clip, track })));
-	const targets: { clip: Clip; track: Track; order: number; from: number; to: number; at: number }[] = [];
+	const targets: { p: Placed; from: number; to: number; s: number; e: number }[] = [];
 	const spans: TranscriptSpan[] = [];
 	for (const [r0, r1] of runs) {
 		let a = Infinity;
@@ -366,51 +435,52 @@ export function planCut(
 		if (!(b - a > EPS)) continue;
 		const taken: [number, number][] = [];
 		const carried = new Set<string>();
-		for (const { clip, track, order } of clips) {
+		for (const p of clipsOver(clips, a, b)) {
+			const { clip, track } = p;
 			if (carried.has(clip.id)) continue;
-			const [w0, w1] = windowOf(clip);
-			const lo = Math.max(a, w0);
-			const hi = Math.min(b, w1);
-			if (hi - lo <= EPS) continue;
+			const lo = Math.max(a, p.w0);
+			const hi = Math.min(b, p.w1);
 			const free = subtract(lo, hi, taken);
 			if (free.length === 0) {
 				const [s, e] = stretch(clip, lo, hi);
 				spans.push({ clip_id: clip.id, track_id: track.id, start: s, end: e, cut: false });
 				continue;
 			}
-			for (const [from, to] of free) targets.push({ clip, track, order, from, to, at: stretch(clip, from, to)[0] });
-			taken.push([lo, hi]);
-			if (clip.link_id) for (const p of all) if (p.clip.link_id === clip.link_id && p.clip.id !== clip.id) carried.add(p.clip.id);
+			for (const [from, to] of free) targets.push({ p, from, to, ...spanOf(clip, from, to) });
+			take(taken, lo, hi);
+			for (const q of clip.link_id ? (clips.groups.get(clip.link_id) ?? []) : []) if (q.clip.id !== clip.id) carried.add(q.clip.id);
 		}
 	}
-	targets.sort((p, q) => q.at - p.at || p.order - q.order);
-	for (const { clip, track, from, to } of targets) {
-		const [s, e] = stretch(clip, from, to);
+	targets.sort((p, q) => q.s - p.s || p.p.order - q.p.order);
+	let seconds = 0;
+	for (const { p, s, e } of targets) {
+		const { clip, track } = p;
+		seconds += e - s;
 		spans.push({ clip_id: clip.id, track_id: track.id, start: s, end: e, cut: true });
-		if (!clip.link_id) continue;
-		for (const p of all) {
-			if (p.clip.link_id !== clip.link_id || p.clip.id === clip.id) continue;
-			const ps = Math.max(s, p.clip.timeline_start);
-			const pe = Math.min(e, p.clip.timeline_start + clipDuration(p.clip));
-			if (pe - ps > EPS) spans.push({ clip_id: p.clip.id, track_id: p.track.id, start: ps, end: pe, cut: true });
+		for (const q of clip.link_id ? (clips.groups.get(clip.link_id) ?? []) : []) {
+			if (q.clip.id === clip.id) continue;
+			const ps = Math.max(s, q.clip.timeline_start);
+			const pe = Math.min(e, endOf(q.clip));
+			if (pe - ps > EPS) spans.push({ clip_id: q.clip.id, track_id: q.track.id, start: ps, end: pe, cut: true });
 		}
 	}
-	const seconds = targets.reduce((n, { clip, from, to }) => {
-		const [s, e] = stretch(clip, from, to);
-		return n + e - s;
-	}, 0);
 	const live = selected.filter((t) => !gone[t]);
 	const words = live.reduce((n, t) => n + layout.tokens[t].to - layout.tokens[t].from, 0);
 	const text = tokenText(layout, live);
 	return {
-		ops: targets.map(({ clip, from, to }) => ({ tool: 'cut_clip_range', args: { clip_id: clip.id, from, to } })),
+		ops: targets.map(({ p, from, to }) => ({ tool: 'cut_clip_range', args: { clip_id: p.clip.id, from, to } })),
 		spans,
 		words,
 		seconds,
-		locked: [...new Set(targets.filter((t) => t.track.locked).map((t) => t.track.name))],
+		locked: [...new Set(targets.filter((t) => t.p.track.locked).map((t) => t.p.track.name))],
 		label: text ? `Cut ${quoted(text)}` : 'Cut from the transcript',
 		tooMany: targets.length > MAX_EDITS
 	};
+}
+
+function spanOf(c: Clip, from: number, to: number): { s: number; e: number } {
+	const [s, e] = stretch(c, from, to);
+	return { s, e };
 }
 
 /** Why a batch was refused, without the `op 2 (cut_clip_range): ` the batch puts in front: the panel names the op. */
@@ -418,50 +488,97 @@ export function batchReason(e: unknown): string {
 	return (e instanceof Error ? e.message : String(e)).replace(/^op \d+ \([a-z_]+\):\s*/, '');
 }
 
-// ---- putting a cut run back -------------------------------------------------------------------------------------
+// ---- putting a cut back -----------------------------------------------------------------------------------------
+
+/** How close two edges are to be one (the sync lock carries a partner's edge within 1 ms). */
+const EDGE = 1e-3;
 
 export interface RestorePlan {
+	/** The one rippling `trim` that undoes the cut. */
 	op: EditOp;
 	label: string;
+	/** The tokens it puts back, `[first, last]`. */
+	first: number;
+	last: number;
+}
+
+export interface Restores {
+	plans: RestorePlan[];
+	/** The plan each token is put back by (an index into `plans`), or -1. */
+	of: Int32Array;
+}
+
+/** Why two clips side by side are not a cut that can be put back exactly, or `null` when they are. */
+function seamProblem(h: Placed, t: Placed, clips: TxClips): string | null {
+	const H = h.clip;
+	const T = t.clip;
+	if (Math.abs(endOf(H) - T.timeline_start) > SHOWN_EPS) return 'apart on the timeline';
+	if (!((H.speed ?? 1) > 0) || (H.speed ?? 1) !== (T.speed ?? 1) || isRamped(H) || isRamped(T)) return 'not one forward speed';
+	if (!(T.source_in - H.source_out > EPS)) return 'no footage between them';
+	if (h.track.locked) return 'locked';
+	if (!H.link_id !== !T.link_id) return 'one linked, one not';
+	if (!H.link_id || !T.link_id) return null;
+	const heads = (clips.groups.get(H.link_id) ?? []).filter((q) => q.clip.id !== H.id);
+	const tails = (clips.groups.get(T.link_id) ?? []).filter((q) => q.clip.id !== T.id);
+	if (heads.length !== tails.length) return 'partners differ';
+	for (const p of heads) {
+		const edge = endOf(p.clip);
+		// The trim carries the partner's edge only when it is the same edge; the partner's own piece after the cut is
+		// right behind it on its track; and the ripple there moves every clip after it, where the cut moved only the
+		// linked ones: an unlinked clip after it would land somewhere the cut never had it.
+		if (p.track === h.track || p.track.locked || Math.abs(edge - endOf(H)) > EDGE) return 'partner edge';
+		if (!tails.some((q) => q.track === p.track && Math.abs(q.clip.timeline_start - edge) <= EDGE)) return 'partner tail';
+		if ((clips.lastUnlinked.get(p.track.id) ?? -Infinity) >= edge - EDGE) return 'unlinked clip after the partner';
+	}
+	return null;
 }
 
 /**
- * Put a run of gone tokens back where it was cut out, as one rippling `trim`: the clip that ends where the run's
- * footage began is played on to the run's end (or, with none, the clip that starts where it ended is started at the
- * run's start), and its linked partners follow the edge they share. Only when that is exactly the run — nothing of
- * the token before it (or after it) is missing too, so the clip ends in the pause before the run — on a clip that
- * plays forward without a speed ramp, on a track that is not locked; else `null`, and Undo is the way back.
+ * Every cut on the timeline that can be put back exactly, once per timeline. A cut is a **seam**: two clips of the asset
+ * side by side on one track, with no gap, at one forward speed (no ramp), whose footage stops at one point and starts
+ * again at a later one — the pieces `cut_clip_range` leaves. Putting it back is one rippling `trim` of the clip before,
+ * played on to where the one after starts, which is the exact inverse of the cut when the gap holds only gone tokens
+ * (and at least one), and the ripple moves nothing the cut did not move: each partner of the clip before shares its
+ * edge, has its own piece right after it, and has no unlinked clip after it on its track. Anything else — footage
+ * that was never in the cut, pieces moved apart, a trim that left a gap, an unlinked clip after a partner — has no
+ * restore here (Undo, or a core op that re-inserts a cut span into the clip it came from, would be the way).
  */
-export function planRestore(
-	layout: TxLayout,
-	run: readonly [number, number],
-	gone: readonly boolean[],
-	assetId: string | null,
-	tracks: readonly Track[],
-	duration?: number
-): RestorePlan | null {
-	const [r0, r1] = run;
-	if (r0 < 0 || r1 >= layout.tokens.length || r1 < r0) return null;
-	let a = Infinity;
-	let b = -Infinity;
-	for (let t = r0; t <= r1; t++) {
-		if (!gone[t]) return null;
-		a = Math.min(a, layout.tokens[t].start);
-		b = Math.max(b, layout.tokens[t].end);
+export function restorePlans(layout: TxLayout, gone: readonly boolean[], clips: TxClips): Restores {
+	const of = new Int32Array(layout.tokens.length).fill(-1);
+	const plans: RestorePlan[] = [];
+	const mine = new Map<string, Placed>(clips.placed.map((p) => [p.clip.id, p]));
+	for (const track of clips.tracks) {
+		const lane = [...track.clips].sort((a, b) => a.timeline_start - b.timeline_start);
+		for (let i = 1; i < lane.length; i++) {
+			const h = mine.get(lane[i - 1].id);
+			const t = mine.get(lane[i].id);
+			if (!h || !t || seamProblem(h, t, clips)) continue;
+			const x = h.clip.source_out;
+			const y = t.clip.source_in;
+			// The tokens in the gap: every one that overlaps it by more than a sliver, all gone, one run.
+			let first = -1;
+			let last = -1;
+			let ok = true;
+			const lo = lowerBound(layout.order, x - layout.longest - SHOWN_EPS, (k) => layout.tokens[k].start);
+			for (let k = lo; k < layout.order.length && layout.tokens[layout.order[k]].start < y; k++) {
+				const n = layout.order[k];
+				const tok = layout.tokens[n];
+				if (!(Math.min(y, tok.end) - Math.max(x, tok.start) > SHOWN_EPS)) continue;
+				if (!gone[n]) ok = false;
+				first = first < 0 ? n : Math.min(first, n);
+				last = Math.max(last, n);
+			}
+			if (!ok || first < 0) continue;
+			let count = 0;
+			for (let n = first; n <= last; n++) {
+				const tok = layout.tokens[n];
+				if (Math.min(y, tok.end) - Math.max(x, tok.start) > SHOWN_EPS) count++;
+			}
+			if (count !== last - first + 1 || of.subarray(first, last + 1).some((v) => v >= 0)) continue;
+			const text = tokenText(layout, Array.from({ length: last - first + 1 }, (_, k) => first + k));
+			of.fill(plans.length, first, last + 1);
+			plans.push({ op: { tool: 'trim', args: { clip_id: h.clip.id, source_out: y, ripple: true } }, label: `Restore ${quoted(text)}`, first, last });
+		}
 	}
-	if (!(b - a > EPS) || (duration !== undefined && b > duration + EPS)) return null;
-	// The pause before the run (from the end of the token before it) and the one after it (to the start of the next).
-	const lo = Math.min(a, r0 > 0 ? layout.tokens[r0 - 1].end : 0);
-	const hi = Math.max(b, r1 + 1 < layout.tokens.length ? layout.tokens[r1 + 1].start : Infinity);
-	const able = placed(assetId, tracks).filter(({ clip, track }) => (clip.speed ?? 1) > 0 && !isRamped(clip) && !track.locked);
-	const text = quoted(tokenText(layout, Array.from({ length: r1 - r0 + 1 }, (_, i) => r0 + i)));
-	const before = able
-		.filter(({ clip }) => clip.source_out >= lo - EPS && clip.source_out <= a + EPS)
-		.sort((p, q) => q.clip.source_out - p.clip.source_out)[0];
-	if (before) return { op: { tool: 'trim', args: { clip_id: before.clip.id, source_out: b, ripple: true } }, label: `Restore ${text}` };
-	const after = able
-		.filter(({ clip }) => clip.source_in <= hi + EPS && clip.source_in >= b - EPS)
-		.sort((p, q) => p.clip.source_in - q.clip.source_in)[0];
-	if (after) return { op: { tool: 'trim', args: { clip_id: after.clip.id, source_in: a, ripple: true } }, label: `Restore ${text}` };
-	return null;
+	return { plans, of };
 }
