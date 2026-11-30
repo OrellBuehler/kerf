@@ -133,9 +133,22 @@
 		if (at) ui.seek(at.at, { snap: 'up', end: Math.max(at.at, at.end) });
 	}
 
-	/** A button pressed by the pointer gives the focus back, so Space (play) does not press it again. */
-	function pointerOnly(e: MouseEvent) {
-		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
+	/** The line element the keyboard is on (or `line`). */
+	const lineEl = (line: number | null) => (line === null ? null : (list?.querySelector<HTMLElement>(`[data-line="${line}"]`) ?? null));
+
+	/** The panel's buttons never take the focus from a press: the list keeps it, so Space still plays and Delete still cuts
+	 *  what is selected — a button that kept it would be pressed again by Space, also after a press slid off it (no click),
+	 *  and one that gave it up would hand the next Delete or arrow to the timeline. */
+	function keepFocusInList(e: MouseEvent) {
+		e.preventDefault();
+		((e.currentTarget as Element).closest<HTMLElement>('[role="option"]') ?? lineEl(tabLine))?.focus({ preventScroll: true });
+	}
+
+	/** After the bar's button was pressed from the keys (the bar goes with the selection), the list has the focus again. */
+	async function backToList(e: MouseEvent) {
+		if (e.detail !== 0) return;
+		await tick();
+		lineEl(tabLine)?.focus({ preventScroll: true });
 	}
 
 	/** Enter: the playhead to the start of the selection that is still on the timeline, or of the keyboard's line. */
@@ -540,10 +553,8 @@
 								data-tone="quiet"
 								tabindex={-1}
 								title={inSel ? cutSelectionTip : 'Cut this line'}
-								onclick={(e: MouseEvent) => {
-									pointerOnly(e);
-									void cut(inSel ? picked : range([t0, t1]));
-								}}
+								onmousedown={keepFocusInList}
+								onclick={() => void cut(inSel ? picked : range([t0, t1]))}
 								style="margin:-4px 0"><Icon n="x" s={12} /></IconBtn
 							>
 						{:else if back}
@@ -555,10 +566,8 @@
 								title={back.first === t0 && back.last === t1
 									? { text: 'Restore this line', detail: 'Put it back where it was cut out' }
 									: { text: 'Restore the cut this line went in', detail: `Puts back ${plural(back.last - back.first + 1, 'piece')} where they were cut out` }}
-								onclick={(e: MouseEvent) => {
-									pointerOnly(e);
-									void restore(back);
-								}}
+								onmousedown={keepFocusInList}
+								onclick={() => void restore(back)}
 								style="margin:-4px 0"><Icon n="rotate-ccw" s={12} /></IconBtn
 							>
 						{/if}
@@ -566,10 +575,12 @@
 				{/each}
 			</div>
 		</div>
+		<!-- Said as the selection changes: mounted all along, so its first words are announced too. -->
+		<span class="vh" aria-live="polite" data-testid="transcript-selection-live">{selectionLabel}</span>
 		{#if picked.length}
 			<!-- What Delete would cut, and the ways to act on it without the keys. -->
 			<div class="selbar" data-testid="transcript-selection" role="group" aria-label="Selection">
-				<span aria-live="polite" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{selectionLabel}</span>
+				<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{selectionLabel}</span>
 				{#if selRestore}
 					<Btn
 						size="sm"
@@ -577,9 +588,9 @@
 						iconSize={12}
 						pending={editor.busy}
 						title={{ text: 'Restore', detail: 'Put back the cut the selection went in, where it was cut out' }}
+						onmousedown={keepFocusInList}
 						onclick={(e: MouseEvent) => {
-							pointerOnly(e);
-							if (selRestore) void restore(selRestore);
+							if (selRestore) void restore(selRestore).then(() => backToList(e));
 						}}>Restore</Btn
 					>
 				{/if}
@@ -588,14 +599,19 @@
 						size="sm"
 						pending={editor.busy}
 						title={settings.tip('Cut the selection from the timeline', 'edit.delete', 'One edit, however many clips it runs over')}
-						onclick={(e: MouseEvent) => {
-							pointerOnly(e);
-							void cut(picked);
-						}}>Cut</Btn
+						onmousedown={keepFocusInList}
+						onclick={(e: MouseEvent) => void cut(picked).then(() => backToList(e))}>Cut</Btn
 					>
 				{/if}
-				<IconBtn size={24} data-tone="quiet" title={settings.tip('Clear the selection', 'edit.clearSelection')} onclick={() => (sel = null)}
-					><Icon n="x" s={12} /></IconBtn
+				<IconBtn
+					size={24}
+					data-tone="quiet"
+					title={settings.tip('Clear the selection', 'edit.clearSelection')}
+					onmousedown={keepFocusInList}
+					onclick={(e: MouseEvent) => {
+						sel = null;
+						void backToList(e);
+					}}><Icon n="x" s={12} /></IconBtn
 				>
 			</div>
 		{/if}
@@ -662,15 +678,14 @@
 	.tok[data-sel] {
 		color: var(--text-primary);
 	}
-	/* A text selection's wash, stronger than the timeline's `--selection-fill` (16 %), which on the playhead's line — on
-	   `surface-hover` — all but vanished in Kerf Light. The 28 % is a contrast pair of its own (`theme-contrast.ts`). */
+	/* A text selection's wash (`--transcript-selection`, 28 %), stronger than the timeline's `--selection-fill` (16 %), which on
+	   the playhead's line — on `surface-hover` — all but vanished in Kerf Light; the contrast guard holds it as a pair of its own. */
 	.tok[data-sel] .w,
 	.tok[data-sel] .sp[data-join] {
-		--tx-sel: color-mix(in srgb, var(--kerf-500) 28%, transparent);
-		background: var(--tx-sel);
+		background: var(--transcript-selection);
 		box-shadow:
-			0 1px 0 0 var(--tx-sel),
-			0 -1px 0 0 var(--tx-sel);
+			0 1px 0 0 var(--transcript-selection),
+			0 -1px 0 0 var(--transcript-selection);
 	}
 	/* What is no longer on the timeline is struck through, word by word (muted unless selected: the
 	   selection's wash is held to 4.5:1 for primary text only). */
@@ -699,6 +714,15 @@
 	.line:focus-visible :global(.act),
 	.line :global(.act.restore) {
 		visibility: visible;
+	}
+	/* Said to a screen reader, not shown. */
+	.vh {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 	.selbar {
 		flex: none;
