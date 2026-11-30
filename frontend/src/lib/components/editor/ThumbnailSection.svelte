@@ -4,6 +4,7 @@
 	// video's own graphics the background keeps, and its layers; the preview is the engine's drawing of it, from
 	// the proxies. Every change is one `set_thumbnail` edit (a field on change, never per keystroke).
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Icon from './Icon.svelte';
 	import ChoiceChips from './ChoiceChips.svelte';
@@ -239,7 +240,7 @@
 			</label>
 		{/each}
 
-		<span class="k-overline" style="margin-top:4px">Layers</span>
+		<SectionHead label="Layers" />
 		{#each current.layers ?? [] as layer (layer.id)}
 			<div
 				data-testid="thumbnail-layer"

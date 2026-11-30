@@ -6,6 +6,7 @@
 	// dropped when the clip it measured changes.
 	import { untrack } from 'svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import Icon from './Icon.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
@@ -157,8 +158,7 @@
 			>
 		</div>
 
-		<div style="margin-top:12px;display:flex;align-items:center;gap:8px">
-			<span class="k-overline" style="flex:1">Band balance</span>
+		<SectionHead label="Band balance">
 			{#if measuring}
 				<span class="kerf-spin" style="color:var(--kerf-400);display:inline-flex"><Icon n="loader" s={14} /></span>
 				<Btn size="sm" variant="ghost" disabled={stopping} onclick={stop}>{stopping ? 'Stopping…' : 'Stop'}</Btn>
@@ -171,7 +171,7 @@
 					onclick={measure}>{balance ? 'Measure again' : 'Measure'}</Btn
 				>
 			{/if}
-		</div>
+		</SectionHead>
 
 		{#if problem}
 			<div role="alert" style="margin-top:6px;font-size:12px;line-height:1.4;color:var(--red-400)">{problem}</div>

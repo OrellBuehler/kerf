@@ -8,11 +8,23 @@
 	// set as outlines or drawn with its fonts again (`convert_title_text`). The artwork stays the engine's: nothing here draws it.
 	import InspectorSection from './InspectorSection.svelte';
 	import Btn from './Btn.svelte';
+	import NumberField from './NumberField.svelte';
 	import { onMount } from 'svelte';
 	import { editor } from '#lib/state.svelte';
 	import { listTextAnimationCurves, listTextAnimationPresets } from '#lib/api';
 	import { tip } from '#lib/tip';
-	import { CURVE_PRESETS, TEXT_ANIMATION_PRESETS, checkAnimation, curveIdOf, hasMotion, presetOf, withMotionCurve } from '#lib/text-animation';
+	import {
+		CURVE_PRESETS,
+		MAX_DELAY,
+		MAX_DURATION,
+		MIN_DURATION,
+		TEXT_ANIMATION_PRESETS,
+		checkAnimation,
+		curveIdOf,
+		hasMotion,
+		presetOf,
+		withMotionCurve
+	} from '#lib/text-animation';
 	import { holdForPreview, report } from '#lib/ops';
 	import { say } from '#lib/template-actions';
 	import { appliedLine } from '#lib/template-ui';
@@ -53,13 +65,13 @@
 	const labelOf = (t: TitleText): string =>
 		o.template?.controls.find((c) => c.kind === 'text' && c.targets.some((x) => x.element === t.id))?.label ?? `#${t.id}`;
 
-	/** A box field committed: one edit when the box changed, else the field shows the box again. */
-	async function commit(el: HTMLInputElement | HTMLSelectElement, t: TitleText, change: Partial<TextBox>) {
+	/** A box field committed: one edit when the box changed, else the field shows the box again (a number box puts itself
+	 *  back; the select is given). */
+	async function commit(t: TitleText, change: Partial<TextBox>, el?: HTMLSelectElement) {
 		const id = o.id;
 		const name = o.name;
 		const back = () => {
-			if (!el.isConnected) return;
-			el.value = el instanceof HTMLSelectElement ? t.box.fit : t.box.width === null ? '' : String(t.box.width);
+			if (el?.isConnected) el.value = t.box.fit;
 		};
 		const next: TextBox = { ...t.box, ...change };
 		if (next.width === t.box.width && (next.fit === t.box.fit || next.width === null)) return back();
@@ -124,32 +136,25 @@
 		void setAnimation(t, next, back);
 	}
 
-	/** The delay or the duration committed: one edit when it changed and is one an animation may have. */
-	function commitTiming(el: HTMLInputElement, t: TitleText, key: 'delay' | 'duration') {
+	/** Why a typed delay or duration is not one an animation may have, or `null`. The number boxes read by it, so a
+	 *  refused one writes nothing and says this. */
+	function timingRefusal(t: TitleText, key: 'delay' | 'duration', typed: string): string | null {
 		const current = t.animation;
-		if (!current) return;
-		const back = () => {
-			if (el.isConnected) el.value = String(current[key]);
-		};
-		const n = Number(el.value);
-		const why = el.value.trim() === '' ? 'enter a number of seconds' : checkAnimation({ ...current, [key]: n });
-		if (why) {
-			report(new Error(`${labelOf(t)}: ${why}`));
-			return back();
-		}
-		if (n === current[key]) return back();
-		void setAnimation(t, { ...current, [key]: n }, back);
+		if (!current) return 'no animation';
+		return typed.trim() === '' ? 'enter a number of seconds' : checkAnimation({ ...current, [key]: Number(typed) });
+	}
+	const readTiming = (t: TitleText, key: 'delay' | 'duration') => (typed: string) =>
+		timingRefusal(t, key, typed) === null ? Number(typed) : null;
+
+	/** The delay or the duration committed: one edit when it changed (the box writes nothing for no change). */
+	function commitTiming(t: TitleText, key: 'delay' | 'duration', n: number | null) {
+		const current = t.animation;
+		if (!current || n === null) return;
+		return setAnimation(t, { ...current, [key]: n }, () => {});
 	}
 
-	function commitWidth(el: HTMLInputElement, t: TitleText) {
-		const why = boxWidthRefusal(el.value);
-		if (why) {
-			report(new Error(`${labelOf(t)}: ${why}`));
-			el.value = t.box.width === null ? '' : String(t.box.width);
-			return;
-		}
-		void commit(el, t, { width: el.value.trim() === '' ? null : Number(el.value) });
-	}
+	/** A box's width as typed: a number a box may be, or nothing for no box (`boxWidthRefusal` says why not). */
+	const readWidth = (typed: string) => (boxWidthRefusal(typed) === null ? Number(typed) : null);
 
 	async function convert(form: TitleTextForm) {
 		if (editor.locked || converting || holdForPreview()) return;
@@ -165,8 +170,6 @@
 		}
 	}
 
-	const field =
-		'box-sizing:border-box;height:var(--control-sm);background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-size:var(--text-sm);padding:0 8px;min-width:0';
 	const caption = 'font-size:12px;color:var(--text-muted);line-height:1.4';
 	const FITS: { value: TextFit; label: string }[] = [
 		{ value: 'wrap', label: 'Wrap lines' },
@@ -179,16 +182,17 @@
 		<div data-title-text={t.id} style="display:flex;flex-direction:column;gap:3px;padding:4px 0">
 			<span style="{caption};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{labelOf(t)}</span>
 			<div style="display:flex;align-items:center;gap:6px;min-width:0">
-				<input
-					type="number"
-					min="1"
-					step="any"
-					value={t.box.width ?? ''}
+				<NumberField
+					label="{labelOf(t)}: box width"
+					value={t.box.width}
+					step={1}
+					snap={false}
+					optional
+					read={readWidth}
 					placeholder="No box"
-					readonly={editor.locked}
-					aria-label="{labelOf(t)}: box width"
-					onchange={(e) => commitWidth(e.currentTarget, t)}
-					style="{field};width:96px;font-family:var(--font-mono);text-align:right"
+					pending={editor.locked}
+					onRefuse={(typed) => report(new Error(`${labelOf(t)}: ${boxWidthRefusal(typed)}`))}
+					onCommit={(width) => commit(t, { width })}
 				/>
 				<select
 					class="k-select"
@@ -196,7 +200,7 @@
 					aria-label="{labelOf(t)}: fit"
 					disabled={t.box.width === null}
 					aria-disabled={editor.locked || undefined}
-					onchange={(e) => void commit(e.currentTarget, t, { fit: e.currentTarget.value as TextFit })}
+					onchange={(e) => void commit(t, { fit: e.currentTarget.value as TextFit }, e.currentTarget)}
 				>
 					{#each FITS as f (f.value)}
 						<option value={f.value}>{f.label}</option>
@@ -224,29 +228,33 @@
 					{/if}
 				</select>
 				{#if t.animation}
-					<input
-						type="number"
-						min="0"
-						max="30"
-						step="0.1"
+					<NumberField
+						size="xs"
+						label="{labelOf(t)}: animation delay in seconds"
+						title="Delay (s)"
 						value={t.animation.delay}
-						readonly={editor.locked}
-						aria-label="{labelOf(t)}: animation delay in seconds"
-						use:tip={'Delay (s)'}
-						onchange={(e) => commitTiming(e.currentTarget, t, 'delay')}
-						style="{field};width:64px;font-family:var(--font-mono);text-align:right"
+						min={0}
+						max={MAX_DELAY}
+						step={0.1}
+						snap={false}
+						read={readTiming(t, 'delay')}
+						pending={editor.locked}
+						onRefuse={(typed) => report(new Error(`${labelOf(t)}: ${timingRefusal(t, 'delay', typed)}`))}
+						onCommit={(n) => commitTiming(t, 'delay', n)}
 					/>
-					<input
-						type="number"
-						min="0.05"
-						max="30"
-						step="0.1"
+					<NumberField
+						size="xs"
+						label="{labelOf(t)}: animation duration in seconds"
+						title="Duration (s)"
 						value={t.animation.duration}
-						readonly={editor.locked}
-						aria-label="{labelOf(t)}: animation duration in seconds"
-						use:tip={'Duration (s)'}
-						onchange={(e) => commitTiming(e.currentTarget, t, 'duration')}
-						style="{field};width:64px;font-family:var(--font-mono);text-align:right"
+						min={MIN_DURATION}
+						max={MAX_DURATION}
+						step={0.1}
+						snap={false}
+						read={readTiming(t, 'duration')}
+						pending={editor.locked}
+						onRefuse={(typed) => report(new Error(`${labelOf(t)}: ${timingRefusal(t, 'duration', typed)}`))}
+						onCommit={(n) => commitTiming(t, 'duration', n)}
 					/>
 				{/if}
 			</div>

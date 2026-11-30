@@ -9,6 +9,8 @@
 	import EmptyState from './EmptyState.svelte';
 	import CheckRow from './CheckRow.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import NumberField from './NumberField.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import GradeSections from './GradeSections.svelte';
 	import SpeedRamp from './SpeedRamp.svelte';
 	import StabilizeSection from './StabilizeSection.svelte';
@@ -100,7 +102,7 @@
 	import { isRamped } from '#lib/speed-ramp';
 	import { rampSummary } from '#lib/speed-ramp-edit';
 	import MusicStructure from './MusicStructure.svelte';
-	import { DEGREES, NUMBER_COL, PERCENT, SECONDS, TIMES, readout, type RowSpec } from '#lib/slider-row';
+	import { DEGREES, PERCENT, ROW_GRID, SECONDS, TIMES, readout, type RowSpec } from '#lib/slider-row';
 	import { FieldEdits } from '#lib/field-edit';
 	import { tip } from '#lib/tip';
 	import ComposedMusic from './ComposedMusic.svelte';
@@ -141,6 +143,9 @@
 		svgId: editor.selectedSvgOverlayId,
 		time: ui.time
 	});
+	/** Two scopes edit the same thing: the same clip and title, wherever the playhead is (a number box shows its write in
+	 *  flight only while it is still on what that goes to). */
+	const sameEdit = (a: Edit, b: Edit) => a.clipId === b.clipId && a.overlayId === b.overlayId && a.svgId === b.svgId;
 	/** A fade of the clip the edit began on, held to that clip's length. */
 	function setFade(at: Edit, to: { fade_in?: number; fade_out?: number }) {
 		const c = clipOf(at);
@@ -853,8 +858,6 @@
 
 	// One height for every field in the panel (`--control-sm`), so a number, a text and a select sit on one line.
 	const FIELD = 'box-sizing:border-box;height:var(--control-sm);background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-size:var(--text-sm)';
-	/** A number: mono, right-aligned, in the value column. */
-	const inputCss = `${FIELD};width:90px;font-family:var(--font-mono);padding:0 7px;text-align:right`;
 	/** Words — a title's text, an effect's string parameter — are set in the sans, not the number face. */
 	const textCss = `${FIELD};padding:0 8px`;
 	const fxNum = `${FIELD};width:58px;font-family:var(--font-mono);padding:0 5px;text-align:right`;
@@ -880,8 +883,6 @@
 		...SECONDS,
 		limit: { min: MIN_TRANSITION, max: Math.max(clipDuration(c), MIN_TRANSITION) }
 	});
-	/** The rows that are not sliders share the sliders' label column and end where the sliders' numbers do; a field's unit sits in the keyframe slot. */
-	const ROW_GRID = `display:grid;grid-template-columns:72px minmax(0,1fr) ${NUMBER_COL}px 24px;align-items:center;column-gap:8px;padding:3px 0`;
 	/** What a fade reads as in its row, so the section's summary says the same. */
 	const SECONDS_SPEC: RowSpec = { min: 0, max: 0, step: 0.1, ...SECONDS };
 	const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -890,39 +891,36 @@
 {#snippet readRow(label: string, value: string)}
 	<div style={ROW_GRID}>
 		<span style="font-size:12px;color:var(--text-secondary);white-space:nowrap">{label}</span>
-		<span data-selectable style="grid-column:2 / 4;justify-self:end;white-space:nowrap;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary)">{value}</span>
+		<span data-selectable style="grid-column:2 / 5;justify-self:end;padding-right:8px;white-space:nowrap;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary)">{value}</span>
 	</div>
 {/snippet}
 
 {#snippet timeRow(label: string, value: number, fps: number, onCommit: (v: number, at: Edit) => void)}
-	<!-- A time is typed as timecode or as seconds (`parseTime` takes either) and shown on a frame — the number
-	     field it replaces showed 4.633333 and took only seconds. -->
+	<!-- A time is typed as timecode or as seconds (`parseTime` takes either) and shown on a frame, in the kit's number box at
+	     its time width: the arrows step a frame (Shift ten), Enter or leaving writes once, to the clip or title the field
+	     took focus on (`scope`); what is not a time is refused with the spellings that are. The box runs to the row's end, as
+	     the text fields above and below it do, its unit (seconds) inside it. -->
 	<label style={ROW_GRID}>
 		<span style="font-size:12px;color:var(--text-secondary);white-space:nowrap">{label}</span>
-		<input
-			type="text"
-			spellcheck="false"
-			autocomplete="off"
-			value={timeDisplay.field(value, fps)}
-			readonly={editor.locked}
-			aria-disabled={editor.locked || undefined}
-			aria-label={`${label}, as ${timeDisplay.mode === 'seconds' ? 'seconds' : 'timecode or seconds'}`}
-			onfocus={noteFocus}
-			oninput={noteTyped}
-			oncompositionend={noteTyped}
-			onchange={(e) => {
-				const { scope: at, text } = endEdit(e.currentTarget);
-				const v = timeDisplay.parseFrame(text, fps);
-				// Put the field back to what the clip has first: a refused entry then doesn't sit there
-				// showing something that was ignored, while an accepted one re-renders over this.
-				e.currentTarget.value = timeDisplay.field(value, fps);
-				if (editor.locked) return;
-				if (v === null) toast.error(`“${text.trim()}” is not a time — ${timeDisplay.hint()}`);
-				else onCommit(v, at);
-			}}
-			style="{inputCss};width:112px;grid-column:2 / 4;justify-self:end"
-		/>
-		<span aria-hidden="true" style="font-size:var(--text-sm);color:var(--text-muted)">{timeDisplay.mode === 'seconds' ? 's' : ''}</span>
+		<span style="grid-column:2 / 5;justify-self:end;display:flex">
+			<NumberField
+				size="tc"
+				label={`${label}, as ${timeDisplay.mode === 'seconds' ? 'seconds' : 'timecode or seconds'}`}
+				{value}
+				step={1 / fps}
+				snap={false}
+				unit={timeDisplay.mode === 'seconds' ? 's' : undefined}
+				read={(text) => timeDisplay.parseFrame(text, fps)}
+				show={(v) => timeDisplay.field(v, fps)}
+				pending={editor.locked}
+				{scope}
+				sameTarget={sameEdit}
+				onRefuse={(text) => toast.error(`“${text.trim()}” is not a time — ${timeDisplay.hint()}`)}
+				onCommit={(v, at) => {
+					if (v !== null) onCommit(v, at);
+				}}
+			/>
+		</span>
 	</label>
 {/snippet}
 
@@ -1012,21 +1010,19 @@
 						{k.replaceAll('_', ' ')}
 					</CheckRow>
 				{:else}
-					<input
-						type="number"
+					<NumberField
+						size="xs"
+						label={k.replaceAll('_', ' ')}
+						title={k}
 						value={v as number}
-						use:tip={k}
-						step="0.1"
-						{...off}
-						onfocus={noteFocus}
-						oninput={noteTyped}
-						oncompositionend={noteTyped}
-						onchange={(ev) => {
-							const { scope: at, text } = endEdit(ev.currentTarget);
-							const n = parseFloat(text);
-							if (Number.isFinite(n)) onParam(i, k, n, at);
+						step={0.1}
+						snap={false}
+						pending={editor.locked}
+						{scope}
+						sameTarget={sameEdit}
+						onCommit={(n, at) => {
+							if (n !== null) onParam(i, k, n, at);
 						}}
-						style={fxNum}
 					/>
 				{/if}
 			{/each}
@@ -1536,7 +1532,7 @@
 			{@render readRow('Start', timeDisplay.fmt(clip.timeline_start))}
 			{@render readRow('Duration', timeDisplay.fmt(clipDuration(clip)))}
 
-			<div class="k-overline" style="margin:12px 0 4px">Trim source</div>
+			<SectionHead label="Trim source" />
 			{@render timeRow('In', clip.source_in, sourceFps, (v, at) => {
 				const c = clipOf(at);
 				if (c) void run(() => trimChecked(c.id, v, undefined));
@@ -1817,8 +1813,7 @@
 				{@render rangeRow('Right', tf.crop_right, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_right }, (v, at) => setTf({ crop_right: v }, at), undefined, liveTf((v) => ({ crop_right: v })))}
 				{@render rangeRow('Top', tf.crop_top, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_top }, (v, at) => setTf({ crop_top: v }, at), undefined, liveTf((v) => ({ crop_top: v })))}
 				{@render rangeRow('Bottom', tf.crop_bottom, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_bottom }, (v, at) => setTf({ crop_bottom: v }, at), undefined, liveTf((v) => ({ crop_bottom: v })))}
-				<div style="display:flex;align-items:center;gap:8px;margin:8px 0 2px">
-					<span class="k-overline" style="flex:1">Crop motion</span>
+				<SectionHead label="Crop motion">
 					<Btn
 						size="sm"
 						pending={editor.locked}
@@ -1828,7 +1823,7 @@
 							run(() => editor.setPropertyTracks(clip.id, CROP_PROPERTIES.filter((p) => isKeyed(clip, p)).map((prop) => ({ prop, keys: [] }))))}
 						>Clear keys</Btn
 					>
-				</div>
+				</SectionHead>
 				<div style="font:var(--type-caption);color:var(--text-muted);margin:0 0 4px">
 					A push-in or a pan inside the picture (and inside the crop above). It is always keyed: a change keys it at the playhead.
 				</div>
@@ -1838,8 +1833,7 @@
 				</InspectorSection>
 	{:else if id === 'color'}
 				<InspectorSection title="Color" summary={colorSummary(clip, col)}>
-				<div data-look-actions style="display:flex;align-items:center;gap:6px;margin:2px 0 6px">
-					<span class="k-overline" style="flex:1">Look</span>
+				<SectionHead label="Look" data-look-actions>
 					<Btn size="sm" icon="palette" title={settings.tip('Copy look', 'edit.copyLook', 'This clip’s color, grade and video effects, to paste onto other clips')} onclick={() => copyLook(clip.id)}
 						>Copy look</Btn
 					>
@@ -1851,7 +1845,7 @@
 						title={lookPaste.reason ?? settings.tip(lookPaste.label, 'edit.pasteLook', 'The copied color, grade and video effects, as one change')}
 						onclick={() => void pasteLook()}>{lookPaste.label}</Btn
 					>
-				</div>
+				</SectionHead>
 				{@render rangeRow('Brightness', col.brightness, { min: -1, max: 1, step: 0.05, neutral: DEFAULT_COLOR.brightness }, (v, at) => setCol({ brightness: v }, at), 'brightness', liveCol((v) => ({ brightness: v })))}
 				{@render rangeRow('Contrast', col.contrast, { min: 0, max: 4, step: 0.05, neutral: DEFAULT_COLOR.contrast }, (v, at) => setCol({ contrast: v }, at), 'contrast', liveCol((v) => ({ contrast: v })))}
 				{@render rangeRow('Saturation', col.saturation, { min: 0, max: 3, step: 0.05, neutral: DEFAULT_COLOR.saturation }, (v, at) => setCol({ saturation: v }, at), 'saturation', liveCol((v) => ({ saturation: v })))}
@@ -2089,7 +2083,7 @@
 		bind:this={scroller}
 		onscroll={() => scroller && inspectorMemory.setScroll(workspace.shown, subject, scroller.scrollTop)}
 		inert={editor.previewingStaged}
-		style="flex:1;overflow-y:auto;padding:12px"
+		style="flex:1;overflow-y:auto;padding:var(--panel-pad)"
 	>
 		<!-- A wide Inspector (a window of its own, a workspace that gives it room) keeps its form at a readable width
 		     instead of drawing a label at one edge and its value at the other. -->

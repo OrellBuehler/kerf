@@ -27,9 +27,11 @@ export const SCOPE_KINDS: readonly ScopeKindInfo[] = [
 ];
 
 /** The panel width from which the four chips fit one row with their full names, px; from `WORDS_FROM` with the short
- *  ones (still words); below it the picker is four icon buttons and the name of the one that is on. */
-export const FULL_LABELS_FROM = 376;
-export const WORDS_FROM = 288;
+ *  ones (still words); below it the picker is four icon buttons and the name of the one that is on. Measured with the
+ *  kit's 28 px chips inside the panel's inset (`--panel-pad`, 12) in the widest of the theme typefaces (Inter: 389 and
+ *  299; Geist 383 and 296). */
+export const FULL_LABELS_FROM = 390;
+export const WORDS_FROM = 300;
 
 export type KindLook = 'full' | 'words' | 'icons';
 
@@ -209,18 +211,22 @@ export function legendText(s: Pick<ScopeSummary, 'width' | 'height' | 'matrix'>,
 }
 
 /**
- * The legend's pieces that fit one line `width` px wide (`charPx` a character): from the front, so the frame and where it comes
- * from stay and the size and matrix go first. Never fewer than one. (A legend that wraps leaves a dot at the end of a line
- * or the size clipped; this says less instead.)
+ * The legend's pieces that fit one line `width` px wide: from the front, so the frame and where it comes from stay and the
+ * size and matrix go first. Never fewer than one. (A legend that wraps leaves a dot at the end of a line or the size
+ * clipped; this says less instead.) `measure` is how wide a text is drawn — the panel measures it in the legend's own
+ * face — or, as a number, an estimate per character.
  */
-export function fitLegend(parts: readonly string[], width: number, charPx = 5.4, sep = ' · '): string[] {
-	let used = 0;
+export function fitLegend(
+	parts: readonly string[],
+	width: number,
+	measure: number | ((text: string) => number) = 5.4,
+	sep = ' · '
+): string[] {
+	const wide = typeof measure === 'number' ? (t: string) => t.length * measure : measure;
 	const out: string[] = [];
 	for (const part of parts) {
-		const next = used + (out.length ? sep.length : 0) + part.length;
-		if (out.length > 0 && next * charPx > width) break;
+		if (out.length > 0 && wide([...out, part].join(sep)) > width) break;
 		out.push(part);
-		used = next;
 	}
 	return out;
 }

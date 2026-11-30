@@ -5,6 +5,7 @@
 	// own — announced by `api.ts` — or an agent's), so every mounted grid hears it. A file in the library that would
 	// not read is listed, not hidden.
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Icon from './Icon.svelte';
 	import TemplateCard from './TemplateCard.svelte';
@@ -69,8 +70,7 @@
 	const problems = $derived(list?.problems ?? []);
 </script>
 
-<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px">
-	<span class="k-overline" style="flex:1;min-width:0">Templates</span>
+<SectionHead label="Templates">
 	<Btn
 		size="sm"
 		variant="ghost"
@@ -80,7 +80,7 @@
 		title="Add a .kerftemplate file to your templates"
 		onclick={() => void importFile()}>Import…</Btn
 	>
-</div>
+</SectionHead>
 <div data-templates style="margin-bottom:14px">
 	{#if failed}
 		<div role="alert" style="font-size:12px;line-height:1.4;color:var(--text-muted)">

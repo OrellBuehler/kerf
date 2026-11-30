@@ -6,6 +6,7 @@
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Tile from './Tile.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import Hint from './Hint.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
@@ -42,12 +43,12 @@
 	}
 </script>
 
-<div style="flex:1;min-height:0;overflow-y:auto;padding:12px">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:var(--panel-pad)">
 	{#if reason}
 		<div style="margin-bottom:14px"><Hint>{reason}</Hint></div>
 	{/if}
 
-	<div class="k-overline" style="margin:0 0 7px">Audio effects</div>
+	<SectionHead label="Audio effects" />
 	{#if scopeLine}
 		<div data-look-scope style="font:var(--type-caption);color:var(--text-muted);margin:-3px 0 8px">{scopeLine}</div>
 	{/if}
@@ -60,7 +61,7 @@
 	</div>
 
 	{#if clip}
-		<div class="k-overline" style="margin:14px 0 7px">{many ? `On ${editor.assetName(clip.asset_id)}` : 'On this clip'} · {effects.length}</div>
+		<SectionHead label="{many ? `On ${editor.assetName(clip.asset_id)}` : 'On this clip'} · {effects.length}" />
 		{#if effects.length === 0}
 			<div style="font-size:12px;color:var(--text-muted);line-height:1.4">No effects yet.</div>
 		{/if}
@@ -68,7 +69,7 @@
 			<div style="display:flex;align-items:center;gap:6px;padding:2px 0">
 				<span style="flex:1;min-width:0;font-size:12px;color:var(--text-secondary)">{effectLabel(e)}</span>
 				<IconBtn
-					size={28}
+					size={24}
 					data-tone="quiet"
 					title={`Remove ${effectLabel(e)}`}
 					pending={editor.locked}
@@ -82,19 +83,19 @@
 		</div>
 	{/if}
 
-	<div class="k-overline" style="margin:14px 0 7px">Voiceover</div>
+	<SectionHead label="Voiceover" />
 	<div style="font-size:12px;color:var(--text-muted);line-height:1.45;margin-bottom:8px">
 		Write a script and Kerf speaks it onto the VO track — it can caption the cut in the same step.
 	</div>
 	<Btn size="sm" variant="secondary" icon="mic" pending={editor.locked} onclick={() => ui.openVoiceover()}>Write a voiceover…</Btn>
 
-	<div class="k-overline" style="margin:14px 0 7px">Music</div>
+	<SectionHead label="Music" />
 	<div style="font-size:12px;color:var(--text-muted);line-height:1.45;margin-bottom:8px">
 		Write a chord progression and Kerf plays it onto the M track — it can fit the tempo to the cuts in the same step.
 	</div>
 	<Btn size="sm" variant="secondary" icon="music" pending={editor.locked} onclick={() => ui.openCompose()}>Compose music…</Btn>
 
-	<div class="k-overline" style="margin:14px 0 7px">Sound effects</div>
+	<SectionHead label="Sound effects" />
 	<div style="font-size:12px;color:var(--text-muted);line-height:1.45;margin-bottom:8px">
 		Whooshes, impacts, risers and UI sounds made on the spot — hear one, shape it and put its hit on the playhead, or let Kerf
 		find the moments of the cut that want one.

@@ -8,7 +8,8 @@
 	import { DEFAULT_TRANSITION_SECONDS, TRANSITION_GROUPS, needsSourceHandle, transitionLabel } from '#lib/transitions';
 	import { attempt } from '#lib/ops';
 	import type { TransitionKind } from '#lib/types';
-	import { FieldEdits } from '#lib/field-edit';
+	import NumberField from './NumberField.svelte';
+	import SectionHead from './SectionHead.svelte';
 
 	const clip = $derived(editor.selectedClip);
 	const current = $derived(clip?.transition_in ?? null);
@@ -16,8 +17,9 @@
 	const off = $derived(reason !== null);
 	/** An edit is in flight, or the proposal is on screen: the controls ignore a press but keep focus. */
 	const hold = $derived(editor.locked);
-	/** The clip the length field took focus on and what was typed: its `change` comes with the blur, after the click that selects another clip has moved the selection and re-rendered the field with that clip's length. */
-	const length = new FieldEdits<string | null>();
+	/** The shortest a transition is (`set_transition` keeps it at 0.05 s too): a typed length of no time (0, -1) is refused
+	 *  and writes nothing, as it always did; a positive one shorter than this is held to it. */
+	const MIN_LENGTH = 0.05;
 	const clipById = (id: string | null) => editor.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
 
 	function pick(kind: TransitionKind) {
@@ -27,7 +29,7 @@
 	}
 </script>
 
-<div style="flex:1;min-height:0;overflow-y:auto;padding:12px">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:var(--panel-pad)">
 	{#if reason}
 		<div style="margin-bottom:14px"><Hint>{reason}</Hint></div>
 	{:else}
@@ -39,32 +41,27 @@
 				>
 			</span>
 			{#if current}
-				<label style="display:inline-flex;align-items:center;gap:5px;color:var(--text-muted)">
+				<!-- The length is written to the clip the box took focus on (`scope`): its blur comes after the click that selects
+				     another clip has moved the selection. -->
+				<label style="display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary)">
 					<span>Length</span>
-					<input
-						type="number"
-						min="0.05"
-						step="0.1"
+					<NumberField
+						size="xs"
+						label="Transition length in seconds"
 						value={current.duration}
-						readonly={editor.locked}
-						aria-disabled={editor.locked || undefined}
-						aria-label="Transition length in seconds"
-						onfocus={(e) => length.focus(e.currentTarget, editor.selectedClipId)}
-						oninput={(e) => length.input(e.currentTarget, e.currentTarget.value)}
-						oncompositionend={(e) => length.input(e.currentTarget, e.currentTarget.value)}
-						onchange={(e) => {
-							const { scope: id, text } = length.end(e.currentTarget, { scope: editor.selectedClipId, text: e.currentTarget.value });
-							const v = parseFloat(text);
+						min={MIN_LENGTH}
+						step={0.1}
+						snap={false}
+						outside="clamp"
+						check={(v) => (v > 0 ? null : 'A transition takes some time.')}
+						unit="s"
+						pending={editor.locked}
+						scope={editor.selectedClipId}
+						onCommit={(v, id) => {
 							const was = clipById(id)?.transition_in;
-							// Put the field back first: an emptied or negative entry would
-							// otherwise sit there showing something that was ignored.
-							e.currentTarget.value = String(current.duration);
-							if (Number.isFinite(v) && v > 0 && id && was)
-								void attempt(() => editor.setTransition(id, { kind: was.kind, duration: Math.max(0.05, v) }));
+							if (v !== null && id && was) return attempt(() => editor.setTransition(id, { kind: was.kind, duration: v }));
 						}}
-						style="width:58px;background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-family:var(--font-mono);font-size:12px;padding:4px 5px;text-align:right"
 					/>
-					<span>s</span>
 				</label>
 			{/if}
 		</div>
@@ -81,7 +78,7 @@
 	</div>
 
 	{#each TRANSITION_GROUPS as g (g.label)}
-		<div class="k-overline" style="margin:14px 0 4px">{g.label}</div>
+		<SectionHead label={g.label} />
 		<div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">{g.hint}</div>
 		<div style="display:flex;gap:5px;flex-wrap:wrap">
 			{#each g.options as o (o.id)}

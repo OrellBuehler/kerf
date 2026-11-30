@@ -40,7 +40,7 @@
 	const gain = (db: number) => `${db > 0 ? '+' : ''}${db} dB`;
 </script>
 
-<section bind:this={section} aria-label="Auto sound design" data-testid="sfx-auto">
+<section bind:this={section} class="auto" aria-label="Auto sound design" data-testid="sfx-auto">
 	<SectionHead label="Auto sound design" />
 	<p class="lede">
 		Kerf looks through the cut for moments that want a sound — cuts, titles, punch-ins, drops in the music, markers named
@@ -139,6 +139,10 @@
 </section>
 
 <style>
+	/* Below the selected sound's shape, a heading's gap from it (its own top margin is none, first in its section). */
+	.auto:not(:first-child) {
+		margin-top: 16px;
+	}
 	.lede {
 		margin: 0 0 10px;
 		font-size: var(--text-sm);

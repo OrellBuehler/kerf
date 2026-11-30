@@ -142,54 +142,63 @@
 	}
 </script>
 
-<div class="row" class:slotless={!reserve && !keyframe} style="--label-w:{labelWidth}px;--num-w:{NUMBER_COL}px">
-	<span class="label" use:tip={label}>{label}</span>
-	<MixSlider
-		orientation="horizontal"
-		solid
-		value={shown}
-		toPos={(v) => toPos(v, spec)}
-		fromPos={(p) => fromPos(p, spec)}
-		step={(v, key) => stepBy(v, key, spec)}
-		{label}
-		valueText={(v) => readout(v, spec)}
-		tip="{label} {readout(shown, spec)} — drag the handle, or use the arrow keys{neutralOf(spec) === null ? '' : '; double-click to reset'}"
-		detent={tickPos(spec)}
-		fillFrom={fillOrigin(spec)}
-		accent="var(--kerf-500)"
-		{disabled}
-		onpreview={move}
-		oncommit={commit}
-		oncancel={cancel}
-		onreset={reset}
-	/>
-	<input
-		class="num"
-		type="text"
-		inputmode="decimal"
-		autocomplete="off"
-		spellcheck="false"
-		aria-label="{label} value"
-		value={editing ? text : readout(shown, spec)}
-		readonly={disabled}
-		aria-disabled={disabled || undefined}
-		onfocus={enter}
-		onblur={leave}
-		oninput={(e) => {
-			dirty = true;
-			text = e.currentTarget.value;
-		}}
-		onkeydown={typed}
-	/>
-	{#if reserve || keyframe}
-		<span class="slot">{@render keyframe?.()}</span>
-	{/if}
+<!-- The row is a size container (`slider-row`): a labelled row narrower than `STACK_BELOW` puts its label and number on one
+     line and the slider under them, the whole width, rather than squeezing the travel to a few pixels. -->
+<div class="frame" class:labelled={labelWidth > 0}>
+	<div class="row" class:slotless={!reserve && !keyframe} style="--label-w:{labelWidth}px;--num-w:{NUMBER_COL}px">
+		<span class="label" use:tip={label}>{label}</span>
+		<MixSlider
+			orientation="horizontal"
+			solid
+			value={shown}
+			toPos={(v) => toPos(v, spec)}
+			fromPos={(p) => fromPos(p, spec)}
+			step={(v, key) => stepBy(v, key, spec)}
+			{label}
+			valueText={(v) => readout(v, spec)}
+			tip="{label} {readout(shown, spec)} — drag the handle, or use the arrow keys{neutralOf(spec) === null ? '' : '; double-click to reset'}"
+			detent={tickPos(spec)}
+			fillFrom={fillOrigin(spec)}
+			accent="var(--kerf-500)"
+			{disabled}
+			onpreview={move}
+			oncommit={commit}
+			oncancel={cancel}
+			onreset={reset}
+		/>
+		<input
+			class="num"
+			type="text"
+			inputmode="decimal"
+			autocomplete="off"
+			spellcheck="false"
+			aria-label="{label} value"
+			value={editing ? text : readout(shown, spec)}
+			readonly={disabled}
+			aria-disabled={disabled || undefined}
+			onfocus={enter}
+			onblur={leave}
+			oninput={(e) => {
+				dirty = true;
+				text = e.currentTarget.value;
+			}}
+			onkeydown={typed}
+		/>
+		{#if reserve || keyframe}
+			<span class="slot">{@render keyframe?.()}</span>
+		{/if}
+	</div>
 </div>
 
 <style>
+	.frame {
+		container: slider-row / inline-size;
+		min-width: 0;
+	}
 	.row {
 		display: grid;
 		grid-template-columns: var(--label-w) minmax(0, 1fr) var(--num-w) 24px;
+		grid-template-areas: 'label slider num slot';
 		align-items: center;
 		column-gap: 8px;
 		padding: 2px 0;
@@ -197,6 +206,40 @@
 	}
 	.row.slotless {
 		grid-template-columns: var(--label-w) minmax(0, 1fr) var(--num-w);
+		grid-template-areas: 'label slider num';
+	}
+	/* The visible track starts and ends where the column does: the slider keeps half a thumb of room at each end of the
+	   travel (`--pad`, `MixSlider`), and that room is taken back into the gaps beside it — but never more than the gap
+	   (`ROW_GAP`), so neither the slider nor a thumb at an end crosses into the label or the number column, whatever the
+	   theme's thumb (`trackFit` in `slider-row.ts`, which has the arithmetic and the tests). */
+	.row > :global(.slider) {
+		grid-area: slider;
+		--pad: calc(var(--slider-thumb-w) / 2);
+		margin-inline: calc(min(var(--slider-thumb-w) / 2, 8px) * -1);
+	}
+	.label {
+		grid-area: label;
+	}
+	.num {
+		grid-area: num;
+	}
+	.slot {
+		grid-area: slot;
+	}
+	/* `STACK_BELOW` in `slider-row.ts`. */
+	@container slider-row (max-width: 279.98px) {
+		.labelled .row {
+			grid-template-columns: minmax(0, 1fr) var(--num-w) 24px;
+			grid-template-areas:
+				'label num slot'
+				'slider slider slider';
+		}
+		.labelled .row.slotless {
+			grid-template-columns: minmax(0, 1fr) var(--num-w);
+			grid-template-areas:
+				'label num'
+				'slider slider';
+		}
 	}
 	.label {
 		font-size: var(--text-sm);

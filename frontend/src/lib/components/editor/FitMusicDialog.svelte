@@ -6,6 +6,7 @@
 	import { tick } from 'svelte';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import ChoiceChips from './ChoiceChips.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { planMusicFit } from '#lib/api';
 	import { toast } from '#lib/notifications.svelte';
@@ -97,12 +98,6 @@
 		}
 	}
 
-	const chip = (active: boolean) =>
-		`padding:4px 9px;font-size:12px;cursor:pointer;border-radius:var(--radius-sm);border:var(--line-width) solid ${
-			active ? 'var(--kerf-500)' : 'var(--border-strong)'
-		};background:${active ? 'color-mix(in srgb,var(--kerf-500) 22%,transparent)' : 'var(--surface-inset)'};color:${
-			active ? 'var(--text-primary)' : 'var(--text-secondary)'
-		}`;
 	const labelCss = 'font-size:12px;color:var(--text-muted)';
 	const inputCss =
 		'background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;min-height:30px;padding:4px 7px;width:90px;text-align:right';
@@ -126,10 +121,17 @@
 
 		<div style="display:flex;align-items:center;gap:5px;padding:4px 0">
 			<span style="{labelCss};width:70px;flex:none">Length</span>
-			<button type="button" style={chip(!custom)} aria-pressed={!custom} onclick={() => (custom = false)}>
-				To the picture
-			</button>
-			<button type="button" style={chip(custom)} aria-pressed={custom} onclick={chooseCustom}>Custom</button>
+			<!-- Choosing Custom puts the caret in its box, so the arrows only move between the two and Space chooses. -->
+			<ChoiceChips
+				label="Length"
+				follow={false}
+				options={[
+					{ value: 'picture', label: 'To the picture' },
+					{ value: 'custom', label: 'Custom' }
+				]}
+				value={custom ? 'custom' : 'picture'}
+				onpick={(v) => (v === 'custom' ? chooseCustom() : (custom = false))}
+			/>
 			{#if custom}
 				<input
 					bind:this={lengthEl}

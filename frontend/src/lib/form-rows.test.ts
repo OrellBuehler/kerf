@@ -7,8 +7,8 @@ describe('the form columns', () => {
 	});
 
 	test('a slider’s visible track starts where the control column does: its label column is short of it by what the row keeps', () => {
-		// Measured in the dialog: the select at x=809, the CRF track at x=826.
-		expect(SLIDER_INSET).toBe(17);
+		// The row's column gap; the thumb's room at the ends of the travel is taken back into it (`SliderRow`).
+		expect(SLIDER_INSET).toBe(8);
 		expect(FORM_SLIDER_LABEL_W + SLIDER_INSET).toBe(FORM_TRACK_AT);
 		expect(FORM_SLIDER_LABEL_W).toBeGreaterThan(90);
 	});

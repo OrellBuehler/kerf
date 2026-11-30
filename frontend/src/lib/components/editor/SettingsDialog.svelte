@@ -6,6 +6,7 @@
 	import Icon from './Icon.svelte';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import KeyboardSettings from './KeyboardSettings.svelte';
 	import SettingsGeneral from './SettingsGeneral.svelte';
 	import SettingsAppearance from './SettingsAppearance.svelte';
@@ -158,11 +159,7 @@
 				{#each filtered.sections as id (id)}
 					{@const s = SECTIONS.find((x) => x.id === id)!}
 					<section data-section={id} aria-label={s.label} style="margin-bottom:18px">
-						<h3
-							style="margin:0 0 2px;display:flex;align-items:center;gap:7px;font:var(--type-label);color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em"
-						>
-							<Icon n={s.icon} s={13} color="currentColor" />{s.label}
-						</h3>
+						<SectionHead label={s.label} level={3} icon={s.icon} rule={false} />
 						{#if id === 'keyboard'}
 							<div style="padding:10px 0;font-size:12px;color:var(--text-secondary)">
 								Every shortcut, and how to change it, has a page of its own.

@@ -398,8 +398,34 @@
 	const options = $derived(kindOptions(panelWidth));
 	const look = $derived(kindLook(panelWidth));
 	const stop = $derived(tabStop(SCOPE_KINDS.map((k) => ({ checked: k.id === kind, enabled: true }))));
-	/** The legend's pieces that fit its line (the plot's width less the panel's padding). */
-	const legendLine = $derived(fitLegend(legend, panelWidth - 16));
+	/** A font of the page finished loading: the legend is measured again (a face that was still loading measured as
+	 *  its fallback). In the window the panel is in. */
+	let fontsLoaded = $state(0);
+	$effect(() => {
+		const fonts = root?.ownerDocument.fonts;
+		if (!fonts) return;
+		const loaded = () => (fontsLoaded += 1);
+		fonts.addEventListener('loadingdone', loaded);
+		return () => fonts.removeEventListener('loadingdone', loaded);
+	});
+	/** How wide a legend text is drawn: measured in the legend's own face (the root's family at `--text-xs`, read at each
+	 *  measure, so a theme's typeface counts as soon as it is applied), so the pieces that fit are kept; the character
+	 *  estimate only until the panel is there. It is made again when the theme's typeface changes or a font loads, so the
+	 *  legend is fitted again then. */
+	const measureLegend = $derived.by(() => {
+		void settings.themes.current.shape['font-ui'];
+		void fontsLoaded;
+		const el = root;
+		const ctx = el?.ownerDocument.createElement('canvas').getContext('2d');
+		if (!el || !ctx) return undefined;
+		return (text: string) => {
+			const style = getComputedStyle(el);
+			ctx.font = `${style.getPropertyValue('--text-xs').trim() || '11px'} ${style.fontFamily}`;
+			return ctx.measureText(text).width;
+		};
+	});
+	/** The legend's pieces that fit its line (the plot's width: the panel's inside its inset). */
+	const legendLine = $derived(fitLegend(legend, box.w, measureLegend));
 	const full = $derived(SCOPE_KINDS.find((k) => k.id === kind)?.label ?? '');
 </script>
 
@@ -460,7 +486,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-		padding: 8px;
+		padding: var(--panel-pad);
 		box-sizing: border-box;
 		overflow: hidden;
 		background: var(--surface-panel);

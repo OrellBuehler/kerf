@@ -262,7 +262,7 @@
 			style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden"
 		>
 			<div
-				style="height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-bottom:var(--line-width) solid var(--border-subtle)"
+				style="height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 var(--panel-pad);border-bottom:var(--line-width) solid var(--border-subtle)"
 			>
 				<span
 					use:tip={assetCount > 0
@@ -320,7 +320,7 @@
 			{#if tab === 'media'}
 				<MediaBin />
 			{:else if tab === 'titles'}
-				<div style="flex:1;min-height:0;overflow-y:auto;padding:12px"><TitlesControls /></div>
+				<div style="flex:1;min-height:0;overflow-y:auto;padding:var(--panel-pad)"><TitlesControls /></div>
 			{:else if tab === 'effects'}
 				<EffectsTab />
 			{:else if tab === 'transitions'}

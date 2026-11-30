@@ -10,6 +10,7 @@
 	// back after a key press).
 	import { tick } from 'svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -240,7 +241,7 @@
 		{/if}
 
 		{#if failed.length > 0}
-			<h3 class="section">Failed ({failed.length})</h3>
+			<SectionHead label="Failed ({failed.length})" level={3} />
 			<ul class="rows" role="list" aria-label="Preview proxies that failed">
 				{#each failed as f (f.id)}
 					<li class="row failed" data-testid="proxy-failed" data-asset={f.id}>
@@ -286,7 +287,7 @@
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 		gap: 3px 10px;
-		padding: 8px 10px 8px;
+		padding: 8px var(--panel-pad);
 		border-bottom: var(--line-width) solid var(--border-subtle);
 	}
 	.count {
@@ -357,7 +358,7 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		margin: 0;
-		padding: 8px 10px;
+		padding: 8px var(--panel-pad);
 		font-size: var(--text-xs);
 		color: var(--text-primary);
 		background: var(--danger-surface);
@@ -366,7 +367,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
-		padding: 8px 10px 12px;
+		padding: 8px var(--panel-pad) 12px;
 	}
 	.rows {
 		list-style: none;
@@ -487,13 +488,6 @@
 		gap: 8px;
 		padding: 6px 4px 0;
 		font-size: var(--text-xs);
-		color: var(--text-muted);
-	}
-	.section {
-		margin: 14px 0 6px;
-		font: var(--type-overline);
-		letter-spacing: var(--tracking-caps);
-		text-transform: uppercase;
 		color: var(--text-muted);
 	}
 </style>

@@ -7,6 +7,7 @@ import {
 	placementOut,
 	secondsLabel
 } from './editing-prefs';
+import { hold } from './number-field';
 
 describe('parseEditing', () => {
 	test('nothing stored is the defaults', () => {
@@ -44,6 +45,15 @@ describe('parseEditing', () => {
 		expect(clampSeconds('7', 5)).toBe(7);
 		expect(clampSeconds('', 5)).toBe(5);
 		expect(clampSeconds(null, 5)).toBe(5);
+	});
+});
+
+describe('the Settings field', () => {
+	test('the number box holds a typed length where the stored one is held: the range and the half second', () => {
+		// `SettingsEditing` hands `LENGTH_RANGE` to its `NumberField`; what that box writes is what `clampSeconds` would keep.
+		const box = { ...LENGTH_RANGE };
+		for (const v of [-3, 0, 0.2, 0.74, 0.76, 1.24, 2.3, 5, 17.75, 59.8, 60, 60.3, 999])
+			expect(hold(v, box), String(v)).toBe(clampSeconds(v, -1));
 	});
 });
 

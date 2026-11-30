@@ -8,6 +8,7 @@
 	import Icon from './Icon.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import ChoiceChips from './ChoiceChips.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { cancelVoiceover, onVoiceoverProgress, voiceoverStatus } from '#lib/api';
@@ -35,7 +36,6 @@
 		wordCount,
 		type VoiceoverPrefill
 	} from '#lib/voiceover';
-	import { tip } from '#lib/tip';
 
 	let { onClose, prefill = null }: { onClose: () => void; prefill?: VoiceoverPrefill | null } = $props();
 
@@ -125,12 +125,6 @@
 		await cancelVoiceover();
 	}
 
-	const chip = (active: boolean) =>
-		`padding:4px 9px;font-size:12px;cursor:pointer;border-radius:var(--radius-sm);border:var(--line-width) solid ${
-			active ? 'var(--kerf-500)' : 'var(--border-strong)'
-		};background:${active ? 'color-mix(in srgb,var(--kerf-500) 22%,transparent)' : 'var(--surface-inset)'};color:${
-			active ? 'var(--text-primary)' : 'var(--text-secondary)'
-		}`;
 	const labelCss = 'font-size:12px;color:var(--text-muted)';
 </script>
 
@@ -211,33 +205,31 @@
 			onCommit={(v) => (speed = v)}
 		/>
 
-		<div style="display:flex;align-items:center;gap:5px;padding:4px 0">
+		<div style="display:flex;align-items:center;gap:8px;padding:4px 0">
 			<span style="{labelCss};width:90px;flex:none">Place</span>
-			<button type="button" style={chip(place === 'playhead')} aria-pressed={place === 'playhead'} onclick={() => (place = 'playhead')}>
-				At playhead ({fmtDuration(ui.time)})
-			</button>
-			<button type="button" style={chip(place === 'append')} aria-pressed={place === 'append'} onclick={() => (place = 'append')}>
-				Append to VO track
-			</button>
+			<ChoiceChips
+				label="Place"
+				options={[
+					{ value: 'playhead', label: `At playhead (${fmtDuration(ui.time)})` },
+					{ value: 'append', label: 'Append to VO track' }
+				]}
+				value={place}
+				onpick={(p) => (place = p)}
+			/>
 		</div>
 
-		<div style="display:flex;align-items:center;gap:5px;padding:4px 0">
+		<div style="display:flex;align-items:center;gap:8px;padding:4px 0">
 			<label style="display:flex;align-items:center;gap:8px;width:90px;flex:none;cursor:pointer">
 				<input type="checkbox" bind:checked={caption} style="accent-color:var(--kerf-500);width:15px;height:15px" />
 				<span style={labelCss}>Caption it</span>
 			</label>
 			{#if caption}
-				{#each CAPTION_LOOKS as c (c.id)}
-					<button
-						type="button"
-						style={chip(captionStyle === c.id)}
-						aria-pressed={captionStyle === c.id}
-						use:tip={c.hint}
-						onclick={() => (styleChoice = c.id)}
-					>
-						{c.label}
-					</button>
-				{/each}
+				<ChoiceChips
+					label="Caption look"
+					options={CAPTION_LOOKS.map((c) => ({ value: c.id, label: c.label, hint: c.hint }))}
+					value={captionStyle}
+					onpick={(id) => (styleChoice = id)}
+				/>
 			{:else}
 				<span style="font-size:12px;color:var(--text-muted)">No captions are added.</span>
 			{/if}

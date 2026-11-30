@@ -9,6 +9,7 @@
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import ChoiceChips from './ChoiceChips.svelte';
 	import ThemeColorRow from './ThemeColorRow.svelte';
@@ -17,7 +18,6 @@
 	import { COLOR_GROUPS, baseFor, suggestScheme, themeStyle, PRESETS, type ColorToken } from '#lib/theme';
 	import { describeFinding, findings as contrastFindings, findingsByToken, problems } from '#lib/theme-contrast';
 	import { canRedo, canUndo, colorChanged, colorDefault, dirty } from '#lib/theme-session';
-	import { OVERLINE } from '#lib/settings-ui';
 	import { tip } from '#lib/tip';
 
 	const themes = settings.themes;
@@ -179,12 +179,12 @@
 					{#each COLOR_GROUPS as g (g.label)}
 						{@const n = warnings(g.label)}
 						<details bind:open={open[g.label]} data-group={g.label} style="border-bottom:var(--line-width) solid var(--border-subtle)">
-							<summary style="display:flex;align-items:center;gap:8px;padding:10px 0;cursor:pointer;list-style:none">
-								<Icon n={open[g.label] ? 'chevron-down' : 'chevron-right'} s={13} color="var(--text-muted)" />
-								<span style="{OVERLINE};flex:1">{g.label}</span>
-								{#if n > 0}
-									<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--orange-400)"><Icon n="alert-triangle" s={11} />{n}</span>
-								{/if}
+							<summary style="display:grid;padding:10px 0;cursor:pointer;list-style:none">
+								<SectionHead label={g.label} as="span" rule={false} icon={open[g.label] ? 'chevron-down' : 'chevron-right'}>
+									{#if n > 0}
+										<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--orange-400)"><Icon n="alert-triangle" s={11} />{n}</span>
+									{/if}
+								</SectionHead>
 							</summary>
 							<p style="margin:0 0 4px;font-size:11px;line-height:1.5;color:var(--text-muted)">{g.blurb}</p>
 							<div style="padding-bottom:8px">

@@ -4,6 +4,7 @@
 	// a key up put a rebinding editor in front of you.
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import Kbd from './Kbd.svelte';
 	import { settings } from '#lib/settings.svelte';
 	import { shortcutSheet, unboundLine } from '#lib/shortcut-sheet';
@@ -24,7 +25,7 @@
 		<div style="column-width:300px;column-gap:28px">
 			{#each sheet.groups as g (g.id)}
 				<section style="break-inside:avoid;margin-bottom:14px">
-					<h3 class="k-overline" style="margin:0 0 5px">{g.label}</h3>
+					<SectionHead label={g.label} level={3} />
 					{#each g.rows as r (r.id)}
 						<div style="display:flex;align-items:baseline;gap:10px;padding:2px 0;font-size:12px">
 							<span style="flex:1;min-width:0;color:var(--text-secondary)">{r.label}</span>
@@ -36,7 +37,7 @@
 				</section>
 			{/each}
 			<section style="break-inside:avoid;margin-bottom:14px">
-				<h3 class="k-overline" style="margin:0 0 5px">Fixed keys</h3>
+				<SectionHead label="Fixed keys" level={3} />
 				{#each sheet.fixed as f (f.keys)}
 					<div style="display:flex;align-items:baseline;gap:10px;padding:2px 0;font-size:12px">
 						<span style="flex:1;min-width:0;color:var(--text-secondary)">{f.does}</span>

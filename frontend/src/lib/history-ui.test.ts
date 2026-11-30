@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { findHistory, type Searchable } from './history-ui';
+import { HEADING, findHistory, type Searchable } from './history-ui';
 
 const el = (text: string): Element => ({ textContent: text }) as unknown as Element;
 
@@ -7,7 +7,7 @@ const el = (text: string): Element => ({ textContent: text }) as unknown as Elem
 function doc(headings: string[], marked?: Element): Searchable {
 	return {
 		querySelector: (sel) => (sel === '[data-history]' ? (marked ?? null) : null),
-		querySelectorAll: (sel) => (sel === '.k-overline' ? headings.map(el) : [])
+		querySelectorAll: (sel) => (sel === HEADING ? headings.map(el) : [])
 	};
 }
 

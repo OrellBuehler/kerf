@@ -382,8 +382,8 @@ describe('where the check is wired', () => {
 		expect(panel).toMatch(/\{#if picture\}[\s\S]*<Readiness \/>[\s\S]*\{\/if\}/);
 	});
 
-	test('the dialog hands it the frame and the range it will write', () => {
-		expect(read('ExportDialog.svelte')).toContain('<Readiness frame={opts.resolution ?? null} range={useRange ? marks : null} />');
+	test('the dialog hands it the frame and the range it will write: a custom size as the engine evens it', () => {
+		expect(read('ExportDialog.svelte')).toContain('<Readiness frame={opts.resolution ? evenSize(opts.resolution) : null} range={useRange ? marks : null} />');
 	});
 
 	test('the old heading and the toolbar pointer are gone everywhere', () => {

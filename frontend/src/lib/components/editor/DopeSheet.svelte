@@ -1032,7 +1032,7 @@
 		align-items: center;
 		gap: 4px;
 		min-height: 32px;
-		padding: 2px 8px;
+		padding: 2px var(--panel-pad);
 		border-bottom: var(--line-width) solid var(--border-subtle);
 	}
 	.tools {
@@ -1058,7 +1058,7 @@
 	.corner {
 		display: flex;
 		align-items: center;
-		padding: 0 8px;
+		padding: 0 8px 0 var(--panel-pad);
 		box-sizing: border-box;
 		border-bottom: var(--line-width) solid var(--border-subtle);
 		font-family: var(--font-mono);
@@ -1072,7 +1072,7 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		padding: 0 8px;
+		padding: 0 8px 0 var(--panel-pad);
 		font-size: var(--text-xs);
 		color: var(--text-secondary);
 		border-bottom: var(--line-width) solid var(--border-subtle);

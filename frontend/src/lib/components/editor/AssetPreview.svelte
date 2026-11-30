@@ -90,7 +90,7 @@
 	{/if}
 	{#if playable}
 		<div style="margin-top:6px;display:flex;align-items:center;gap:6px">
-			<IconBtn title={player.playing ? 'Pause' : 'Play this media'} size={26} data-testid="asset-preview-play" onclick={toggle}>
+			<IconBtn title={player.playing ? 'Pause' : 'Play this media'} size={24} data-testid="asset-preview-play" onclick={toggle}>
 				<Icon n={player.playing ? 'pause' : 'play'} s={14} />
 			</IconBtn>
 			<input
@@ -122,7 +122,7 @@
 			{#if sound}
 				<IconBtn
 					title={player.muted ? 'Turn this preview’s sound on' : 'Mute this preview'}
-					size={26}
+					size={24}
 					onclick={() => player.setMuted(!player.muted)}
 				>
 					<Icon n={player.muted ? 'volume-x' : 'volume-2'} s={14} />

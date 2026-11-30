@@ -342,7 +342,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   form is held to 480 px and centred; an effect just added opens and scrolls to its section
   (`kind tile, name, track, what it is linked to`).
 - One way to write a time in the Inspector: a place (In, Out, a title's Start / End, an animated title's) is timecode in
-  a field, a length (a fade, a transition's Duration) is seconds on a slider row; a title's Color and Box are a swatch,
+  a field (the kit's `NumberField` at its time width, arrows a frame, running to the row's end like the text fields and the
+  read-outs), a length (a fade, a transition's Duration) is seconds on a slider row; a title's Color and Box are a swatch,
   `#rrggbb` and an opacity %, Box has an x for none; Reset goes back to a default, Clear takes keys or a ramp out, both a
   small secondary `Btn`, never ghost (grade included); a row label is `--text-secondary`; Transform rows carry the
   keyframe ◇, which and the pose's bundle keys are one thing to the summary, the Animation section and its Clear (rows
@@ -640,8 +641,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   the core would refuse the whole call), through `holdForPreview` and `report`; options `ui.motionMode` /
   `motionLength` / `motionIntensity`; `motion-presets.ts` is replayed bit for bit over
   `fixtures/motion-presets-corpus.json` (`since the core would refuse the whole call`); its Mode / Length / Strength are
-  label-above fields (a label column beside the rail left Strength 36-96 px of track), Length the Inspector's 28 px mono field
-  (`its Mode / Length / Strength are fields`).
+  label-above fields (a label column beside the rail left Strength 36-96 px of track), Length a `NumberField` (`MOTION_LENGTH`: reads
+  and shows by `parseMotionLength` / `lengthText`, blank is the preset's own) (`its Mode / Length / Strength are fields`).
 - Behaviour tiles: `addBehavior(kind)` appends the kind to each selected picture clip; clips with the same
   list are one `set_behaviors` edit, differing lists one edit per distinct list because the command replaces
   one list on all its clips; a clip at 8 refuses the lot
@@ -716,7 +717,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   shapes to write → picture → sound → platform check → Advanced. A run's end **stays in the dialog** (`A run's end stays in the dialog`):
   success shows the files (Export again / Done, focus on Done), failure a strip with the reason and Dismiss; the finished toast
   lingers ten seconds with Show in folder; a stop records nothing. The CRF track starts where the selects do
-  (`FORM_SLIDER_LABEL_W`).
+  (`FORM_SLIDER_LABEL_W`: the row keeps only its 8 px gap); the custom size is two `NumberField`s, 2..65 535 whole pixels (an input
+  bound, GIF's own largest side; the engine takes any `u32`), refused outside, not snapped; the settings line, the platform check and the
+  harness export say the size the engine writes (`evenSize`).
 - Platform check (`Readiness`, `platform-verdict.ts`) is for video exports of a cut with a picture only
   (`judgeable`; `null` verdict for no length); with no shape ticked it is one neutral line, amber / red only
   for a length limit of a platform the frame is made for; resolution and captions tips are folded, never
@@ -1039,7 +1042,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   all off), `dismissOnScrim` (off for typed input), `initial`, `rescue`; Export `dismissOnScrim={false}` and
   never `busy`; Voiceover `busy={generating}`; Compose music `busy` + `dismissOnScrim={false}`; Fit / Stems /
   Update `busy` while they run (`is the shell of every dialog`).
-- `SliderRow` (grid `72px 1fr 60px 24px`, `NUMBER_COL`; `reserve={false}` in a dialog): `MixSlider` writes one
+- `SliderRow` (grid `72px 1fr 60px 24px`, `NUMBER_COL`; `reserve={false}` in a dialog; a labelled row under `STACK_BELOW`, 280 px,
+  stacks: label and number on a line, the slider the whole width under them; the thumb's room is taken back into the gaps but never
+  more than the gap, `trackFit`, so the track starts where its column does up to a 16 px thumb and no thumb crosses a column; public
+  props unchanged) (`STACK_BELOW`; `never more than the 8 px gap`): `MixSlider` writes one
   edit on release; Escape / pointercancel / blur abandon; an arrow-key run is one edit; double-click resets;
   only the thumb takes hold (a jump on the first click would make a double-click three edits); bipolar fills
   from the rest value; entry is NFKC-normalised and held to `limit` and the shown digits; a value is "at rest"
@@ -1055,10 +1061,28 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - `ToolbarToggle`: `pressed` is a toggle (announced), `on` lights without announcing, `bare` / `square`
   variants; states are `.k-tt` in `controls.css` (`one radius, and one "on" for every kind`). `Btn sm` is
   `--control-sm` (28 px).
-- `Chip` is for on / off among choices (`pressed` required; an action is a `Btn`); dialogs drawing a chip by
-  hand use `chip()`; `Tile`, `Hint`, `CheckRow`, `EmptyState`; `.k-select` uses `background-color`, never the
-  `background` shorthand; `tip-guard.test.ts` treats `Chip`, `Tile`, `EmptyState` as owning their `title`;
-  pills (`radius-full`) only for count badges and dots (`so a chip never reads as an action`).
+- `Chip` is for on / off among choices (`pressed` required; an action is a `Btn`); `ChoiceChips` (one of several) draws
+  `Chip role="radio"` (`aria-checked`, the same on look); off is the disabled ink, never `opacity`; every chip is 28 px and no
+  style helper draws one (`chip.ts`, `settings-ui.ts` are gone; `a11y-guard.test.ts` fails on a helper call — plain or a member, at
+  any place in a button's `style` where declarations go, quoted or a template literal — but the named `keycap` / `flagBtn`, and on a
+  written-look choice or a stateful call on a button that does not say its state; it does not see `style:` / `class:` toggles); `Tile`, `Hint`, `CheckRow`, `EmptyState`; `.k-select` uses
+  `background-color`, never the `background` shorthand; `tip-guard.test.ts` treats `Chip`, `Tile`, `EmptyState`, `NumberField`,
+  `SectionHead` as owning their `title`; pills (`radius-full`) only for count badges and dots (`so a chip never reads as an action`;
+  `in the same on look`).
+- `NumberField` (`.k-num`, `number-field.ts`) is the one number in a box: 28 px, `xs` 58 / `sm` 90 / `tc` 110, unit inside; arrows step
+  the text (Shift ten), Enter or leaving writes once to the `scope` it focused on, Escape puts back (and is the field's only then).
+  The kit does not change what is written: past `min` / `max`, a word or an empty box is refused (`onRefuse`), held to the end only
+  where the old field did (`outside="clamp"`); `read` makes the field's own rules decide, written exactly; no write for no change
+  (`same`, relative), nor for an entry or arrow run that shows what the box already showed (a time stored off its frame stays);
+  while `pending` a commit is dropped (`whilePending="drop"`; effect parameters and the transition length used to write through the
+  lock) or handed on to be held (`"hand"`: a template's number); the in-flight value shows only on its scope; every other number input
+  is named in `controls-kit-guard.test.ts`, which parses the markup (`is the one number in a box`; `The kit does not change what gets
+  written`; `a time stored off its frame`).
+- `SectionHead` is the one heading over a group: rule of `--line-width` on by default (`rule={false}` dense), `children` at its end,
+  `level` / `as` / `icon`, margin `12px 0 8px` with none above the first thing in its box or below the last; `.k-overline` and
+  `OVERLINE` are gone (`is the one heading over a group`).
+- `--panel-pad` (12 px) is every panel's inset (Inspector, library tabs, Deliver, scopes, dope sheet, Sound FX, proxy queue, agent,
+  transcript); the mixer keeps 8 between strips; `controls-kit-guard.test.ts` holds each root to the token (`is every panel's`).
 - Tooltips are `use:tip`, not `title=` (`tip-guard.test.ts` fails on a native `title` on a plain element, a
   component passing one on, or one set from script; `Btn` / `IconBtn` / `ToolbarToggle` route their `title`
   prop); `settings.tip(label, actionId, detail?)` shows the user's key; one tip at a time; keyboard focus
@@ -1171,7 +1195,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   via `flip`; a listener-restarting change is followed by `awaitListener` (up to five seconds) and
   `addressNotice` says what happened, never what was hoped for (`a `token_problem``).
 - `settings-changed` carries the `SettingsView` (`settings.noteChanged(view)`); with `null` re-read; every on
-  / off setting is a `Switch` and its `SettingRow` takes `for` (`settings.noteChanged(view)`).
+  / off setting is a `Switch` (the native checkbox, `role="switch"`, drawn as a track and knob by `.k-switch`) and its `SettingRow` takes
+  `for`; the editing lengths are `NumberField`s, no stepper (`settings.noteChanged(view)`; `drawn as a switch`).
 - A row says what it does in two lines: `hint` at most 190 characters, measured fail-closed (a literal, a ternary of literals, `+` as a
   sum, `TABLE[key]` in the file, else `VALUES` / `ELSEWHERE` in `settings-index.test.ts`, else the test fails); a `now` run at most 120; the rest is `detail` behind a More button (`aria-expanded`, named `More about <label>`), a live check
   or state is the `now` snippet; a lone side button takes a 128 px column; Keyboard opens under the section heading; the CPU limit is a
@@ -1414,7 +1439,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   still from originals at 960 wide, niced, so a real decode: one request in flight, newest asked once it
   lands, 150 ms debounce when paused, every 2 s playing, nothing while hidden; colours are the `--scope-*`
   tokens, resolved again on a theme change (`niced, so it is a real`).
-- Scopes: the kind picker is `ChoiceChips` (arrows move through it), named in full from 376 px, in words from 288, four icon
+- Scopes: the kind picker is `ChoiceChips` (arrows move through it), named in full from 390 px, in words from 300 (Inter, the widest face, inside the 12 px inset), the legend measured in its own face and again on a typeface change or a font load, four icon
   buttons + the name below (`kindLook`, the tooltip keeps the full name; never "Histo"); the graticule is numbered (0-100 left on waveform / parade, the foot of the
   histogram, 75 / 100 rings and *Skin* on the vectorscope, only where `showsScale`) in the 10 px label font; lines and numbers are
   `--scope-graticule` / `--scope-label` from `--text-on-video` (the matte is dark in every theme); the readout is one short line per

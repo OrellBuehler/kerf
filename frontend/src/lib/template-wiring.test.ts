@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { SRC } from './test-sources';
 import { deleteTemplate, importTemplate, listTemplates, onTemplatesChanged, saveTemplate, exportTemplate, addSvgOverlay, revertTo } from './api';
 import { resetDevTemplates, SAMPLE_TEMPLATE_ID } from './template-dev';
+import { NumberEdit, type NumberSpec } from './number-field';
+import { numberStep, valueRefusal } from './template-ui';
+import type { TemplateControl } from './types';
 
 // Where the template controls are mounted and what they listen to. The behaviour that can run without a window is
 // tested where it lives (`template-ui.test.ts`, `template-actions.test.ts`, `api-templates.test.ts`).
@@ -73,12 +76,53 @@ describe('the Inspector', () => {
 		expect(section).toContain('setTemplateValue(id, control, next)');
 	});
 
-	test('a number commits on blur or Enter, not on every step of its arrows', () => {
+	test('a number is the kit’s number box: it commits on blur or Enter, not on every step of its arrows, to the title it began on', () => {
 		const section = read(`${EDITOR}TemplateSection.svelte`);
-		const field = /<input\s+type="number"[^>]*?\/>|<input\s+type="number"[\s\S]*?style="[^"]*"\s*\/>/.exec(section)![0];
-		expect(field).toContain('onblur={(e) => write(e.currentTarget, c)}');
-		expect(field).toContain("e.key === 'Enter'");
-		expect(field).not.toContain('onchange');
+		expect(section).not.toContain('type="number"');
+		const field = /<NumberField[\s\S]*?\/>/.exec(section)![0];
+		expect(field).toContain('scope={o.id}');
+		expect(field).toContain('onCommit={(v, id) => writeNumber(c, v, id)}');
+		expect(field).toContain('pending={editor.locked}');
+		const box = read(`${EDITOR}NumberField.svelte`);
+		expect(box).toContain('onblur={leave}');
+		expect(box).toContain("e.key === 'Enter'");
+		expect(box).not.toContain('onchange');
+	});
+
+	test('a number the template would not take is refused with its words, and nothing is written', () => {
+		// "Headline size", 40 to 200: the box reads by the template's own rules and refuses the rest, as `setTemplateValue`
+		// always refused them (`Headline size: Between 40 and 200.`), never holding 500 to 200 or 10 to 40.
+		const section = read(`${EDITOR}TemplateSection.svelte`);
+		const field = /<NumberField[\s\S]*?\/>/.exec(section)![0];
+		expect(field).toContain('read={(typed) => (valueRefusal(c, typed) === null ? Number(typed.trim()) : null)}');
+		expect(field).toContain('onRefuse={(typed) => report(new Error(`${c.label}: ${valueRefusal(c, typed)}`))}');
+		const c = { id: 'size', label: 'Headline size', kind: 'number', min: 40, max: 200, targets: [] } as unknown as TemplateControl;
+		const spec: NumberSpec = {
+			min: c.min,
+			max: c.max,
+			step: numberStep(c),
+			snap: false,
+			read: (typed) => (valueRefusal(c, typed) === null ? Number(typed.trim()) : null)
+		};
+		const said: string[] = [];
+		const typed = (text: string) => {
+			const e = new NumberEdit<string>();
+			e.focus('title', 72, spec);
+			e.type(text);
+			const { write, refused } = e.blur(spec, { scope: 'title', value: 72 });
+			if (refused) said.push(`${c.label}: ${valueRefusal(c, refused.typed)}`);
+			return write;
+		};
+		for (const text of ['500', '10', '', 'abc', '12px']) expect(typed(text), text).toBeNull();
+		expect(said).toEqual([
+			'Headline size: Between 40 and 200.',
+			'Headline size: Between 40 and 200.',
+			'Headline size: Enter a number.',
+			'Headline size: Not a number.',
+			'Headline size: Just the number: no unit.'
+		]);
+		expect(typed('96')).toEqual({ value: 96, scope: 'title' });
+		expect(typed('72.0')).toBeNull();
 	});
 
 	test('a change made while another edit runs is held and made after it, not put back', () => {
@@ -86,6 +130,16 @@ describe('the Inspector', () => {
 		expect(section).toContain('if (editor.busy) {');
 		expect(section).toMatch(/\$effect\(\(\) => \{\s*if \(editor\.busy \|\| held\.length === 0\) return;/);
 		expect(section).not.toMatch(/if \(editor\.locked\) return back/);
+		// The number box hands a number typed before the running edit to the section, which holds it (it does not drop it
+		// as a box with nothing to hold it would), and its promise settles when the held change is made.
+		const field = /<NumberField[\s\S]*?\/>/.exec(section)![0];
+		expect(field).toContain('pending={editor.locked}');
+		expect(field).toContain('whilePending="hand"');
+		expect(section).toContain('return new Promise<void>((done) => {');
+		expect(section).toContain('.finally(() => next.done?.())');
+		const box = read(`${EDITOR}NumberField.svelte`);
+		expect(box.match(/if \(pending && whilePending === 'drop'\)/g)?.length).toBe(2);
+		expect(box).toContain("whilePending = 'drop'");
 	});
 
 	test('an edit in flight keeps the focus: pending, never a native disabled', () => {

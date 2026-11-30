@@ -9,6 +9,7 @@
 	import { tick } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -377,7 +378,7 @@
 
 <div style="flex:1;min-height:0;background:var(--surface-panel);display:flex;flex-direction:column;overflow:hidden">
 	{#if txLines.length === 0}
-		<div style="flex:1;overflow-y:auto;padding:12px">
+		<div style="flex:1;overflow-y:auto;padding:var(--panel-pad)">
 			<EmptyState icon="captions" title={tx.title} hint={tx.body}>
 				{#if ui.analyzing}
 					<div style="width:200px">
@@ -428,7 +429,7 @@
 		<!-- Find, as the media bin does: part of what was said narrows the lines and marks where it is said. -->
 		<div
 			data-testid="transcript-toolbar"
-			style="flex:none;display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:var(--line-width) solid var(--border-subtle)"
+			style="flex:none;display:flex;align-items:center;gap:6px;padding:6px var(--panel-pad);border-bottom:var(--line-width) solid var(--border-subtle)"
 		>
 			<div class="k-field" style="{FIELD};flex:1;min-width:0">
 				<Icon n="search" s={12} color="var(--text-muted)" />
@@ -452,31 +453,32 @@
 				><Icon n="download" s={14} /></IconBtn
 			>
 		</div>
-		<div style="flex:none;display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 12px 2px 18px">
-			<span class="k-overline" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{countLabel}</span>
-			{#if speakers.length > 1}
-				<select
-					value={speakerFilter ?? ''}
-					onchange={(e) => {
-						speakerFilter = (e.currentTarget as HTMLSelectElement).value || null;
-						sel = null;
-					}}
-					aria-label="Show speaker"
-					class="k-select"
-					style="color:var(--text-secondary)"
-				>
-					<option value="">All speakers</option>
-					{#each speakers as sp (sp)}
-						<option value={sp}>{sp}</option>
-					{/each}
-				</select>
-			{:else if speakers.length === 0}
-				<Btn size="sm" onclick={() => void labelSpeakers()} disabled={ui.analyzing}
-					>{refining ? 'Labelling speakers…' : 'Label speakers'}</Btn
-				>
-			{/if}
+		<div style="flex:none;display:grid;align-items:center;min-height:30px;padding:4px var(--panel-pad) 2px calc(var(--panel-pad) + 6px)">
+			<SectionHead label={countLabel} rule={false}>
+				{#if speakers.length > 1}
+					<select
+						value={speakerFilter ?? ''}
+						onchange={(e) => {
+							speakerFilter = (e.currentTarget as HTMLSelectElement).value || null;
+							sel = null;
+						}}
+						aria-label="Show speaker"
+						class="k-select"
+						style="color:var(--text-secondary)"
+					>
+						<option value="">All speakers</option>
+						{#each speakers as sp (sp)}
+							<option value={sp}>{sp}</option>
+						{/each}
+					</select>
+				{:else if speakers.length === 0}
+					<Btn size="sm" onclick={() => void labelSpeakers()} disabled={ui.analyzing}
+						>{refining ? 'Labelling speakers…' : 'Label speakers'}</Btn
+					>
+				{/if}
+			</SectionHead>
 		</div>
-		<div bind:this={scroller} style="flex:1;min-height:0;overflow-y:auto;padding:4px 12px 12px">
+		<div bind:this={scroller} style="flex:1;min-height:0;overflow-y:auto;padding:4px var(--panel-pad) var(--panel-pad)">
 			{#if shown.length === 0}
 				<div style="display:flex;align-items:center;gap:8px;padding:8px 6px;font-size:var(--text-sm);color:var(--text-muted)">
 					<span style="flex:1;min-width:0">{filter ? `No line says ${quoted(query, 32)}` : 'No line by this speaker'}</span>

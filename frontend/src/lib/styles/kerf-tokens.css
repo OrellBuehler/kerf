@@ -255,6 +255,10 @@
 	--ruler-h: 26px;
 	/* Track heights are not tokens: a track is compact / medium / large, set per
 	   track (`track-heights.ts`). */
+	/* How far a panel's content sits in from the panel's edge: every panel root uses it (the Inspector, the
+	   library's tabs, Deliver, the scopes, the dope sheet, Sound FX, the proxy queue, the agent, the transcript),
+	   so moving from one panel to the next the left edge does not jump. It was 8, 10, 12 or 14. */
+	--panel-pad: 12px;
 
 	/* ---------- Radii ---------- */
 	/* Corners are the base radius times a theme's corner roundness (`--radius-scale`, under Shape below). */
