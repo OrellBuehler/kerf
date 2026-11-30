@@ -149,7 +149,13 @@
   read at `ffmpeg_frame_time(k)`, the slot boundary is `exact_time(k)`; an outgoing clip
   plays on its tail; a keyframed clip is never padded and always scales again
   (`LayerGeometry::resolve_with` and its `Placement`, which `resolve` defaults to
-  `Placement::STILL`; a slide's travel joins the position in every branch); text is on
+  `Placement::STILL`; a slide's travel joins the position in every branch). **A still pads a keyframed clip no more than the
+  export does**: `RenderPlan::placement` gives its layer `Keyed::SAMPLED` (every number sampled and drawn as a static one, no
+  second `scale` at 1, the `rotw` box, the RGB round trip) and the planner the clip's own `fit_order`, as the FFmpeg still now
+  draws it (`engine-cli.md`, "The still pads a clip as the export does"). It padded one whose pose sampled to the identity
+  (`keyframed: None`, the plain fit), and the compositor drew that padded frame exactly as the old still (a mask cut from the
+  whole frame, opaque bars over the track below; `mask/letterboxed 9:16, keyed at the identity pose` passed on the base), which
+  was not the file's picture; text is on
   `between(t,start,end)`. **Fades, tails and travel are in both plans** and a compositor says whether it
   draws them (`caps.fades`, `caps.transitions`, `caps.dip_white`); `reasons` refuses a frame inside one
   otherwise (`Unsupported::Fade` / `Tail` / `Travel` / `DipToWhite`). A fade is its **integer factor**
@@ -403,8 +409,7 @@
   the zoom is the one that moves). With the cap the rest of the layer is judged as ever, and a placed layer is refused when
   a rotation, an opacity below 1 or a dip to white is ahead of it (`ZoomBehind`, the moving position's as much as the
   moving zoom's; a grade is drawn behind it), for an odd-height picture (`Geometry`: `pad` keeps or loses its last row by how the graph allocated the
-  frame, and the builds differ), for a letterboxed picture at the identity pose in a still (the still pads it to the whole
-  frame first, with opaque bars), for a picture that is not 4:2:0 or gray (`PlacedFormat`: the chain converts it to `yuva420p` itself, which is the decode's conversion only where the `scale` filter defaults to the same scaler: 24 levels of chroma off on 4:4:4 and 16 on 4:2:2 on 4.4.2, exact on 6.1.1 and 9.0.2, so planar 4:4:4 / 4:2:2 are drawn where `GpuCaps::placed_chroma` says the probe measured a match), for a moving still image (`StillMotion`'s own graph: no placement checks apply), and for a pose whose positions leave the table's range (`PlacementFrame::reachable`).
+  frame, and the builds differ), for a picture that is not 4:2:0 or gray (`PlacedFormat`: the chain converts it to `yuva420p` itself, which is the decode's conversion only where the `scale` filter defaults to the same scaler: 24 levels of chroma off on 4:4:4 and 16 on 4:2:2 on 4.4.2, exact on 6.1.1 and 9.0.2, so planar 4:4:4 / 4:2:2 are drawn where `GpuCaps::placed_chroma` says the probe measured a match), for a moving still image (`StillMotion`'s own graph: no placement checks apply), and for a pose whose positions leave the table's range (`PlacementFrame::reachable`). (A letterboxed picture at the identity pose in a still was refused too, `Geometry`, because the still padded it to the whole frame first with opaque bars; the still no longer pads a keyed clip, and the frame is drawn exactly: `shape/*/at the identity pose` in `parity.rs`. `LayerGeometry` still refuses `placed` with no `keyframed`, which no plan asks for.)
   **Where the composite's range is negotiated, a placed layer whose asset did not record its range** (`color_range` `None`: probed before the flag was kept) **is judged by its file** for a host that asks the files ahead (`GpuCaps::file_range`, which the compositor's `session_caps()` sets and `GpuCaps::A0` and `Compositor::caps()` do not, so a plan judged without it stays a pure function of its inputs): `reasons` reads `source_is_full_range_known` (the cache alone: it spawns and waits on nothing) and refuses (`PlacedFormat`) a file that is full range or that has not said (never asked, being asked, failed, nothing usable), which is what the compositor's draw-time check refuses, seen by `PlayCut::ahead` / `resume`, a primer and the render bar before the frame instead of a frame into a session (`gpu.md`).
   `Animated` is `Some` for a
   keyed transform, colour, mask or crop and `Animated.keys` (`layer_geometry::Keyed {scale, rotation, rotates,
@@ -476,7 +481,8 @@
   or any Cover zoom in) where `LayerGeometry` and the compositor fit to the frame and scale that (two stages, Cover's crop between
   them). So `size_free_reasons` pushes `Unsupported::FoldedFit(layer, which)` (kind `folded_fit`) in a Still and a Motion plan, for every cap,
   until the compositor draws the one-stage picture with parity cases (**not done: no adapter where it was written**). A still
-  that samples a keyed pose to the identity draws the plain fit (`Fitted`), as the still builder does; a moving zoom, a zoom out under Contain,
+  that samples a keyed pose to the identity takes the clip's order, as the export and the still builder do (it was `Fitted`, the
+  plain fit: a keyed position under Cover now refuses `FoldedFit` there too); a moving zoom, a zoom out under Contain,
   a Cover clip of the frame's own shape that moves or zooms out (`cover_overflows`, judged from the decoded picture and the delivery
   canvas) and a masked or vignetted one stay `Fitted`, so a webcam PiP over a 16:9 cut keeps drawing (the coverage archetypes are 100%).
   **A stretch is refused whatever the caps** (`Unsupported::Stretch(layer)`, kind `stretch`, a layer's, not frame-wide; GAP-2): FFmpeg

@@ -683,7 +683,8 @@ What the parity harness forced, all recorded in `kerf-gpu`'s docs and shaders:
   a fade on a translucent layer and a dip to white on a rotated one (an alpha plane) are refused already.
 - **A letterboxed layer is the whole frame.** `pad` emits a full-canvas frame, black
   bars included, so an identity clip that does not fill the frame covers what is below
-  it, and `eq` grades the bars too (`LayerGeometry.matte`). `pad` also drops the last
+  it, and `eq` grades the bars too (`LayerGeometry.matte`). (Only a clip with no transform number keyed: a keyed one is never
+  padded by the export, nor, since the still followed it, by the still or the plan, whatever its pose samples to.) `pad` also drops the last
   odd **column** of the picture, always, and the last odd **row** only when the `scale` ahead of it resampled the
   picture (it wrote into the buffer `pad` was handed, and `pad` fills the bottom bar in place from the chroma
   block's first row): a picture that is already the frame's width and 4:2:0 passes through `scale` untouched, and `pad`
@@ -936,8 +937,9 @@ before the zoom acts at the **fit size** and the zoom magnifies it (a blur grows
   at the fit size. A layer is still refused (`ZoomBehind`) when a rotation, an opacity below 1 or a dip to white is ahead of
   it, for a moving position as for a moving zoom, for an odd-height picture or a pose out of the table's range (`Geometry`), for a layer that is not
   4:2:0 or gray (unless the probe says the graph converts 4:4:4 and 4:2:2 as the decode does: `GpuCaps::placed_chroma`), or may be full range where the
-  composite's range is negotiated (`PlacedFormat`, below), and for a letterboxed picture at the identity pose in a still (`Geometry`: the still pads it to
-  the whole frame first, with opaque bars). **A grade ahead of the placement is drawn** (where the compositor draws the grade at all: `GpuCaps::grade`, which
+  composite's range is negotiated (`PlacedFormat`, below). (A letterboxed picture at the identity pose in a still was refused too, `Geometry`, while the
+  still padded a keyed clip to the whole frame there with opaque bars; the still and the plan now place it as the export does, unpadded, and the frame is
+  drawn exactly: `shape/{pillarboxed 480x360, odd width 203x360}/at the identity pose` in `parity.rs`, refused on the base.) **A grade ahead of the placement is drawn** (where the compositor draws the grade at all: `GpuCaps::grade`, which
   the conversion probe gates): all twelve grades of the harness (wheels, curves, LUTs of 17, 33 and 2 points, all three) are exact behind a moving zoom and a
   moving position on 6.1.1 and 9.0.2, in an export frame and in a still.
 * **Moving stills (Ken Burns)** (`GpuCaps::still_motion`: `StillKinds`, `still_probe`; `core-render-plan.md`, `engine-cli.md` "A moving still"): a still image
@@ -1121,6 +1123,10 @@ reproduced exactly:
 * The blend takes the alpha **per sample** (`fs_compose_exact`): luma with its own, each chroma sample with `overlay`'s average over its 2x2 block (`>> 2`;
   the last chroma column and row average what they have, the last column not reading its second luma column: `blend_plane`, the same on both FFmpegs).
   A dissolve's ramp acts on that plane sample by sample. On a letterbox the mask is the padded frame's (`pad` runs ahead of `geq`): the canvas's size.
+  A clip keyed in its transform is no letterbox, at any moment: the export never pads it, and the still and the plan no longer pad it where its pose samples
+  to the identity (`Keyed::SAMPLED`), so its mask is the fitted picture's and the track below shows beside it. Before, the compositor drew the old still's
+  padded frame to the sample (mask cut from the whole canvas, opaque bars), which was not the file's picture; `mask/letterboxed 9:16, keyed at the identity
+  pose` and `letterboxed 9:16, keyed at the identity pose` (`parity.rs`) hold the unpadded one, exactly, on lavapipe.
 * **FFmpeg 6.1's `geq` reads a plane's last column and row one in** (its bilinear read clamps to `w - 2` / `h - 2`): the masked picture's right-most
   column and bottom row, on all three planes, are their neighbours'; 9.0 copies them. `kerf_core::geq_edge()` measures which (the filter over a 16x16
   picture of distinct samples, once per process, outside any lock; `Unknown`, not a guess, retried after a backoff). The blend then reads the layer one in

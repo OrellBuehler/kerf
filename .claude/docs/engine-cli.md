@@ -693,8 +693,29 @@ so the feature is **only** activated through these forwards — which is what ma
   sigma, a vignette and a mask edge defined at another scale. Only a chain with nothing between (a bare Ken Burns) could be
   folded, and that would make every GPU-6 keyed-zoom case a refusal, unredrawable here (no adapter), on a per-frame
   `force_original_aspect_ratio` that was not measured on 6.1 / 9.0. The still follows
-  (`still_clip_chain_graded(.., order)`; judged at the *delivery* frame, no `bound_crop`: one frame). Golden: structural
+  (`still_clip_chain_graded(.., order, bound)`; judged at the *delivery* frame) **and bounds an `Uncropped` picture with the
+  export's window**, on its own canvas: `bound_crop((ow, oh), pan_reach, turned, bound_margin * ow / W)`, every length scaled
+  (the margin too, else a preview's window is relatively wider and a mask lands elsewhere), so at the delivery's width it is
+  the export's text. It was left unbounded ("one frame"), but a mask or a vignette is laid over that window: a 16:9 picture
+  in a 640x360 Cover frame zoomed to 2 with the default hard mask cut the export's middle row at 156..485 and the still's at
+  0..640 (253 levels, mean 125); a vignette 98 levels, mean 29. Bounded, both are the export's to the level (the vignette to
+  its dither, below), and a half-size still cuts at 78..243 (`still_pad_rendered.rs`). Golden: structural
   families `zoom-folded`, `cover-uncropped` and their `still-` / `preview-` forms; the moved sets equal them exactly.
+  **The still pads a clip as the export does: by whether the clip is animated, not by the pose it samples.** The export
+  pads (and gives the plain fit, `Fitted`) only `geom_identity = t.is_identity() && !anim` (`anim = Clip::is_animated`: a
+  transform number keyed, the stretch's too, or moved by a behaviour); the still read the sampled `tf` alone, so a keyed clip
+  at a moment it samples to the identity was letterboxed to the whole frame there and bare in the file. The still now takes
+  `Clip::is_animated` (`still_clip_chain_graded(.., animated, ..)`) and the clip's own `fit_order`. Measured
+  (`still_pad_rendered.rs`, 9.0.2, 720x540 into 640x360 Contain, opacity keyed 0 to 1 over a second, frame at 3 s): the
+  default hard mask cut the export's middle row at 200..441 and the still's at 160..481 (as 1920 wide: 600..1323 against
+  480..1443; 243 levels, mean 10.8), and Blur alike (an animated clip takes no fill); without a mask, a track below showed
+  beside the picture in the file and was hidden by black bars in the still (128 levels, mean 17), a vignette was laid over
+  the padded frame (42 levels, mean 9.7); a moving position or zoom sampled at its rest pose was placed padded; a keyed
+  position under Cover was the plain fit where the export is `Uncropped` (a blur's edge 55 levels). A screen blend's clear
+  bars and a plain clip over black changed nothing visible. Now each is the export's to the level, except a `vignette`'s
+  5 levels (mean 0.6): its dither is a generator that runs on across frames, which an unanimated clip shows the same. The
+  moving-still route and the stretch's rules are unchanged (a stretch that moves already counted). The plan's still mode
+  follows (`core-render-plan.md`).
   **The shape itself is a property of the project**, not of one render:
   `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`) is the frame the cut
   is being made *for*. `export_format` applies it between the footage-derived
