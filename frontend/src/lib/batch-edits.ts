@@ -192,6 +192,25 @@ export function checkEdits(edits: readonly EditOp[], table: Record<string, Harne
 	});
 }
 
+/** Ask `read` about every LUT file the `set_grade` ops of a checked batch name, once a file and before any op runs
+ *  (`read_luts`, which reads them before the backend takes the project): a file it refuses refuses the whole batch, in
+ *  its words after `op K (set_grade): `, K the first op that names it. `"$$…"` is the text `$…`, as `resolve` reads it. */
+export async function readLuts(edits: readonly EditOp[], read: (path: string) => Promise<unknown>): Promise<void> {
+	const asked = new Set<string>();
+	for (const [i, edit] of edits.entries()) {
+		const written = edit.args?.lut_path;
+		if (edit.tool !== 'set_grade' || typeof written !== 'string' || written === '') continue;
+		const path = written.startsWith('$$') ? written.slice(1) : written;
+		if (asked.has(path)) continue;
+		asked.add(path);
+		try {
+			await read(path);
+		} catch (e) {
+			throw new Error(`op ${i} (${edit.tool}): ${e instanceof Error ? e.message : String(e)}`);
+		}
+	}
+}
+
 /** Whether `s` is a `"$K.path"` reference `resolve` replaces with an earlier answer (`is_reference`; `"$$…"` is text). */
 function isReference(s: string): boolean {
 	if (s.startsWith('$$')) return false;
@@ -706,8 +725,8 @@ export function harnessEdits(api: BatchApi): Record<string, HarnessEdit> {
 					grade.lut = null;
 				} else if (path !== undefined) {
 					// A new file at the intensity given, else the one the clip had of that same file, else all of it (`set_grade_op`).
-					// The backend reads the file before the batch runs (`read_luts`); the harness has no files, and its
-					// `setGrade` takes the path as it is.
+					// The file was asked about before the batch ran (`readLuts`, the harness's `inspectLut`), as the backend
+					// reads it (`read_luts`).
 					const kept = grade.lut?.path === path ? grade.lut.intensity : undefined;
 					grade.lut = { path, intensity: intensity ?? kept ?? 1 };
 				} else if (intensity !== undefined) {

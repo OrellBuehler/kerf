@@ -363,6 +363,21 @@ describe('the look and the keyframes', () => {
 		expect(clipOf(await getTimeline(), 'c1').grade?.lut ?? null).toBeNull();
 	});
 
+	test('a LUT file the harness cannot read refuses the whole batch before any op runs, as the backend does', async () => {
+		const before = await getTimeline();
+		const seq = await head();
+		const gone = '/harness/gone/film.cube';
+		await expect(
+			applyEdits([
+				{ tool: 'set_volume', args: { clip_id: 'c1', volume: 0.5 } },
+				{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/looks/film.cube' } },
+				{ tool: 'set_grade', args: { clip_id: 'c2', lut_path: gone } }
+			])
+		).rejects.toThrow(`op 2 (set_grade): invalid argument: cannot open LUT ${gone}: No such file or directory (os error 2)`);
+		expect(await getTimeline()).toEqual(before);
+		expect(await head()).toBe(seq);
+	});
+
 	test('a grade that names no LUT keeps the clip’s, and an intensity alone needs one', async () => {
 		await expect(applyEdits([{ tool: 'set_grade', args: { clip_id: 'c2', lut_intensity: 0.5 } }])).rejects.toThrow('has no LUT');
 		await expect(applyEdits([{ tool: 'set_blend_mode', args: { clip_id: 'c2', mode: 'soft_light' } }])).rejects.toThrow('invalid blend mode');
