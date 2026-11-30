@@ -320,15 +320,19 @@ thumbnails.
   its chain. Unchanged byte for byte: identity, Cover at scale 1 with no pan, zoom out under Contain, a moving zoom
   (last stage at fit size), Cover with a mask / vignette where the cover overhangs, reframed clips, titles. Folding the
   moving zoom was left (every stage between would run at source size, 4x pixels). The still follows
-  (`still_clip_chain_graded(.., order, bound)`, judged at the delivery frame) and bounds an `Uncropped` picture with the
-  export's window on its own canvas (every length, the margin too, times canvas / frame): a mask or vignette is laid over
-  that window, and unbounded a same-shape cover zoomed to 2 had its mask over the whole frame. Golden `zoom-folded`,
+  (`still_clip_chain_graded(.., order, bound)`, judged at the delivery frame; a title's picture is the frame's, as in the
+  export) and bounds an `Uncropped` picture with the export's window on its own canvas (every length times canvas / frame
+  but the blur's 3 sigma, the still's own unscaled sigma: margin `8 * s + 3 sigma`): a mask or vignette is laid over that window,
+  and unbounded a same-shape cover zoomed to 2 had its mask over the whole frame. At a preview's size a mask edge is within
+  1 px at half the width, 2.0 px at a third. Golden `zoom-folded`,
   `cover-uncropped` and `still-` / `preview-` forms (`A zoom is part of the fit`, `Folding the moving zoom`, `and bounds an`).
 - The still pads a clip as the export does: by whether the clip is animated (`Clip::is_animated`, the export's
   `geom_identity = t.is_identity() && !anim`), not by the pose it samples, and takes the clip's own `fit_order`. Reading the
   sampled pose letterboxed a keyed clip at its identity moment to the whole frame: its mask cut on the frame (600..1323 of
   1920 in the file, 480..1443 in the still), the tracks below hidden by bars, a vignette on the padded frame. A `vignette`
-  stays a few levels off any still: its dither runs on across frames (`The still pads a clip as the export does`).
+  stays a few levels off any still: its dither runs on across frames (`The still pads a clip as the export does`). Known left:
+  a turning clip sampled at 0 degrees (the export's `hypot` box leaves a 2-column fringe, 173 levels worst), and the stream's
+  window margin unscaled at its preview size (a mask edge a few px off the paused still) (`Known differences left`).
 - The frame shape is a project property: `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`);
   `export_format` applies it between the footage default and an explicit `opts.resolution` (the dialog's size wins);
   unset, graphs are byte-identical (`The shape itself is a property of the project`).

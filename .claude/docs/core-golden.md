@@ -316,4 +316,9 @@
   export's bounded form, `cover_uncropped` lost its `bounded` flag: 920, the window added; 940 by the old unbounded reading, the 22
   others being a held stretch between the cover and the window; cases 714 and 3808 are keyed clips under Cover at the identity pose,
   now in their own uncropped order) and `still-stretch-cover-uncropped` (new, the still form of `stretch-cover-uncropped`: 27).
-  A keyed clip under Cover in the `Fitted` order is byte-identical, as is every unkeyed identity clip.
+  A keyed clip under Cover in the `Fitted` order is byte-identical, as is every unkeyed identity clip. **Then** a title's picture
+  read as the frame's and the window keeping the still's own blur reach unscaled (`8 * s + 3 sigma`) re-blessed `still.txt` alone
+  again: 46 cases moved, all 43 of the new structural `still-bound-blur-preview` (an uncropped layer with a blur on a still canvas
+  narrower than the delivery's, the canvas worked out as `still_canvas` does: with a region's cap it is exact, every member moved)
+  and three titles zoomed out under Cover (6901, 7093, 7195, no longer uncropped: their argv dumped before and after; a title under
+  Cover with a transform is in only 4 cases, too few for a family). `export.txt`, `parts.txt`, `preview.txt` are main's.
