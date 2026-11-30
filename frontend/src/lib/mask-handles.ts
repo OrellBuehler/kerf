@@ -3,6 +3,9 @@
  * the frame the fractions are of is the picture box the transform handles draw (`pictureBox`, turned with the picture),
  * except for a letterboxed layer with an unanimated identity transform, whose picture is padded to the whole canvas
  * before the mask is cut (the layer, `maskFrame`). A moved, scaled, cropped or turned clip carries its mask with it.
+ * A stretch is the picture's own: one that holds still is cut on (the `scale` comes before the `geq`), so the frame is the
+ * stretched picture; one that moves is drawn after it, the masked picture stretched about its frame's centre, so the
+ * fractions land on that picture as drawn (`LayerGeometry::mask_box`).
  *
  * Where the export and the paused preview cut a mask on different pictures, or the page cannot work out the one the
  * export uses, no handle is drawn (`maskRefusal`): a handle must never write fractions of a box the export does not use.
@@ -11,10 +14,13 @@
  * write (a key at the playhead for a keyed number, the static mask otherwise, `maskWrite`) are here, the pointer plumbing
  * is `MaskHandles.svelte`'s. */
 
-import { baseAt, isKeyed, isStretched, propertyKeys, transformAnimated, upsertKey, zoomAnimated, MAX_MASK_SIZE, MIN_MASK_SIZE } from './channels';
-import { resolveLayer, YUV420, type LayerGeometry } from './layer-geometry';
+import { coverOverflows, heldScale } from './clip-placement';
+import { isKeyed, propertyKeys, stretchMoves, transformAnimated, upsertKey, MAX_MASK_SIZE, MIN_MASK_SIZE } from './channels';
+import type { LayerGeometry } from './layer-geometry';
 import { nearestSnap, pictureBox, toLocal, type Box, type Canvas } from './transform-handles';
-import { DEFAULT_MASK, DEFAULT_TRANSFORM, type Clip, type Mask, type Property, type PropertyTrack } from './types';
+import { DEFAULT_MASK, type Clip, type Mask, type Property, type PropertyTrack } from './types';
+
+export { coverOverflows, heldScale };
 
 /** The mask numbers a gesture can move, and the property each is keyed as. */
 export type MaskNumber = 'x' | 'y' | 'width' | 'height' | 'feather';
@@ -33,33 +39,19 @@ export const MASK_PROPERTY: Record<MaskNumber, Property> = {
  *  the export: `maskRefusal` keeps the handles off it.) */
 export function maskFrame(g: LayerGeometry): Box {
 	if (g.matte) return { cx: g.origin[0] + g.layer[0] / 2, cy: g.origin[1] + g.layer[1] / 2, w: g.layer[0], h: g.layer[1], angle: 0 };
-	return pictureBox(g);
-}
-
-/** `cover_overflows`: whether the cover of `src` (cropped as `tf` crops it) hangs over a `frame` by two pixels or more.
- *  The crop alone counts (every other number neutral, the stretch's too). A picture whose size or crop cannot be read
- *  answers `true`, the cautious answer, as the engine's does. */
-export function coverOverflows(src: [number, number] | null, frame: [number, number], tf: Clip['transform']): boolean {
-	if (!src) return true;
-	const crop = { ...DEFAULT_TRANSFORM, ...tf, scale: 1, scale_x: 1, scale_y: 1, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1 };
-	const got = resolveLayer(src, frame, 'cover', crop, YUV420);
-	if ('err' in got) return true;
-	const [fw, fh] = got.ok.stages[0].scaled;
-	return fw >= frame[0] + 2 || fh >= frame[1] + 2;
-}
-
-/** `Clip::held_scale`: the zoom of a clip whose zoom does not move (a keyed one that holds is its first value), else null. */
-export function heldScale(clip: Clip): number | null {
-	if (zoomAnimated(clip)) return null;
-	return isKeyed(clip, 'scale') ? baseAt(clip, 'scale', 0) : (clip.transform?.scale ?? 1);
+	const b = pictureBox(g);
+	if (!g.stretch) return b;
+	// A moving stretch: the whole picture the mask was cut on, times the factor. `pad` covers an odd last column (and
+	// row, as its buffers fall) after the mask, which the drawn box leaves out: the frame reaches that pixel past it.
+	const [fx, fy] = g.stretch.factor;
+	const dx = ((g.picture[0] % 2) * fx) / 2;
+	const dy = ((g.picture[1] % 2) * fy) / 2;
+	const c = Math.cos(b.angle);
+	const s = Math.sin(b.angle);
+	return { cx: b.cx + dx * c - dy * s, cy: b.cy + dx * s + dy * c, w: g.picture[0] * fx, h: g.picture[1] * fy, angle: b.angle };
 }
 
 /** Why the handles cannot be drawn on this clip's mask, or `null` when they can (then edited in the Inspector):
- *  - a stretched picture (`isStretched`): a stretch that holds still is drawn before the mask is cut, so the frame is the
- *    stretched picture; one that moves after it, stretching the mask with the picture (`video_chain.rs`, `still_graph.rs`).
- *    Either way the frame is a stretched box, which `layer-geometry.ts` (a port of `layer_geometry.rs`, which has no
- *    stretch) does not place. Being first, it also keeps the zoom rule below away from the two rules `Clip::fit_order`
- *    has for a stretch (a moving one is `Fitted`, a held one reveals as a zoom);
  *  - a letterboxed layer (`g.matte`, the pose at the playhead the identity) whose transform is animated
  *    (`Clip::is_animated`: a number of the transform keyed or moved by a behaviour): the export never pads a clip whose
  *    transform is animated (`geom_identity = t.is_identity() && !anim`, `video_chain.rs`) and cuts its mask on the
@@ -69,9 +61,10 @@ export function heldScale(clip: Clip): number | null {
  *  - a Fill & crop picture of the frame's own shape held zoomed in, cut to a window around the overlay's reach before
  *    the mask is laid over it (`FitOrder::Uncropped`, `bound_crop`), a window the page does not work out. */
 export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Canvas, g?: Pick<LayerGeometry, 'matte'>): string | null {
-	if (isStretched(clip)) return MASK_REFUSED_STRETCHED;
 	if (g?.matte && transformAnimated(clip)) return MASK_REFUSED_ANIMATED;
-	if (canvas.fit !== 'cover') return null;
+	// (A stretch that moves is `Fitted` whatever its zoom: cut on the frame-shaped picture, never on the window. A held one
+	// reveals as a zoom does, which under a mask is `Uncropped` exactly where the rule below says.)
+	if (canvas.fit !== 'cover' || stretchMoves(clip)) return null;
 	const held = heldScale(clip);
 	if (held === null || !(held > 1 + 1e-9)) return null;
 	if (coverOverflows(src, [canvas.width, canvas.height], clip.transform)) return null;
@@ -80,8 +73,6 @@ export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Ca
 
 export const MASK_REFUSED_ANIMATED =
 	'This clip does not fill the frame and its transform is animated: the export cuts its mask on the picture, the paused preview on the whole frame, so no handle can sit where both put it. Set the mask in the Inspector.';
-export const MASK_REFUSED_STRETCHED =
-	"This clip is stretched (Scale X / Scale Y), and its mask is cut on a stretched picture the Preview does not place yet: set the mask in the Inspector. The stretch itself is keyed in the Keyframes panel; Reset stretch in the Inspector's Transform section clears it, and the handles come back.";
 export const MASK_REFUSED_ZOOMED =
 	'This clip is zoomed in under Fill & crop, where its mask is cut on a window the Preview does not place: set the mask in the Inspector.';
 
