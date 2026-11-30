@@ -150,15 +150,15 @@ export function stretchNote(clip: Animatable): string | null {
 	return `Stretch ${stretchWords(held)}${keyed ? ' · keyed' : ''}`;
 }
 
-/** What *Reset stretch* writes, as ONE `apply_edits`: Scale X and Scale Y back to 1 (`set_transform`) and the keys of
- *  whichever is keyed taken out (`set_property_tracks`), so the stretch is gone whatever held it. */
-export function stretchResetEdits(clip: Animatable & Pick<Clip, 'id'>): EditOp[] {
-	const edits: EditOp[] = [{ tool: 'set_transform', args: { clip_id: clip.id, scale_x: 1, scale_y: 1 } }];
-	const keyed = STRETCH_PROPERTIES.filter((p) => isKeyed(clip, p));
-	if (keyed.length > 0) {
-		edits.push({ tool: 'set_property_tracks', args: { clip_id: clip.id, tracks: keyed.map((prop) => ({ prop, keys: [] })) } });
-	}
-	return edits;
+/** What *Reset stretch* writes, as ONE `apply_edits`: Scale X and Scale Y back to 1 (`set_transform`) and both axes'
+ *  keys taken out (`set_property_tracks`), so the stretch is gone whatever held it. Both tracks are always sent empty
+ *  (an empty one is pruned, `prune_channels`), not just the ones the page saw keyed: an edit landing in between (an
+ *  agent's key) cannot leave a key behind. */
+export function stretchResetEdits(clipId: string): EditOp[] {
+	return [
+		{ tool: 'set_transform', args: { clip_id: clipId, scale_x: 1, scale_y: 1 } },
+		{ tool: 'set_property_tracks', args: { clip_id: clipId, tracks: STRETCH_PROPERTIES.map((prop) => ({ prop, keys: [] })) } }
+	];
 }
 
 /** Whether the playhead is on the clip, where a key can be put: a key before the clip's start or past its end would be a

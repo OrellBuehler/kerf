@@ -332,11 +332,20 @@ describe('the stretch (Scale X / Scale Y) has no rows, but the panel admits it',
 		expect(stretchNote(withStretch(null, stretchKeys('scale_x', [0, 1], [2, 1])))).toBe('Stretch 1 × 1 · keyed');
 	});
 
-	test('Reset stretch is one batch: both factors back to 1, and the keys of whichever axis is keyed', () => {
-		expect(stretchResetEdits(withStretch({ scale: 1, scale_x: 1.5 }))).toEqual([{ tool: 'set_transform', args: { clip_id: 'c', scale_x: 1, scale_y: 1 } }]);
-		expect(stretchResetEdits(withStretch({ scale: 1, scale_x: 1.5 }, stretchKeys('scale_y', [0, 2], [1, 1])))).toEqual([
+	test('Reset stretch is one batch: both factors back to 1, and both axes\' keys out, whatever the page saw keyed', () => {
+		// Both tracks go empty every time (an empty one is pruned): a key an agent put in meanwhile is not left behind.
+		expect(stretchResetEdits('c')).toEqual([
 			{ tool: 'set_transform', args: { clip_id: 'c', scale_x: 1, scale_y: 1 } },
-			{ tool: 'set_property_tracks', args: { clip_id: 'c', tracks: [{ prop: 'scale_y', keys: [] }] } }
+			{
+				tool: 'set_property_tracks',
+				args: {
+					clip_id: 'c',
+					tracks: [
+						{ prop: 'scale_x', keys: [] },
+						{ prop: 'scale_y', keys: [] }
+					]
+				}
+			}
 		]);
 	});
 });

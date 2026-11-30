@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { applyEdits, getHistory, getTimeline, revertTo, setPropertyKeyframes, setTransform, setTransformAt } from './api';
+import { applyEdits, getHistory, revertTo, setDeliveryFormat, setPropertyKeyframes, setTransform, setTransformAt, smartCrop } from './api';
 import { isStretched, propertyKeys } from './channels';
 import { stretchResetEdits } from './inspector-summary';
 import { DEFAULT_TRANSFORM, type Clip, type Timeline } from './types';
@@ -84,14 +84,40 @@ describe('the stretch through set_transform (browser harness)', () => {
 			{ time: 0, value: 0.5 },
 			{ time: 2, value: 2 }
 		]);
-		const clip = clipOf(await getTimeline(), 'c1');
+		const edits = stretchResetEdits('c1');
+		// A key put on the other axis after the page planned the reset (an agent's) goes with the rest.
+		await setPropertyKeyframes('c1', 'scale_x', [{ time: 1, value: 2 }]);
 		const before = await head();
-		const done = await applyEdits(stretchResetEdits(clip), 'Reset stretch');
+		const done = await applyEdits(edits, 'Reset stretch');
 		const c = clipOf(done.timeline, 'c1');
 		expect(isStretched(c)).toBe(false);
 		expect(propertyKeys(c, 'scale_y')).toEqual([]);
+		expect(propertyKeys(c, 'scale_x')).toEqual([]);
+		expect(c.channels).toBeUndefined();
 		expect(c.transform).not.toHaveProperty('scale_x');
 		expect(await head()).toBe(before + 1);
 		expect((await getHistory()).find((r) => r.current)?.label).toBe('Reset stretch');
+	});
+});
+
+describe('smart crop frames the shape a held stretch lands on (browser harness)', () => {
+	const crop = (c: Clip) => [c.transform?.crop_left, c.transform?.crop_right, c.transform?.crop_top, c.transform?.crop_bottom].map((v) => +(v ?? 0).toFixed(12));
+
+	test('a 16:9 shot stretched 4/3 wide in a 16:9 Contain cut gets a 4:3 window', async () => {
+		await expect(smartCrop('c1')).rejects.toThrow('nothing to reframe');
+		await setTransform('c1', { scale_x: 4 / 3 });
+		expect(crop(clipOf(await smartCrop('c1'), 'c1'))).toEqual([0.125, 0.125, 0, 0]);
+	});
+
+	test('a shot whose stretch already lands on the frame has nothing to reframe', async () => {
+		// The 4:3-anamorphic case with the harness's 16:9 footage: stretched 4/3 wide, it lands on a 64:27 frame.
+		await setDeliveryFormat({ width: 2560, height: 1080, fit: 'contain' });
+		const before = await head();
+		await setTransform('c1', { scale_x: 4 / 3 });
+		await expect(smartCrop('c1')).rejects.toThrow('nothing to reframe');
+		expect(await head()).toBe(before + 1);
+		// Unstretched, the same shot is cropped for that frame.
+		await setTransform('c1', { scale_x: 1 });
+		expect(crop(clipOf(await smartCrop('c1'), 'c1'))[2]).toBeGreaterThan(0);
 	});
 });

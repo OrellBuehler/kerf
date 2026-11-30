@@ -1544,9 +1544,7 @@ class EditorState {
 	/** *Reset stretch*: the clip's Scale X / Scale Y back to 1 and their keys taken out, as ONE revision
 	 *  (`stretchResetEdits` through `apply_edits`). */
 	async resetStretch(clipId: string) {
-		const clip = this.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
-		if (!clip) throw new Error(`clip ${clipId} not found`);
-		await this.applyEdits(stretchResetEdits(clip), 'Reset stretch');
+		await this.applyEdits(stretchResetEdits(clipId), 'Reset stretch');
 	}
 	setReframe(clipId: string, patch: Partial<Reframe>) {
 		return this.#apply(() => setReframe(clipId, patch));
