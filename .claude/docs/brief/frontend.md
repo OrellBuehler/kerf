@@ -1097,8 +1097,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `addressNotice` says what happened, never what was hoped for (`a `token_problem``).
 - `settings-changed` carries the `SettingsView` (`settings.noteChanged(view)`); with `null` re-read; every on
   / off setting is a `Switch` and its `SettingRow` takes `for` (`settings.noteChanged(view)`).
-- A row says what it does in two lines: `hint` at most 190 characters, each `{…}` counted at its longest literal and a looked-up table
-  read (`settings-index.test.ts`); the rest is `detail` behind a More button (`aria-expanded`, named `More about <label>`), a live check
+- A row says what it does in two lines: `hint` at most 190 characters, measured fail-closed (a literal, a ternary of literals, `+` as a
+  sum, `TABLE[key]` in the file, else `VALUES` / `ELSEWHERE` in `settings-index.test.ts`, else the test fails); a `now` run at most 120; the rest is `detail` behind a More button (`aria-expanded`, named `More about <label>`), a live check
   or state is the `now` snippet; a lone side button takes a 128 px column; Keyboard opens under the section heading; the CPU limit is a
   `SliderRow` that the presets and cores follow live (`threadsFor`, mirror of `threads_for`) and writes 5 % steps (`snapPercent`)
   (`A row says what it does in two lines`).

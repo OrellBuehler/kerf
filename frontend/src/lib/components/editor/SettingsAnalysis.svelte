@@ -141,7 +141,7 @@
 	{#snippet now()}
 		{settings.autoAnalysis.transcript
 			? 'Transcription is on for new imports.'
-			: 'Transcription is off for new imports: the Transcript tab and captions have nothing to work from until you transcribe a clip by hand (right-click it in the bin, Analyze).'}
+			: 'Transcription is off for new imports: Analyze a clip in the bin for its transcript and captions.'}
 	{/snippet}
 	<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
 		{#if tx && tx.models.length > 0}

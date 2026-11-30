@@ -1927,8 +1927,11 @@ nothing answers to, fails a test. **A row says what it does in two lines**: its 
 the same test, about two lines in the narrowest text column; what else there is to know is the row's `detail`, behind a **More** button at the
 end of the hint (`aria-expanded`, `aria-controls`; *Less* closes it) — the Inspector's notes' button, not a tooltip a keyboard cannot reach — and
 a check of this machine or the server's state is the row's `now` snippet, under the words and their More (descriptions ran to four and five
-lines). The guard counts each `{…}` at its longest string literal (a sentence held in a ternary is measured, not skipped) and reads
-the table a `hint={TABLE[key]}` looks up in; the transcription's on / off line is the speech-model row's `now`. Each More is named for its
+lines). The guard **fails closed**: an expression in a row's words must be a string literal, a ternary of literals (`+` is a sum), or
+`TABLE[key]` with the table in the same file, else the test fails and says how to write it; a value that is not words (a time, a count) is
+listed with its width (`VALUES`), and words kept in another module are measured from it (`ELSEWHERE`: Preview source reads
+`PREVIEW_SOURCES`). A row's `now` line has its own bound, 120 characters a run of words; the transcription's on / off line is the
+speech-model row's `now`, one line. Each More is named for its
 row (`More about Reset all settings`). A lone button on the right of a row takes a 128 px column (`SettingRow`'s `.ctl.side:has(> .k-btn:only-child)`), so Open logs / Show
 file / Reset layout… / Reset all… line up instead of four ragged left edges. The Keyboard page opens under the same heading and blurb as every
 other section (`SettingsDialog` hands it its `sectionHead` snippet; its own search, for actions and keys, stays, since the dialog's search does
