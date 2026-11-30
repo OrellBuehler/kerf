@@ -48,7 +48,8 @@
 <SettingRow
 	id="reveal-settings"
 	label="Show the settings file"
-	hint="Every preference lives in one JSON file in the app's config folder: the theme, shortcuts, layouts and the switches on these pages. It is safe to copy; edit it only with Kerf closed."
+	hint="Every preference lives in one JSON file in the app's config folder. It is safe to copy; edit it only with Kerf closed."
+	detail="It holds the theme, the shortcuts, the layouts and the switches on these pages."
 >
 	<Btn variant="secondary" size="sm" icon="folder-open" onclick={() => open(revealSettingsFile, 'The settings file')}>Show file</Btn>
 </SettingRow>
@@ -56,7 +57,8 @@
 <SettingRow
 	id="reset-layout"
 	label="Reset the window layout"
-	hint="Edit, Color, Audio, Motion and Deliver go back to their default arrangement of panels. Workspaces you saved, and the order of the buttons, stay. Nothing else changes."
+	hint="Edit, Color, Audio, Motion and Deliver go back to their default arrangement of panels. Nothing else changes."
+	detail="Workspaces you saved, and the order of the workspace buttons, stay as they are."
 >
 	<Btn variant="secondary" size="sm" icon="rotate-ccw" onclick={() => void resetAllWorkspacesAsked()}>Reset layout…</Btn>
 </SettingRow>
@@ -64,7 +66,8 @@
 <SettingRow
 	id="reset-all"
 	label="Reset all settings"
-	hint="Every preference on these pages goes back to its default, shortcuts and the workspaces you saved included, and the theme goes back to Kerf Dark. Every theme you made or imported is deleted. Where the agent server listens and its access token stay as they are. The old settings file is kept beside the new one."
+	hint="Every preference on these pages goes back to its default, and every theme you made or imported is deleted."
+	detail="Shortcuts and the workspaces you saved are reset too, and the theme goes back to Kerf Dark. Where the agent server listens and its access token stay as they are. The old settings file is kept beside the new one."
 >
 	<Btn variant="destructive" size="sm" icon="rotate-ccw" pending={resetting} data-testid="reset-all" onclick={resetAll}>Reset all…</Btn>
 </SettingRow>

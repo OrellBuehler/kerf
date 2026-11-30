@@ -49,7 +49,8 @@
 <SettingRow
 	id="theme"
 	label="Theme"
-	hint="Pick one to use it at once. The built-in themes can't be changed: Customize… makes a copy you can, and Edit… opens the editor for colors, corners, spacing and typefaces — nothing is kept until you save. You can keep up to {MAX_THEMES} of your own."
+	hint="Pick one to use it at once. The built-in themes can't be changed: Customize… makes a copy you can, and Edit… opens the editor."
+	detail="The editor sets colors, corners, spacing and typefaces, and nothing is kept until you save. You can keep up to {MAX_THEMES} of your own."
 	stacked
 >
 	<div

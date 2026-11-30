@@ -150,9 +150,12 @@
 
 <SettingRow id="agent-review" for="sw-agent-review" label="Review the agent’s edits before they land">
 	{#snippet hint()}
-		On, everything an agent changes waits as a proposal, a task it works on included: you look at it on the timeline and
-		apply, pick or discard it. Off, its edits land as they are made, task work too (each one still a step you can
-		undo), and a finished task shows as applied; a proposal that is already waiting stays until you apply or discard it.
+		On, everything an agent changes waits as a proposal you look at on the timeline and apply, pick from or discard. Off,
+		its edits land as they are made, each one a step you can undo.
+	{/snippet}
+	{#snippet detail()}
+		A task an agent works on is included either way: with review off its work lands too, and the finished task shows as
+		applied. A proposal that is already waiting stays until you apply or discard it.
 	{/snippet}
 	<Switch
 		id="sw-agent-review"
@@ -167,12 +170,17 @@
 <SettingRow id="mcp-enabled" for="sw-mcp-enabled" label="Let agents connect">
 	{#snippet hint()}
 		Kerf runs an MCP server on this computer so an AI agent — Claude Code, Cursor and others — can look at your project
-		and edit it through the same engine the buttons use. Nothing leaves your machine unless you point it at a network
+		and edit it.
+	{/snippet}
+	{#snippet detail()}
+		It edits through the same engine the buttons use. Nothing leaves your machine unless you point the server at a network
 		address.
+	{/snippet}
+	{#snippet now()}
 		{#if loadError}
-			<span style="display:block;margin-top:6px;color:var(--red-400)">Couldn't read the server's state: {loadError}</span>
+			<span style="display:block;color:var(--red-400)">Couldn't read the server's state: {loadError}</span>
 		{:else if status && info}
-			<span data-testid="mcp-status" data-tone={status.tone} style="display:flex;align-items:center;gap:6px;margin-top:8px;color:{TONE[status.tone]}">
+			<span data-testid="mcp-status" data-tone={status.tone} style="display:flex;align-items:center;gap:6px;color:{TONE[status.tone]}">
 				<Icon n={status.tone === 'ok' ? 'circle-check' : status.tone === 'danger' ? 'circle-alert' : 'plug'} s={13} />
 				{status.text}
 			</span>

@@ -30,6 +30,39 @@ export function windowTitle(panels: readonly PanelId[]): string {
 	return `${panels.map((p) => PANELS[p].title).join(' + ')} — Kerf`;
 }
 
+/** What the editor window's status bar says about the panels in windows of their own, so a panel that left is not
+ *  simply missing from the dock: the line (`Inspector in its own window`), what pressing it does (raise them), and the
+ *  button that gives them back. `windows` is how many windows they are in: two panels tabbed in one window are in *a*
+ *  window of their own. `null` with none detached. */
+export interface DetachedNote {
+	text: string;
+	tip: string;
+	back: string;
+	backTip: string;
+}
+
+export function detachedNote(panels: readonly PanelId[], windows = panels.length): DetachedNote | null {
+	if (panels.length === 0) return null;
+	const names = panels.map((p) => PANELS[p].title);
+	const count = Math.min(Math.max(1, Math.round(windows)), names.length);
+	if (names.length === 1) {
+		return {
+			text: `${names[0]} in its own window`,
+			tip: `The ${names[0]} panel is in a window of its own. Click to bring that window to the front.`,
+			back: 'Return',
+			backTip: `Put the ${names[0]} panel back in this window`
+		};
+	}
+	const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+	const where = count === 1 ? 'in a window of their own' : count === names.length ? 'in their own windows' : `in ${count} windows of their own`;
+	return {
+		text: `${names.length === 2 ? list : `${names.length} panels`} ${where}`,
+		tip: `${list} are ${count === 1 ? 'in a window of their own' : `in ${count === names.length ? 'windows' : `${count} windows`} of their own`}. Click to bring ${count === 1 ? 'it' : 'them'} to the front.`,
+		back: 'Return all',
+		backTip: count === 1 ? 'Put them back in this window' : 'Put every panel back in this window'
+	};
+}
+
 export type PanelLocation = 'grid' | 'popout' | 'floating' | 'edge';
 
 /** Why `panel` cannot be moved into a window of its own, or `null` when it can (or is

@@ -7,7 +7,7 @@
 
 import { tidyReason } from './failure-copy';
 import { proxyFallback } from './proxy-info';
-import { fmtEta } from './proxy-queue';
+import { etaText } from './proxy-queue';
 import type { AnalysisStatus, PreviewSource, ProxyStatus } from './types';
 
 export type WorkTone = 'running' | 'queued' | 'failed';
@@ -33,7 +33,7 @@ const clause = (reason: string) => tidyReason(reason).replace(/[.\s]+$/, '');
 
 /** `building 42% · about 7 s left`. */
 function building(status: ProxyStatus): string {
-	const eta = status.eta_secs != null && status.eta_secs > 1 ? ` · about ${fmtEta(status.eta_secs)} left` : '';
+	const eta = status.eta_secs != null && status.eta_secs > 1 ? ` · ${etaText(status.eta_secs)}` : '';
 	return `building ${pct(status.fraction)}%${eta}`;
 }
 

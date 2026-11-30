@@ -191,13 +191,33 @@ class PopoutState {
 	/** Raise the window a panel is in. */
 	reveal(id: PanelId): void {
 		const entry = this.#entryOf(id);
-		if (!entry) return;
-		try {
-			entry.win.focus();
-		} catch {
-			// the system raises it below
+		if (entry) this.#raise(entry);
+	}
+
+	/** Raise every detached window (the status bar's note, which names them). */
+	revealAll(): void {
+		for (const entry of this.#entries.values()) this.#raise(entry);
+	}
+
+	/** Once `id` is back in the editor window (dockview re-docks a closed window's panels within a quarter second), make it
+	 *  its group's tab and put keyboard focus on that tab: the button that gave it back (`from`) went with the note it was in,
+	 *  and focus left on `body` makes the next key a shortcut. Only while focus is still nowhere (`body`) or on that button: a
+	 *  field the user went to meanwhile keeps it. Gives up after `ms`; whether it moved focus. */
+	async focusWhenBack(id: PanelId, from: HTMLElement | null = null, ms = 1500): Promise<boolean> {
+		const until = performance.now() + ms;
+		while (this.isDetached(id)) {
+			if (performance.now() > until) return false;
+			await new Promise((done) => setTimeout(done, 50));
 		}
-		if (entry.label) void popoutFocus(entry.label).catch(() => {});
+		const panel = this.#api?.getPanel(id);
+		if (!panel) return false;
+		panel.api.setActive();
+		await new Promise((done) => requestAnimationFrame(() => done(null)));
+		const tab = panel.group.element.querySelector<HTMLElement>('.dv-tab.dv-active-tab');
+		const active = document.activeElement;
+		if (!tab || (active && active !== document.body && active !== from)) return false;
+		tab.focus();
+		return true;
 	}
 
 	/** A modal is on screen over the editor window (or gone): what is in a detached window
@@ -288,6 +308,15 @@ class PopoutState {
 		const location = panel?.group.api.location;
 		if (location?.type !== 'popout') return undefined;
 		return this.#entries.get(location.getWindow());
+	}
+
+	#raise(entry: Entry): void {
+		try {
+			entry.win.focus();
+		} catch {
+			// the system raises it below
+		}
+		if (entry.label) void popoutFocus(entry.label).catch(() => {});
 	}
 
 	#close(entry: Entry): void {
