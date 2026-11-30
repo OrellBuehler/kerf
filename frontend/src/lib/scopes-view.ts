@@ -211,18 +211,22 @@ export function legendText(s: Pick<ScopeSummary, 'width' | 'height' | 'matrix'>,
 }
 
 /**
- * The legend's pieces that fit one line `width` px wide (`charPx` a character): from the front, so the frame and where it comes
- * from stay and the size and matrix go first. Never fewer than one. (A legend that wraps leaves a dot at the end of a line
- * or the size clipped; this says less instead.)
+ * The legend's pieces that fit one line `width` px wide: from the front, so the frame and where it comes from stay and the
+ * size and matrix go first. Never fewer than one. (A legend that wraps leaves a dot at the end of a line or the size
+ * clipped; this says less instead.) `measure` is how wide a text is drawn — the panel measures it in the legend's own
+ * face — or, as a number, an estimate per character.
  */
-export function fitLegend(parts: readonly string[], width: number, charPx = 5.4, sep = ' · '): string[] {
-	let used = 0;
+export function fitLegend(
+	parts: readonly string[],
+	width: number,
+	measure: number | ((text: string) => number) = 5.4,
+	sep = ' · '
+): string[] {
+	const wide = typeof measure === 'number' ? (t: string) => t.length * measure : measure;
 	const out: string[] = [];
 	for (const part of parts) {
-		const next = used + (out.length ? sep.length : 0) + part.length;
-		if (out.length > 0 && next * charPx > width) break;
+		if (out.length > 0 && wide([...out, part].join(sep)) > width) break;
 		out.push(part);
-		used = next;
 	}
 	return out;
 }

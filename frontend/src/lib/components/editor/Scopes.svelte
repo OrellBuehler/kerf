@@ -398,8 +398,19 @@
 	const options = $derived(kindOptions(panelWidth));
 	const look = $derived(kindLook(panelWidth));
 	const stop = $derived(tabStop(SCOPE_KINDS.map((k) => ({ checked: k.id === kind, enabled: true }))));
+	/** How wide a legend text is drawn: measured in the legend's own face (the root's family at `--text-xs`), so the
+	 *  pieces that fit are kept; the character estimate only until the panel is measured. */
+	let measureLegend = $state<((text: string) => number) | null>(null);
+	$effect(() => {
+		if (!root || box.w === 0) return;
+		const style = getComputedStyle(root);
+		const ctx = root.ownerDocument.createElement('canvas').getContext('2d');
+		if (!ctx) return;
+		ctx.font = `${style.getPropertyValue('--text-xs').trim() || '11px'} ${style.fontFamily}`;
+		measureLegend = (text: string) => ctx.measureText(text).width;
+	});
 	/** The legend's pieces that fit its line (the plot's width: the panel's inside its inset). */
-	const legendLine = $derived(fitLegend(legend, box.w));
+	const legendLine = $derived(fitLegend(legend, box.w, measureLegend ?? undefined));
 	const full = $derived(SCOPE_KINDS.find((k) => k.id === kind)?.label ?? '');
 </script>
 
