@@ -514,9 +514,10 @@
   a moving zoom or position and colour, a grade, an effect, a mask, a rotation, an opacity below 1, a dip to white, or a picture kind no chain
   was measured for) **is refused as `StillMotion`**: the footage placement would draw it from the compositor's decode and scaler, which no case
   holds a still to (only the two routes above are held, exact on 6.1.1 and 9.0.2).
-  `LayerGeometry` is **fit-then-zoom by default** (`Placement::order` `Fitted`, every caller's but the Preview's: the compositor's order):
+  `LayerGeometry` is **fit-then-zoom by default** (`Placement::order` `Fitted`, every caller's but the Preview's for a stretched clip: the compositor's order):
   a Contain zoom's picture is within a pixel or two of the file's, and a Cover one is the zoomed *frame* where the file has the larger
-  cover, cut by the canvas. The Preview passes every clip's own order (`clip-placement.ts`' `placementOf`). **Told the order**
+  cover, cut by the canvas. The Preview passes a stretched clip's own order (`clip-placement.ts`' `placementOf`), every other clip's
+  `Fitted`. **Told the order**
   (`Placement::order` `Folded` / `Uncropped`) it places the one-stage fit the graph writes (`fit_scale`: `scale=W*z:H*z:force_original_aspect_ratio=..`,
   `fold_side`: truncated, a pixel under `TINY_SCALE`, the window's side where it is 0; Cover not cut to the frame, `keep` whole) and a held
   stretch as a stage after it. The export's `bound_crop` after an `Uncropped` picture is not modelled: it moves nothing for an upright

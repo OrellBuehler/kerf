@@ -1064,28 +1064,20 @@ delivery frame, else the first picture of the rendered cut, even sides, the deli
 rounding, chroma grids, `pix_fmt_subsampling`) replayed against a Rust-written corpus (`core-render-plan.md`), at the
 clip's picture at the playhead (`transformAt`, live behaviours included; a drag writes the pose under them, see below). A translucent picture of odd size has the box it has opaque (the geometry
 resolves it; whether the GPU draws its pixels is the render's, `GpuCaps::translucent_odd`): opacity moves nothing; only a picture nothing draws (an empty
-crop) has no box. **Every clip is placed in its fit order, a stretched one with its stretch**: `layersAt` hands the geometry
-`placementOf` (`clip-placement.ts`) — the clip's fit order (`fitOrder` = `Clip::fit_order`: a zoom in under Contain is the fit's own
-`scale`, a Cover picture with more to show zoomed, moved or stretched is the whole cover, not the frame's window) and, for a stretch that
-moves, the frame the still draws it on (`stretchFrameOf` = `engine::stretch_frame`, the clip on its own); a clip fitted then zoomed with
-no moving stretch gets the plain `STILL`. So the box is the picture where the still draws it in every fit order (a 16:9 shot zoomed to
-0.6 under a 9:16 Fill & crop frame is 2048x1152, found anywhere on it, where fit-then-zoom said 648x1152), a stretched one at the
-playhead's factor when it moves (`pictureBox` reads `LayerGeometry.stretch`). A stretched picture (Scale X / Scale Y held off 1, or keyed
-to move; `isStretched`) is a snap target, has a motion
-path, and the click area is the box (`topLayerAt`: a squashed picture is found on itself only, a click beside it reaches the clip
-below; the old `hitBox` that grew the unstretched box is gone). A gesture's ghost is placed as the clip the edit would leave
-(`ghostGeometry`, `posedClip`: a zoom crossing 1 changes the order, a move or a zoom the moving frame; `poseTransform` on a copy, so a
-number keyed in the legacy bundle is keyed there too), and **snapped against that box** (`dragStep`: the pose is worked out from the box
-pressed, the snap judged on the ghost's extents at the pointer, a guide its edge does not reach once placed in another order dropped),
-so a zoom past 100% under Fill & crop snaps by the cover's edges, not the window's. **A box larger than the frame keeps its handles
-in reach** (`handleSpots`): the outline and the move area are the true box cut by the frame (`data-transform-clip`, `overflow:hidden`);
-a corner off the frame is drawn where its half-diagonal from the centre crosses into it (a corner zooms by its distance from the
-centre, so any point of that line writes the same scale: a drag of it by d is the true corner's by d over its share, tested), an edge
-handle where the edge crosses the frame nearest its middle (a crop reads only how far across it the pointer is), the knob on its ray,
-at most 16 px past the frame (stem drawn only where it is unmoved); a handle with no part of its line on the frame is not drawn; the
-held corner (and the knob while turning) stays under the pointer, wherever the ghost's order puts the box. The transport bar is a
-stacking context of its own above the pane (`data-transport`, `z-index:1`), so nothing an overlay draws past the frame (a mask's puck,
-a motion path's dot) sits over it or takes its clicks. Move, corner scale and rotate
+crop) has no box. **A stretched picture is placed with its stretch** (Scale X / Scale Y held off 1, or keyed to move;
+`isStretched`): `layersAt` hands the geometry `placementOf` (`clip-placement.ts`) — the clip's fit order (`fitOrder` = `Clip::fit_order`:
+a zoom in under Contain is the fit's own `scale`, a Cover picture with more to show is not cut first, so a squash under Cover is the
+whole cover squashed) and, for a stretch that moves, the frame the still draws it on (`stretchFrameOf` = `engine::stretch_frame`, the clip
+on its own) — so the box is the stretched picture where the file draws it, at the playhead's factor for a moving one (`pictureBox`
+reads `LayerGeometry.stretch`). **An unstretched clip keeps the fit-then-zoom box** (`STILL`), exactly as before the stretch. A
+stretched picture is a snap target, has a motion path, and the click area is the box (`topLayerAt`: a squashed picture is found on
+itself only, a click beside it reaches the clip below; the old `hitBox` that grew the unstretched box is gone). A gesture's ghost is
+placed as the clip the edit would leave (`ghostGeometry`, `posedClip`: `poseTransform` on a copy, so a number keyed in the legacy
+bundle is keyed there too; a zoom crossing 1 changes a stretched clip's order, a move or a zoom its moving frame); gestures snap
+against the box pressed, as they always did. A box larger than the frame (a Contain zoom in, a stretched Cover clip) can put
+handles off the panel, as it always could; the transport bar is a stacking context of its own above the pane (`data-transport`,
+`position:relative; z-index:1`), so nothing an overlay draws past the frame (a box, a handle, a mask's puck, a motion path's dot) sits
+over it or takes its clicks: Play is always clickable. Move, corner scale and rotate
 write `pos_x` / `pos_y`, `scale`, `rotation` only, never the stretch (`toBase`, `scalePose`, `readout` know `scale` only); an edge crops a
 held stretch in place (`cropPose` shifts by the stretched picture's own axes) and not a moving one (`croppable`). **One picture gets no
 box** (`Layer.unplaced`): a stretch that moves on a picture of odd height, whose last row the frame's `pad` covers or copies as the
@@ -1095,9 +1087,9 @@ snap target and has no motion path, and a click on it stops there (`onHitDown` s
 passes the click through). When the clip under a picture is already selected, that clip's transform box sits above the hit layer, so a
 press there is the box's and a drag moves the lower clip, as wherever two pictures overlap. The port's identity counts the stretch as
 `Transform::is_identity` does (a bun test reads the struct's fields from `look.rs`). (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
-(`engine-cli.md`, "A zoom is part of the fit"): the port places both in that order, the Cover clip's box the whole cover the canvas
-cuts; a mask on an overflowing cover keeps it cut to the frame first, `Fitted`, and a same-shape cover zoomed in under a mask stays refused
-for the mask, below.) A click on a picture selects the topmost clip under it (later video tracks
+(`engine-cli.md`, "A zoom is part of the fit"): for an unstretched clip the port still places fit-then-zoom, within a pixel or two for
+Contain and, for Cover, as the zoomed *frame* where the file has the larger cover cut by the canvas; a stretched clip is placed in its
+order, so the same zoomed Cover clip's box jumps to the whole cover once a stretch is held on it.) A click on a picture selects the topmost clip under it (later video tracks
 on top) and can carry straight into a move. Body = move, corners = scale about the centre, the knob = rotate, edges =
 crop — only under a Contain fit with position / scale / rotation unkeyed, and it moves the scale and position so the rest
 of the picture stays put (the export re-fits and re-centres a cropped window). Snapping (on with the timeline's snap
@@ -1115,7 +1107,17 @@ The handles count as page overlays for `routePreview` (`handles`), so on an X11 
 to the JPEG while they show (a click on the surface itself never reaches the page there: select the clip in the timeline);
 under a transparent webview they draw over the surface. Not done: handles that stretch (edge handles writing `scale_x` / `scale_y`, the
 Inspector's Scale X / Y rows: the box and the mask already place a stretched picture), a box on a moving stretch's odd-height picture
-(`Layer.unplaced`), and a live GPU picture during the drag (A3).
+(`Layer.unplaced`), a live GPU picture during the drag (A3), and **every clip in its fit order with its handles in reach**: an
+unstretched clip's box is still fit-then-zoom, so a zoomed Fill & crop clip's box is the frame's window where the still draws the
+whole cover, and it jumps to the cover once a stretch is held on it; a box larger than the frame can put handles off the panel. A
+package that places every clip in its order (`placementOf` with `fitOrder` for all) and keeps the handles reachable must pass, besides
+`transform-handles.test.ts`' "gestures on an ordinary clip write what they always did": (1) snapping against a whole-pixel ghost
+box must not write rounding noise (a full-frame Contain clip released in the 100 % detent writes nothing, not 1.0008; a centred PiP
+dragged away and back writes nothing, not `{pos_x: 0.0008, pos_y: 0.0016}`; an unchanged edit writes no revision and no key); (2) a
+crop handle must stay mounted while its edge leaves the frame, so the crop is still written on release; (3) clamped corners must not
+stack on the box centre when it sits on a frame edge (zoom = start·d1/d0 with d0 near 0 jumped to 724 % for 5 px); (4) a clip just
+off the frame must still be grabbable in the pane's side space (no frame-sized clip of the move area); (5) every full-frame clip's
+rotate knob and stem stay where they are (a tried version moved it 6 px and lost the stem).
 
 **Motion presets** (B8a) are the library's **Motion** tab (`MotionTab.svelte`, rail icon `move`, between Transitions and Audio; the Motion
 workspace opens on it; its Mode / Length / Strength are fields with the label above, not a label column, because beside the 40 px rail a

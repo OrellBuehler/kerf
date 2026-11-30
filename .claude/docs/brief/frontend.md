@@ -624,20 +624,18 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   the export puts it (`layer-geometry.ts` = port of `layer_geometry.rs`, replayed against a Rust-written
   corpus); body moves, corners scale, knob rotates, edges crop (only under Contain with position / scale /
   rotation unkeyed) (`where the export puts it`).
-- Every clip is placed in its fit order: `placementOf` (`clip-placement.ts`: `fitOrder` = `Clip::fit_order`, and a moving
-  stretch's frame, `stretchFrameOf` = `engine::stretch_frame`, the clip on its own) goes to the geometry; `STILL` only for fit then
-  zoom with no moving stretch. A zoomed Cover clip's box is the whole cover. A stretched picture's box is a snap target with a
-  motion path, the click area is the box (a squashed picture only; `hitBox`
-  is gone); the ghost is placed as the clip the edit leaves (`ghostGeometry`); gestures never write the stretch; a held one crops
-  in place (`cropPose` stretch-aware), a moving one not (`croppable`) (`A stretched picture is placed with its stretch`).
+- A stretched picture is placed with its stretch: `placementOf` (`clip-placement.ts`: `fitOrder` = `Clip::fit_order`, and a
+  moving stretch's frame, `stretchFrameOf` = `engine::stretch_frame`, the clip on its own) goes to the geometry; an unstretched
+  clip gets `STILL` (fit then zoom) as before. Its box is a snap target with a motion path, the click area is the box (a squashed
+  picture only; `hitBox` is gone); the ghost is placed as the clip the edit leaves (`ghostGeometry`, `posedClip` via
+  `poseTransform`, the legacy bundle included); gestures snap against the box pressed; gestures never write the stretch; a held
+  one crops in place (`cropPose` stretch-aware), a moving one not (`croppable`) (`A stretched picture is placed with its stretch`).
 - The one boxless picture is `Layer.unplaced`: a moving stretch on an odd-height picture (`pad` covers or copies its last row as
   the chain falls); a note (`TRANSFORM_REFUSED_UNPLACED`), no snap target, no path, a click on it selects and moves nothing
   (`**One picture gets no`).
-- A box larger than the frame: outline / move area cut by the frame (`data-transform-clip`); handles at `handleSpots` (a corner
-  along its half-diagonal into the frame, an edge where it crosses nearest its middle, the knob on its ray at most 16 px out; none
-  where its line misses the frame); the held corner stays under the pointer; the transport bar is its own stacking context above the
-  pane (`data-transport`). A gesture snaps against its ghost (`dragStep`), a guide lost to another fit order dropped
-  (`A box larger than the frame keeps its handles`).
+- The transport bar is its own stacking context above the pane (`data-transport`, `position:relative; z-index:1`): an oversize
+  box (a Contain zoom in, a stretched Cover clip) may put handles off the panel, but never covers Play or takes its clicks
+  (`the transport bar is a stacking context`).
 - Handles: snapping 6 px, Alt inverts; scale stops at 100 %; rotation lands on right angles within 5 deg;
   Shift = 15 deg steps / one axis; one `setTransformAt` (`set_transform_at`) on release at `keyTime`, the
   unrounded clip-local playhead, which the Inspector's keyed writes use too, so both hit one key; only numbers
@@ -1521,7 +1519,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 ## Open ends the full file states
 
 - Transform handles: not done are stretch handles (edge handles / Inspector rows for Scale X / Y), a box on a moving stretch's
-  odd-height picture, and a live GPU picture during the drag (A3) (`Not done: handles that stretch`).
+  odd-height picture, a live GPU picture during the drag (A3), and every clip in its fit order with reachable handles (an
+  unstretched zoomed Fill & crop clip's box is the window; it jumps to the cover once a stretch is held). That package's acceptance
+  list: no snap rounding noise (100 % detent writes nothing; PiP back writes nothing), crop handle stays mounted past the frame,
+  no corners stacked on the centre (d0 near 0), clips just off the frame grabbable, full-frame knob and stem unchanged; plus the
+  "gestures on an ordinary clip" tests (`Not done: handles that stretch`).
 - No size warnings on the platform check until an engine estimate exists (`There are no size rules`).
 - WebKit and WebView2 are unmeasured for the playback transport; `CANVAS_PAINTER` stays off
   (`WebKit and WebView2`).

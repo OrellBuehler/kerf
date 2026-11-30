@@ -407,7 +407,7 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   where it samples to 1, 1); keys at 1 throughout refuse nothing; a moving stretch's chain is an unmeasured route. Lifting it
   is the GPU package's (drawing + parity cases). (`A stretch is refused whatever the caps`)
 - `LayerGeometry` is fit-then-zoom unless told the order (`Placement::order`, `Fitted` by default: the plan's; the Preview
-  passes every clip's own); `Folded` / `Uncropped` is the one-stage `fit_scale` (Cover not cut, `keep` whole; the export's
+  passes a stretched clip's own); `Folded` / `Uncropped` is the one-stage `fit_scale` (Cover not cut, `keep` whole; the export's
   `bound_crop` not modelled: nothing upright, up to ~2 px turned, the still has none). The plan passes `Fitted` and refuses
   `FoldedFit` until the compositor draws it with parity on both FFmpegs (`fit-then-zoom by default`).
 - The stretch in the geometry: held = a factor per side on the zoom's stage (`iw*z*sx` left to right), its own stage after a
