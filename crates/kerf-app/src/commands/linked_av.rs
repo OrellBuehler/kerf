@@ -384,8 +384,9 @@ pub(crate) fn set_keyframe_easing(
     project.timeline().map_err(|e| e.to_string())
 }
 
-/// Replace the keys of one animatable number — a transform number, a colour number or the
-/// clip's volume. No keys leaves it static.
+/// Replace the keys of one animatable number — a transform number (the stretch's `scale_x` /
+/// `scale_y` among them: factors on `scale`, (0, 10]), a colour number, the clip's volume, a mask
+/// number or the animated crop. No keys leaves it static.
 #[tauri::command(async)]
 pub(crate) fn set_property_keyframes(
     state: State<'_, AppState>,

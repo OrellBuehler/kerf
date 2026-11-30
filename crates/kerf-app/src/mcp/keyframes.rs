@@ -104,8 +104,10 @@ pub(super) struct PropertyKeyframesParams {
         description = "The number to animate: scale, pos_x, pos_y, rotation, opacity (the transform), brightness, \
                        contrast, saturation, gamma, temperature (the colour grade), volume (the clip's own gain), \
                        mask_x, mask_y, mask_width, mask_height, mask_feather (the clip's mask — it must have one, \
-                       set_mask) or crop_zoom, crop_x, crop_y (the animated crop: a zoom into the picture and where \
-                       its window sits)"
+                       set_mask), crop_zoom, crop_x, crop_y (the animated crop: a zoom into the picture and where \
+                       its window sits) or scale_x, scale_y (the stretch: the picture's width or height alone, a \
+                       factor that multiplies scale — 2 with scale 1.5 is three times as wide — applied before any \
+                       rotation)"
     )]
     prop: Property,
     #[schemars(
@@ -116,7 +118,8 @@ pub(super) struct PropertyKeyframesParams {
                        0.1–10, volume 0–4 (linear gain), scale > 0, mask_x / mask_y / mask_feather 0–1, mask_width / \
                        mask_height 0.01–2 (fractions of the frame), crop_zoom 1–10 (1 = the whole picture, 2 = half \
                        of each side), crop_x / crop_y -1–1 (-1 = the window against the left / top edge, 0 = centred, \
-                       1 = right / bottom). At most 1000 keys."
+                       1 = right / bottom), scale_x / scale_y > 0 and at most 10 (1 = no stretch; they multiply \
+                       scale). At most 1000 keys."
     )]
     keys: Vec<PropertyKey>,
 }
@@ -160,7 +163,7 @@ pub(super) struct CopyKeyframesParams {
     to_clip_id: String,
     #[schemars(
         description = "The numbers to copy (any set_property_keyframes takes: scale, pos_x, ..., volume, mask_x, ..., \
-                       crop_zoom, crop_x, crop_y); omit or [] for every number the source animates"
+                       crop_zoom, crop_x, crop_y, scale_x, scale_y); omit or [] for every number the source animates"
     )]
     props: Option<Vec<Property>>,
     #[schemars(
@@ -317,8 +320,10 @@ impl KerfMcp {
                        rotation, opacity), a colour number (brightness, contrast, saturation, gamma, temperature), \
                        the clip's volume (a linear gain — a swell, a duck, an audio fade that is not at the clip's ends), \
                        a number of its mask (a mask that follows a face, grows or softens; the clip needs a mask first) \
-                       or the animated crop (crop_zoom / crop_x / crop_y: a punch-in or a pan across the shot that \
-                       stays inside the picture; on top of any static crop edges). Numbers are independent: key the opacity at other moments than the zoom, grade a shot that \
+                       the animated crop (crop_zoom / crop_x / crop_y: a punch-in or a pan across the shot that \
+                       stays inside the picture; on top of any static crop edges) or the stretch (scale_x / scale_y: \
+                       the width or the height alone, a factor that multiplies scale, (0, 10], 1 = none: a squash and \
+                       stretch, an anamorphic squeeze). Numbers are independent: key the opacity at other moments than the zoom, grade a shot that \
                        warms over its length, ride the dialogue's level. Replaces that number's keys (pass [] to make \
                        it static); the clip's other numbers are untouched, and a number that set_keyframes was \
                        animating is taken over by its own keys while the rest of the transform keeps them. Each key: \
@@ -339,7 +344,8 @@ impl KerfMcp {
     #[tool(
         description = "Re-key SEVERAL numbers of one clip in a single edit — the same keys set_property_keyframes \
                        takes, for each number listed: retime a move and its fade together, or set a whole look's \
-                       colour keys at once, as one undo step. Numbers not listed are untouched. Returns the clip."
+                       colour keys at once, as one undo step (scale_x / scale_y, the stretch, among them). Numbers not \
+                       listed are untouched. Returns the clip."
     )]
     fn set_property_tracks(&self, Parameters(p): Parameters<PropertyTracksParams>) -> Result<String, McpError> {
         self.edit(|project| Self::set_property_tracks_op(project, p))
