@@ -1126,7 +1126,10 @@ reproduced exactly:
   A clip keyed in its transform is no letterbox, at any moment: the export never pads it, and the still and the plan no longer pad it where its pose samples
   to the identity (`Keyed::SAMPLED`), so its mask is the fitted picture's and the track below shows beside it. Before, the compositor drew the old still's
   padded frame to the sample (mask cut from the whole canvas, opaque bars), which was not the file's picture; `mask/letterboxed 9:16, keyed at the identity
-  pose` and `letterboxed 9:16, keyed at the identity pose` (`parity.rs`) hold the unpadded one, exactly, on lavapipe.
+  pose` and `letterboxed 9:16, keyed at the identity pose` (`parity.rs`) hold the unpadded one, exactly, on lavapipe. The independent checker's
+  `checker_sp_*` family holds it wider (every mask shape, keying, fit, effect, transition, format and preview size): its seven sweeps
+  `checker_sp_stills_*` are skipped in CI (`--skip checker_sp_stills`) and run locally against both FFmpegs; the plan-only
+  `checker_sp_no_still_plan_pads_...` and `checker_sp_a_keyed_letterbox_..._two_stills_each_drawn` stay in the fast set (`build-and-ci.md`).
 * **FFmpeg 6.1's `geq` reads a plane's last column and row one in** (its bilinear read clamps to `w - 2` / `h - 2`): the masked picture's right-most
   column and bottom row, on all three planes, are their neighbours'; 9.0 copies them. `kerf_core::geq_edge()` measures which (the filter over a 16x16
   picture of distinct samples, once per process, outside any lock; `Unknown`, not a guess, retried after a backoff). The blend then reads the layer one in
