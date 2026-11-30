@@ -741,26 +741,22 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - The transcript's selection is drawn on the timeline from `ui.transcriptSpans` (`{clip_id, track_id, start, end, cut}[]`, timeline
   seconds): the panel publishes its cut plan's spans and clears them when it goes; the timeline only draws (`ui.transcriptSpans`).
 - `TranscriptPanel` (`transcript-select.ts`) is text: pieces are words where a line has word times, else the line; the list is one
-  tab stop (roving tabindex; a line's × / Restore are pointer-only, the bar under the list is the keyboard's way; the panel's
-  buttons never take the focus from a press — `onmousedown` `preventDefault`, the list keeps it); arrows move, Shift extends,
-  Enter moves the playhead (a click too: neither plays), Escape clears; Delete / Select all / Copy are the registry's `edit.*`
-  keys (`listIntent`), Copy swallowed even with nothing selected; options named by `aria-labelledby`; the count is a live
-  region mounted all along; a drag-select writes nothing, Escape / pointercancel / blur put the old selection back (`is text
-  you select and cut`).
+  tab stop (roving tabindex; a line's × is pointer-only, the bar under the list is the keyboard's way; a line's × and the bar's
+  buttons never take the focus from a press — `onmousedown` `preventDefault`, the list keeps it — while the toolbar's Export
+  .srt, Label speakers and Show all are ordinary buttons); arrows move, Shift extends, Enter moves the playhead (a click too:
+  neither plays), Escape clears; Delete / Select all / Copy are the registry's `edit.*` keys (`listIntent`), Copy swallowed even
+  with nothing selected; options named by `aria-labelledby`; the count is a live region mounted all along; a drag-select writes
+  nothing, Escape / pointercancel / blur put the old selection back (`is text you select and cut`).
 - A selection is ONE `editor.applyEdits` revision of `cut_clip_range` ops (`planCut`): a run is one span, first word's start to
   last word's end; each part is cut from the first clip showing it by track then time (a linked cut closes only the named clip's
   track), partners follow, other copies stay (`cut: false`); latest op on the timeline first, so ids hold without `"$K"`; over
   `MAX_EDITS` ops or a locked track is refused before asking (`not "the sound first"`).
 - Gone = no clip shows more than `SHOWN_EPS` (1e-6 s) of a piece, in `goneTokens` and `clipShowing` alike: a cut leaves float
   slivers (`SHOWN_EPS`). Clip lookups read one `indexClips` per timeline (`a long transcript`).
-- Restore is offered only where the timeline shows a cut (`restorePlans`): two pieces of one clip (`pieces`: a cut's marks, one
-  forward speed, no animation, otherwise equal) adjacent on one unlocked track, on the first track of their link group; the gap
-  holds only gone pieces, one run (point words strictly inside count); each partner shares the edge, its tail is right behind
-  and the other piece of one clip; every other clip after the partner's edge belongs to a group with a member on the trimmed
-  track after the seam. It trims the clip before to the next one's start, putting back the whole cut; the seeded fuzz holds it
-  (`transcript-restore-fuzz`). It IS offered and is not the cut undone where the timeline cannot tell: a cut named on the sound
-  (unlinked clips on the picture's track get pushed), and two excerpts back to back (footage never cut, or a whole cut-out
-  piece's look, filled in) (`Restore is offered only where`; `Restore IS offered, and is not the cut undone`).
+- Cut words stay struck and inert; the cut's toast has Undo, a struck line's tooltip says Undo brings it back (key from the
+  registry). Restoring from the transcript is deliberately not offered: a rippling trim is not the cut undone (the sync lock can
+  shorten linked sounds on other tracks); it needs a kerf-core `restore_source_range(asset_id, from, to)`
+  (`Restoring a cut from the`).
 - The filter is `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip
   showing most of its cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads
   as cut`).

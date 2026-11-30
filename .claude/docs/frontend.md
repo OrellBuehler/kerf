@@ -1352,15 +1352,16 @@ the dialog's toast repeats. The
 the whole line (`layoutTranscript`; both it and the filter draw `wordsOf`, so a match is a word on screen). Click a word to move the
 playhead to it (it does not play), drag or Shift-click to select a run, a line's time selects the line, a double-click too; the drag is `beginDrag`, writes
 nothing, and Escape / pointercancel / blur put back the selection there was. **The list is one tab stop** (roving tabindex on the
-`role="option"` lines; the × and Restore on a line are pointer-only, `tabindex=-1`, and the bar under the list is the keyboard's
-way to them — it was a button per line plus an × per line): ↑ ↓ take the line before / after whole, ← → step a word or collapse a
+`role="option"` lines; the × on a line is pointer-only, `tabindex=-1`, and the bar under the list is the keyboard's way to
+it — it was a button per line plus an × per line): ↑ ↓ take the line before / after whole, ← → step a word or collapse a
 selection, Shift extends (a line at a time from the anchor, a whole line staying whole), Enter moves the playhead to the selection,
 Escape lets it go; Delete, Select all and Copy are whatever keys `edit.delete` / `edit.rippleDelete`, `edit.selectAll` and
 `edit.copy` are bound to (`listIntent` asks `settings.actionFor`) and are taken before the page sees them (Copy with nothing
-selected too: it is not the timeline's from here). The panel's buttons never take the focus from a press (`onmousedown`
-`preventDefault`, the line or the list's tab stop focused instead; pressed from the keys, the bar's give it back to the list):
-a × that kept it was pressed again by Space (play) — also after a press slid off it, which fires no click — and one that blurred
-handed the next Delete or arrow to the timeline. The option is named by `aria-labelledby` (its time and words), not by
+selected too: it is not the timeline's from here). A line's × and the selection bar's buttons never take the focus from a press
+(`onmousedown` `preventDefault`, the line or the list's tab stop focused instead; pressed from the keys, the bar's give it back to
+the list once the edit is done, unless the focus has gone somewhere else meanwhile, the filter say): a × that kept it was pressed
+again by Space (play) — also after a press slid off it, which fires no click — and one that blurred handed the next Delete or
+arrow to the timeline. The toolbar's Export .srt, Label speakers and Show all are ordinary buttons and do take it. The option is named by `aria-labelledby` (its time and words), not by
 the buttons in it; the selection's count is a polite live region mounted all along (inside the bar it came and went with
 the selection, so its first words were never announced). **A selection is cut as ONE
 revision** (`planCut` → `editor.applyEdits`): each run of selected pieces (a line the filter hides ends a run) is one source span
@@ -1378,32 +1379,14 @@ timeline change on 2,000 lines over 600 linked pairs, now a few ms (`a long tran
 **What is gone is struck through word by word** (`goneTokens`: no clip of the asset shows more than `SHOWN_EPS` = 1e-6 s of it
 — `clipShowing` holds the same — because a linked partner's piece comes out of a cut at `0.30000000000000004` or
 `4.899999999999999`, and with "any overlap" the last cut word stayed unstruck and read "1 word · 0.0 s").
-**Restore is offered only where it is exactly the cut undone** — with two exceptions, below (`restorePlans`, once per
-timeline). A **seam**: two clips of the asset side by side on one track with no gap, the track unlocked, whose footage stops at
-`x` and starts again at `y`; they must be **two pieces of one clip** (`pieces`): the marks `cut_clip_range` leaves (no fade out on
-the first, no fade in or transition on the second), one forward speed, no animation (keyframes, channels, behaviours, an animated
-reframe, a ramp: the cut re-times them on the tail), and otherwise equal in every field but id, link, footage window, start,
-fades and transition — a split into a clip of another volume, scale or transition is two clips, and growing the first over the
-cut played the second's footage in the first's look and moved its transition (a fuzz found 194 such offers in 4,214). Every token
-in `(x, y)` (more than a sliver, or a point word strictly inside, as `goneTokens` reads one — a word with no length used to block
-the whole cut) is gone and they are one run. And the ripple moves nothing the cut did not: the seam is on the first track of its
-link group (where this panel's cut names a clip; a seam on the sound's track is the partner side of a cut named on the picture);
-each partner of the clip before shares its edge (1 ms), has its own piece right behind it, which is the other piece of one clip
-and lost the same stretch; and every other clip after that edge on the partner's track belongs to a group with a member on the
-trimmed clip's track at or after the seam (the cut moved those, through the sync lock, and nothing else there: an unlinked clip —
-music on A1 at 14.00 went to 20.65 — or a b-roll's own sound linked to a b-roll on V2 — both went from 14 to 15.2 — stood still).
-It is one rippling `trim` of the clip before to `y`, and puts back the whole cut — from any of its lines, the line's Restore
-says so when the cut was more than the line. Pieces moved apart, a trim that left a gap, a split into two different clips,
-anything else after a partner: no Restore. `transcript-restore-fuzz.test.ts` (seeded: splits, looks, links, other groups, one to
-three cuts) runs every Restore offered and holds the result to the timeline the undone cuts never happened on: 0 wrong of 647
-offers at its 1,000 seeds, 0 of 9,519 at `KERF_FUZZ_SEEDS=10000`; turning off the pieces, follower or first-track rule makes it
-find 9, 965 and 753. **Restore IS offered, and is not the cut undone, in two cases the
-timeline cannot tell from a cut:** (a) a cut that named the sound clip (an agent's `cut_clip_range` on A1, say) left the unlinked
-clips on the picture's track standing behind a gap, and the restore, trimming the picture, pushes them; (b) two excerpts of one
-asset that end up back to back — placed that way, or after a cut took a whole middle piece out — look like a cut, and the restore
-fills in footage that was never in it, or (b') in the look and marks (a fade, a transition) of the piece before rather than of the
-piece cut out — also one an earlier cut made (the fuzz counts these apart: 2 of 647 offers, 44 of 9,519). Reversed and ramped clips get no Restore. A core op that re-inserts a cut span into the clip it came from,
-knowing the tracks the cut closed, would close (a) and (b); Undo is the way back meanwhile.
+Cut words stay struck through and inert: the cut's toast has Undo (`undoAction`, acting only while the cut is the newest edit),
+and a struck line's tooltip says what was cut comes back with Undo, the key read from the registry. **Restoring a cut from the
+transcript is deliberately not offered.** The one way the page has, a rippling `trim` of the piece before the cut, is not the cut
+undone: its ripple moves clips the cut left standing on the partners' tracks, and the sync lock moves clips on other tracks and can
+shorten a linked sound there (`settle_followers`), which no trim gives back. A version that offered it under ever tighter rules
+kept being found wrong by independent probes on the real engine (341 of 6,105 offers at the last). It needs a kerf-core op,
+roughly `restore_source_range(asset_id, from, to)`: re-insert the span into the piece it was cut from, rippling only what the
+original cut closed.
 The filter
 (`filterTranscript`) is `search_transcripts`' phrase match and folding (`transcript-search.ts`'s `matches`, its last word a
 prefix so it narrows while typing): it narrows the lines and underlines the words. A line still resolves to the clip showing most
