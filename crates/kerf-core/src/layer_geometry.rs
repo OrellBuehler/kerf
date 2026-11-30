@@ -291,7 +291,7 @@ pub struct Placement {
     /// in the placement, a sub-pixel `perspective` on a canvas-sized frame ([`Placed`]).
     pub placed: Option<Placed>,
     /// The order the clip's chain fits and zooms its picture in ([`Clip::fit_order`](crate::model::Clip::fit_order)):
-    /// `Fitted` (the plan's; the Preview passes every clip's own) is fit then zoom; `Folded` and `Uncropped` take
+    /// `Fitted`, every caller's but the Preview's for a stretched clip, is fit then zoom; `Folded` and `Uncropped` take
     /// the zoom in the fit's own `scale` (`fit_scale`), Cover not cut to the frame, a held stretch a stage of its own
     /// after it. (The export cuts an `Uncropped` picture to what its frames can show, `bound_crop`, which moves nothing
     /// for an upright picture and up to about 2 px for a turned one; the scrubbed still, which this is, does not.)

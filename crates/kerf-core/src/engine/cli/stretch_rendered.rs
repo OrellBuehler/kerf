@@ -945,7 +945,7 @@ fn the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_dr
             }),
             None,
         ),
-        // No stretch, in the orders that take the zoom in the fit (the Preview places every clip in its own).
+        // No stretch, in the orders that take the zoom in the fit (the geometry places any picture in the order it is told).
         (
             "plain-folded",
             (180, 320),

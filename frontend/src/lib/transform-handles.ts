@@ -83,8 +83,8 @@ export interface Layer {
 	base: Transform;
 	geometry: LayerGeometry;
 	box: Box;
-	/** How the still places the picture beyond its pose (`placementOf`): the clip's fit order and the frame a moving
-	 *  stretch is drawn on; the plain still for a clip fitted then zoomed with no moving stretch. */
+	/** How the still places the picture beyond its pose (`placementOf`): a stretched clip's fit order and the frame a
+	 *  moving stretch is drawn on; the plain still for every other clip. */
 	placement: Placement;
 	/** A stretch that moves on a picture of odd height: `pad` copies the last row onto the stretch's frame or covers it
 	 *  as the clip's other filters fall (a plain chain keeps it, a colour correction, a mask or an opacity covers it; a
@@ -108,7 +108,7 @@ export function pictureBox(g: LayerGeometry): Box {
 	return { cx: g.origin[0] + g.layer[0] / 2, cy: g.origin[1] + g.layer[1] / 2, w, h, angle: g.rotation?.angle ?? 0 };
 }
 
-/** The geometry of `src` posed `pose`, as the still places it (`placement`: the clip's, `placementOf`): on the
+/** The geometry of `src` posed `pose`, as the still places it (`placement`: a stretched clip's, `placementOf`): on the
  *  picture's own chroma grid, else the one every grid agrees on, else (a crop that rounds differently per grid) 4:2:0's.
  *  Opacity moves nothing: a translucent picture of odd size has the box it has opaque. Null only when nothing is drawn
  *  (an empty crop). */
@@ -207,97 +207,6 @@ export function halfExtents(box: Box): [number, number] {
 	const c = Math.abs(Math.cos(box.angle));
 	const s = Math.abs(Math.sin(box.angle));
 	return [(box.w * c + box.h * s) / 2, (box.w * s + box.h * c) / 2];
-}
-
-// ---- where the handles are drawn ---------------------------------------------------
-
-/** A point of the box, from its centre in its own axes (`lx` right, `ly` down, before the turn), on the canvas. */
-function boxPoint(box: Box, lx: number, ly: number): [number, number] {
-	const c = Math.cos(box.angle);
-	const s = Math.sin(box.angle);
-	return [box.cx + lx * c - ly * s, box.cy + lx * s + ly * c];
-}
-
-/** The part of the segment `p0` → `p1` inside the rectangle `[x0, x1] x [y0, y1]`, as the range of `t` (`p0 + t (p1 - p0)`,
- *  `0..1`), or null when none of it is (Liang-Barsky). */
-function clipSegment(p0: [number, number], p1: [number, number], [x0, y0, x1, y1]: [number, number, number, number]): [number, number] | null {
-	let t0 = 0;
-	let t1 = 1;
-	const dx = p1[0] - p0[0];
-	const dy = p1[1] - p0[1];
-	for (const [p, q] of [
-		[-dx, p0[0] - x0],
-		[dx, x1 - p0[0]],
-		[-dy, p0[1] - y0],
-		[dy, y1 - p0[1]]
-	]) {
-		if (p === 0) {
-			if (q < 0) return null;
-		} else {
-			const r = q / p;
-			if (p < 0) t0 = Math.max(t0, r);
-			else t1 = Math.min(t1, r);
-		}
-	}
-	return t0 <= t1 ? [t0, t1] : null;
-}
-
-const along = (p0: [number, number], p1: [number, number], t: number): [number, number] => [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
-
-/** The corners in the order the page draws them: top left, top right, bottom left, bottom right (the box's own). */
-export const CORNER_SIGNS: readonly (readonly [number, number])[] = [
-	[-1, -1],
-	[1, -1],
-	[-1, 1],
-	[1, 1]
-];
-
-/** Where each handle of a box is drawn so it can be reached: the box may run far past the frame (a zoomed Cover picture is
- *  the whole cover), and a handle off the frame is out of the Preview, under its transport bar, or nowhere at all. */
-export interface HandleSpots {
-	/** Per corner (`CORNER_SIGNS`): the true corner when it is on the frame, else the point of its half-diagonal from the
-	 *  centre nearest it that is (a corner scales by its distance from the centre, so any point of that line is the
-	 *  corner to a gesture), else null (no part of it is on the frame). */
-	corners: ([number, number] | null)[];
-	/** Per edge: its midpoint when it is on the frame, else the point of the edge on the frame nearest the midpoint (a crop
-	 *  reads only how far across the edge the pointer is), else null. */
-	edges: Record<Edge, [number, number] | null>;
-	/** The rotate knob: `gap` above the top edge's middle, else the point of the ray to it from the centre nearest it that
-	 *  is within `margin` of the frame, else the point of that area nearest it (a turn reads only the angle about the
-	 *  centre). */
-	knob: [number, number];
-	/** The knob is where it belongs, so its stem (from the top edge) is drawn. */
-	stem: boolean;
-}
-
-/** The `HandleSpots` of `box` on a `frame` (`[width, height]`, canvas px), the knob `gap` above the box and kept within
- *  `margin` of the frame (canvas px). */
-export function handleSpots(box: Box, frame: [number, number], gap: number, margin: number): HandleSpots {
-	const area: [number, number, number, number] = [0, 0, frame[0], frame[1]];
-	const centre: [number, number] = [box.cx, box.cy];
-	const corner = ([sx, sy]: readonly [number, number]) => boxPoint(box, (sx * box.w) / 2, (sy * box.h) / 2);
-	const corners = CORNER_SIGNS.map((sign) => {
-		const c = corner(sign);
-		const t = clipSegment(centre, c, area);
-		return t ? along(centre, c, t[1]) : null;
-	});
-	const [tl, tr, bl, br] = CORNER_SIGNS.map(corner);
-	const edge = (a: [number, number], b: [number, number]) => {
-		const t = clipSegment(a, b, area);
-		return t ? along(a, b, Math.min(Math.max(0.5, t[0]), t[1])) : null;
-	};
-	const edges: Record<Edge, [number, number] | null> = { left: edge(tl, bl), right: edge(tr, br), top: edge(tl, tr), bottom: edge(bl, br) };
-	const want = boxPoint(box, 0, -box.h / 2 - gap);
-	const roomy: [number, number, number, number] = [-margin, -margin, frame[0] + margin, frame[1] + margin];
-	if (want[0] >= roomy[0] && want[0] <= roomy[2] && want[1] >= roomy[1] && want[1] <= roomy[3]) {
-		return { corners, edges, knob: want, stem: true };
-	}
-	const t = clipSegment(centre, want, roomy);
-	const knob: [number, number] =
-		t && t[1] > 0
-			? along(centre, want, t[1])
-			: [Math.min(Math.max(want[0], roomy[0]), roomy[2]), Math.min(Math.max(want[1], roomy[1]), roomy[3])];
-	return { corners, edges, knob, stem: false };
 }
 
 // ---- snapping ------------------------------------------------------------------
@@ -550,88 +459,6 @@ export function cropPose(start: Transform, layer: Pick<Layer, 'src' | 'box' | 'g
 	if (edge === 'top') patch.crop_top = fix('crop_top', crop.top);
 	if (edge === 'bottom') patch.crop_bottom = fix('crop_bottom', crop.bottom);
 	return { patch, guides };
-}
-
-/** One move of a gesture's pointer: what it writes, the guides it snapped to, and the box it leaves (the ghost). */
-export interface Step {
-	patch: Partial<Transform>;
-	guides: Guide[];
-	ghost: Box | null;
-	swept: number;
-}
-
-export interface Gesture {
-	kind: 'move' | 'scale' | 'rotate' | 'crop';
-	edge?: Edge;
-	layer: Layer;
-	/** Where the press was, and where the pointer was last (canvas px). */
-	from: [number, number];
-	last: [number, number];
-	/** Degrees turned so far (a turn). */
-	swept: number;
-}
-
-/** A gesture's pointer at `at`: the patch, worked out from the box it was pressed on, and snapped against the box the
- *  patch leaves. A move or a zoom can change the clip's fit order (a Cover clip at 100% and centred is the frame's
- *  window; moved or zoomed, the whole cover), and then the ghost is another box than the one pressed: the snap is
- *  judged on that box (the ghost's extents at the pointer, which within one order scale and move with the pose), and a
- *  guide its edge does not reach once placed is dropped, the pose left where the pointer has it. */
-export function dragStep(g: Gesture, at: [number, number], canvas: Canvas, snap: Snapping, shift: boolean): Step {
-	const start = g.layer.pose;
-	const b = g.layer.box;
-	const free: Snapping = { ...snap, on: false };
-	const boxOf = (patch: Partial<Transform>) => {
-		const geometry = ghostGeometry(g.layer, canvas, patch);
-		return geometry ? pictureBox(geometry) : null;
-	};
-	let swept = g.swept;
-	let m: Moved;
-	switch (g.kind) {
-		case 'move': {
-			let dx = at[0] - g.from[0];
-			let dy = at[1] - g.from[1];
-			if (shift) {
-				if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
-				else dx = 0;
-			}
-			const loose = movePose(start, b, dx, dy, canvas, free, shift);
-			const ghost = boxOf(loose.patch) ?? b;
-			// The ghost moved back to where the press began: what the snap adds the pointer's travel to.
-			m = movePose(start, { ...ghost, cx: ghost.cx - dx, cy: ghost.cy - dy }, dx, dy, canvas, snap, shift);
-			if (snap.on && m.guides.length) m = held(m, loose, boxOf, snap);
-			break;
-		}
-		case 'scale': {
-			const loose = scalePose(start, b, g.from, at, free);
-			const now = (loose.patch.scale ?? start.scale) / start.scale;
-			const ghost = boxOf(loose.patch) ?? b;
-			// The ghost's extents at the start's zoom, about the pressed box's centre (what the pointer's distance is read from).
-			m = scalePose(start, { ...ghost, cx: b.cx, cy: b.cy, w: ghost.w / now, h: ghost.h / now }, g.from, at, snap);
-			if (snap.on && m.guides.length) m = held(m, loose, boxOf, snap);
-			break;
-		}
-		case 'rotate':
-			swept += sweep(b, g.last, at);
-			m = rotatePose(start, swept, snap.on, shift);
-			break;
-		case 'crop':
-			m = cropPose(start, g.layer, g.edge!, at, canvas, snap);
-			break;
-	}
-	return { patch: m.patch, guides: m.guides, ghost: boxOf(m.patch), swept };
-}
-
-/** `snapped` if the box it leaves still has a feature (an edge or the centre line of its bounds) on each of its guides,
- *  else `loose`: a snap worked out in one fit order that lands in another is no snap. */
-function held(snapped: Moved, loose: Moved, boxOf: (patch: Partial<Transform>) => Box | null, snap: Snapping): Moved {
-	const box = boxOf(snapped.patch);
-	if (!box) return loose;
-	const [hx, hy] = halfExtents(box);
-	const on = (gd: Guide) => {
-		const features = gd.axis === 'x' ? [box.cx - hx, box.cx, box.cx + hx] : [box.cy - hy, box.cy, box.cy + hy];
-		return features.some((f) => Math.abs(f - gd.at) <= Math.max(snap.threshold, 1));
-	};
-	return snapped.guides.every(on) ? snapped : loose;
 }
 
 /** A patch worked out against the picture (the box on screen, live behaviours included) as the numbers to write: a

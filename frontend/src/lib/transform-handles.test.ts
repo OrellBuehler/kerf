@@ -20,13 +20,10 @@ import {
 	topLayerAt,
 	ghostGeometry,
 	posedClip,
-	handleSpots,
-	dragStep,
-	CORNER_SIGNS,
-	type Box,
 	type Canvas,
 	type Snapping
 } from './transform-handles';
+import { STILL } from './layer-geometry';
 import { DEFAULT_TRANSFORM, type Asset, type Clip, type Timeline, type Track, type Transform } from './types';
 
 const asset = (id: string, width: number, height: number, pix_fmt = 'yuv420p'): Asset => ({
@@ -170,14 +167,12 @@ describe('layers at the playhead', () => {
 		const tall: Canvas = { width: 1080, height: 1920, fit: 'cover' };
 		const [cover] = layersAt({ tracks: [track('v1', [clip('c', 'a', 0, { scale_x: 0.25 })])] }, assets169, tall, 1);
 		expect([cover.placement.order, cover.box.w, cover.box.h]).toEqual(['uncropped', 853, 1920]);
-		// Unstretched, a clip is placed in its order too: the zoom in is the fit's own `scale`, one stage.
+		// Unstretched, the same clips keep the plain still's placement (fit then zoom), as before the stretch: a zoomed Cover
+		// clip's box is the frame's window times the zoom (648x1152 at 0.6), not the cover the still draws (a follow-up).
 		const [plain] = layersAt({ tracks: [track('v1', [clip('p', 'a', 0, { scale: 1.25 })])] }, assets169, W169, 1);
-		expect([plain.placement.order, plain.geometry.stages.map((s) => s.scaled)]).toEqual(['folded', [[2400, 1350]]]);
-		// A 16:9 picture under a 9:16 Cover frame zoomed to 0.6 is the whole cover times the zoom (`fit_scale(1080, 1920,
-		// 0.6, increase)`: 2048x1152), not the frame's window times it (648x1152), and is found anywhere on it.
+		expect([plain.placement, plain.geometry.stages.length]).toEqual([STILL, 2]);
 		const [wide] = layersAt({ tracks: [track('v1', [clip('w', 'a', 0, { scale: 0.6 })])] }, assets169, tall, 1);
-		expect([wide.placement.order, wide.box.w, wide.box.h]).toEqual(['uncropped', 2048, 1152]);
-		expect(topLayerAt([wide], 40, 960)?.clip.id).toBe('w');
+		expect([wide.placement, wide.box.w, wide.box.h]).toEqual([STILL, 648, 1152]);
 	});
 
 	test('a gesture`s ghost poses the clip as the edit would: a number keyed in the legacy bundle is keyed there', () => {
@@ -459,168 +454,5 @@ describe('live behaviours: the box is at the picture, a drag writes the pose', (
 		expect(croppable(clip('c', 'a'), W169)).toBe(true);
 		expect(croppable({ ...clip('c', 'a'), behaviors: [{ kind: 'sway', amount: 5, speed: 1 }] }, W169)).toBe(false);
 		expect(croppable({ ...clip('c', 'a'), behaviors: [{ kind: 'sway', amount: 0, speed: 1 }] }, W169), 'one that moves nothing is not live').toBe(true);
-	});
-});
-
-describe('handles are drawn where they can be reached', () => {
-	const frame: [number, number] = [1000, 500];
-	const near = (a: [number, number] | null, b: [number, number]) => {
-		expect(a).not.toBeNull();
-		expect(Math.hypot(a![0] - b[0], a![1] - b[1])).toBeLessThan(1e-9);
-	};
-	const cornerOf = (b: Box, [sx, sy]: readonly [number, number]): [number, number] => [
-		b.cx + ((sx * b.w) / 2) * Math.cos(b.angle) - ((sy * b.h) / 2) * Math.sin(b.angle),
-		b.cy + ((sx * b.w) / 2) * Math.sin(b.angle) + ((sy * b.h) / 2) * Math.cos(b.angle)
-	];
-
-	test('a box inside the frame has its handles where they belong', () => {
-		const b: Box = { cx: 500, cy: 250, w: 400, h: 200, angle: 0 };
-		const s = handleSpots(b, frame, 30, 20);
-		CORNER_SIGNS.forEach((sign, i) => near(s.corners[i], cornerOf(b, sign)));
-		near(s.edges.left, [300, 250]);
-		near(s.edges.bottom, [500, 350]);
-		near(s.knob, [500, 120]);
-		expect(s.stem).toBe(true);
-		// Turned, too: the corners are the box's own, the knob above its turned top edge.
-		const t: Box = { ...b, angle: Math.PI / 6 };
-		const ts = handleSpots(t, frame, 30, 20);
-		CORNER_SIGNS.forEach((sign, i) => near(ts.corners[i], cornerOf(t, sign)));
-		near(ts.knob, [500 + 130 * Math.sin(Math.PI / 6), 250 - 130 * Math.cos(Math.PI / 6)]);
-	});
-
-	test('a box partly off the frame: its corners slide in along their diagonals, its edges along themselves', () => {
-		const b: Box = { cx: 900, cy: 250, w: 400, h: 200, angle: 0 };
-		const s = handleSpots(b, frame, 30, 20);
-		// The right corners (1100, 150) and (1100, 350) are off: the diagonals from (900, 250) cross x = 1000 halfway.
-		near(s.corners[1], [1000, 200]);
-		near(s.corners[3], [1000, 300]);
-		near(s.corners[0], [700, 150]);
-		// The right edge is wholly off; the top edge's midpoint is on.
-		expect(s.edges.right).toBeNull();
-		near(s.edges.top, [900, 150]);
-		// A box whose top edge's middle is off: the handle is the point of the edge on the frame nearest it.
-		const high: Box = { cx: 1050, cy: 250, w: 400, h: 200, angle: 0 };
-		near(handleSpots(high, frame, 30, 20).edges.top, [1000, 150]);
-	});
-
-	test('a box covering the whole frame: every handle on the frame`s edge, the knob just past the top', () => {
-		const b: Box = { cx: 500, cy: 250, w: 3000, h: 2000, angle: 0 };
-		const s = handleSpots(b, frame, 30, 20);
-		// The diagonal to (2000, 1250) leaves the frame through its bottom edge first.
-		near(s.corners[3], [875, 500]);
-		near(s.corners[0], [125, 0]);
-		for (const e of ['left', 'right', 'top', 'bottom'] as const) expect(s.edges[e]).toBeNull();
-		near(s.knob, [500, -20]);
-		expect(s.stem).toBe(false);
-		// Turned 30 degrees: each clamped corner is on its own half-diagonal, inside the frame.
-		const t: Box = { ...b, angle: Math.PI / 6 };
-		const ts = handleSpots(t, frame, 30, 20);
-		CORNER_SIGNS.forEach((sign, i) => {
-			const c = ts.corners[i]!;
-			const full = cornerOf(t, sign);
-			const cross = (c[0] - t.cx) * (full[1] - t.cy) - (c[1] - t.cy) * (full[0] - t.cx);
-			expect(Math.abs(cross)).toBeLessThan(1e-6);
-			expect(c[0] >= -1e-9 && c[0] <= 1000 + 1e-9 && c[1] >= -1e-9 && c[1] <= 500 + 1e-9).toBe(true);
-		});
-		// A box whose centre is off the frame and whose half-diagonal never crosses it has no handle there.
-		const away: Box = { cx: 1500, cy: 250, w: 200, h: 100, angle: 0 };
-		expect(handleSpots(away, frame, 30, 20).corners.every((c) => c === null)).toBe(true);
-	});
-
-	test('a clamped corner zooms as the true one: a drag of it by d is a drag of the corner by d over its share', () => {
-		const start = tf({ scale: 1.2 });
-		const b: Box = { cx: 500, cy: 250, w: 3000, h: 2000, angle: Math.PI / 9 };
-		const spot = handleSpots(b, frame, 30, 20).corners[3]!;
-		const full = cornerOf(b, CORNER_SIGNS[3]);
-		const t = Math.hypot(spot[0] - b.cx, spot[1] - b.cy) / Math.hypot(full[0] - b.cx, full[1] - b.cy);
-		const d: [number, number] = [37, -12];
-		const clamped = scalePose(start, b, spot, [spot[0] + d[0], spot[1] + d[1]], off);
-		const truly = scalePose(start, b, full, [full[0] + d[0] / t, full[1] + d[1] / t], off);
-		expect(clamped.patch.scale).toBe(truly.patch.scale);
-	});
-
-	test('a clamped crop handle crops as the edge`s middle: the opposite edge stays', () => {
-		const lay = (pose: Transform) => {
-			const geometry = geometryOf([1920, 1080], [1, 1], W169, pose)!;
-			return { src: [1920, 1080] as [number, number], geometry, box: pictureBox(geometry) };
-		};
-		// Half size, low: the left edge runs from y 918 to 1458, its middle (1188) under the frame's bottom.
-		const start = tf({ scale: 0.5, pos_y: 0.6 });
-		const l = lay(start);
-		const spot = handleSpots(l.box, [1920, 1080], 30, 20).edges.left!;
-		const middle: [number, number] = [l.box.cx - l.box.w / 2, l.box.cy];
-		expect([spot[0], spot[1], middle[1]]).toEqual([middle[0], 1080, 1188]);
-		const a = cropPose(start, l, 'left', [spot[0] + 100, spot[1] - 50], W169, off);
-		const b = cropPose(start, l, 'left', [middle[0] + 100, middle[1]], W169, off);
-		expect(a.patch).toEqual(b.patch);
-		const after = pictureBox(geometryOf([1920, 1080], [1, 1], W169, tf({ ...start, ...a.patch }))!);
-		expect(Math.abs(after.cx + after.w / 2 - (l.box.cx + l.box.w / 2))).toBeLessThanOrEqual(2);
-	});
-});
-
-describe('a gesture that changes the fit order snaps against the box it leaves', () => {
-	// A 16:9 shot under a 9:16 Fill & crop frame: centred at 100% it is the frame's window (1080x1920); moved or zoomed, the
-	// whole cover (3413x1920 at 100%).
-	const tall: Canvas = { width: 1080, height: 1920, fit: 'cover' };
-	const shot = [asset('a', 1920, 1080)];
-	const layerOf = (t: Partial<Transform>) => layersAt({ tracks: [track('v1', [clip('c', 'a', 0, t)])] }, shot, tall, 1)[0];
-	const snapOn = (others: Box[] = []) => ({ on: true, targets: snapTargets(tall, others, null), threshold: 6 });
-	const free = { on: false, targets: { xs: [], ys: [] }, threshold: 6 };
-	const edgeOf = (b: Box) => b.cx - b.w / 2;
-	const zoom = (l: ReturnType<typeof layerOf>) => {
-		const corner: [number, number] = [l.box.cx + l.box.w / 2, l.box.cy + l.box.h / 2];
-		const toward = (s: number): [number, number] => [l.box.cx + (corner[0] - l.box.cx) * s, l.box.cy + (corner[1] - l.box.cy) * s];
-		return { g: { kind: 'scale' as const, layer: l, from: corner, last: corner, swept: 0 }, toward };
-	};
-
-	test('fitted to uncropped: a zoom past 100% is the whole cover, and snaps by the cover`s edge', () => {
-		const l = layerOf({});
-		expect([l.box.w, l.box.h]).toEqual([1080, 1920]);
-		const { g, toward } = zoom(l);
-		const loose = dragStep(g, toward(1.05), tall, free, false);
-		expect([loose.patch.scale, loose.ghost!.w, loose.ghost!.h]).toEqual([1.05, 3584, 2016]);
-		// Another picture's edge 3 px left of the cover's left edge: the zoom snaps it there (by the window's extents it
-		// was 1200 px away).
-		const other: Box = { cx: edgeOf(loose.ghost!) - 3 - 50, cy: 960, w: 100, h: 100, angle: 0 };
-		const step = dragStep(g, toward(1.05), tall, snapOn([other]), false);
-		expect(step.guides).toEqual([{ axis: 'x', at: edgeOf(loose.ghost!) - 3 }]);
-		expect(Math.abs(edgeOf(step.ghost!) - (edgeOf(loose.ghost!) - 3))).toBeLessThanOrEqual(1);
-	});
-
-	test('uncropped to fitted: zoomed back to 100% the clip is the window again', () => {
-		const l = layerOf({ scale: 1.05 });
-		expect(l.box.w).toBe(3584);
-		const { g, toward } = zoom(l);
-		// At exactly 100% the clip is fitted: the 1080x1920 window; at 102% still the cover.
-		const back = dragStep(g, toward(1 / 1.05), tall, free, false);
-		expect([back.patch.scale, back.ghost!.w, back.ghost!.h]).toEqual([1, 1080, 1920]);
-		const loose = dragStep(g, toward(1.02 / 1.05), tall, free, false);
-		expect([loose.patch.scale, loose.ghost!.w]).toEqual([1.02, 3481]);
-		// At 100.2% the cover's top and bottom edges are 2 px past the frame's: they snap there, judged on the cover.
-		const step = dragStep(g, toward(1.002 / 1.05), tall, snapOn(), false);
-		expect(step.guides.map((gd) => gd.axis)).toEqual(['y']);
-		expect(step.ghost!.w).toBeGreaterThan(3000);
-		expect(Math.abs(step.ghost!.cy - step.ghost!.h / 2)).toBeLessThanOrEqual(1);
-	});
-
-	test('fitted to uncropped and back by a move: the cover`s edge snaps, and a snap that lands in the window is dropped', () => {
-		const l = layerOf({});
-		// Moved 1169.5 px right the cover's left edge is 3 px past the frame's: it snaps there (the window's edge, at
-		// 1169.5, is near nothing).
-		const step = dragStep({ kind: 'move', layer: l, from: [540, 960], last: [540, 960], swept: 0 }, [540 + 1169.5, 960], tall, snapOn(), false);
-		expect(step.guides).toContainEqual({ axis: 'x', at: 0 });
-		expect(step.ghost!.w).toBe(3413);
-		expect(Math.abs(edgeOf(step.ghost!))).toBeLessThanOrEqual(1);
-		// Moved back exactly, it is the window again.
-		const moved = layerOf({ pos_x: 0.1 });
-		expect(moved.box.w).toBe(3413);
-		const back = dragStep({ kind: 'move', layer: moved, from: [moved.box.cx, 960], last: [moved.box.cx, 960], swept: 0 }, [moved.box.cx - 108, 960], tall, free, false);
-		expect([back.patch.pos_x, back.ghost!.w]).toEqual([0, 1080]);
-		// A target where that move would take the cover's edge (-1166) draws the snap to it; there the clip is the window,
-		// whose edge is at 0: the snap is dropped, and the clip stays where the pointer has it (still the cover).
-		const other: Box = { cx: -1166 - 50, cy: 960, w: 100, h: 100, angle: 0 };
-		const near = dragStep({ kind: 'move', layer: moved, from: [moved.box.cx, 960], last: [moved.box.cx, 960], swept: 0 }, [moved.box.cx - 106, 960], tall, snapOn([other]), false);
-		expect(near.guides.some((gd) => gd.axis === 'x')).toBe(false);
-		expect([near.patch.pos_x, near.ghost!.w]).toEqual([Math.round((0.1 - 106 / 1080) * 1e4) / 1e4, 3413]);
 	});
 });

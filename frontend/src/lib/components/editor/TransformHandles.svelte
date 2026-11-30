@@ -11,15 +11,20 @@
 	import {
 		changed,
 		croppable,
-		dragStep,
-		handleSpots,
+		cropPose,
+		ghostGeometry,
 		layersAt,
+		movePose,
 		otherBoxes,
+		pictureBox,
 		readout,
 		ROTATE_STEP,
 		renderCanvas,
 		resizeCursor,
+		rotatePose,
+		scalePose,
 		snapTargets,
+		sweep,
 		toBase,
 		topLayerAt,
 		TRANSFORM_REFUSED_UNPLACED,
@@ -68,8 +73,6 @@
 	type Drag = {
 		kind: Kind;
 		edge?: Edge;
-		/** The corner held (`CORNER_SIGNS` order), for a zoom: drawn under the pointer, wherever the box goes. */
-		corner?: number;
 		layer: Layer;
 		from: [number, number];
 		last: [number, number];
@@ -86,13 +89,7 @@
 	};
 	let drag = $state<Drag | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
-	/** The frame's width on screen (CSS px): what the handles' room in canvas px is worked out from. */
-	let rootWidth = $state(0);
 	let capture: { el: Element; id: number } | null = null;
-
-	/** How far (CSS px) the rotate knob sits above the box, and how far past the frame it may go to be there. */
-	const KNOB_GAP = 22;
-	const KNOB_MARGIN = 16;
 
 	const live = $derived(drag && selected && drag.layer.clip.id === selected.clip.id ? drag : null);
 	const box = $derived(live?.ghost ?? selected?.box ?? null);
@@ -123,7 +120,7 @@
 		return [(e.clientX - d.origin.left) * d.k, (e.clientY - d.origin.top) * d.k];
 	}
 
-	function begin(e: PointerEvent, layer: Layer, kind: Kind, edge?: Edge, corner?: number) {
+	function begin(e: PointerEvent, layer: Layer, kind: Kind, edge?: Edge) {
 		if (e.button !== 0 || drag || !rootEl || editor.locked) return;
 		e.stopPropagation();
 		e.preventDefault();
@@ -132,7 +129,7 @@
 		if (r.width <= 0) return;
 		const geom = { k: canvas.width / r.width, origin: { left: r.left, top: r.top } };
 		const at = toCanvas(geom, e);
-		drag = { kind, edge, corner, layer, from: at, last: at, swept: 0, ...geom, patch: {}, ghost: null, guides: [], pointer: [e.clientX - r.left, e.clientY - r.top], moved: false, committing: false };
+		drag = { kind, edge, layer, from: at, last: at, swept: 0, ...geom, patch: {}, ghost: null, guides: [], pointer: [e.clientX - r.left, e.clientY - r.top], moved: false, committing: false };
 		try {
 			(e.currentTarget as Element).setPointerCapture(e.pointerId);
 			capture = { el: e.currentTarget as Element, id: e.pointerId };
@@ -168,11 +165,27 @@
 		}
 		const at = toCanvas(d, e);
 		const snap = { on: ui.snap !== e.altKey, targets: snapTargets(canvas, otherBoxes(layers, d.layer.clip.id), chrome), threshold: 6 * d.k };
-		// Worked out from the box pressed, snapped against the box the pose leaves: the ghost is placed as the clip the edit
-		// would leave (its fit order and a moving stretch's frame follow the pose), so a zoom or a move that changes the
-		// order shows the picture the still will draw, and its edges are what snaps.
-		const m = dragStep(d, at, canvas, snap, e.shiftKey);
-		const swept = m.swept;
+		const start = d.layer.pose;
+		const b = d.layer.box;
+		let swept = d.swept;
+		let m;
+		switch (d.kind) {
+			case 'move':
+				m = movePose(start, b, at[0] - d.from[0], at[1] - d.from[1], canvas, snap, e.shiftKey);
+				break;
+			case 'scale':
+				m = scalePose(start, b, d.from, at, snap);
+				break;
+			case 'rotate':
+				swept += sweep(b, d.last, at);
+				m = rotatePose(start, swept, snap.on, e.shiftKey);
+				break;
+			case 'crop':
+				m = cropPose(start, d.layer, d.edge!, at, canvas, snap);
+				break;
+		}
+		// Placed as the clip the edit would leave: a stretched clip's order and its moving stretch's frame follow the pose.
+		const g = ghostGeometry(d.layer, canvas, m.patch);
 		const travel = Math.hypot(at[0] - d.from[0], at[1] - d.from[1]) / d.k;
 		drag = {
 			...d,
@@ -180,7 +193,7 @@
 			swept,
 			patch: m.patch,
 			guides: m.guides,
-			ghost: m.ghost ?? d.ghost,
+			ghost: g ? pictureBox(g) : d.ghost,
 			pointer: [e.clientX - d.origin.left, e.clientY - d.origin.top],
 			moved: d.moved || (d.kind === 'rotate' ? Math.abs(swept) >= 0.5 : travel >= 3)
 		};
@@ -215,13 +228,17 @@
 	const keyedHere = $derived(
 		live ? (Object.keys(changed(live.layer.pose, live.patch)) as Property[]).some((p) => isKeyed(live.layer.clip, p)) : false
 	);
-	/** The corners in `CORNER_SIGNS` order (top left, top right, bottom left, bottom right), with their cursor's angle. */
-	const CORNERS = [{ base: 225 }, { base: 315 }, { base: 135 }, { base: 45 }];
-	const EDGES: { edge: Edge; base: number; size: string }[] = [
-		{ edge: 'left', base: 180, size: 'width:6px;height:16px' },
-		{ edge: 'right', base: 0, size: 'width:6px;height:16px' },
-		{ edge: 'top', base: 270, size: 'width:16px;height:6px' },
-		{ edge: 'bottom', base: 90, size: 'width:16px;height:6px' }
+	const CORNERS = [
+		{ at: 'left:0;top:0', base: 225 },
+		{ at: 'left:100%;top:0', base: 315 },
+		{ at: 'left:0;top:100%', base: 135 },
+		{ at: 'left:100%;top:100%', base: 45 }
+	];
+	const EDGES: { edge: Edge; at: string; base: number; size: string }[] = [
+		{ edge: 'left', at: 'left:0;top:50%', base: 180, size: 'width:6px;height:16px' },
+		{ edge: 'right', at: 'left:100%;top:50%', base: 0, size: 'width:6px;height:16px' },
+		{ edge: 'top', at: 'left:50%;top:0', base: 270, size: 'width:16px;height:6px' },
+		{ edge: 'bottom', at: 'left:50%;top:100%', base: 90, size: 'width:16px;height:6px' }
 	];
 	const hint = $derived(
 		`Drag to move, a corner to scale, the knob to turn${crop ? ', an edge to crop' : ''}. ${settings.modLabel('shift')} keeps to one axis or turns in ${ROTATE_STEP}° steps; ${settings.modLabel('alt')} ${ui.snap ? 'stops' : 'starts'} snapping.`
@@ -231,7 +248,6 @@
 {#if active}
 	<div
 		bind:this={rootEl}
-		bind:clientWidth={rootWidth}
 		role="presentation"
 		data-transform-layer
 		{@attach onWindow({
@@ -266,65 +282,39 @@
 			{/each}
 		{/if}
 		{#if selected && box}
-			<!-- The box where the picture is drawn, cut by the frame: a picture may run far past it (a zoomed Fill & crop shot is
-			     the whole cover), and nothing of the box may sit over the transport bar or take its clicks. -->
-			<div data-transform-clip style="position:absolute;inset:0;overflow:hidden;pointer-events:none">
-				<div
-					role="presentation"
-					data-transform-box
-					use:tip={live ? undefined : hint}
-					onpointerdown={(e) => begin(e, selected, 'move')}
-					style="position:absolute;left:{pct(box.cx - box.w / 2, canvas.width)};top:{pct(box.cy - box.h / 2, canvas.height)};width:{pct(box.w, canvas.width)};height:{pct(box.h, canvas.height)};transform:rotate({box.angle}rad);box-sizing:border-box;pointer-events:auto;touch-action:none;user-select:none;cursor:{live ? 'grabbing' : 'move'};outline:1.5px solid var(--kerf-400);outline-offset:0;background:{live?.moved ? 'color-mix(in srgb,var(--kerf-400) 14%,transparent)' : 'transparent'}"
-				></div>
-			</div>
-			<!-- The handles, each where it can be reached (`handleSpots`): a corner on its diagonal, an edge along itself, the
-			     knob on its ray, inside the frame (the knob a little past it); the one held under the pointer. -->
-			{@const k = rootWidth > 0 ? canvas.width / rootWidth : 1}
-			{@const spots = handleSpots(box, [canvas.width, canvas.height], KNOB_GAP * k, KNOB_MARGIN * k)}
-			{@const inFrame = (p: [number, number]): [number, number] => [Math.min(Math.max(p[0], 0), canvas.width), Math.min(Math.max(p[1], 0), canvas.height)]}
-			{@const knob =
-				live?.kind === 'rotate'
-					? ([Math.min(Math.max(live.last[0], -KNOB_MARGIN * k), canvas.width + KNOB_MARGIN * k), Math.min(Math.max(live.last[1], -KNOB_MARGIN * k), canvas.height + KNOB_MARGIN * k)] as [number, number])
-					: spots.knob}
-			{#if spots.stem && live?.kind !== 'rotate'}
-				{@const top = [box.cx + (box.h / 2) * Math.sin(box.angle), box.cy - (box.h / 2) * Math.cos(box.angle)]}
-				<span
-					aria-hidden="true"
-					data-knob-stem
-					style="position:absolute;left:{pct(top[0], canvas.width)};top:{pct(top[1], canvas.height)};width:{KNOB_GAP}px;height:0;border-top:1.5px solid var(--kerf-400);transform-origin:0 0;transform:rotate({box.angle - Math.PI / 2}rad);pointer-events:none"
-				></span>
-			{/if}
-			<span
+			<div
 				role="presentation"
-				data-handle="rotate"
-				onpointerdown={(e) => begin(e, selected, 'rotate')}
-				style="position:absolute;left:{pct(knob[0], canvas.width)};top:{pct(knob[1], canvas.height)};width:11px;height:11px;transform:translate(-50%,-50%);border-radius:50%;background:var(--kerf-400);border:1.5px solid var(--surface-app);cursor:grab;touch-action:none;pointer-events:auto"
-			></span>
-			{#each CORNERS as h, i (h.base)}
-				{@const at = live?.kind === 'scale' && live.corner === i ? inFrame(live.last) : spots.corners[i]}
-				{#if at}
+				data-transform-box
+				use:tip={live ? undefined : hint}
+				onpointerdown={(e) => begin(e, selected, 'move')}
+				style="position:absolute;left:{pct(box.cx - box.w / 2, canvas.width)};top:{pct(box.cy - box.h / 2, canvas.height)};width:{pct(box.w, canvas.width)};height:{pct(box.h, canvas.height)};transform:rotate({box.angle}rad);box-sizing:border-box;pointer-events:auto;touch-action:none;user-select:none;cursor:{live ? 'grabbing' : 'move'};outline:1.5px solid var(--kerf-400);outline-offset:0;background:{live?.moved ? 'color-mix(in srgb,var(--kerf-400) 14%,transparent)' : 'transparent'}"
+			>
+				<span aria-hidden="true" style="position:absolute;left:50%;top:-22px;height:22px;border-left:1.5px solid var(--kerf-400);pointer-events:none"></span>
+				<span
+					role="presentation"
+					data-handle="rotate"
+					onpointerdown={(e) => begin(e, selected, 'rotate')}
+					style="position:absolute;left:50%;top:-22px;width:11px;height:11px;transform:translate(-50%,-50%);border-radius:50%;background:var(--kerf-400);border:1.5px solid var(--surface-app);cursor:grab;touch-action:none"
+				></span>
+				{#each CORNERS as h (h.at)}
 					<span
 						role="presentation"
 						data-handle="scale"
-						data-corner={i}
-						onpointerdown={(e) => begin(e, selected, 'scale', undefined, i)}
-						style="position:absolute;left:{pct(at[0], canvas.width)};top:{pct(at[1], canvas.height)};width:10px;height:10px;transform:translate(-50%,-50%) rotate({box.angle}rad);background:var(--kerf-400);border:1.5px solid var(--surface-app);border-radius:2px;cursor:{resizeCursor(h.base, box.angle)};touch-action:none;pointer-events:auto"
+						onpointerdown={(e) => begin(e, selected, 'scale')}
+						style="position:absolute;{h.at};width:10px;height:10px;transform:translate(-50%,-50%);background:var(--kerf-400);border:1.5px solid var(--surface-app);border-radius:2px;cursor:{resizeCursor(h.base, box.angle)};touch-action:none"
 					></span>
-				{/if}
-			{/each}
-			{#if crop}
-				{#each EDGES as h (h.edge)}
-					{@const at = spots.edges[h.edge]}
-					{#if at}
+				{/each}
+				{#if crop}
+					{#each EDGES as h (h.edge)}
 						<span
 							role="presentation"
 							data-handle="crop-{h.edge}"
 							onpointerdown={(e) => begin(e, selected, 'crop', h.edge)}
-							style="position:absolute;left:{pct(at[0], canvas.width)};top:{pct(at[1], canvas.height)};{h.size};transform:translate(-50%,-50%) rotate({box.angle}rad);background:var(--surface-app);border:1.5px solid var(--kerf-400);border-radius:2px;cursor:{resizeCursor(h.base, box.angle)};touch-action:none;pointer-events:auto"
+							style="position:absolute;{h.at};{h.size};transform:translate(-50%,-50%);background:var(--surface-app);border:1.5px solid var(--kerf-400);border-radius:2px;cursor:{resizeCursor(h.base, box.angle)};touch-action:none"
 						></span>
-					{/if}
-				{/each}
-			{/if}
+					{/each}
+				{/if}
+			</div>
 			{#if live?.moved}
 				<span
 					data-transform-readout

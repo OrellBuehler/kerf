@@ -83,7 +83,7 @@ export interface Keyed {
 export interface Placement {
 	keyframed: Keyed | null;
 	offset: [number, number];
-	/** `Placement::order` (absent: fitted; the Preview passes every clip's own, `placementOf`). */
+	/** `Placement::order` (absent: fitted, every caller's but the Preview's for a stretched clip, `placementOf`). */
 	order?: FitOrder;
 	/** `Placement::stretch`: the frame of a stretch that moves (absent: the pose's stretch holds still). */
 	stretch?: StretchFrame | null;

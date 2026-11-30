@@ -4,9 +4,8 @@
  * replayed over the corpus kerf-core writes (`stretch_frames` in `fixtures/layer-geometry-corpus.json`,
  * `layer-geometry.test.ts`), the order's clauses are pinned against the Rust (`clip-placement.test.ts`).
  *
- * The Preview hands them to the geometry for every clip (`placementOf`): a zoom in under Contain is the fit's own
- * resample, a Cover picture with more to show is the whole cover, so the box is the picture the still draws in every
- * fit order. (The plan's render passes fit then zoom and refuses the folded fits it cannot draw.) */
+ * The Preview hands them to the geometry only for a stretched clip (`placementOf`): every other clip keeps the box it
+ * always had (fit then zoom), which the plan's render and the corpus's earlier cases are held to. */
 
 import { liveBehaviors, sanitized, isNeutral } from './behaviors';
 import {
@@ -15,6 +14,7 @@ import {
 	heldStretch,
 	isDriven,
 	isKeyed,
+	isStretched,
 	propertyCurve,
 	propertyKeys,
 	rotationTurns,
@@ -137,11 +137,14 @@ export function stretchFrameOf(clip: Clip, canvas: [number, number]): StretchFra
 	return { most: [axis(reach('scale_x')), axis(reach('scale_y'))], cap: windowNeed(canvas, pan, turn, FRAME_MARGIN) };
 }
 
-/** How the scrubbed still places `clip`'s picture beyond its pose, for the geometry: its fit order and, when its stretch
- *  moves, the frame it is drawn on; the plain still (`STILL`) for a clip fitted then zoomed with no moving stretch. */
+/** How the scrubbed still places `clip`'s picture beyond its pose, for the geometry: a stretched clip's fit order and,
+ *  when its stretch moves, its frame; every other clip the plain still (`STILL`, fit then zoom, as it always was). */
 export function placementOf(clip: Clip, src: [number, number], canvas: { width: number; height: number; fit: Fit }): Placement {
+	if (!isStretched(clip)) return STILL;
 	const frame: [number, number] = [canvas.width, canvas.height];
-	const order = fitOrder(clip, canvas.fit, coverOverflows(src, frame, clip.transform));
-	const stretch = stretchMoves(clip) ? stretchFrameOf(clip, frame) : null;
-	return order === 'fitted' && !stretch ? STILL : { ...STILL, order, stretch };
+	return {
+		...STILL,
+		order: fitOrder(clip, canvas.fit, coverOverflows(src, frame, clip.transform)),
+		stretch: stretchMoves(clip) ? stretchFrameOf(clip, frame) : null
+	};
 }

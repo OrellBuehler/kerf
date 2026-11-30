@@ -901,7 +901,7 @@ fn corpus() -> Value {
     cases.extend(stretched_by_hand());
     let mut rng = Rng(0x0073_7472_6574_6368);
     cases.extend((0..STRETCHED_CASES).map(|_| random_stretched(&mut rng)));
-    // The fit orders without a stretch (the Preview places every clip in its own), from a third generator.
+    // The fit orders without a stretch (the geometry places any picture in the order it is told), from a third generator.
     let mut rng = Rng(0x006f_7264_6572_6564);
     cases.extend((0..ORDERED_CASES).map(|_| random_ordered(&mut rng)));
     json!({
