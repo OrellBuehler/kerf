@@ -740,16 +740,19 @@
 
 	// "Playhead is outside <clip> — Go to clip" (`off-playhead.ts` says when): the Preview shows the frame under the
 	// playhead, and a look put on a clip it is not on changes nothing to be seen. Pressing it puts the playhead on the clip.
+	// Not while playing: the playhead is passing over clips, and the chip would flicker as it went.
 	const offPlayhead = $derived(
-		offPlayheadChip({
-			timeline: editor.timeline,
-			workspace: workspace.shown,
-			playhead: ui.time,
-			selected: editor.selectedClipId,
-			selection: editor.selectedSet,
-			look: ui.lookOffPlayhead,
-			settled: settled.look
-		})
+		ui.playing
+			? null
+			: offPlayheadChip({
+					timeline: editor.timeline,
+					workspace: workspace.shown,
+					playhead: ui.time,
+					selected: editor.selectedClipId,
+					selection: editor.selectedSet,
+					look: ui.lookOffPlayhead,
+					settled: settled.look
+				})
 	);
 	const offPlayheadName = $derived.by(() => {
 		const id = offPlayhead?.clipId;
