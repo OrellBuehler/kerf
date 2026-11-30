@@ -12,6 +12,7 @@
 	import { workspace } from '#lib/workspace.svelte';
 	import { AUDIO_EFFECT_PRESETS, effectLabel, freshEffect } from '#lib/effect-presets';
 	import { addAudioEffect, soundSelection } from '#lib/look-ops';
+	import { selectionLine } from '#lib/looks';
 	import { attempt } from '#lib/ops';
 
 	/** The clips a tile goes on: every selected clip that plays sound of its own (a picture whose sound was detached does
@@ -21,6 +22,8 @@
 	const clip = $derived(targets.find((c) => c.id === editor.selectedClipId) ?? targets[0]);
 	const effects = $derived(clip?.audio ?? []);
 	const many = $derived(targets.length > 1);
+	/** How many clips an effect goes on, of how many selected, when it is more than one. */
+	const scopeLine = $derived(selectionLine(targets.length, editor.selectedClipIds.length, 'sound'));
 
 	const reason = $derived(
 		editor.selectedClipIds.length === 0
@@ -45,6 +48,9 @@
 	{/if}
 
 	<div class="k-overline" style="margin:0 0 7px">Audio effects</div>
+	{#if scopeLine}
+		<div data-look-scope style="font:var(--type-caption);color:var(--text-muted);margin:-3px 0 8px">{scopeLine}</div>
+	{/if}
 	<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px">
 		{#each AUDIO_EFFECT_PRESETS as p (p.key)}
 			<Tile disabled={off} pending={editor.locked} title={reason ?? (many ? `${p.hint} — on each of the ${targets.length} clips` : p.hint)} onclick={() => addEffect(p)}>

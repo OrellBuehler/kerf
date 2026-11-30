@@ -17,7 +17,7 @@
 	import { toast } from '#lib/notifications.svelte';
 	import { COLOR_LOOKS } from '#lib/style-presets';
 	import { VIDEO_EFFECT_PRESETS, effectLabel, freshEffect } from '#lib/effect-presets';
-	import { allHave, colorOf, lookOf, lookParts, resetChanges, sameColor, sameLook } from '#lib/looks';
+	import { allHave, colorOf, lookOf, lookParts, resetChanges, sameColor, sameLook, selectionLine } from '#lib/looks';
 	import { MAX_LOOK_NAME, type UserLook } from '#lib/user-looks';
 	import {
 		addVideoEffect,
@@ -54,6 +54,8 @@
 	/** An edit is in flight, or the proposal is on screen: the controls ignore a press but keep focus. */
 	const hold = $derived(editor.locked);
 	const canReset = $derived(resetChanges(targets));
+	/** How many clips a look goes on, of how many selected, when it is more than one. */
+	const scopeLine = $derived(selectionLine(targets.length, editor.selectedClipIds.length, 'look'));
 	const saveWhy = $derived(saveLookBlocked());
 
 	/** An effect added here puts its numbers in view: the Inspector is brought to the front of its group (when it is
@@ -141,14 +143,15 @@
 			size="sm"
 			disabled={off || !canReset}
 			pending={hold}
-			title={reason ?? (canReset ? 'Back to the ungraded picture: neutral color, no curves, wheels or LUT (the effects stay)' : 'Nothing to reset: the color is neutral and there is no grade')}
+			title={reason ??
+				(canReset
+					? `Back to neutral color: brightness, contrast, saturation, warmth and gamma${many ? `, on each of the ${targets.length} clips` : ''} — curves, wheels, the LUT and the effects stay`
+					: 'The color is neutral already (Reset leaves curves, wheels, the LUT and the effects as they are)')}
 			onclick={() => void resetLooks()}>Reset</Btn
 		>
 	</div>
-	{#if many}
-		<div data-look-scope style="font:var(--type-caption);color:var(--text-muted);margin:-3px 0 8px">
-			{targets.length} clips selected — a look or an effect goes on each of them, as one change.
-		</div>
+	{#if scopeLine}
+		<div data-look-scope style="font:var(--type-caption);color:var(--text-muted);margin:-3px 0 8px">{scopeLine}</div>
 	{/if}
 	<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
 		{#each COLOR_LOOKS as look (look.id)}
@@ -182,17 +185,19 @@
 						}
 					}}
 					onblur={() => endRename(true)}
-					style="width:132px;height:var(--control-sm);padding:0 8px;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);font-size:12px"
+					style="width:min(100%,196px);height:var(--control-sm);padding:0 8px;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);font-size:12px"
 				/>
 			{:else}
+				<!-- Never natively disabled: a disabled control may get no events at all (WebKit), and the chip's menu — Rename,
+				     Delete — must be reachable with nothing selected. `pending` makes it off to the eye and the click instead. -->
 				<Chip
 					data-user-look={look.id}
 					pressed={allHave(targets, (c) => sameLook(lookOf(c), look.look))}
-					disabled={off}
-					pending={hold}
-					title={reason ?? `${look.name} — your look: ${lookParts(look.look)}. Right-click to rename or delete it.`}
+					pending={hold || off}
+					title={`${look.name} — your look: ${lookParts(look.look)}. ${reason ?? 'A click puts it on the selected clips.'} Right-click to rename or delete it.`}
 					onclick={() => void applyUserLook(look.id)}
-					oncontextmenu={(e: MouseEvent) => lookMenu(e, look)}>{look.name}</Chip
+					oncontextmenu={(e: MouseEvent) => lookMenu(e, look)}
+					style="max-width:100%"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis">{look.name}</span></Chip
 				>
 			{/if}
 		{/each}
