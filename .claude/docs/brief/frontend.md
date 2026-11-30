@@ -697,8 +697,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   shapes to write → picture → sound → platform check → Advanced. A run's end **stays in the dialog** (`A run's end stays in the dialog`):
   success shows the files (Export again / Done, focus on Done), failure a strip with the reason and Dismiss; the finished toast
   lingers ten seconds with Show in folder; a stop records nothing. The CRF track starts where the selects do
-  (`FORM_SLIDER_LABEL_W`: the row keeps only its 8 px gap); the custom size is two `NumberField`s, 2..16 384 whole pixels, refused
-  outside, not snapped; the settings line and the platform check say the size the engine writes (`evenSize`).
+  (`FORM_SLIDER_LABEL_W`: the row keeps only its 8 px gap); the custom size is two `NumberField`s, 2..65 535 whole pixels (an input
+  bound, GIF's own largest side; the engine takes any `u32`), refused outside, not snapped; the settings line, the platform check and the
+  harness export say the size the engine writes (`evenSize`).
 - Platform check (`Readiness`, `platform-verdict.ts`) is for video exports of a cut with a picture only
   (`judgeable`; `null` verdict for no length); with no shape ticked it is one neutral line, amber / red only
   for a length limit of a platform the frame is made for; resolution and captions tips are folded, never
@@ -1038,8 +1039,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `--control-sm` (28 px).
 - `Chip` is for on / off among choices (`pressed` required; an action is a `Btn`); `ChoiceChips` (one of several) draws
   `Chip role="radio"` (`aria-checked`, the same on look); off is the disabled ink, never `opacity`; every chip is 28 px and no
-  style helper draws one (`chip.ts`, `settings-ui.ts` are gone; `a11y-guard.test.ts` fails on any button drawn by a look helper
-  but the named `keycap` / `flagBtn`); `Tile`, `Hint`, `CheckRow`, `EmptyState`; `.k-select` uses
+  style helper draws one (`chip.ts`, `settings-ui.ts` are gone; `a11y-guard.test.ts` fails on a helper call — plain or a member, at
+  any place in a button's `style` where declarations go, quoted or a template literal — but the named `keycap` / `flagBtn`, and on a
+  written-look choice or a stateful call on a button that does not say its state; it does not see `style:` / `class:` toggles); `Tile`, `Hint`, `CheckRow`, `EmptyState`; `.k-select` uses
   `background-color`, never the `background` shorthand; `tip-guard.test.ts` treats `Chip`, `Tile`, `EmptyState`, `NumberField`,
   `SectionHead` as owning their `title`; pills (`radius-full`) only for count badges and dots (`so a chip never reads as an action`;
   `in the same on look`).
@@ -1047,8 +1049,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   the text (Shift ten), Enter or leaving writes once to the `scope` it focused on, Escape puts back (and is the field's only then).
   The kit does not change what is written: past `min` / `max`, a word or an empty box is refused (`onRefuse`), held to the end only
   where the old field did (`outside="clamp"`); `read` makes the field's own rules decide, written exactly; no write for no change
-  (`same`, relative); `pending` drops the commit; the in-flight value shows only on its scope; every other number input is named in
-  `controls-kit-guard.test.ts` with why (`is the one number in a box`; `The kit does not change what gets written`).
+  (`same`, relative), nor for an entry or arrow run that shows what the box already showed (a time stored off its frame stays);
+  while `pending` a commit is dropped (`whilePending="drop"`; effect parameters and the transition length used to write through the
+  lock) or handed on to be held (`"hand"`: a template's number); the in-flight value shows only on its scope; every other number input
+  is named in `controls-kit-guard.test.ts`, which parses the markup (`is the one number in a box`; `The kit does not change what gets
+  written`; `a time stored off its frame`).
 - `SectionHead` is the one heading over a group: rule of `--line-width` on by default (`rule={false}` dense), `children` at its end,
   `level` / `as` / `icon`, margin `12px 0 8px` with none above the first thing in its box or below the last; `.k-overline` and
   `OVERLINE` are gone (`is the one heading over a group`).
@@ -1410,7 +1415,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   still from originals at 960 wide, niced, so a real decode: one request in flight, newest asked once it
   lands, 150 ms debounce when paused, every 2 s playing, nothing while hidden; colours are the `--scope-*`
   tokens, resolved again on a theme change (`niced, so it is a real`).
-- Scopes: the kind picker is `ChoiceChips` (arrows move through it), named in full from 390 px, in words from 300 (Inter, the widest face, inside the 12 px inset), the legend measured in its own face, four icon
+- Scopes: the kind picker is `ChoiceChips` (arrows move through it), named in full from 390 px, in words from 300 (Inter, the widest face, inside the 12 px inset), the legend measured in its own face and again on a typeface change or a font load, four icon
   buttons + the name below (`kindLook`, the tooltip keeps the full name; never "Histo"); the graticule is numbered (0-100 left on waveform / parade, the foot of the
   histogram, 75 / 100 rings and *Skin* on the vectorscope, only where `showsScale`) in the 10 px label font; lines and numbers are
   `--scope-graticule` / `--scope-label` from `--text-on-video` (the matte is dark in every theme); the readout is one short line per

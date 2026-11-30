@@ -1851,9 +1851,13 @@ a `Btn`, and a ghost `Btn` is a quiet one (the hover wash is the veil's). **`Cho
 the arrows move and choose) draws `Chip`s with `role="radio"`, which say they are chosen with `aria-checked` in the same on look; an
 option that cannot be chosen is `disabled` and a held group `pending`, both the disabled ink, never `opacity`. So every chip in the panels
 and dialogs is one height (28 at the default density: they were 29.4, 27.4 and 21.4), and none is drawn by a style helper (`chip.ts`,
-`settings-ui.ts`' `chip` and the dialogs' copies are gone): `a11y-guard.test.ts` fails on any plain button drawn by a look helper,
-whatever it is called, but the two it names with why (the keyboard editor's `keycap`, an action that records a shortcut, and a track
-header's `flagBtn`), on a look that follows a state and does not say it, and on the chip's on wash put on a button by hand. **`NumberField`** (`.k-num`, `number-field.ts`) is the one number in a box: 28 px, mono, right-aligned, its unit inside the box,
+`settings-ui.ts`' `chip` and the dialogs' copies are gone). `a11y-guard.test.ts` reads every plain `<button>`'s `style` where
+declarations go in it — its start, or after a `;`, in a quoted style or a template literal — and fails on a call there to any helper,
+plain or a member (`look(on)`, `looks.chip(on)`), but the two it names with why (the keyboard editor's `keycap`, an action that
+records a shortcut, and a track header's `flagBtn`); on such a call handed a state, or a choice there between two written looks
+(`on ? 'border-color:…' : '…'`), on a button that does not say its state (`aria-pressed` / `-checked` / `-selected` / `-current` /
+`-expanded`); and on the chip's on wash written on a button. It does not see `style:` or `class:` toggles, a helper's value inside a
+declaration (`color:{tone(x)}`), or a component's `style` prop. **`NumberField`** (`.k-num`, `number-field.ts`) is the one number in a box: 28 px, mono, right-aligned, its unit inside the box,
 `xs` 58 / `sm` 90 / `tc` 110 px, the edge every field and select has; Up / Down step the text (Shift ten), Enter or leaving writes once
 (a run of arrows and Enter is one edit), Escape puts the text back and is the field's only when there was something to put back.
 **The kit does not change what gets written**: a typed number past `min` / `max` is *refused* — the box goes back, nothing is written,
@@ -1863,13 +1867,21 @@ empty box is refused the same way; a field with rules of its own reads by them (
 template's number by `valueRefusal`, a text box's width by `boxWidthRefusal`, an animation's timing by `checkAnimation`, Motion's
 length by `parseMotionLength`) and what they read is written exactly, never rounded or held to an end (the ends only hold the
 arrows); nothing that does not change the value is written, judged relative to its size (`same`: an hour in, a fixed 1e-9 took a
-re-typed timecode for a change and `toPrecision(12)` moved it off its frame). The write goes to `scope` as it was at focus; while it
-is in flight the box shows it only on that scope (`sameTarget`, the Inspector's ignores the playhead); while the field is `pending`
-(an edit in flight), Enter and leaving drop what was typed, as the fields it replaced did; the unit shows beside a number or what is
-being typed, not beside an empty box's placeholder. It is the Motion tab's Length, the export's custom size (2..16 384, whole
-pixels, `MAX_EXPORT_SIDE`; the settings line and the platform check say the size as the engine evens it, `evenSize`), a template's
+re-typed timecode for a change and `toPrecision(12)` moved it off its frame), and for a field that shows its own way, nothing that
+would show what the box already showed: a time stored off its frame (a new title's 3.0 s end at 29.97 fps reads `00;00;03;00`, an In
+of 1/30 s on a 25 fps clip reads `00:00:00:01`) typed back, or stepped up and down again, keeps the stored time — only a step or an
+entry that changes what is shown writes, and then the frame's time exactly. The write goes to `scope` as it was at focus; while it is
+in flight the box shows it only on that scope (`sameTarget`, the Inspector's ignores the playhead). While the field is `pending` (an
+edit in flight; the box is read-only, so this is text typed before it began) Enter and leaving drop it (`whilePending="drop"`):
+the time fields and a title text's fields dropped it before too; the effect parameters and the Transitions tab's length used to write
+it regardless of the lock and now drop it; a template's number hands it on (`whilePending="hand"`) and `TemplateSection` holds it and
+makes it when the edit is done, as it always did. The unit shows beside a number or what is being typed, not beside an empty box's
+placeholder. It is the Motion tab's Length, the export's custom size (2..65 535 whole pixels, `MAX_EXPORT_SIDE`: a bound on what is
+typed, GIF's own largest side, not the engine's, which takes any `u32` — a codec's own limit is the export's to report; the settings
+line, the platform check and the harness's export say the size as the engine evens it, `evenSize`), a template's
 number, the editing lengths in Settings, an effect's number, the Inspector's times, the Transitions tab's length, the caption import's
-Shift times and a title text's box width, delay and duration; `controls-kit-guard.test.ts` names every other number input and why it
+Shift times and a title text's box width, delay and duration; `controls-kit-guard.test.ts` parses every component's markup (any quoting
+of `type="number"` or `inputmode` decimal / numeric, whatever other attributes hold) and names every other number input and why it
 stays (the slider row's own, the grade's, the mixer's, the playhead's timecode, a shake's seed, a title colour's opacity, the forms
 that validate a draft on save). **`SectionHead`** is the one heading over a group: small caps in the muted ink, a rule of
 `--line-width` out to the edge (on by default, `rule={false}` in a dense spot), what the heading carries (a Reset, a count, a menu) as
@@ -2688,8 +2700,8 @@ preview like a title. Delete removes it with an Undo toast. **Review**: `staged-
 `Scopes.svelte`, docked in the Color preset between the preview and the inspector (a layout stored before it is
 offered it like the mixer in Audio: `UNSTAMPED_OFFERED` leaves it out, `EARLIER_PRESETS.color` is the old Color). A
 selector (the kit's `ChoiceChips`: one tab stop, the arrows move through it and choose; named in full from 390 px, in words from 300 (measured in Inter, the widest of the theme typefaces, inside the 12 px inset); the legend
-under the plot keeps the pieces that fit its line measured in its own face (`fitLegend` with a measure), so the 285 px Color preset
-still says the size
+under the plot keeps the pieces that fit its line measured in its own face (`fitLegend` with a measure that reads the face at each
+measure, made again when the theme's typeface changes or a font finishes loading), so the 285 px Color preset still says the size
 (*Wave / Parade / Vector / Histogram*, never a cut-off like "Histo"), and below that four icon buttons with the chosen scope's name beside
 them, `kindLook` / `kindOptions`, the full name always in the tooltip) picks waveform / RGB parade / vectorscope / histogram (remembered in
 `localStorage`), drawn on a canvas from `get_scopes`' grids by `scopes-view.ts` (pure, bun-tested: log density, row 0 at the bottom, 75 %
