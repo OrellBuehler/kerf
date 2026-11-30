@@ -14,9 +14,9 @@
 
 	const u = updater;
 
-	/** The body's least height: the tallest of "downloading" and "installed" (with the unsaved warning), so the flow from
-	 *  one to the next does not move the card. */
-	const BODY_MIN_PX = 120;
+	/** The body's least height: the tallest of "downloading" and "installed" (with the unsaved warning on two lines), so
+	 *  the flow from one to the next does not move the card. */
+	const BODY_MIN_PX = 140;
 
 	function fmtBytes(n: number): string {
 		if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;

@@ -1955,7 +1955,7 @@ repeats the title): with an unsaved project the three-button *Save… · Install
 *Details* disclosure, and the AppImage fallback note shows only for a failed install on Linux
 (`isLinux`, `keymap.ts`) — `update-copy.ts`). **The card does not move between available, downloading and installed**: the Modal
 centres it, so the body keeps the tallest height it has had while the dialog is up (a `ResizeObserver` floor, never less than
-`BODY_MIN_PX` = 120, the tallest of downloading and installed-with-the-unsaved-warning) and the footer keeps the buttons' height
+`BODY_MIN_PX` = 140, the tallest of downloading and installed with the unsaved warning on two lines) and the footer keeps the buttons' height
 while the download leaves it empty; its warnings are `Icon`s, not a typed ⚠. The
 dialog auto-opens the first time a given version is seen (remembered under
 `kerf.update.seen` in localStorage) so declining doesn't nag every launch. The
