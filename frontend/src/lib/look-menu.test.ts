@@ -129,13 +129,19 @@ describe('in the clip menu', () => {
 		expect(menuHeight(tidyMenu(clipMenu(menuInput(), none)))).toBeLessThan(640);
 	});
 
-	test('while the proposal is on screen every look row is off with the reason', () => {
-		const menu = tidyMenu(clipMenu(menuInput({ previewing: true }), none));
+	test('while the proposal is on screen the pastes are off with the reason and the copies, which only read, stay on', () => {
+		const look = lookRows(input({ sound: true, audioEffects: 1, soundTargets: 1, chainHeld: true, chainChanges: true, previewing: true }), actions);
+		const menu = tidyMenu(clipMenu(menuInput({ previewing: true, look }), none));
+		const seen: string[] = [];
 		for (const label of ['Look', 'Audio']) {
 			const group = menu.find((i) => i.type === 'submenu' && i.label === label);
 			for (const r of group?.type === 'submenu' ? rowsOf(group.items) : []) {
-				if (/look|audio effects/.test(r.label)) expect([r.label, r.disabled, r.reason]).toEqual([r.label, true, PREVIEW_READ_ONLY_REASON]);
+				if (/^Paste/.test(r.label)) expect([r.label, r.disabled, r.reason]).toEqual([r.label, true, PREVIEW_READ_ONLY_REASON]);
+				else if (/^Copy (look|audio effects)/.test(r.label)) expect([r.label, !!r.disabled]).toEqual([r.label, false]);
+				else continue;
+				seen.push(r.label);
 			}
 		}
+		expect(seen).toEqual(['Copy look', 'Paste look', 'Copy audio effects', 'Paste audio effects']);
 	});
 });

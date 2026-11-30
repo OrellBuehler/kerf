@@ -54,7 +54,7 @@ export interface ClipMenuInput {
 	/** The analysis rows (what has been analysed, and the way to run more), built where the singletons are. */
 	analysis: MenuItem[];
 	/** Copy / Paste look, and Copy / Paste audio effects (`look-menu.ts`): a *Look* group of their own, and the end of the
-	 *  *Audio* group. */
+	 *  *Audio* group. They hold their own pastes while a proposal is on screen (the copies only read, and stay on). */
 	look?: { look: MenuItem[]; audio: MenuItem[] };
 }
 
@@ -177,9 +177,8 @@ export function clipMenu(i: ClipMenuInput, a: ClipMenuActions): MenuItem[] {
 						action: a.sync
 					} satisfies MenuItem
 				]
-			: []),
-		...(i.look?.audio ?? [])
-	]);
+			: [])
+	]).concat(i.look?.audio ?? []);
 
 	const link = hold([
 		{
@@ -307,7 +306,7 @@ export function clipMenu(i: ClipMenuInput, a: ClipMenuActions): MenuItem[] {
 		...group('Audio', 'audio-waveform', audio),
 		sub('Link', 'link', link),
 		sub('Keyframes', 'diamond', keyframes),
-		...group('Look', 'palette', hold(i.look?.look ?? [])),
+		...group('Look', 'palette', i.look?.look ?? []),
 		...group('Fades', undefined, fades),
 		...music,
 		{ type: 'separator' },

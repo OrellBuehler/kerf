@@ -1,9 +1,11 @@
 // The clip menu's look rows — pure. Copy look / Paste look (a look is the picture's colour, grade and video effects,
 // `looks.ts`) go in a *Look* group of their own; Copy audio effects / Paste audio effects go in the menu's *Audio*
 // group, since a look is about the picture and pasting one must not change what footage sounds like. Each row that is
-// off says why, as every row of the clip menu does, and the keys shown are the registry's (`key`).
+// off says why, as every row of the clip menu does, and the keys shown are the registry's (`key`). While the agent's
+// proposal is on screen the pastes are held (`heldForPreview`) and the copies are not: a copy only reads, as Copy does.
 
 import type { MenuItem } from './context-menu.svelte';
+import { heldForPreview } from './menu-items';
 
 /** What the rows are built from: the clicked clip, what is held to paste, and what a paste would act on (the whole
  *  selection when the clicked clip is in it). */
@@ -23,6 +25,8 @@ export interface LookMenuInput {
 	chainChanges: boolean;
 	/** The key an action has in the registry (`settings.shortcut`); empty for none. */
 	key: (actionId: string) => string;
+	/** The agent's proposal is on screen, read-only: the pastes are off with the reason, the copies stay on. */
+	previewing?: boolean;
 }
 
 export interface LookMenuActions {
@@ -55,13 +59,18 @@ export function lookRows(i: LookMenuInput, a: LookMenuActions): { look: MenuItem
 						reason: i.picture ? undefined : 'A sound has no look to copy',
 						action: a.copyLook
 					},
-					{
-						label: pasteLookLabel(i.lookTargets),
-						icon: 'clipboard',
-						shortcut: i.key('edit.pasteLook') || undefined,
-						...pasteLookOffer(i),
-						action: a.pasteLook
-					}
+					...heldForPreview(
+						[
+							{
+								label: pasteLookLabel(i.lookTargets),
+								icon: 'clipboard',
+								shortcut: i.key('edit.pasteLook') || undefined,
+								...pasteLookOffer(i),
+								action: a.pasteLook
+							}
+						],
+						!!i.previewing
+					)
 				]
 			: [];
 	const chainOff = !i.chainHeld
@@ -84,13 +93,18 @@ export function lookRows(i: LookMenuInput, a: LookMenuActions): { look: MenuItem
 						reason: !i.sound ? 'This clip plays no sound of its own' : i.audioEffects === 0 ? 'This clip has no audio effects' : undefined,
 						action: a.copyAudioEffects
 					},
-					{
-						label: i.soundTargets > 1 ? `Paste audio effects onto ${i.soundTargets} clips` : 'Paste audio effects',
-						icon: 'clipboard',
-						disabled: chainOff !== undefined,
-						reason: chainOff,
-						action: a.pasteAudioEffects
-					}
+					...heldForPreview(
+						[
+							{
+								label: i.soundTargets > 1 ? `Paste audio effects onto ${i.soundTargets} clips` : 'Paste audio effects',
+								icon: 'clipboard',
+								disabled: chainOff !== undefined,
+								reason: chainOff,
+								action: a.pasteAudioEffects
+							}
+						],
+						!!i.previewing
+					)
 				]
 			: [];
 	return { look, audio };
