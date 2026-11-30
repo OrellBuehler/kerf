@@ -353,7 +353,9 @@ impl Planner {
                 || clip.rotation_turns()
                 || clip.property_keys(Property::Opacity).iter().any(|k| k.value < 1.0)
                 || clip.effects.iter().any(VideoEffect::produces_alpha)
-                || clip.mask.is_some();
+                || clip.mask.is_some()
+                // (A stretch that moves is drawn on a padded `yuva420p` frame, a route nothing measured.)
+                || clip.stretch_moves();
             let needs_alpha = unmeasured_route || fx.xfade_in > 0.0;
             // (A moving still the export takes through its own route is not placed: `perspective` draws it into the frame, and its chain
             // ends in the delivery's format like a plain clip's — the engine's `placed = placement_animated() && still_motion.is_none()`.)
@@ -433,6 +435,7 @@ impl Planner {
                             && still.is_some(),
                         places: clip.placement_animated(),
                         behaves: clip.has_behaviors(),
+                        stretches: clip.stretch_moves(),
                     },
                 ),
                 still,
@@ -1181,6 +1184,69 @@ mod tests {
 
     fn has(why: &[Unsupported], pick: Gone) -> bool {
         why.iter().any(pick)
+    }
+
+    /// A stretch (width and height scaled apart) is drawn by FFmpeg: every frame of a stretched layer is refused with
+    /// its own reason, in a still and in an export frame, whatever the caps say they draw, a stretch that moves even at
+    /// a frame where it samples to 1, 1; keys that hold it at 1 throughout draw nothing and refuse nothing.
+    #[test]
+    fn a_stretched_layer_is_ffmpegs_with_a_reason_of_its_own() {
+        use crate::model::{Property, PropertyKey};
+        let a = asset();
+        let assets = std::slice::from_ref(&a);
+        let generous = GpuCaps {
+            motion: true,
+            placement: true,
+            keyed_zoom: true,
+            ..GpuCaps::A0
+        };
+        let stretch = |why: &[Unsupported]| {
+            why.iter()
+                .filter(|u| matches!(u, Unsupported::Stretch(l) if l.index == 0))
+                .count()
+        };
+        let reasons = |edit: &dyn Fn(&mut Clip), mode: PlanMode, t: f64, caps: &GpuCaps| {
+            let mut c = make_clip(a.id, 0.0, 4.0, 0.0);
+            edit(&mut c);
+            let tl = single(vec![c]);
+            planner(&tl, assets, mode, &opts(30.0)).at(t).unwrap().size_free_reasons(caps)
+        };
+        let moving =
+            |c: &mut Clip| c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(2.0, 2.0)]);
+        let cases: [(&str, &dyn Fn(&mut Clip)); 3] = [
+            ("static", &|c: &mut Clip| c.transform.scale_y = 0.8),
+            ("keyed and held", &|c: &mut Clip| {
+                c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.5), PropertyKey::new(2.0, 1.5)])
+            }),
+            ("moving", &moving),
+        ];
+        for (name, edit) in cases {
+            for mode in [PlanMode::Still, PlanMode::Motion] {
+                for caps in [&GpuCaps::A0, &generous] {
+                    let why = reasons(edit, mode, 1.0, caps);
+                    assert_eq!(stretch(&why), 1, "{name} {mode:?}: {why:?}");
+                }
+            }
+        }
+        // At its first frame the moving stretch samples to 1, 1: still the export's frame and FFmpeg's.
+        let why = reasons(&moving, PlanMode::Motion, 0.0, &generous);
+        assert_eq!(stretch(&why), 1, "{why:?}");
+        let refusal = why.iter().find(|u| u.kind() == "stretch").unwrap();
+        assert_eq!(refusal.layer(), Some(0));
+        assert!(!refusal.frame_wide());
+        assert!(refusal.to_string().contains("non-uniform scale"), "{refusal}");
+        // Keys at 1 throughout, and the plain clip: nothing.
+        let neutral =
+            |c: &mut Clip| c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(2.0, 1.0)]);
+        assert_eq!(stretch(&reasons(&neutral, PlanMode::Motion, 1.0, &generous)), 0);
+        assert!(reasons(&|_| {}, PlanMode::Still, 1.0, &GpuCaps::A0).is_empty());
+        // The sampled pose carries the stretch the still draws.
+        let mut c = make_clip(a.id, 0.0, 4.0, 0.0);
+        moving(&mut c);
+        let tl = single(vec![c]);
+        let plan = planner(&tl, assets, PlanMode::Still, &opts(30.0)).at(1.0).unwrap();
+        assert!((plan.layers[0].transform.scale_x - 1.5).abs() < 1e-9);
+        assert!(plan.layers[0].animated.is_some_and(|a| a.stretches));
     }
 
     #[test]
