@@ -217,8 +217,8 @@ function measure(raw: string, src: string, where: string): number {
 	if (table) {
 		const decl = new RegExp(`const ${table}\\b[^=]*=\\s*\\{([\\s\\S]*?)\\n\\t?\\};`).exec(src);
 		if (!decl) throw new Error(`${where}: {${expr}} — ${table} is not declared in the file; ${HOW}`);
-		const lits = [...decl[1].matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)].map((m) => (m[1] ?? m[2]).length);
-		return Math.max(0, ...lits);
+		const literals = [...decl[1].matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)].map((m) => (m[1] ?? m[2]).length);
+		return Math.max(0, ...literals);
 	}
 	throw new Error(`${where}: {${expr}} cannot be measured — ${HOW}`);
 }
@@ -282,8 +282,8 @@ function nowRunsIn(file: string): string[] {
 		let text = '';
 		let at = 0;
 		for (const b of braces(body)) {
-			const lits = [...b.expr.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)].map((l) => l[1] ?? l[2]);
-			text += body.slice(at, b.start) + (/^[#:/@]/.test(b.expr) ? '\u0000' : lits.sort((a, z) => z.length - a.length)[0] ?? '');
+			const literals = [...b.expr.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)].map((l) => l[1] ?? l[2]);
+			text += body.slice(at, b.start) + (/^[#:/@]/.test(b.expr) ? '\u0000' : literals.sort((a, z) => z.length - a.length)[0] ?? '');
 			at = b.end + 1;
 		}
 		text += body.slice(at);
