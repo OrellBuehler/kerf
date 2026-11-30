@@ -384,6 +384,16 @@ class WorkspaceState {
 		api.addPanel({ ...base, position: anchor ? { referenceGroup: anchor, direction: side ?? 'right' } : side ? { direction: side } : undefined });
 	}
 
+	/** Bring an open panel to the front of its group, unless `keep` is a tab of the same group: that would hide it (a library
+	 *  tile that brings the Inspector forward must not take the library away when the two share a group). A closed panel is
+	 *  left closed and a window of its own is not raised: this is a courtesy, not a request to show. */
+	surface(id: PanelId, keep: PanelId) {
+		const panel = this.#api?.getPanel(id);
+		if (!panel || popout.isDetached(id)) return;
+		if (this.#api?.getPanel(keep)?.group === panel.group) return;
+		panel.api.setActive();
+	}
+
 	/** The groups in the band `group` is in — side by side (`wide`) or one over another — and how big each is along it. */
 	#band(api: DockviewApi, group: string, wide: boolean): Array<{ id: string; size: number }> {
 		const ref = api.groups.find((g) => g.id === group)?.element.getBoundingClientRect();
