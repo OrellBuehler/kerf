@@ -894,11 +894,18 @@ pub(crate) fn scale_jump(a: &Clip, b: &Clip) -> f64 {
     (a.transform.scale - b.transform.scale).abs() / a.transform.scale.abs().max(1e-6)
 }
 
-/// How far the picture's stretch changes across a cut, on the axis it changes most, as a fraction of the outgoing
-/// clip's: judged as the zoom is ([`scale_jump`]), so a stretch is a punch-in at the same [`PUNCH_IN_SCALE`].
-pub(crate) fn stretch_jump(a: &Clip, b: &Clip) -> f64 {
-    let ((ax, ay), (bx, by)) = (a.transform.stretch(), b.transform.stretch());
-    ((ax - bx).abs() / ax).max((ay - by).abs() / ay)
+/// How far the picture's drawn size changes across a cut, on the axis it changes most, as a fraction of the
+/// outgoing clip's: the zoom times that axis's stretch (`scale * scale_x`, `scale * scale_y`), so a zoom and a
+/// stretch are judged together at [`PUNCH_IN_SCALE`] (two that cancel are the same framing; two that add up are a
+/// punch-in neither is alone). Without a stretch it is [`scale_jump`] to the bit.
+pub(crate) fn size_jump(a: &Clip, b: &Clip) -> f64 {
+    let size = |c: &Clip| {
+        let (x, y) = c.transform.stretch();
+        (c.transform.scale * x, c.transform.scale * y)
+    };
+    let jump = |from: f64, to: f64| (from - to).abs() / from.abs().max(1e-6);
+    let ((ax, ay), (bx, by)) = (size(a), size(b));
+    jump(ax, bx).max(jump(ay, by))
 }
 
 /// Whether the framing changes across a cut — a punch-in, a move, a stretch, a keyed zoom or a new 360
@@ -907,7 +914,7 @@ pub(crate) fn stretch_jump(a: &Clip, b: &Clip) -> f64 {
 fn reframed(a: &Clip, b: &Clip) -> bool {
     let keyed = |c: &Clip| Property::TRANSFORM.iter().chain(&Property::STRETCH).any(|p| c.is_keyed(*p));
     let (ta, tb) = (&a.transform, &b.transform);
-    let scale = scale_jump(a, b).max(stretch_jump(a, b));
+    let scale = size_jump(a, b);
     let moved = [
         (ta.pos_x, tb.pos_x),
         (ta.pos_y, tb.pos_y),
@@ -1296,7 +1303,39 @@ mod tests {
                 "{x} {y}"
             );
         }
-        assert!((stretch_jump(&Clip::new(a.id, 0.0, 1.0, 0.0), &stretched(1.0, 0.5).tracks[0].clips[1]) - 0.5).abs() < 1e-12);
+        assert!((size_jump(&Clip::new(a.id, 0.0, 1.0, 0.0), &stretched(1.0, 0.5).tracks[0].clips[1]) - 0.5).abs() < 1e-12);
+        // The zoom and the stretch are one size: a zoom and a stretch each under a punch-in that add up past one
+        // are a punch-in (5 % and 5 % make the picture 10.25 % wider), and a zoom the stretch takes back on both
+        // axes is the same framing, so the jump cut it hid is said.
+        let sized = |scale: f64, x: f64, y: f64| {
+            let mut t = jump(1.0, scale);
+            t.tracks[0].clips[1].transform.scale_x = x;
+            t.tracks[0].clips[1].transform.scale_y = y;
+            t
+        };
+        assert!(found(&inputs(sized(1.05, 1.05, 1.0), vec![a.clone()], vec![]), Check::JumpCut).is_empty());
+        assert!(found(&inputs(sized(1.05, 1.0, 1.05), vec![a.clone()], vec![]), Check::JumpCut).is_empty());
+        for (scale, x, y) in [(1.1, 1.0 / 1.1, 1.0 / 1.1), (0.5, 2.0, 2.0), (1.04, 1.03, 1.0)] {
+            assert_eq!(
+                found(&inputs(sized(scale, x, y), vec![a.clone()], vec![]), Check::JumpCut).len(),
+                1,
+                "{scale} {x} {y}"
+            );
+        }
+        // The outgoing clip zoomed, the incoming one stretched to the same size: the same framing.
+        let mut same = jump(1.0, 1.0);
+        same.tracks[0].clips[0].transform.scale = 1.2;
+        (
+            same.tracks[0].clips[1].transform.scale_x,
+            same.tracks[0].clips[1].transform.scale_y,
+        ) = (1.2, 1.2);
+        assert_eq!(found(&inputs(same, vec![a.clone()], vec![]), Check::JumpCut).len(), 1);
+        // With no stretch on either side the size is the zoom, judged as it always was, to the bit.
+        for (from, to) in [(1.0, 1.15), (1.0, 1.0), (1.2, 1.1), (0.3, 1.7), (1e-9, 2.0), (1.0, 1.0799)] {
+            let (mut x, mut y) = (Clip::new(a.id, 0.0, 1.0, 0.0), Clip::new(a.id, 1.0, 2.0, 1.0));
+            (x.transform.scale, y.transform.scale) = (from, to);
+            assert_eq!(size_jump(&x, &y).to_bits(), scale_jump(&x, &y).to_bits(), "{from} {to}");
+        }
         let mut keyed = jump(1.0, 1.0);
         keyed.tracks[0].clips[1].set_property_keys(
             Property::ScaleY,
