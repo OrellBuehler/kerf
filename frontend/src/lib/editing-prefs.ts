@@ -10,6 +10,9 @@ export interface EditingPrefs {
 	still_seconds: number;
 	/** How long a new title lasts, seconds. */
 	title_seconds: number;
+	/** In the Color and Motion workspaces, selecting a clip the playhead is not on puts the playhead on its first frame
+	 *  (`playhead-park.ts`); elsewhere a click only ever selects. */
+	park_playhead: boolean;
 }
 
 /** `DEFAULT_IMAGE_DURATION` in kerf-core: a still is five seconds long until said otherwise. */
@@ -19,7 +22,8 @@ export const DEFAULT_TITLE_SECONDS = 3;
 export const DEFAULT_EDITING: EditingPrefs = {
 	snap: true,
 	still_seconds: DEFAULT_STILL_SECONDS,
-	title_seconds: DEFAULT_TITLE_SECONDS
+	title_seconds: DEFAULT_TITLE_SECONDS,
+	park_playhead: true
 };
 
 /** The range the length fields take. */
@@ -39,7 +43,8 @@ export function parseEditing(raw: unknown): EditingPrefs {
 	return {
 		snap: typeof o.snap === 'boolean' ? o.snap : DEFAULT_EDITING.snap,
 		still_seconds: clampSeconds(o.still_seconds, DEFAULT_EDITING.still_seconds),
-		title_seconds: clampSeconds(o.title_seconds, DEFAULT_EDITING.title_seconds)
+		title_seconds: clampSeconds(o.title_seconds, DEFAULT_EDITING.title_seconds),
+		park_playhead: typeof o.park_playhead === 'boolean' ? o.park_playhead : DEFAULT_EDITING.park_playhead
 	};
 }
 

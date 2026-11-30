@@ -32,6 +32,9 @@
 	import { applySvgSource, changePreset, convertToCustom, svgPresetInfos } from '#lib/title-actions';
 	import { copyKeyframesOf, pasteKeyframesOnto, report } from '#lib/ops';
 	import { keyframeOffer } from '#lib/keyframe-copy';
+	import { copyLook, lookSelection, pasteLook } from '#lib/look-ops';
+	import { pasteLookLabel, pasteLookOffer } from '#lib/look-menu';
+	import { planLook } from '#lib/looks';
 	import { SVG_PRESETS, svgDisplayName, takesParam } from '#lib/svg-titles';
 	import { tick, untrack } from 'svelte';
 	import { needsCrop } from '#lib/smart-crop';
@@ -536,15 +539,27 @@
 			else if (audio > was.audio) reveal('audio-effects');
 		});
 	});
-	/** Open a section of the clip's Inspector and bring it into view. */
+	/** Open a section of the clip's Inspector and bring it into view — down to its last effect, the one just added, when
+	 *  the section is taller than the panel. */
 	function reveal(id: string) {
 		void tick().then(() => {
 			const section = scroller?.querySelector<HTMLDetailsElement>(`details[data-section="${id}"]`);
 			if (!section) return;
 			revealSection(section);
 			section.scrollIntoView({ block: 'nearest' });
+			const rows = section.querySelectorAll<HTMLElement>('[data-fx-row]');
+			rows[rows.length - 1]?.scrollIntoView({ block: 'nearest' });
 		});
 	}
+
+	// Copy look / Paste look, at the head of the Color section: the same as the clip menu's (`look-ops.ts`) — a paste goes
+	// on every selected clip with a picture, as one change.
+	const lookPaste = $derived.by(() => {
+		const targets = lookSelection();
+		const held = ui.lookClipboard;
+		const offer = pasteLookOffer({ lookHeld: !!held, lookTargets: targets.length, lookChanges: !!held && planLook(held, targets).edits.length > 0 });
+		return { ...offer, label: pasteLookLabel(targets.length) };
+	});
 
 	// ---- animated SVG titles ---------------------------------------------------------------
 	// The artwork is the engine's; this edits the title around it (timing, placement, a preset's
@@ -955,7 +970,7 @@
 )}
 	<InspectorSection title={title} summary={count(items.length, 'effect')}>
 	{#each items as e, i (i)}
-		<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 0">
+		<div data-fx-row style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 0">
 			<span
 				style="font-size:12px;color:var(--text-secondary);text-transform:capitalize;width:70px;flex:none"
 				>{String(e.type).replace('_', ' ')}</span
@@ -1771,6 +1786,20 @@
 				</InspectorSection>
 	{:else if id === 'color'}
 				<InspectorSection title="Color" summary={colorSummary(clip, col)}>
+				<div data-look-actions style="display:flex;align-items:center;gap:6px;margin:2px 0 6px">
+					<span class="k-overline" style="flex:1">Look</span>
+					<Btn size="sm" icon="palette" title={settings.tip('Copy look', 'edit.copyLook', 'This clip’s color, grade and video effects, to paste onto other clips')} onclick={() => copyLook(clip.id)}
+						>Copy look</Btn
+					>
+					<Btn
+						size="sm"
+						icon="clipboard"
+						disabled={lookPaste.disabled}
+						pending={editor.locked}
+						title={lookPaste.reason ?? settings.tip(lookPaste.label, 'edit.pasteLook', 'The copied color, grade and video effects, as one change')}
+						onclick={() => void pasteLook()}>{lookPaste.label}</Btn
+					>
+				</div>
 				{@render rangeRow('Brightness', col.brightness, { min: -1, max: 1, step: 0.05, neutral: DEFAULT_COLOR.brightness }, (v, at) => setCol({ brightness: v }, at), 'brightness', liveCol((v) => ({ brightness: v })))}
 				{@render rangeRow('Contrast', col.contrast, { min: 0, max: 4, step: 0.05, neutral: DEFAULT_COLOR.contrast }, (v, at) => setCol({ contrast: v }, at), 'contrast', liveCol((v) => ({ contrast: v })))}
 				{@render rangeRow('Saturation', col.saturation, { min: 0, max: 3, step: 0.05, neutral: DEFAULT_COLOR.saturation }, (v, at) => setCol({ saturation: v }, at), 'saturation', liveCol((v) => ({ saturation: v })))}

@@ -95,6 +95,14 @@ describe('reading a title colour', () => {
 		for (const t of ['', '  ', 'grey', 'rebeccapurple', 'white@', 'white@x', 'white@2', 'white@1e-1', '#fff', null, undefined])
 			expect(parseColor(t as string), String(t)).toBeNull();
 	});
+
+	test('a word every object has is no colour name: the table is read for its own names only', () => {
+		for (const t of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'Constructor@0.5']) {
+			expect(validColor(t), t).toBe(false);
+			expect(parseColor(t), t).toBeNull();
+			expect(typedColor('white', t), t).toBe(t);
+		}
+	});
 });
 
 describe('the alpha byte', () => {

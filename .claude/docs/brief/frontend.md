@@ -180,10 +180,26 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - A state is a round pill with a mark, an attribute (360, voiceover, uses) a square neutral label without one; a bin row is a
   `binrow` size container and under 240 px of content draws one merged state pill and a film-mark use count, so it keeps its height
   (`bin-status.ts`; `A state is a round pill with a mark`).
-- Effects / Transitions / Audio tabs act on the selected clip, say why they are off, own no value; presets in
-  `effect-presets.ts`; `Reset` is a ghost `Btn` on the heading line, never a chip
-  (`say why they are off when none is`).
-- One place per action: the Inspector tunes and creates nothing; the Library adds; the timeline places and
+- Transitions act on the selected clip; Effects and Audio on every selected clip they fit, as one revision (`look-ops.ts`);
+  all say why they are off, own no value; presets in `effect-presets.ts`; `Reset` is a ghost `Btn` on the heading line, never a
+  chip (`say why they are off when nothing`).
+- Looks on a selection: a look is colour numbers + grade + video effects (never sound); a chip, Reset, a tile, Paste look or a
+  saved look goes on every picture selected (`lookTargets` = `clipBlocks`' rule) as ONE `editor.applyEdits` revision writing only
+  what differs, nothing for a clip that has it; more ops than `MAX_EDITS` is refused first in words with a clip count that always fits (`planTooBig`); a chip is lit
+  when every target has it; Reset = the colour numbers only (as *Reset color*; grade, LUT, effects stay). A LUT file a clip lacks
+  cannot ride a batch (`apply_edits` refuses `lut_path`): the rest goes on and one warning names the file and how many clips it was left off instead of the success
+  line (`lutNotice`). Copy / Paste look (clip menu `Look ›`, Inspector Color head, `edit.copyLook` / `edit.pasteLook` ⌘⌥C / ⌘⌥V)
+  copy a value (`ui.lookClipboard`; a copy works during a proposal preview from the clip menu or its key — the Inspector is inert
+  then —, pastes are held); audio effects have their own pair in
+  `Audio ›` (`ui.audioFxClipboard`). Saved looks are `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40 looks,
+  ≤ 32 effects, bad chroma colours dropped, names tidied, ≤ 24, not a built-in's), read once and written through like the
+  workspaces; saved chips are `pending`, never natively disabled, so their menu (Rename / Delete, Undo on the toast) stays
+  reachable. `ui.lookOffPlayhead` / `selectionOffPlayhead` / `goToClip` are for the canvas package's Preview chip
+  (`**Looks on a selection**`).
+- A tile brings an open Inspector to the front of its group (`workspace.surface`: never when it shares the library's group,
+  never raising a window) and the reveal scrolls to the added effect's row (`data-fx-row`) (`not only its section`).
+- One place per action: the Inspector tunes and creates nothing (its Color head's Copy / Paste look carry a look, none of the
+  library's); the Library adds; the timeline places and
   trims; the menu bar keeps the common adds reachable; the styled titles, caption look and templates are the
   Titles tab's alone; `panels-polish.test.ts` holds it
   (`The Inspector is about the selection and creates nothing`; `are the Titles tab's alone`).
@@ -1066,7 +1082,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `settings-index.ts` lists every row id with search words; `settings-index.test.ts` fails on an unfindable
   row or unanswered entry; every control is wired end to end (`every control is wired end to end`).
 - Editing defaults are one opaque `Settings.editing` object (`editing-prefs.ts`, read field by field and
-  clamped); `placementOut(asset, still_seconds)` is the source end of every single placement; Append all is
+  clamped; `park_playhead` is the Color / Motion parking); `placementOut(asset, still_seconds)` is the source end of every single placement; Append all is
   the backend's `concatenate` and keeps its default (`never trusted`). Analysis switches (`auto_analysis`)
   also decide what an agent's `analyze_asset` runs with no steps.
 - Agent section: `agent_review` off asks (task work lands too; a waiting proposal stays; `reviewOffNote` never
@@ -1139,6 +1155,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 ## api.ts bridge, harness mirrors, bridges
 
+- What the page hands a harness setter is copied at the boundary (`fromPage`): a list from a clip on screen holds `$state` proxies
+  `structuredClone` cannot copy (`what the page hands a harness setter`).
 - Outside Tauri `api.ts` answers from a seeded in-memory sample with working local ops; frames are `null`;
   `data.ts` keeps only `STATUS_MAP` / `PRESETS` presentation bits and all project data comes from the real
   backend; harness flags (`?empty=1` has a working Import: the next sample file per press, all of them with `?import=all`; `?analysis=failed` fails one analysis step): `?staged=1`, `?empty=1`, `?slow=1`, `?music=1`, `?missing=1`, `?tags=1`,

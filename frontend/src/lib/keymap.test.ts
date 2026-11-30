@@ -598,6 +598,18 @@ describe('the default keys are the ones the editor always had', () => {
 		expect(matchAction(ev('r', { alt: true }), b)).toBeNull();
 		expect(matchAction(ev('z', { ctrl: true, alt: true }), b)).toBeNull();
 	});
+
+	test('a look is copied and pasted with ⌥ added to copy and paste, as Paste Attributes / Paste Effects are elsewhere', () => {
+		for (const p of PLATFORMS) {
+			const b = resolveBindings(emptyOverrides(), p);
+			expect(matchAction(ev('c', { ...primary(p), alt: true }), b)).toBe('edit.copyLook');
+			expect(matchAction(ev('v', { ...primary(p), alt: true }), b)).toBe('edit.pasteLook');
+			// A Mac's Option types another letter; the key's own is what counts.
+			if (p === 'mac') expect(matchAction(ev('√', { ...primary(p), alt: true }, 'KeyV'), b)).toBe('edit.pasteLook');
+			expect(matchAction(ev('c', primary(p)), b)).toBe('edit.copy');
+			expect(matchAction(ev('v', primary(p)), b)).toBe('edit.paste');
+		}
+	});
 });
 
 // ---- resolving, matching, conflicts --------------------------------------------
@@ -1041,6 +1053,8 @@ describe('keys that act once per press', () => {
 			'edit.cut',
 			'edit.paste',
 			'edit.duplicate',
+			'edit.copyLook',
+			'edit.pasteLook',
 			'edit.split',
 			'edit.splitAll',
 			'edit.lift',
@@ -1210,6 +1224,8 @@ describe('no key is hard-coded outside the registry', () => {
 			'lib/components/editor/DopeGraph.svelte',
 			'lib/components/editor/DopeSheet.svelte',
 			'lib/components/editor/EasingPopover.svelte',
+			// A saved look's name field: Enter names it, Escape keeps the name it had.
+			'lib/components/editor/EffectsTab.svelte',
 			'lib/components/editor/FaderMeter.svelte',
 			'lib/components/editor/FitMusicDialog.svelte',
 			'lib/components/editor/GradeField.svelte',

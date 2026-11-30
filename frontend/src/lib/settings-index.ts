@@ -112,6 +112,7 @@ export const ENTRIES: readonly SettingEntry[] = [
 	e('theme-file', 'appearance', 'Import and export a theme', 'import', 'export', 'json', 'share', 'file'),
 
 	e('snap-default', 'editing', 'Snapping at launch', 'snap', 'magnet', 'magnetic', 'edges', 'playhead', 'default'),
+	e('park-playhead', 'editing', 'Move the playhead to the clip you select in Color and Motion', 'playhead', 'select', 'selection', 'click', 'color', 'motion', 'grade', 'preview', 'scopes', 'jump', 'park'),
 	e('still-length', 'editing', 'Length of a still image', 'image', 'photo', 'picture', 'seconds', 'duration', 'default'),
 	e('title-length', 'editing', 'Length of a new title', 'text', 'caption', 'seconds', 'duration', 'default'),
 	e('ask-tags', 'editing', 'Ask for tags after importing', 'tag', 'tags', 'label', 'import', 'prompt', 'dialog', 'metadata', 'location', 'ask'),

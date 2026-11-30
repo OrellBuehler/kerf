@@ -42,6 +42,7 @@ import {
 	type Step
 } from './edit-points';
 import { gapPoint, planGapClose, type Gap } from './gaps';
+import { parkTime } from './playhead-park';
 import { cutAllLanes, cutAllSaid, cutAllWhy, gapSaid, planMarkedRange, rangeSaid, type Said } from './range-edit-ui';
 import { NOTHING_TO_REDO, NOTHING_TO_UNDO, burstLine, headSeq, isEndOfHistory, nextBurst, redoLabel, undoLabel, type Burst } from './undo-feedback';
 import type { BehaviorKind, MotionPreset, SplitSide } from './types';
@@ -625,9 +626,23 @@ function selectTo(id: string, step: Step | 'at', extend: boolean): void {
 		else editor.selectClips(withLinkPartners(editor.timeline, [...editor.selectedClipIds, id]), id);
 	} else {
 		editor.selectClip(id);
+		parkPlayheadOn(id);
 	}
 	void editor.select(clip.asset_id);
 	ui.revealClip(id);
+}
+
+/** A plain selection of a clip — a click that never became a drag (Alt's, which selects the clip without its partners,
+ *  included), a right-click that selects it, the select keys — in a workspace that parks the playhead (Color, Motion;
+ *  `playhead-park.ts`), and entering one of those with a clip selected: with the playhead off the clip, it goes to the
+ *  clip's first frame, so what the Preview and the scopes show is the clip being graded or animated. Never while playing
+ *  (a selection must not jump the play), anywhere else, or with Settings › Editing's switch off: a click selects and nothing
+ *  more. */
+export function parkPlayheadOn(clipId: string): void {
+	if (ui.playing) return;
+	const clip = editor.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+	if (!clip) return;
+	if (parkTime(clip, ui.time, settings.workspaces.active, settings.editing.park_playhead) !== null) ui.goToClip(clipId);
 }
 
 /** **Select the clip at the playhead** (D): the topmost, and pressed again the next one down the stack. */
