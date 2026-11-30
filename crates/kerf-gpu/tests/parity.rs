@@ -5859,7 +5859,7 @@ fn masks_cut_a_layer_to_a_shape() {
         c.set_property_keys(
             kerf_core::Property::Opacity,
             vec![kerf_core::PropertyKey::new(0.0, 0.0), kerf_core::PropertyKey::new(1.0, 1.0)],
-        )
+        );
     };
     check(
         "mask/letterboxed 9:16, keyed at the identity pose",

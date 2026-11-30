@@ -480,7 +480,7 @@ fn run(dir: &Path, case: &Case) -> Measured {
     });
     let mut tl = timeline_of(tracks);
     tl.format = Some(Delivery::new(FRAME.0, FRAME.1, case.fit));
-    let assets = [wide.clone(), same.clone(), blue.clone()];
+    let assets = [wide, same, blue];
     let opts = options(case.fit);
     let k = (case.t * FPS).round() as usize;
     let exported = export_frame(&tl, &assets, &opts, dir, case.name, k);

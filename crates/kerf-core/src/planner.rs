@@ -66,9 +66,7 @@ use crate::error::{Error, Result};
 use crate::frame_pick::{FpsPick, Pick};
 use crate::layer_geometry::Keyed;
 use crate::media::{MediaResolver, OriginalMedia, SourceMedia};
-use crate::model::{
-    bt709_labels, Asset, FitOrder, Hdr, Projection, Property, StreamInfo, StreamKind, TextOverlay, Timeline, VideoEffect,
-};
+use crate::model::{bt709_labels, Asset, Hdr, Projection, Property, StreamInfo, StreamKind, TextOverlay, Timeline, VideoEffect};
 use crate::plan_caps::{GpuCaps, LayerRef};
 use crate::plan_svg::{PlanSvg, SvgTitle};
 use crate::render_plan::{
@@ -1124,7 +1122,9 @@ mod tests {
     use super::*;
     use crate::clip_timing::FadeTint;
     use crate::engine::test_support::{make_clip, single, test_asset, timeline_of, video_stream, video_track};
-    use crate::model::{Clip, Color, Delivery, Fit, Framing, Keyframe, Mask, Track, Transform, Transition, TransitionKind};
+    use crate::model::{
+        Clip, Color, Delivery, Fit, FitOrder, Framing, Keyframe, Mask, Track, Transform, Transition, TransitionKind,
+    };
     use crate::plan_caps::{EffectKinds, GpuCaps, TenBitKinds, Unsupported};
     use crate::render_plan::active_video_clips;
     use crate::render_plan::RenderPlan;
