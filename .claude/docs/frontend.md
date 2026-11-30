@@ -1357,9 +1357,12 @@ way to them — it was a button per line plus an × per line): ↑ ↓ take the 
 selection, Shift extends (a line at a time from the anchor, a whole line staying whole), Enter moves the playhead to the selection,
 Escape lets it go; Delete, Select all and Copy are whatever keys `edit.delete` / `edit.rippleDelete`, `edit.selectAll` and
 `edit.copy` are bound to (`listIntent` asks `settings.actionFor`) and are taken before the page sees them (Copy with nothing
-selected too: it is not the timeline's from here). A pointer-pressed × / Restore / Cut gives the focus back
-(`e.detail > 0`), or Space (play) pressed it again. The option is named by `aria-labelledby` (its time and words), not by
-the buttons in it; the bar's count is a polite live region. **A selection is cut as ONE
+selected too: it is not the timeline's from here). The panel's buttons never take the focus from a press (`onmousedown`
+`preventDefault`, the line or the list's tab stop focused instead; pressed from the keys, the bar's give it back to the list):
+a × that kept it was pressed again by Space (play) — also after a press slid off it, which fires no click — and one that blurred
+handed the next Delete or arrow to the timeline. The option is named by `aria-labelledby` (its time and words), not by
+the buttons in it; the selection's count is a polite live region mounted all along (inside the bar it came and went with
+the selection, so its first words were never announced). **A selection is cut as ONE
 revision** (`planCut` → `editor.applyEdits`): each run of selected pieces (a line the filter hides ends a run) is one source span
 from its first word's start to its last word's end — the pauses inside it go, those either side stay — and every part of it on the
 timeline is a `cut_clip_range` of one clip that shows it, the first by track, then time, its linked partners losing the same
@@ -1369,25 +1372,39 @@ on A1 left the b-roll on V1 standing behind a gap. The ops run latest on the tim
 its clip's id and no op needs a `"$K"` reference; it is one op per clip a run touches, so only a selection over more than
 `MAX_EDITS` (300, `MAX_USER_OPS`) pieces of the cut is refused, before asking, as is one on a locked track. The plan's spans are
 `ui.transcriptSpans` while something is selected, cleared when the panel goes. Everything that looks clips up reads one
-`indexClips` per timeline (clips by footage start for halving, link groups, each track's last unlinked clip); the plan
+`indexClips` per timeline (clips by footage start for halving, link groups); the plan
 subtracts only the stretches a part overlaps — the first version re-scanned every clip per part and per partner, 226–498 ms a
 timeline change on 2,000 lines over 600 linked pairs, now a few ms (`a long transcript` in the test bounds it loosely).
 **What is gone is struck through word by word** (`goneTokens`: no clip of the asset shows more than `SHOWN_EPS` = 1e-6 s of it
 — `clipShowing` holds the same — because a linked partner's piece comes out of a cut at `0.30000000000000004` or
 `4.899999999999999`, and with "any overlap" the last cut word stayed unstruck and read "1 word · 0.0 s").
-**Restore is offered only where it is exactly the cut undone** (`restorePlans`, once per timeline): two clips of the asset side by side on one
-track with no gap, at one forward speed with no ramp, the track unlocked, whose footage stops at `x` and starts again at `y`
-(a seam, as `cut_clip_range` leaves it); every token overlapping `(x, y)` is gone and they are one run; and the ripple moves
-nothing the cut did not — each linked partner of the clip before shares its edge (1 ms), has the partner of the clip after
-right behind it, and its track has no unlinked clip after that edge (the cut moved only linked clips there; a rippling trim
-moves every one: music on A1 at 14.00 went to 20.65). It is one rippling `trim` of the clip before to `y`, and puts back the
-whole cut — from any of its lines, the line's Restore says so when the cut was more than the line. Footage never in the cut,
-pieces moved apart, a trim that left a gap, an unlinked clip after a partner: no Restore (the first version offered one by
-"a clip ends in the pause before the run" and put footage in the wrong clip, pushed b-roll, and offered it on lines that were
-never in the cut). Not covered, and Undo is the way back: reversed or ramped clips, a cut made by naming a clip on a later
-track (a cut named on A1 leaves V1's unlinked clips standing, which a trim on V1 cannot tell from a closed-up V1), and
-anything moved since. A core op re-inserting a cut span into the clip it came from (with the tracks the cut closed) would
-cover those. The filter
+**Restore is offered only where it is exactly the cut undone** — with two exceptions, below (`restorePlans`, once per
+timeline). A **seam**: two clips of the asset side by side on one track with no gap, the track unlocked, whose footage stops at
+`x` and starts again at `y`; they must be **two pieces of one clip** (`pieces`): the marks `cut_clip_range` leaves (no fade out on
+the first, no fade in or transition on the second), one forward speed, no animation (keyframes, channels, behaviours, an animated
+reframe, a ramp: the cut re-times them on the tail), and otherwise equal in every field but id, link, footage window, start,
+fades and transition — a split into a clip of another volume, scale or transition is two clips, and growing the first over the
+cut played the second's footage in the first's look and moved its transition (a fuzz found 194 such offers in 4,214). Every token
+in `(x, y)` (more than a sliver, or a point word strictly inside, as `goneTokens` reads one — a word with no length used to block
+the whole cut) is gone and they are one run. And the ripple moves nothing the cut did not: the seam is on the first track of its
+link group (where this panel's cut names a clip; a seam on the sound's track is the partner side of a cut named on the picture);
+each partner of the clip before shares its edge (1 ms), has its own piece right behind it, which is the other piece of one clip
+and lost the same stretch; and every other clip after that edge on the partner's track belongs to a group with a member on the
+trimmed clip's track at or after the seam (the cut moved those, through the sync lock, and nothing else there: an unlinked clip —
+music on A1 at 14.00 went to 20.65 — or a b-roll's own sound linked to a b-roll on V2 — both went from 14 to 15.2 — stood still).
+It is one rippling `trim` of the clip before to `y`, and puts back the whole cut — from any of its lines, the line's Restore
+says so when the cut was more than the line. Pieces moved apart, a trim that left a gap, a split into two different clips,
+anything else after a partner: no Restore. `transcript-restore-fuzz.test.ts` (seeded: splits, looks, links, other groups, one to
+three cuts) runs every Restore offered and holds the result to the timeline the undone cuts never happened on: 0 wrong of 647
+offers at its 1,000 seeds, 0 of 9,519 at `KERF_FUZZ_SEEDS=10000`; turning off the pieces, follower or first-track rule makes it
+find 9, 965 and 753. **Restore IS offered, and is not the cut undone, in two cases the
+timeline cannot tell from a cut:** (a) a cut that named the sound clip (an agent's `cut_clip_range` on A1, say) left the unlinked
+clips on the picture's track standing behind a gap, and the restore, trimming the picture, pushes them; (b) two excerpts of one
+asset that end up back to back — placed that way, or after a cut took a whole middle piece out — look like a cut, and the restore
+fills in footage that was never in it, or (b') in the look and marks (a fade, a transition) of the piece before rather than of the
+piece cut out — also one an earlier cut made (the fuzz counts these apart: 2 of 647 offers, 44 of 9,519). Reversed and ramped clips get no Restore. A core op that re-inserts a cut span into the clip it came from,
+knowing the tracks the cut closed, would close (a) and (b); Undo is the way back meanwhile.
+The filter
 (`filterTranscript`) is `search_transcripts`' phrase match and folding (`transcript-search.ts`'s `matches`, its last word a
 prefix so it narrows while typing): it narrows the lines and underlines the words. A line still resolves to the clip showing most
 of its cut range (not its midpoint), so a line whose words are gone reads as cut. With two or more speakers a label heads each
