@@ -10,7 +10,6 @@ import {
 	planCut,
 	onTimeline,
 	quoted,
-	restorePlans,
 	selectedTokens,
 	tokenText,
 	wholeLine,
@@ -19,7 +18,6 @@ import {
 } from './transcript-select';
 import { cutRange } from './link-ops';
 import { clipShowing, srcToTimeline } from './transcript';
-import { DEFAULT_TRANSFORM } from './types';
 import type { Clip, EditOp, Timeline, Track, TranscriptSegment } from './types';
 
 // Three lines of asset `a`: the first and last with word times, the middle one without (one piece).
@@ -48,7 +46,6 @@ const linked = (): Track[] => [
 ];
 const goneOf = (tracks: Track[]) => goneTokens(layout, indexClips('a', tracks));
 const cutOf = (picked: number[], tracks: Track[]) => planCut(layout, picked, goneOf(tracks), indexClips('a', tracks));
-const restoresOf = (tracks: Track[]) => restorePlans(layout, goneOf(tracks), indexClips('a', tracks));
 
 describe('layoutTranscript', () => {
 	test('a line with word times is a token per word, one without is one token', () => {
@@ -259,11 +256,9 @@ describe('goneTokens', () => {
 		];
 		expect(goneOf(tracks).slice(0, 4)).toEqual([false, false, true, false]);
 		expect(clipShowing(layout.tokens[2], 'a', tracks)).toBeNull();
-		// So the cut word reads as cut, offers nothing to cut, and can be put back.
+		// So the cut word reads as cut and offers nothing to cut ("1 word · 0.0 s", then "already cut", with any overlap).
 		const p = cutOf([2], tracks);
 		expect([p.ops, p.words]).toEqual([[], 0]);
-		const r = restoresOf(tracks);
-		expect(r.plans.map((x) => [x.first, x.last, x.op.args])).toEqual([[2, 2, { clip_id: 'v', source_out: 1.9, ripple: true }]]);
 	});
 });
 
@@ -379,146 +374,10 @@ describe('planCut', () => {
 	});
 });
 
-describe('restorePlans', () => {
-	// Words 1–2 ("there, friend.") cut out of the linked pair: `v [0, 0.7)` `v' [1.9, 12)` on V1 over `s` `s'` on A1, the
-	// b-roll after the picture on V1 (the cut closed V1 up, so it moved with it).
-	const afterCut = (over: Partial<Clip> = {}) => [
-		track('v1', [
-			clip({ source_out: 0.7, link_id: 'L', source_audio: false, ...over }),
-			clip({ id: "v'", source_in: 1.9, timeline_start: 0.7, link_id: 'M', source_audio: false, ...over }),
-			clip({ id: 'x', asset_id: 'b', source_out: 5, timeline_start: 10.8 })
-		]),
-		track('a1', [clip({ id: 's', source_out: 0.7, link_id: 'L', ...over }), clip({ id: "s'", source_in: 1.9, timeline_start: 0.7, link_id: 'M', ...over })], {
-			kind: 'audio'
-		})
-	];
-	const restore = (tracks: Track[]) => restoresOf(tracks).plans.map((r) => ({ op: r.op.args, label: r.label, first: r.first, last: r.last }));
-
-	test('a cut is put back by playing the piece before it on to where the piece after it starts', () => {
-		const r = restoresOf(afterCut());
-		expect(r.plans).toEqual([
-			{ op: { tool: 'trim', args: { clip_id: 'v', source_out: 1.9, ripple: true } }, label: 'Restore “there, friend.”', first: 1, last: 2 }
-		]);
-		expect([...r.of]).toEqual([-1, 0, 0, -1, -1, -1, -1, -1, -1]);
-	});
-
-	test('a cut that took several lines comes back whole', () => {
-		const tracks = [track('v1', [clip({ source_out: 0.7 }), clip({ id: "v'", source_in: 8.6, timeline_start: 0.7 })])];
-		expect(restore(tracks)).toEqual([{ op: { clip_id: 'v', source_out: 8.6, ripple: true }, label: 'Restore “there, friend. Café owners say ünits. We are”', first: 1, last: 5 }]);
-	});
-
-	test('the ripple would move an unlinked clip after the partner that the cut left standing: no restore', () => {
-		const tracks = afterCut();
-		tracks[1].clips.push(clip({ id: 'music', asset_id: 'b', source_out: 5, timeline_start: 14 }));
-		expect(restore(tracks)).toEqual([]);
-	});
-
-	test('pieces apart on the timeline, a trim that left a gap, or footage never in the cut: no restore', () => {
-		const apart = afterCut();
-		apart[0].clips[1].timeline_start = 30;
-		apart[1].clips[1].timeline_start = 30;
-		expect(restore(apart)).toEqual([]);
-		// The picture trimmed back to 8 with no ripple, its sound with it: the gap after it is a gap, not a cut.
-		const trimmed = [
-			track('v1', [clip({ source_out: 8, link_id: 'L' }), clip({ id: 'x', asset_id: 'b', source_out: 5, timeline_start: 12 })]),
-			track('a1', [clip({ id: 's', source_out: 8, link_id: 'L' })], { kind: 'audio' })
-		];
-		expect(goneOf(trimmed).slice(3)).toEqual([false, true, true, true, true, true]);
-		expect(restore(trimmed)).toEqual([]);
-		// Footage the timeline never had: the line after the clip's end.
-		expect(restore([track('v1', [clip({ source_out: 4 }), clip({ id: 'x', asset_id: 'b', timeline_start: 4 })])])).toEqual([]);
-	});
-
-	test('the pieces must be one clip cut: same speed and direction, no ramp, partners cut with it, nothing locked', () => {
-		expect(restore(afterCut({ speed: -1 }))).toEqual([]);
-		expect(restore(afterCut({ speed_ramp: [{ time: 0, speed: 1 }, { time: 0.5, speed: 2 }] }))).toEqual([]);
-		const faster = afterCut();
-		faster[0].clips[1].speed = 2;
-		expect(restore(faster)).toEqual([]);
-		const unpartnered = afterCut();
-		unpartnered[1].clips.splice(1, 1);
-		expect(restore(unpartnered)).toEqual([]);
-		const locked = afterCut();
-		locked[1].locked = true;
-		expect(restore(locked)).toEqual([]);
-	});
-
-	test('a split into two different clips is two clips: a cut across it has no restore', () => {
-		// V1 `v [0, 5)` | `v2 [5, 12)`; "friend." to "We" (1.2 – 8.3) cut: v2 loses 5 – 8.3, v 1.2 – 5.
-		const split = (look: Partial<Clip>) => [track('v1', [clip({ source_out: 5 }), clip({ id: 'v2', source_in: 5, timeline_start: 5, ...look })])];
-		const key = { time: 0, scale: 1, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1 };
-		for (const look of [
-			{ volume: 0.5 },
-			{ transform: { ...DEFAULT_TRANSFORM, scale: 1.2 } },
-			{ transition_in: { kind: 'crossfade', duration: 0.5 } },
-			{ fade_in: 0.3 },
-			{ keyframes: [key, { ...key, time: 2, scale: 1.5 }] }
-		] as Partial<Clip>[]) {
-			const tracks = split(look);
-			const p = cutOf([2, 3, 4], tracks);
-			expect(p.ops.map((o) => o.args?.clip_id)).toEqual(['v2', 'v']);
-			expect(restore(runCuts(tracks, p.ops)), JSON.stringify(look)).toEqual([]);
-		}
-		// Two pieces of one clip (a plain split): the restore grows the first over the cut, and the cut is undone.
-		const same = split({});
-		const after = runCuts(same, cutOf([2, 3, 4], same).ops);
-		expect(restore(after)).toEqual([{ op: { clip_id: 'v', source_out: 8.3, ripple: true }, label: 'Restore “friend. Café owners say ünits. We”', first: 2, last: 4 }]);
-		// A fade out on the piece before is no mark a cut leaves either.
-		const faded = runCuts(same, cutOf([2, 3, 4], same).ops);
-		faded[0].clips[0].fade_out = 0.2;
-		expect(restore(faded)).toEqual([]);
-	});
-
-	test('a b-roll’s own sound after the partner, which the cut left standing, is not pushed', () => {
-		// x on V2 linked to its sound y on A1, both at 14: the cut (named on V1) moved neither.
-		const other = afterCut();
-		other.push(track('v2', [clip({ id: 'bx', asset_id: 'b', source_out: 3, timeline_start: 14, link_id: 'X' })]));
-		other[1].clips.push(clip({ id: 'by', asset_id: 'b', source_out: 3, timeline_start: 14, link_id: 'X' }));
-		expect(restore(other)).toEqual([]);
-		// The b-roll after the interview on V1 linked to its sound on A1: the cut closed V1 up and the sound came with it.
-		const moved = afterCut();
-		moved[0].clips[2].link_id = 'X';
-		moved[1].clips.push(clip({ id: 'xs', asset_id: 'b', source_out: 5, timeline_start: 10.8, link_id: 'X' }));
-		expect(restore(moved)).toHaveLength(1);
-	});
-
-	test('a seam on the sound’s track is the partner side of a cut named on the picture: no restore there', () => {
-		const tracks = afterCut();
-		// The picture's pieces differ (another look on the piece after), so V1 offers nothing — and A1 must not either.
-		tracks[0].clips[1].volume = 0.5;
-		expect(restore(tracks)).toEqual([]);
-	});
-
-	test('the partner’s pieces must be one clip cut too', () => {
-		const tracks = afterCut();
-		tracks[1].clips[1].volume = 0.5;
-		expect(restore(tracks)).toEqual([]);
-	});
-
-	test('a word with no length inside the cut is in it', () => {
-		const point: TranscriptSegment[] = [
-			{ start: 0, end: 2, text: 'a b p c d', words: [w('a', 0.2, 0.6), w('b', 0.7, 0.9), w('p', 0.95, 0.95), w('c', 1, 1.1), w('d', 1.2, 1.9)] }
-		];
-		const pl = layoutTranscript(point);
-		// "b p c" (0.7 – 1.1) cut out of `v`.
-		const tracks = [track('v1', [clip({ source_out: 0.7 }), clip({ id: "v'", source_in: 1.1, timeline_start: 0.7 })])];
-		const idx = indexClips('a', tracks);
-		const gone = goneTokens(pl, idx);
-		expect(gone).toEqual([false, true, true, true, false]);
-		expect(restorePlans(pl, gone, idx).plans.map((r) => [r.first, r.last, r.op.args])).toEqual([[1, 3, { clip_id: 'v', source_out: 1.1, ripple: true }]]);
-	});
-
-	test('a gap that holds a word still on the timeline elsewhere is not put back', () => {
-		const tracks = [...afterCut(), track('v2', [clip({ id: 'again', source_in: 1.5, source_out: 2, timeline_start: 30 })])];
-		expect(restore(tracks)).toEqual([]);
-	});
-});
-
 describe('a long transcript', () => {
-	// 2,000 lines of nine words over 600 linked picture / sound pairs, every other stretch of footage cut out: what the
-	// panel works out on every change of the timeline, and the cut plan of everything selected, which it works out on
-	// every move of a drag. The bound is loose on purpose — the old per-line restore and the all-pairs cut plan took
-	// hundreds of milliseconds here; these take a few.
+	// 2,000 lines of nine words over 600 linked picture / sound pairs, every third line cut out: what the panel works out
+	// on every change of the timeline, and the cut plan of everything selected, which it works out on every move of a
+	// drag. The bound is loose on purpose — an all-pairs cut plan took hundreds of milliseconds here; this takes a few.
 	const LINES = 2000;
 	const segments: TranscriptSegment[] = Array.from({ length: LINES }, (_, l) => {
 		const s = l * 3;
@@ -530,7 +389,7 @@ describe('a long transcript', () => {
 		};
 	});
 	const big = layoutTranscript(segments);
-	// Each pair plays two lines and the line after them is cut out, as the panel's cut leaves it (at word edges).
+	// Each pair plays two lines and the line after them is cut out (at word edges).
 	const PAIRS = 600;
 	const v: Clip[] = [];
 	const a: Clip[] = [];
@@ -541,17 +400,14 @@ describe('a long transcript', () => {
 	}
 	const tracks = [track('v1', v), track('a1', a, { kind: 'audio' })];
 
-	test('the gone words, the restores and a cut of everything stay fast', () => {
+	test('the gone words and a cut of everything stay fast', () => {
 		const t0 = performance.now();
 		const idx = indexClips('a', tracks);
 		const gone = goneTokens(big, idx);
-		const r = restorePlans(big, gone, idx);
 		const p = planCut(big, big.tokens.map((_, i) => i), gone, idx);
 		const took = performance.now() - t0;
-		expect(gone.filter(Boolean).length).toBeGreaterThan(big.tokens.length / 3);
-		// Every seam is a cut of one line that can be put back (the last pair has no piece after it).
-		expect(r.plans.length).toBe(PAIRS - 1);
-		expect(r.plans[0]).toMatchObject({ first: 18, last: 26 });
+		// Every third line of the 1,800 the pairs span, and the 200 after the last pair.
+		expect(gone.filter(Boolean).length).toBe((600 + 200) * 9);
 		// One op per picture (its sound goes with it), the sound drawn with it.
 		expect(p.ops).toHaveLength(PAIRS);
 		expect(p.spans).toHaveLength(2 * PAIRS);

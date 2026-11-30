@@ -1,11 +1,11 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { addClip, applyEdits, getAssetMetadata, getHistory, getTimeline, moveClip, revertTo, setRippleMode, splitClip, trimClip, undo } from './api';
+import { addClip, applyEdits, getAssetMetadata, getHistory, getTimeline, moveClip, revertTo, setRippleMode, splitClip, undo } from './api';
 import { transcriptLines } from './transcript';
-import { goneTokens, indexClips, layoutTranscript, planCut, restorePlans, selectedTokens, wholeLine, type TxLayout } from './transcript-select';
+import { goneTokens, indexClips, layoutTranscript, planCut, selectedTokens, wholeLine, type TxLayout } from './transcript-select';
 import type { Timeline, TranscriptSegment } from './types';
 import { clipDuration } from './types';
 
-// The Transcript panel's cuts and restores, run through the browser harness's `applyEdits` — the contract of the
+// The Transcript panel's cuts, run through the browser harness's `applyEdits` — the contract of the
 // backend's `apply_edits`: ONE revision, all or nothing. The harness cut is V1 `c1 [0, 12.5)` (picture only) `c2`
 // (the b-roll) over A1 `c3 [0, 12.5)` (the interview's sound, linked to c1); the interview's transcript is three lines,
 // the first two with word times (line 0's words run 0.3 – 4.9, line 1's 5.8 – 12.45), the third (14 – 22) with none and
@@ -28,21 +28,6 @@ function plan(t: Timeline, lines: number[]) {
 }
 
 const goneOf = (t: Timeline) => goneTokens(layout, indexClips(INTERVIEW, t.tracks));
-const restoresOf = (t: Timeline) => restorePlans(layout, goneOf(t), indexClips(INTERVIEW, t.tracks));
-/** The restore that puts back token `n`, if any. */
-const restoreFor = (t: Timeline, n: number) => {
-	const r = restoresOf(t);
-	return r.of[n] >= 0 ? r.plans[r.of[n]] : null;
-};
-/** Where everything of the cut is, zoom-free: each clip's footage and place, the interview's pieces as one stretch. */
-function layoutOf(t: Timeline) {
-	return t.tracks.map((tr) => {
-		const mine = tr.clips.filter((c) => c.asset_id === INTERVIEW);
-		const rest = tr.clips.filter((c) => c.asset_id !== INTERVIEW).map((c) => `${c.id}@${c.timeline_start.toFixed(6)}`);
-		const span = mine.length ? `${Math.min(...mine.map((c) => c.timeline_start)).toFixed(6)}+${footage(t, t.tracks.indexOf(tr)).toFixed(6)}` : '';
-		return [span, ...rest].join(' ');
-	});
-}
 
 beforeEach(async () => {
 	await setRippleMode(false);
@@ -112,83 +97,30 @@ describe('cutting a selection from the transcript', () => {
 	});
 });
 
-describe('restoring what was cut', () => {
-	test('a cut line comes back where it was, as one revision, and the cut is as it was before it', async () => {
-		const before = await getTimeline();
-		const cut = plan(before, [0]);
-		const afterCut = (await applyEdits(cut.ops, cut.label)).timeline;
-		// The lead-in before the words and the rest after them are side by side: that seam is the cut.
-		const restore = restoreFor(afterCut, 0)!;
-		expect([restore.first, restore.last]).toEqual([0, 4]);
-		expect(restore.op).toEqual({ tool: 'trim', args: { clip_id: 'c1', source_out: 4.9, ripple: true } });
-		const was = await head();
-		const back = (await applyEdits([restore.op], restore.label)).timeline;
-		expect(await head()).toBe(was + 1);
-		expect(transcriptLines(segments, INTERVIEW, back.tracks)[0].clip).not.toBeNull();
-		// Picture and sound play the whole 12.5 s from 0 again, and the b-roll is where it was.
-		expect(layoutOf(back)).toEqual(layoutOf(before));
-	});
-
-	test('a cut of two lines comes back whole, from any line of it', async () => {
-		const before = await getTimeline();
-		const cut = plan(before, [0, 1]);
-		const afterCut = (await applyEdits(cut.ops, cut.label)).timeline;
-		const restore = restoreFor(afterCut, 0)!;
-		expect([restore.first, restore.last]).toEqual([0, 11]);
-		expect(restoreFor(afterCut, 9)).toEqual(restore);
-		expect(restore.op).toEqual({ tool: 'trim', args: { clip_id: 'c1', source_out: 12.45, ripple: true } });
-		const back = (await applyEdits([restore.op], restore.label)).timeline;
-		expect(layoutOf(back)).toEqual(layoutOf(before));
-	});
-
-	test('the line past the interview’s end, with the b-roll after it, is no seam: no restore', async () => {
-		const before = await getTimeline();
-		expect(goneOf(before)[12]).toBe(true);
-		expect(restoreFor(before, 12)).toBeNull();
-	});
-
-	test('a cut that left an unlinked clip after the partner standing has no restore: the ripple would move it', async () => {
+describe('what a cut leaves', () => {
+	test('the picture is named: V1 closes up, and an unlinked clip after the sound on A1 stays where it was', async () => {
 		await addClip(MUSIC, 0, 5, 'a1', 14);
 		const before = await getTimeline();
 		const cut = plan(before, [1]);
+		expect(cut.ops.map((o) => o.args?.clip_id)).toEqual(['c1']);
 		const afterCut = (await applyEdits(cut.ops, cut.label)).timeline;
-		// The cut closed V1 up and moved only the linked sound on A1: the music stayed at 14.
 		const music = (t: Timeline) => t.tracks[1].clips.find((c) => c.asset_id === MUSIC)!.timeline_start;
 		expect(music(afterCut)).toBeCloseTo(14, 9);
+		expect(afterCut.tracks[0].clips.find((c) => c.id === 'c2')!.timeline_start).toBeCloseTo(12.5 - (12.45 - 5.8), 6);
 		expect(goneOf(afterCut).slice(5, 12).every(Boolean)).toBe(true);
-		expect(restoreFor(afterCut, 5)).toBeNull();
 	});
 
-	test('pieces of a cut moved apart on the timeline have no restore', async () => {
-		const before = await getTimeline();
-		const cut = plan(before, [0]);
-		const afterCut = (await applyEdits(cut.ops, cut.label)).timeline;
-		const tail = afterCut.tracks[0].clips.find((c) => c.asset_id === INTERVIEW && c.id !== 'c1')!;
-		await moveClip('c2', 40);
-		const moved = await moveClip(tail.id, 30);
-		expect(moved.tracks[0].clips.find((c) => c.id === tail.id)!.timeline_start).toBeCloseTo(30, 9);
-		expect(goneOf(moved).slice(0, 5).every(Boolean)).toBe(true);
-		expect(restoreFor(moved, 0)).toBeNull();
-	});
-
-	test('a tail trimmed back with a gap after it is not a cut', async () => {
-		const trimmed = await trimClip('c1', undefined, 10);
-		expect(trimmed.tracks[0].clips.find((c) => c.id === 'c2')!.timeline_start).toBeCloseTo(12.5, 9);
-		expect(goneOf(trimmed)[11]).toBe(true);
-		expect(restoreFor(trimmed, 11)).toBeNull();
-	});
-
-	test('a cut of a clip that does not start at 0 strikes its last word (no float sliver) and comes back exactly', async () => {
+	test('a cut of a clip that does not start at 0 strikes its last word too (no float sliver), and Undo brings it back', async () => {
 		await moveClip('c2', 20);
 		await moveClip('c1', 0.7);
 		const before = await getTimeline();
 		expect(before.tracks[1].clips[0].timeline_start).toBeCloseTo(0.7, 9);
 		const cut = plan(before, [0]);
 		const afterCut = (await applyEdits(cut.ops, cut.label)).timeline;
+		// The sound's head piece ends at 0.30000000000000004, inside "Welcome": a sliver, not the word shown.
 		expect(goneOf(afterCut).slice(0, 6)).toEqual([true, true, true, true, true, false]);
-		const restore = restoreFor(afterCut, 4)!;
-		expect([restore.first, restore.last]).toEqual([0, 4]);
-		const back = (await applyEdits([restore.op], restore.label)).timeline;
-		expect(layoutOf(back)).toEqual(layoutOf(before));
+		await undo();
+		expect(await getTimeline()).toEqual(before);
+		expect(goneOf(before).slice(0, 5).every((g) => !g)).toBe(true);
 	});
 });

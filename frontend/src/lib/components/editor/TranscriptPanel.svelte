@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The transcript as text you edit. Click a word to move the playhead to it; drag, or Shift-click, to select a run of
 	// words (a line without word times is one piece); Delete or × cuts the selection from the timeline as one revision,
-	// and a stretch that is gone reads struck through, with a way to put it back where that is exactly the cut undone.
+	// and a stretch that is gone reads struck through (the cut's toast and Undo bring it back).
 	// The list is one tab stop: the arrows move through it (Shift extends), Enter moves the playhead to the selection,
 	// Escape lets go. A filter narrows the lines, speakers label and filter
 	// them, and the selection is drawn on the timeline (`ui.transcriptSpans`). Empty, it says which of five reasons
@@ -36,11 +36,9 @@
 		onTimeline,
 		planCut,
 		quoted,
-		restorePlans,
 		selectedTokens,
 		tokenText,
 		wholeLine,
-		type RestorePlan,
 		type TxCursor,
 		type TxSelection
 	} from '#lib/transcript-select';
@@ -76,14 +74,6 @@
 	const selLo = $derived(sel ? Math.min(sel.anchor, sel.focus) : -1);
 	const selHi = $derived(sel ? Math.max(sel.anchor, sel.focus) : -2);
 	const plan = $derived(picked.length ? planCut(layout, picked, gone, clipIndex) : null);
-	/** The cuts that can be put back exactly, once per timeline. */
-	const restores = $derived(restorePlans(layout, gone, clipIndex));
-	/** The cut a selection of gone words went in, when all of it went in that one. */
-	const selRestore = $derived.by(() => {
-		if (!picked.length) return null;
-		const at = restores.of[picked[0]];
-		return at >= 0 && picked.every((t) => restores.of[t] === at) ? restores.plans[at] : null;
-	});
 	const lineGone = $derived(layout.lines.map(([a, b]) => gone.slice(a, b + 1).every(Boolean)));
 	const tabLine = $derived(
 		cursor !== null && shownSet.has(cursor) ? cursor : activeTx >= 0 && shownSet.has(activeTx) ? activeTx : (shown[0] ?? null)
@@ -106,6 +96,12 @@
 
 	const uid = $props.id();
 	const cutSelectionTip = $derived(settings.tip('Cut the selection', 'edit.delete'));
+	/** A struck line: what was cut comes back with Undo (the cut's toast has one too) — the panel has no way of its own to
+	 *  put a cut back, since a trim is not the cut undone (`.claude/docs/frontend.md`). */
+	const struckTip = $derived.by(() => {
+		const keys = settings.shortcut('edit.undo');
+		return { text: 'Not on the timeline', detail: `What was cut comes back with Undo${keys ? ` (${keys})` : ''}` };
+	});
 
 	let list = $state<HTMLElement | null>(null);
 	let scroller = $state<HTMLElement | null>(null);
@@ -144,10 +140,13 @@
 		((e.currentTarget as Element).closest<HTMLElement>('[role="option"]') ?? lineEl(tabLine))?.focus({ preventScroll: true });
 	}
 
-	/** After the bar's button was pressed from the keys (the bar goes with the selection), the list has the focus again. */
+	/** After the bar's button was pressed from the keys (the bar goes with the selection, and the focus with it), the list
+	 *  has the focus again — unless the user went elsewhere while the edit ran (the filter, say). */
 	async function backToList(e: MouseEvent) {
 		if (e.detail !== 0) return;
 		await tick();
+		const at = list ? documentOf(list).activeElement : null;
+		if (at && at !== documentOf(list).body) return;
 		lineEl(tabLine)?.focus({ preventScroll: true });
 	}
 
@@ -185,18 +184,6 @@
 			toast(`Cut ${plural(p.words, 'word')} from the timeline`, { action: undoAction() });
 		} catch (e) {
 			report(e instanceof PreviewReadOnly ? e : new Error(failure('Cutting the selection failed', batchReason(e))));
-		}
-	}
-
-	/** Put a cut back where it was cut out: the one trim that undoes it (`restorePlans`). */
-	async function restore(r: RestorePlan) {
-		if (holdForPreview() || editor.busy) return;
-		try {
-			await editor.applyEdits([r.op], r.label);
-			sel = null;
-			toast(`Restored ${quoted(tokenText(layout, range([r.first, r.last])), 32)}`, { action: undoAction() });
-		} catch (e) {
-			report(e instanceof PreviewReadOnly ? e : new Error(failure('Restoring failed', batchReason(e))));
 		}
 	}
 
@@ -514,11 +501,10 @@
 					{@const struck = lineGone[i]}
 					{@const lit = filter?.words.get(i)}
 					{@const inSel = sel !== null && t0 <= selHi && t1 >= selLo}
-					{@const back = struck && restores.of[t0] >= 0 ? restores.plans[restores.of[t0]] : null}
 					{#if speakers.length > 1 && l.speaker && (k === 0 || txLines[shown[k - 1]].speaker !== l.speaker)}
 						<div class="speaker" role="presentation">{l.speaker}</div>
 					{/if}
-					<!-- The option is named by its time and words only: the pointer's × / Restore inside it are not part of it. -->
+					<!-- The option is named by its time and words only: the pointer's × inside it is not part of it. -->
 					<div
 						class="line"
 						role="option"
@@ -528,7 +514,7 @@
 						data-line={i}
 						data-active={i === activeTx ? '' : undefined}
 						data-gone={struck ? '' : undefined}
-						use:tip={struck ? { text: 'Not on the timeline', detail: back ? 'Restore puts back the cut it went in' : undefined } : undefined}
+						use:tip={struck ? struckTip : undefined}
 					>
 						<span class="time" id="{uid}-t{i}">{fmtClock(l.start)}</span>
 						<span class="words" id="{uid}-w{i}">
@@ -557,19 +543,6 @@
 								onclick={() => void cut(inSel ? picked : range([t0, t1]))}
 								style="margin:-4px 0"><Icon n="x" s={12} /></IconBtn
 							>
-						{:else if back}
-							<IconBtn
-								size={24}
-								class="act restore"
-								data-tone="quiet"
-								tabindex={-1}
-								title={back.first === t0 && back.last === t1
-									? { text: 'Restore this line', detail: 'Put it back where it was cut out' }
-									: { text: 'Restore the cut this line went in', detail: `Puts back ${plural(back.last - back.first + 1, 'piece')} where they were cut out` }}
-								onmousedown={keepFocusInList}
-								onclick={() => void restore(back)}
-								style="margin:-4px 0"><Icon n="rotate-ccw" s={12} /></IconBtn
-							>
 						{/if}
 					</div>
 				{/each}
@@ -581,19 +554,6 @@
 			<!-- What Delete would cut, and the ways to act on it without the keys. -->
 			<div class="selbar" data-testid="transcript-selection" role="group" aria-label="Selection">
 				<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{selectionLabel}</span>
-				{#if selRestore}
-					<Btn
-						size="sm"
-						icon="rotate-ccw"
-						iconSize={12}
-						pending={editor.busy}
-						title={{ text: 'Restore', detail: 'Put back the cut the selection went in, where it was cut out' }}
-						onmousedown={keepFocusInList}
-						onclick={(e: MouseEvent) => {
-							if (selRestore) void restore(selRestore).then(() => backToList(e));
-						}}>Restore</Btn
-					>
-				{/if}
 				{#if plan && plan.words > 0}
 					<Btn
 						size="sm"
@@ -705,14 +665,13 @@
 	.tok[data-gone] .w[data-hit] {
 		text-decoration-line: underline line-through;
 	}
-	/* The pointer's ways to cut or restore one line; the keys and the selection bar are the way without it. */
+	/* The pointer's way to cut one line; the keys and the selection bar are the way without it. */
 	.line :global(.act) {
 		visibility: hidden;
 	}
 	.line:hover :global(.act),
 	.line[aria-selected='true'] :global(.act),
-	.line:focus-visible :global(.act),
-	.line :global(.act.restore) {
+	.line:focus-visible :global(.act) {
 		visibility: visible;
 	}
 	/* Said to a screen reader, not shown. */
