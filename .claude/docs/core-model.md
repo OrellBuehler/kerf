@@ -312,7 +312,9 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   (per-edge fractions, plus how far off centre it landed) that keeps the content —
   with a `CENTER_BIAS` so a flat map resolves to the plain centre crop rather than to
   whichever edge won by rounding, and `needs_crop` short-circuiting footage that is
-  already the delivery shape.
+  already the delivery shape. `crop_seen(.., seen)` is the same search scoring only the middle of the window a
+  stretch leaves in the frame (`crop_for` is it at 1, 1, to the bit), and `FramingStretch::frame` the crop's aspect
+  for a held stretch (`core-project.md`, "A held stretch is framed for").
   **Caption import** (`captions_import.rs` parsers, `Timeline::place_cues`,
   `Project::import_captions`) puts a subtitle file on the cut through the
   *transcript* code, not beside it: `Timeline::captions` is now

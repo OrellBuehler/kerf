@@ -64,7 +64,9 @@
   sound on both sides by silence analysis (`EDGE_SILENCE_MARGIN`); pairs without it are not guessed — all unjudged is
   `skipped`, some is one tip counting them; **`jump_cut`** (tip) one asset's footage resuming on a video lane more than a
   frame and at most `JUMP_MAX_SOURCE_GAP` (8 s) later with no transition, no scene change between and no reframing
-  (`PUNCH_IN_SCALE`, of the zoom or of either axis's stretch, judged alike: `stretch_jump`; a move, crop, keyed transform (the stretch's keys included) or other 360 view; a live behaviour, a shake or a breath, is a look laid
+  (`PUNCH_IN_SCALE` of the drawn size on either axis, the zoom times that axis's stretch, `scale * scale_x` / `scale * scale_y`:
+  `size_jump`, so 5 % of zoom and 5 % of width stretch are a punch-in and a 1.1 zoom stretched back by 1/1.1 on both axes
+  is the same framing, whose jump cut is said; with no stretch it is `scale_jump` to the bit; a move, crop, keyed transform (the stretch's keys included) or other 360 view; a live behaviour, a shake or a breath, is a look laid
   over the same framing and does not count, `reframed` reads the clips' keys, not `is_animated`); **`stale_captions`** — the model keeps no
   options or revision stamp for captions, so it compares words: a generated caption whose words appear as a run in
   the cut's transcripts (else it is imported or foreign and not compared; none are → `skipped`) is stale when fewer

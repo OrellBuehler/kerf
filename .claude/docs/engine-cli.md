@@ -1541,8 +1541,10 @@ so the feature is **only** activated through these forwards — which is what ma
   `window_need` of the canvas: half of it plus the position's reach (`pan_reach`: the curve's extremes, behaviours, a slide
   or push's travel) on each side, turned with the picture (`turned`: the rotated window's box for a static angle, the circle
   for a keyed or behaviour turn), plus 4 px (`pad=w='iw+4*ceil(max(0,min(iw*M,CAP)-iw)/4)+4'`; `iw+4` where the axis never
-  grows). Every pixel the canvas shows is inside it, so the bound changes nothing drawn (rendered: the same frames as the
-  unbounded graph, upright and under a keyed turn, 4.4.2 and 9.0.2). Before the bound a 1080p width keyed 1 to 10 under a
+  grows). Every pixel the canvas shows is inside it, so the bound cuts no picture. Upright it changes nothing drawn
+  (rendered: the same frames as the unbounded graph, 4.4.2 and 9.0.2); under any rotation, static or keyed, the bounded
+  frame's size parity shifts the turned picture's edge by a constant 0.5 px against the unbounded graph (measured), and
+  nothing else. Before the bound a 1080p width keyed 1 to 10 under a
   keyed rotation was a 19204x1084 frame and a 19234 square turn (3 frames: 5.98 s, 2.18 GB on 9.0.2); it is 2216x1084 and
   a 2467 square (0.52 s, 165 MB). 4K both axes 1 to 10 was 38404x21604 and ENOMEM under a 4.5 GB cap; it is 3852x2172
   (0.45 s, 411 MB); the worst, both axes 1 to 10 on a static zoom of 10 under a keyed turn at 4K, is 4420 a side and a 6251

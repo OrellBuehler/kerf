@@ -213,6 +213,12 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   crop per clip as one `Smart crop` revision; skips clips already the delivery shape and 360-reframed clips;
   writes no
   revision when nothing changes (`Split three ways for the lock-free pattern`).
+- A held stretch is framed for (`FramingStretch::of` on each job, `::frame(aspect, fit)`; plans carry the fit:
+  `SmartCropPlan.fit`, `FramingPlan.fits`): the chain fits then stretches, so a crop takes back only what the fit
+  leaves room for (Cover: a squash, crop `1/s` longer; Contain: a factor over 1, crop `s` shorter; `aspect * sy / sx`
+  where the picture then is the frame); a factor the fit leaves hanging over keeps the frame's shape, placed by the
+  middle shown (`SalienceMap::crop_seen`); the shared part is a zoom; a cut-first Cover chain frames the frame's shape.
+  A moving stretch is framed as none (limit). No stretch: bit for bit as before (`A held stretch is framed for`).
 - Multi-format: `Clip.framings` keeps a crop per delivery shape (keyed by reduced `Delivery::ratio`);
   `Timeline::for_delivery` renders the cut at another frame by changing the timeline, not the graph. A clip with
   no framing

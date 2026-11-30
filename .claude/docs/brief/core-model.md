@@ -190,7 +190,8 @@ Stabilization; Animated SVG overlays; Generated clips; Asset tags; Thumbnails; `
   deliveries store byte-for-byte what they did; `for_delivery` keeps the project's rate for a variant naming none
   (`carries an optional **frame rate**`).
 - Smart crop: `SalienceMap::crop_for` with `CENTER_BIAS` (a flat map gives the plain centre crop); `needs_crop`
-  short-circuits footage already the delivery shape (`**Smart crop** is here too`).
+  short-circuits footage already the delivery shape; `crop_seen` scores only the middle a stretch leaves in the frame,
+  `FramingStretch::frame` the crop's aspect for a held stretch (`**Smart crop** is here too`).
 
 ## Caption import (`captions_import.rs`) and export (`captions_export.rs`)
 

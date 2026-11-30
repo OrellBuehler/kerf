@@ -335,6 +335,24 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   inspector's sliders still have the last word. Clips already the delivery shape and
   360-reframed clips are left out (that camera *is* the framing decision), and a pass
   that changes nothing writes no revision.
+  **A held stretch is framed for** (`FramingStretch`, `model/delivery.rs`, pure): the chain fits the crop and only
+  then stretches it, so a crop of the frame's shape was drawn 33 % too wide at `scale_x` 1.33 (its sides cut) and
+  barred under a squash. Each `SmartCropJob` carries the clip's held stretch (`FramingStretch::of`), each plan its
+  fit (`SmartCropPlan.fit`, the project delivery's; `FramingPlan.fits`, each shape's, from the first delivery of
+  it), and `FramingStretch::frame(aspect, fit)` gives the crop's aspect and the middle of it the frame shows. A crop
+  takes back only what the fit leaves room for: under Cover a squash (a crop `1/s` longer on that axis), under
+  Contain a factor over 1 (a crop `s` shorter), which is `aspect * sy / sx` exactly where the stretched picture then
+  *is* the frame. A factor over 1 under Cover hangs over the edge whatever the crop, so the crop keeps the frame's
+  shape (it shows the most of the scene) and `SalienceMap::crop_seen` places it by the middle `1/s` the frame shows
+  (content the stretch hangs above or below the frame counts for nothing); a squash under Contain leaves bars
+  whatever the crop. The part both axes share is a zoom, left alone as `scale` is (an even stretch frames as none);
+  a Cover chain that cuts the cover to the frame before stretching (a mask, a vignette, a moving zoom: `fit_order`
+  `Fitted`) is framed for the frame's shape; "already the delivery shape" means the shape that lands on it.
+  **Limit:** a stretch that moves has no one shape to land and is framed as none (too wide or barred wherever it is
+  off 1). With no stretch every crop is the one made before, to the bit
+  (`an_unstretched_framing_is_the_one_made_before_the_stretch_to_the_bit`), so stored framings stand and a re-run
+  writes no revision; a crop made before a stretch was set waits for the next pass (smart crop, or a multi-format
+  export that frames).
   **One cut, every platform**: the same project can be delivered at several
   frames in one pass (a 9:16 Reel, a 1:1 post and a 16:9 upload), which is
   what exposed the tension in smart crop — its crop is baked into the

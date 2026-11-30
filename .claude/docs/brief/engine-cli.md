@@ -655,8 +655,9 @@ thumbnails.
   same with the moment's numbers; a stretched moving still keeps the general chain (`**The stretch in the graph**`).
 - A moving stretch's frame draws the WHOLE zoom (no `scale` before it, the placement after it only moves) and is bounded by
   what the canvas shows (`StretchBound`: the picture + 2 px at least, grown with the greatest magnification only up to
-  `window_need` of the canvas, the pan reach and the turn), never by the stretch x zoom x turn; the bound changes nothing
-  drawn (`**The frame is bounded by what the canvas can`). Like a moving zoom it is `Fitted` (an overflowing Cover clip is
+  `window_need` of the canvas, the pan reach and the turn), never by the stretch x zoom x turn; the bound cuts no picture:
+  upright it changes nothing drawn, under any rotation its frame's size parity shifts the picture's edge by a constant
+  0.5 px (`**The frame is bounded by what the canvas can`). Like a moving zoom it is `Fitted` (an overflowing Cover clip is
   cropped first: bars). Keys held at 1 count as animation (centred, not padded) but draw no stretch.
 - Live behaviours (`engine/cli/behavior.rs`, `core-model.md`): every transform number that becomes a time expression goes
   through `driven_expr(clip, prop, tvar)`: curve (or static) then each behaviour, `(curve)+(term)` for position /

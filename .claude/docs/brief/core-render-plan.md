@@ -62,7 +62,9 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   silence analysis (`EDGE_SILENCE_MARGIN`); pairs without analysis are not guessed (all unjudged = `skipped`, some = one
   tip counting them). (`sounding clips meeting on a lane`)
 - `jump_cut` (tip): one asset resuming on a video lane more than a frame and at most `JUMP_MAX_SOURCE_GAP` (8 s) later,
-  no transition, no scene change between, no reframing (`PUNCH_IN_SCALE` of the zoom or of a stretch axis, move, crop, keyed transform, other 360 view);
+  no transition, no scene change between, no reframing (`PUNCH_IN_SCALE` of the drawn size per axis, zoom times that
+  axis's stretch, `size_jump`: a zoom and a stretch are judged together, so ones that cancel are the same framing; move, crop,
+  keyed transform, other 360 view);
   a live behaviour is a look over the same framing and does not count; `reframed` reads the clips' keys, not
   `is_animated`. (`one asset's footage resuming`)
 - `stale_captions`: the model keeps no caption options/revision stamp, so it compares words; only generated captions whose
