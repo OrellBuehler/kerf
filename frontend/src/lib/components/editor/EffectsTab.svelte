@@ -3,6 +3,7 @@
 	// of them with a picture, as one change (`look-ops.ts`). Nothing here owns a value: a look is a `Color` (or, for one
 	// the user saved, a whole look: colour, grade and effects) the Inspector then shows, an effect is an entry in a
 	// clip's chain the Inspector then tunes — so this is the quick way in, and the Inspector stays the place to adjust.
+	import { tick } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -68,10 +69,13 @@
 		renaming = look.id;
 		typed = look.name;
 	}
-	/** The name field takes the keyboard, with the name selected to be typed over, as it appears. */
+	/** The name field takes the keyboard, with the name selected to be typed over, as it appears (once its value is in:
+	 *  `bind:value` fills it after the element is made). */
 	const takeFocus: Action<HTMLInputElement> = (field) => {
-		field.focus();
-		field.select();
+		void tick().then(() => {
+			field.focus();
+			field.select();
+		});
 	};
 
 	/** Enter or the field losing focus names the look; Escape keeps the name it had. A name that cannot be used is said,
