@@ -1813,7 +1813,9 @@ too, so selecting text in a field and letting go over the dark no longer closes 
 a dialog; `minmax(0, 1fr)` so the row shrinks to the Inspector's 260 px minimum without clipping a value). The row is a size container: a labelled row under
 `STACK_BELOW` (280 px) puts its label and number on one line and the slider the whole width under them (S-M1: at the Inspector's 250 px minimum the
 track was 28 px and is 226), and the thumb's room at the ends of the travel (`MixSlider`'s `--pad`) is taken back into the gaps beside it, so the visible
-track starts and ends where its column does (S-P2) and shares its left edge with the select or field above it. The slider is
+track starts and ends where its column does (S-P2) and shares its left edge with the select or field above it — taken back by half a
+thumb but never more than the 8 px gap (`trackFit`: up to a 16 px thumb the track starts on the column's edge, the theme's 24 px thumb
+starts it 4 px in), so neither the slider nor a thumb at an end crosses into the label or the number column. The slider is
 `MixSlider` (`solid`: drawn like the plain range) so a drag writes **one edit on release**, Escape / pointercancel / blur
 abandon it, a run of arrow keys is one edit and a double-click puts the property back to its rest value. **Only the thumb
 takes hold, so a click elsewhere on the track no longer jumps the value** — a deliberate change from the native range it
@@ -1849,21 +1851,31 @@ a `Btn`, and a ghost `Btn` is a quiet one (the hover wash is the veil's). **`Cho
 the arrows move and choose) draws `Chip`s with `role="radio"`, which say they are chosen with `aria-checked` in the same on look; an
 option that cannot be chosen is `disabled` and a held group `pending`, both the disabled ink, never `opacity`. So every chip in the panels
 and dialogs is one height (28 at the default density: they were 29.4, 27.4 and 21.4), and none is drawn by a style helper (`chip.ts`,
-`settings-ui.ts`' `chip` and the dialogs' copies are gone; the keyboard editor's shortcut buttons are keycaps, an action, under that
-name). **`NumberField`** (`.k-num`, `number-field.ts`) is the one number in a box: 28 px, mono, right-aligned, its unit inside the box,
+`settings-ui.ts`' `chip` and the dialogs' copies are gone): `a11y-guard.test.ts` fails on any plain button drawn by a look helper,
+whatever it is called, but the two it names with why (the keyboard editor's `keycap`, an action that records a shortcut, and a track
+header's `flagBtn`), on a look that follows a state and does not say it, and on the chip's on wash put on a button by hand. **`NumberField`** (`.k-num`, `number-field.ts`) is the one number in a box: 28 px, mono, right-aligned, its unit inside the box,
 `xs` 58 / `sm` 90 / `tc` 110 px, the edge every field and select has; Up / Down step the text (Shift ten), Enter or leaving writes once
-(a run of arrows and Enter is one edit), Escape puts the text back and is the field's only when there was something to put back; a
-typed entry is held to `min` / `max` and to the `step` grid when `snap`, nothing that is not a number is written (`onRefuse` may say so)
-and nothing that does not change the value; the write goes to `scope` as it was at focus; `read` / `show` make it a time field. It is the
-Motion tab's Length, the export's custom size, a template's number, the editing lengths in Settings, an effect's number, the
-Inspector's times and the Transitions tab's length; `controls-kit-guard.test.ts` names every other number input and why it stays (the
-slider row's own, the grade's, the mixer's, the playhead's timecode, a shake's seed, a title colour's opacity, the forms that validate a
-draft on save, the canvas-text branch's). **`SectionHead`** is the one heading over a group: small caps in the muted ink, a rule of
+(a run of arrows and Enter is one edit), Escape puts the text back and is the field's only when there was something to put back.
+**The kit does not change what gets written**: a typed number past `min` / `max` is *refused* — the box goes back, nothing is written,
+`onRefuse(typed, why)` says it — unless the field always held one to its end (`outside="clamp"`: the editing lengths in Settings,
+whose stored value `clampSeconds` holds too, and a transition's 0.05 s floor, whose `check` still refuses 0 and less); a word or an
+empty box is refused the same way; a field with rules of its own reads by them (`read`: a time by `timeDisplay.parseFrame`, a
+template's number by `valueRefusal`, a text box's width by `boxWidthRefusal`, an animation's timing by `checkAnimation`, Motion's
+length by `parseMotionLength`) and what they read is written exactly, never rounded or held to an end (the ends only hold the
+arrows); nothing that does not change the value is written, judged relative to its size (`same`: an hour in, a fixed 1e-9 took a
+re-typed timecode for a change and `toPrecision(12)` moved it off its frame). The write goes to `scope` as it was at focus; while it
+is in flight the box shows it only on that scope (`sameTarget`, the Inspector's ignores the playhead); while the field is `pending`
+(an edit in flight), Enter and leaving drop what was typed, as the fields it replaced did; the unit shows beside a number or what is
+being typed, not beside an empty box's placeholder. It is the Motion tab's Length, the export's custom size (2..16 384, whole
+pixels, `MAX_EXPORT_SIDE`; the settings line and the platform check say the size as the engine evens it, `evenSize`), a template's
+number, the editing lengths in Settings, an effect's number, the Inspector's times, the Transitions tab's length, the caption import's
+Shift times and a title text's box width, delay and duration; `controls-kit-guard.test.ts` names every other number input and why it
+stays (the slider row's own, the grade's, the mixer's, the playhead's timecode, a shake's seed, a title colour's opacity, the forms
+that validate a draft on save). **`SectionHead`** is the one heading over a group: small caps in the muted ink, a rule of
 `--line-width` out to the edge (on by default, `rule={false}` in a dense spot), what the heading carries (a Reset, a count, a menu) as
 `children`, `level` for an `h3`, `as="span"` inside a disclosure's button, `icon` before the label; one margin, `12px 0 8px` (`.k-head`),
 none above the first thing in its box and none below the last; `data-section-head` marks the label (`history-ui.ts` finds History by
-it). `.k-overline`, `OVERLINE`, the proxy queue's `h3` and the settings' own `.06em` caps are gone, except the library's Titles tab
-(`TitlesControls`, `TemplatesSection`) while another branch has it open. **`--panel-pad`** (12 px, `kerf-tokens.css`) is every panel's
+it). `.k-overline`, `OVERLINE`, the proxy queue's `h3` and the settings' own `.06em` caps are gone, the library's Titles tab's too. **`--panel-pad`** (12 px, `kerf-tokens.css`) is every panel's
 inset from its edge: the Inspector, the library's tabs and header, Deliver, the scopes, the dope sheet's bar and labels, Sound FX, the
 proxy queue, the agent (its tab strip reaches the edges through it) and the transcript; it was 8 in the scopes and the dope sheet, 10 in
 Sound FX and the proxy queue, 14 in Deliver. The mixer keeps 8 between its strips (two 108 px strips and the 120 px master fit the
@@ -1871,9 +1883,9 @@ Audio workspace's 370 px at 1366 only so) and its strips start their words 12 in
 tooltip. **`Hint`** is the box that says why a tab's controls are off, the same in Effects, Transitions and Audio. **`CheckRow`**
 (`.k-check`) is a checkbox with its words, box first, the whole row the target. **`EmptyState`** is a panel with nothing to show: one icon,
 one line, one reason, optionally a button (the Inspector, the notification log, the Transcript and the dock's watermark, which offers
-*Open Library* and *Reset workspace*). Three small classes in `controls.css`: `.k-select` (a native select drawn as a field, its
+*Open Library* and *Reset workspace*). Two small classes in `controls.css`: `.k-select` (a native select drawn as a field, its
 chevron two gradients of the muted ink, so it follows the theme; use `background-color`, never the `background` shorthand, beside it),
-`.k-swatch` (a colour input as a field-high swatch) and `.k-overline` (the Titles tab's, above). `tip-guard.test.ts` lists `Chip`, `Tile`,
+and `.k-swatch` (a colour input as a field-high swatch). `tip-guard.test.ts` lists `Chip`, `Tile`,
 `EmptyState`, `NumberField` and `SectionHead` among the components whose `title` is theirs. Pills (`radius-full`) are for count badges and dots; chips, buttons and the shell's small controls are `--radius-sm`.
 
 **Tooltips are `use:tip`, not `title=`** (`tip.ts`; `tip-guard.test.ts` fails on a native `title` on any plain element, on a
@@ -2675,7 +2687,9 @@ preview like a title. Delete removes it with an Undo toast. **Review**: `staged-
 
 `Scopes.svelte`, docked in the Color preset between the preview and the inspector (a layout stored before it is
 offered it like the mixer in Audio: `UNSTAMPED_OFFERED` leaves it out, `EARLIER_PRESETS.color` is the old Color). A
-selector (the kit's `ChoiceChips`: one tab stop, the arrows move through it and choose; named in full from 390 px, in words from 300 (measured in Inter, the widest of the theme typefaces, inside the 12 px inset)
+selector (the kit's `ChoiceChips`: one tab stop, the arrows move through it and choose; named in full from 390 px, in words from 300 (measured in Inter, the widest of the theme typefaces, inside the 12 px inset); the legend
+under the plot keeps the pieces that fit its line measured in its own face (`fitLegend` with a measure), so the 285 px Color preset
+still says the size
 (*Wave / Parade / Vector / Histogram*, never a cut-off like "Histo"), and below that four icon buttons with the chosen scope's name beside
 them, `kindLook` / `kindOptions`, the full name always in the tooltip) picks waveform / RGB parade / vectorscope / histogram (remembered in
 `localStorage`), drawn on a canvas from `get_scopes`' grids by `scopes-view.ts` (pure, bun-tested: log density, row 0 at the bottom, 75 %
