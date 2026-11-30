@@ -347,15 +347,18 @@ and the tooltip when a name is longer — "Compressor" ran into its border at 76
 equal `Btn sm` (`+ Title` / `+ Lower third` / `+ Caption` / `+ Text`; `Generate captions` or `Regenerate captions` with a trash icon for Clear (the two caption buttons share a row that stacks when the panel is narrow),
 `Import`, `Write a voiceover…`) under `ADD TEXT` and `CAPTIONS` overlines, the two caption looks being the only chips.
 `Reset` is a ghost `Btn` on the heading line of Color looks, never a chip among the looks. The Transcript marks the playhead's line with a
-2 px accent bar and lights a line under the pointer, and its empty states are `EmptyState`s with `ProgressBar`s. Effects, Transitions and
-Audio act on the selected clip and say why they are off when none is; they own no
+2 px accent bar and lights a line under the pointer, and its empty states are `EmptyState`s with `ProgressBar`s. Transitions act on the
+selected clip; Effects and Audio act on **every selected clip they fit, as one revision** (pictures for a look or a video effect,
+clips that play sound of their own for an audio effect; see **Looks on a selection** below); all say why they are off when nothing
+fits; they own no
 value (a look is a `Color`, an effect an entry in the clip's chain), so the
 Inspector stays where you tune — the presets are `effect-presets.ts`, shared with
 its pickers. Titles (`TitlesControls`, over `title-actions.ts`) is the one panel of
 title controls; the caption look it shares with the lane's menu is `ui.captionStyle`.
 **One place per action.** The Inspector is about the selection and creates nothing:
 the Library adds (titles, looks, effects, transitions, audio), the timeline places and
-trims, the Inspector tunes what is selected, and the menu bar (entries from the keymap
+trims, the Inspector tunes what is selected (its Color section heads with *Copy look* / *Paste look*, the clip menu's two: carrying a
+look the clip already has is tuning, not adding — it offers none of the library's looks), and the menu bar (entries from the keymap
 registry, so each carries the user's key) keeps the common adds reachable when the library is
 folded or closed — *Edit › Add title at playhead* (`title.add`, ⌘T / Ctrl+T, also the
 titles lane's +), *Generate captions* (`title.generateCaptions`, also the lane's
@@ -856,6 +859,37 @@ fade-in/out opacity keyframes; the caption style matches what
 `generate_captions` writes in its `lines` style, so manual and generated
 captions look alike (`CAPTION_LOOKS` in the same file is only the two
 generate-time labels; their numbers live in `captions.ts`).
+**Looks on a selection** (`looks.ts` pure, `look-ops.ts` the clicks, `look-menu.ts` the clip menu's rows, `user-looks.ts` the saved
+ones). A *look* is a clip's five colour numbers, its grade (curves, wheels, LUT) and its video effects; its sound is not part of
+it, nor anything that moves or shapes the picture (Copy keyframes carries the animation). Everything that puts one on clips — a
+library colour chip, Reset, an effect tile, Paste look, a saved look — goes on every selected clip with a picture (`lookTargets`:
+the Inspector's `clipBlocks` rule, so the sound half of a linked pair is left out and a title is in) as **one** `editor.applyEdits`
+revision named for what it did (`Look Cool (3 clips)`, `Paste look (2 clips)`); each op writes only what differs (`set_color` with
+all five numbers, `set_grade` with the parts that differ — `{}` clears curves or wheels, `""` removes a LUT —, the whole chain), and a
+clip that already has it gets nothing, so a click that changes nothing writes nothing. A library chip is lit when *every* clip it
+would go on has it. Reset is the ungraded picture: neutral numbers and no curves, wheels or LUT; the effects stay (each has its own
+×), and Reset is off while there is nothing to reset. **A LUT file is the one thing a batch cannot carry**: `apply_edits` refuses a
+`lut_path` because the file is read and checked before an edit takes the project. A pasted or saved look whose LUT a clip does not
+already have puts the rest on and says, as a warning, that the LUT was left (the same LUT file only moves its intensity). Lifting
+that needs the GUI's `apply_edits` command to read the LUT files its ops name before it takes the lock (as `set_grade` does) and then
+admit them — an app-level change, not a kerf-core op. A clip whose colour numbers are keyed is named after the edit (its keys, not a
+look's static numbers, decide its colour). **Copy look / Paste look** (clip menu's *Look* group, the Inspector's Color section
+head, `edit.copyLook` ⌘⌥C / Ctrl+Alt+C and `edit.pasteLook` ⌘⌥V / Ctrl+Alt+V, as Premiere's Paste Attributes and Final Cut's Paste
+Effects): the copy is a value (`ui.lookClipboard`), taken when copied — an edit of the source afterwards is not pasted, and it
+outlives the clip and the project; Paste says how many clips it goes on and is off with the reason when nothing is held, nothing
+selected has a picture, or every target has it already. **Audio effects have their own pair** (*Copy audio effects* / *Paste audio
+effects*, the end of the clip menu's *Audio* group, `ui.audioFxClipboard`): pasting a look onto footage must not change what it
+sounds like; a paste replaces each sound clip's chain. **Saved looks** are chips after the five (`settings.looks`, the opaque
+`Settings.looks` = `{ version: 1, looks: [{ id, name, color, grade, effects }] }`, read once and written through one write at a time
+like the workspaces; `parseUserLooks` reads it field by field: a bad look costs only itself, numbers held to the engine's ranges,
+unknown effects dropped, at most 40, names tidied as a workspace's, ≤ 24 characters, never a built-in look's or another's). *Save
+look* (a ghost `Btn` after the chips, off with the reason: no picture selected, that look saved already, the room) keeps the
+selection's look as `Look N` and opens its name in place (selected, Enter names it, Escape keeps `Look N`, blur names it; a name that
+cannot be used is said and Enter keeps the field open); a saved chip's right-click is Apply / Rename / Delete, Delete with an Undo
+on its toast that puts it back where it was. A look put on clips none of which the playhead is on sets `ui.lookOffPlayhead`
+(`{clipIds, epoch}`) for the Preview's planned "the playhead is outside it — Go to clip" chip (`ui.goToClip`,
+`ui.selectionOffPlayhead`). An effect added from a tile brings an open Inspector to the front of its group (a closed one is not
+opened), and the Inspector's reveal scrolls to the effect's own row (`data-fx-row`), not only its section.
 Everything is styled with the CSS-variable tokens directly (inline `style`), not Tailwind
 utilities — **except what has to react to the pointer, because an inline style cannot say `:hover` and
 an inline background beats any stylesheet rule**. `styles/controls.css` (imported by `layout.css`) holds
@@ -1867,7 +1901,8 @@ prunes, with *Clear* behind a confirm; the same list is File › Open Recent). *
 row a text button *Customize…* / *Edit…* — the one way into the editor, which holds colours, corners, spacing and typefaces — and
 copy, export, and for the user's own rename and delete), *Match the system's light and dark setting* with a theme for each, and
 Import… / Export…. The row of themes is also what the settings search finds for every colour, shape and typeface word. **Editing** — the defaults a fresh session starts with, one opaque JSON object
-`Settings.editing` (`{snap, still_seconds, title_seconds}`, `editing-prefs.ts`, read field by field and clamped, never trusted):
+`Settings.editing` (`{snap, still_seconds, title_seconds, park_playhead}`, `editing-prefs.ts`, read field by field and clamped, never trusted;
+*Move the playhead to the clip you select in Color and Motion*, `park_playhead`, on by default, is `frontend-timeline.md`'s parking):
 *Snapping on at launch* (sets `ui.snap` once on load and again when changed; the toolbar toggle stays the session's), *Length of a still
 image* (`placementOut(asset, still_seconds)` is the source end of every single placement — the bin's *Add at playhead* / *Append*, the
 Inspector's, the empty Preview's and a bin drag — *Append all* is the backend's `concatenate` and keeps its default) and *Length of a new
@@ -1968,7 +2003,10 @@ overwrite prompt), and the staged proposal carries core's entry ids so `applySta
 all project data renders from the real backend.
 
 `src/lib/api.ts` is the backend bridge: `inTauri()` decides between `invoke(...)` and a
-**seeded in-memory sample with working local timeline ops**, so every edit/analysis/waveform
+**seeded in-memory sample with working local timeline ops** (what the page hands a harness setter is copied at the boundary,
+`fromPage`, as the desktop's IPC copies an argument: a chain or a key list built from a clip on screen holds Svelte `$state`
+proxies, which the harness's `structuredClone` of its cut cannot copy — `setVideoEffects`, `setAudioEffects` and `setKeyframes`
+threw with an entry already in the chain), so every edit/analysis/waveform
 is explorable in a plain browser via `bun run dev` (frames return `null` there → Preview
 keeps its placeholder; `getWaveformRange` answers from `src/lib/sample-waveform.ts`, a
 deterministic stand-in shaped like the engine's pyramid read — stereo or mono per the

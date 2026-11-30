@@ -148,9 +148,10 @@ playhead), with waveforms, filmstrips, minimap, clip overlays, mixer and Web Aud
   links, read live from pointer and key: `link: false` on drag, edge trim, razor, roll / slip / slide, *Remove only
   this clip* (`**Alt is the escape hatch from links**`).
 - Context menus are built per right-click; the clip's is `clip-menu.ts` (pure; daily verbs on top, `Trim to playhead ›`,
-  `Audio ›`, `Link ›`, `Keyframes ›`, `Fades ›`, `Only this clip ›` below, a group of one is that row; an off row is one line,
-  its reason the tooltip beside the menu; `menuHeight` test) and the rest keep honest via `menu-items.ts` (`tidyMenu`, `muteItem`,
-  `removeRows`) (`keeps them honest`; `clip menu* is`).
+  `Audio ›`, `Link ›`, `Keyframes ›`, `Look ›`, `Fades ›`, `Only this clip ›` below, a group of one is that row; an off row is one
+  line, its reason the tooltip beside the menu; `menuHeight` test) and the rest keep honest via `menu-items.ts` (`tidyMenu`,
+  `muteItem`, `removeRows`) (`keeps them honest`; `clip menu* is`). `Look ›` and the end of `Audio ›` are `look-menu.ts`'s rows,
+  handed in as `ClipMenuInput.look` (`lookMenuFor`) (`are `look-menu.ts`'s rows`).
 - A drag's plan is a `$derived` of pointer, cut and Alt (`planMove` with `{links}`); partners are carried by the same
   Δt on their own track (`withLinkedMoves`' rule; the grabbed clip's own partners are never lane-shifted) and checked
   with the group; `moves` names only the clips dragged (the backend adds the rest) (`by the same Δt on their own track`).
@@ -201,7 +202,10 @@ playhead), with waveforms, filmstrips, minimap, clip overlays, mixer and Web Aud
 
 - A click selects and nothing more: on a clip (locked too), a title, or a roll / slip / slide press that never drags,
   the playhead stays parked. Ruler, scrub bar, minimap seek; empty lane clears a selection if any, else seeks
-  (`**A click selects and nothing more**`).
+  (`**A click selects and nothing more**`). Except in Color and Motion: a plain selection of a clip the playhead is not on (a
+  click that never dragged, a right-click that selects, Enter / Space, the select keys) parks the playhead on its first frame
+  (`parkPlayheadOn`, pure `playhead-park.ts`); never a modifier click, marquee or drag press, never a saved workspace;
+  `Settings.editing.park_playhead` (on by default) turns it off (`parks the playhead on the clip's first frame`).
 - `ui.seek` rounds to the nearest frame (`frames.ts` `seekTime`; the cut's end stays exactly the end) (`**The playhead is on a frame**`).
 - Programmatic "go to the start of X" (title, review card's changed clip, transcript line, `[` / `]` / Page Up / Down)
   passes `{ snap: 'up' }`: nearest could land half a frame before a title, not yet on screen to select (`rounding to nearest could stand up to half a`).
