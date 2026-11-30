@@ -7,7 +7,8 @@
 </script>
 
 <!-- A number of seconds, in the kit's number box: the arrows move it by half a second (Shift five), a typed length is held
-     to the range and the half second, and it is written once, on Enter or when the box is left. -->
+     to the range and the half second (`outside="clamp"`: this field always held one there, as `clampSeconds` holds a
+     stored one), and it is written once, on Enter or when the box is left. -->
 {#snippet length(which: 'still_seconds' | 'title_seconds', label: string)}
 	<NumberField
 		label="{label} in seconds"
@@ -16,6 +17,7 @@
 		min={LENGTH_RANGE.min}
 		max={LENGTH_RANGE.max}
 		step={LENGTH_RANGE.step}
+		outside="clamp"
 		unit="s"
 		onCommit={(v) => {
 			if (v !== null) void settings.setEditing({ [which]: v });

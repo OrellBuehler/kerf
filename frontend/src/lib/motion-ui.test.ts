@@ -5,9 +5,11 @@ import {
 	MOTION_MODES,
 	MOTION_LENGTH,
 	clampedNotice,
+	lengthText,
 	motionOptions,
 	motionReason,
 	motionTargets,
+	parseMotionLength,
 	presetTip
 } from './motion-ui';
 import { entryFor, format } from './number-field';
@@ -47,19 +49,27 @@ describe('the options a click sends', () => {
 		expect(motionOptions('replace', 0.75, 1.5)).toEqual({ mode: 'replace', duration: 0.75, intensity: 1.5 });
 	});
 
-	test('the length field: blank is the preset’s own, a number is that length from a hundredth of a second, a word is no entry', () => {
+	test('the length field: blank is the preset’s own, a number from a hundredth of a second is that, the rest is no entry', () => {
+		expect(parseMotionLength('')).toBeNull();
+		expect(parseMotionLength('   ')).toBeNull();
+		expect(parseMotionLength('0.8')).toBe(0.8);
+		expect(parseMotionLength('1,5')).toBe(1.5);
+		expect(parseMotionLength('0.01')).toBe(0.01);
+		for (const bad of ['0', '-1', '0.001', 'abc', '1e999', 'NaN']) expect(parseMotionLength(bad)).toBeUndefined();
+		expect(lengthText(null)).toBe('');
+		expect(lengthText(0.5)).toBe('0.5');
+		expect(lengthText(1 / 3)).toBe('0.333');
+	});
+
+	test('the number box writes what the length field always wrote, and nothing for what it was no entry for', () => {
 		const typed = (text: string, current: number | null = 1) => entryFor(text, current, MOTION_LENGTH);
-		expect(typed('')).toEqual({ kind: 'commit', value: null });
-		expect(typed('   ')).toEqual({ kind: 'commit', value: null });
+		for (const text of ['', '   ']) expect(typed(text)).toEqual({ kind: 'commit', value: parseMotionLength(text)! });
 		expect(typed('', null)).toEqual({ kind: 'revert' });
-		expect(typed('0.8')).toEqual({ kind: 'commit', value: 0.8 });
-		expect(typed('1,5')).toEqual({ kind: 'commit', value: 1.5 });
-		expect(typed('0.01')).toEqual({ kind: 'commit', value: 0.01 });
-		expect(typed('2.345 s')).toEqual({ kind: 'commit', value: 2.345 });
-		for (const low of ['0', '-1', '0.001']) expect(typed(low)).toEqual({ kind: 'commit', value: 0.01 });
-		for (const bad of ['abc', '1e999', 'NaN']) expect(typed(bad)).toEqual({ kind: 'revert', refused: true });
-		expect(format(null, MOTION_LENGTH)).toBe('');
-		expect(format(0.5, MOTION_LENGTH)).toBe('0.5');
+		for (const text of ['0.8', '1,5', '0.01']) expect(typed(text)).toEqual({ kind: 'commit', value: parseMotionLength(text)! });
+		for (const bad of ['0', '-1', '0.001', 'abc', '1e999', 'NaN']) expect(typed(bad).kind, bad).toBe('revert');
+		expect(format(null, MOTION_LENGTH)).toBe(lengthText(null));
+		expect(format(0.5, MOTION_LENGTH)).toBe(lengthText(0.5));
+		expect(format(1 / 3, MOTION_LENGTH)).toBe(lengthText(1 / 3));
 		const tab = readFileSync(new URL('./components/editor/MotionTab.svelte', import.meta.url), 'utf8');
 		expect(tab).toMatch(/<NumberField\s[^>]*\{\.\.\.MOTION_LENGTH\}/);
 	});

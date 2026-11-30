@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { NumberEdit, entryFor, format, hold, parse, stepped, type NumberSpec } from './number-field';
+import { NumberEdit, entryFor, format, hold, parse, refusalText, same, sameScope, stepped, type NumberSpec } from './number-field';
+import { formatField, parseFrameTime } from './time-format';
 
-const SECONDS: NumberSpec = { min: 0.5, max: 60, step: 0.5, digits: 1, unit: 's' };
-const SIZE: NumberSpec = { min: 2, step: 2, snap: false };
+/** The editing lengths in Settings: a typed length was always held to the range and the half second. */
+const SECONDS: NumberSpec = { min: 0.5, max: 60, step: 0.5, digits: 1, unit: 's', outside: 'clamp' };
+/** The export's size: whole pixels from 2 to 16384, refused outside, not snapped (the engine evens a size). */
+const SIZE: NumberSpec = { min: 2, max: 16384, step: 2, snap: false, digits: 0, check: (v) => (Number.isInteger(v) ? null : 'Whole pixels.') };
 const FREE: NumberSpec = { step: 0.1 };
 
 describe('reading what was typed', () => {
@@ -20,6 +23,14 @@ describe('reading what was typed', () => {
 		expect(parse('   ', SECONDS)).toBe('blank');
 		for (const t of ['abc', 's', '1.2.3', '1e3', 'NaN', 'Infinity', '4 px', '--1']) expect(parse(t, SECONDS), t).toBeNull();
 	});
+
+	test('a field with rules of its own reads the text as typed', () => {
+		const seen: string[] = [];
+		const own: NumberSpec = { step: 1, unit: 's', read: (t) => (seen.push(t), t === ' 7 s' ? 7 : null) };
+		expect(parse(' 7 s', own)).toBe(7);
+		expect(parse('7', own)).toBeNull();
+		expect(seen).toEqual([' 7 s', '7']);
+	});
 });
 
 describe('holding a value to the field', () => {
@@ -28,12 +39,11 @@ describe('holding a value to the field', () => {
 		expect(hold(99, SECONDS)).toBe(60);
 		expect(hold(2.74, SECONDS)).toBe(2.5);
 		expect(hold(2.76, SECONDS)).toBe(3);
-		expect(hold(0.1 + 0.2, FREE)).toBe(0.3);
+		expect(hold(0.1 + 0.2, { step: 0.1, min: 0 })).toBe(0.3);
 	});
 
-	test('a field that does not snap keeps what was typed, and its low end', () => {
+	test('a field that does not snap keeps what was typed', () => {
 		expect(hold(1081, SIZE)).toBe(1081);
-		expect(hold(-5, SIZE)).toBe(2);
 		expect(hold(72.5, { step: 1, snap: false, min: 10, max: 200 })).toBe(72.5);
 	});
 
@@ -48,27 +58,58 @@ describe('holding a value to the field', () => {
 });
 
 describe('showing a value', () => {
-	test('to its digits, or as it is without an exponent; nothing for none', () => {
+	test('to its digits, or as it is without an exponent, or its own way; nothing for none', () => {
 		expect(format(5, SECONDS)).toBe('5.0');
 		expect(format(72.5, {})).toBe('72.5');
 		expect(format(0.0000001, {})).toBe('0.0000001');
+		expect(format(1 / 3, { show: (v) => v.toFixed(3) })).toBe('0.333');
 		expect(format(null, SECONDS)).toBe('');
 		expect(format(Number.NaN, SECONDS)).toBe('');
 	});
 });
 
+describe('the same number', () => {
+	test('give or take noise relative to its size, so an hour in is no looser than a second in', () => {
+		expect(same(0.3, 0.1 + 0.2)).toBe(true);
+		expect(same(1200.0333333333333, 1200.03333333)).toBe(true);
+		expect(same(36000.033333333333, 36000.0333333)).toBe(true);
+		expect(same(36000, 36000 + 1 / 30)).toBe(false);
+		expect(same(0, 1e-12)).toBe(true);
+		expect(same(0, 1e-6)).toBe(false);
+		expect(same(null, null)).toBe(true);
+		expect(same(null, 0)).toBe(false);
+	});
+});
+
 describe('ending an entry', () => {
-	test('a changed number is written, held to the field', () => {
+	test('a field that always held a typed number to its ends still does', () => {
 		expect(entryFor('7', 5, SECONDS)).toEqual({ kind: 'commit', value: 7 });
 		expect(entryFor('7.3', 5, SECONDS)).toEqual({ kind: 'commit', value: 7.5 });
 		expect(entryFor('500', 5, SECONDS)).toEqual({ kind: 'commit', value: 60 });
+		expect(entryFor('0', 5, SECONDS)).toEqual({ kind: 'commit', value: 0.5 });
 	});
 
-	test('nothing is written for the same value, a word or an empty box: never NaN; only the word is refused', () => {
+	test('any other field refuses a number past an end, and writes nothing', () => {
+		expect(entryFor('0', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'range', min: 2, max: 16384 } });
+		expect(entryFor('99999999999', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'range', min: 2, max: 16384 } });
+		expect(entryFor('1280', 1920, SIZE)).toEqual({ kind: 'commit', value: 1280 });
+		expect(entryFor('1281', 1920, SIZE)).toEqual({ kind: 'commit', value: 1281 });
+		expect(entryFor('1280.5', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'check', reason: 'Whole pixels.' } });
+	});
+
+	test('a check runs before the ends: a transition of no length is refused, a short one held to the floor', () => {
+		const transition: NumberSpec = { min: 0.05, step: 0.1, snap: false, outside: 'clamp', check: (v) => (v > 0 ? null : 'A transition takes some time.') };
+		expect(entryFor('0', 0.5, transition)).toEqual({ kind: 'revert', refused: { kind: 'check', reason: 'A transition takes some time.' } });
+		expect(entryFor('-1', 0.5, transition).kind).toBe('revert');
+		expect(entryFor('0.01', 0.5, transition)).toEqual({ kind: 'commit', value: 0.05 });
+		expect(entryFor('2', 0.5, transition)).toEqual({ kind: 'commit', value: 2 });
+	});
+
+	test('nothing is written for the same value, a word or an empty box: never NaN; the word and the empty box are refused', () => {
 		expect(entryFor('5', 5, SECONDS)).toEqual({ kind: 'revert' });
 		expect(entryFor('5.1', 5, SECONDS)).toEqual({ kind: 'revert' });
-		expect(entryFor('abc', 5, SECONDS)).toEqual({ kind: 'revert', refused: true });
-		expect(entryFor('', 5, SECONDS)).toEqual({ kind: 'revert' });
+		expect(entryFor('abc', 5, SECONDS)).toEqual({ kind: 'revert', refused: { kind: 'word' } });
+		expect(entryFor('', 5, SECONDS)).toEqual({ kind: 'revert', refused: { kind: 'blank' } });
 	});
 
 	test('an optional field emptied writes none, once', () => {
@@ -77,13 +118,33 @@ describe('ending an entry', () => {
 		expect(entryFor('', null, opt)).toEqual({ kind: 'revert' });
 		expect(entryFor('3', null, opt)).toEqual({ kind: 'commit', value: 3 });
 	});
+
+	test('what a field’s own rules read is theirs to take, and is written exactly: no grid, no rounding, no ends', () => {
+		const own: NumberSpec = { step: 1, min: 0, max: 1, read: (t) => (t === 'third' ? 1 / 3 : t === 'big' ? 7 : null) };
+		expect(entryFor('third', 0, own)).toEqual({ kind: 'commit', value: 1 / 3 });
+		expect(entryFor('big', 0, own)).toEqual({ kind: 'commit', value: 7 });
+		expect(entryFor('nope', 0, own)).toEqual({ kind: 'revert', refused: { kind: 'word' } });
+		// the ends still hold the arrows
+		expect(stepped('third', 0, 1, true, own)).toBe(1);
+	});
+
+	test('a refusal in words', () => {
+		expect(refusalText({ kind: 'blank' })).toBe('Enter a number.');
+		expect(refusalText({ kind: 'word' })).toBe('Not a number.');
+		expect(refusalText({ kind: 'range', min: 2, max: 16384 })).toBe('Between 2 and 16384.');
+		expect(refusalText({ kind: 'range', min: 0.01 })).toBe('At least 0.01.');
+		expect(refusalText({ kind: 'range', max: 9 })).toBe('At most 9.');
+		expect(refusalText({ kind: 'check', reason: 'Whole pixels.' })).toBe('Whole pixels.');
+	});
 });
 
 describe('the arrows', () => {
-	test('a step, Shift ten, held to the ends', () => {
+	test('a step, Shift ten, held to the ends whatever the field does with a typed number', () => {
 		expect(stepped('5', 5, 1, false, SECONDS)).toBe(5.5);
 		expect(stepped('5', 5, -1, true, SECONDS)).toBe(0.5);
 		expect(stepped('59', 59, 1, true, SECONDS)).toBe(60);
+		expect(stepped('16383', 16383, 1, true, SIZE)).toBe(16384);
+		expect(stepped('3', 3, -1, true, SIZE)).toBe(2);
 	});
 
 	test('from what is in the box, else the value; an empty optional box from 0, held to the field', () => {
@@ -152,6 +213,14 @@ describe('one edit, from focus to the write', () => {
 		expect(e.blur(SECONDS, { scope: 'x', value: 5 }).write).toBeNull();
 	});
 
+	test('a field held by an edit in flight drops what was typed before it began', () => {
+		const e = new NumberEdit<string>();
+		e.focus('clip-a', 5, SECONDS);
+		e.type('9');
+		expect(e.drop(SECONDS)).toBe('5.0');
+		expect(e.blur(SECONDS, { scope: 'x', value: 5 }).write).toBeNull();
+	});
+
 	test('a field only looked at, or typed back to where it was, writes nothing', () => {
 		expect(run(SECONDS, 5, () => {})).toEqual([]);
 		expect(run(SECONDS, 5, (e) => e.type('5.0'))).toEqual([]);
@@ -164,31 +233,16 @@ describe('one edit, from focus to the write', () => {
 		expect(e.blur(SECONDS, { scope: 'now', value: 5 }).write).toEqual({ value: 7, scope: 'now' });
 	});
 
-	test('a word typed is refused once, with what was typed, and the box goes back', () => {
+	test('a refused entry is said once, with what was typed and why, and the box goes back', () => {
 		const e = new NumberEdit<string>();
-		e.focus('clip-a', 5, SECONDS);
-		e.type('five');
-		expect(e.commit(SECONDS, { scope: 'x', value: 5 })).toEqual({ write: null, text: '5.0', refused: 'five' });
-		expect(e.blur(SECONDS, { scope: 'x', value: 5 }).refused).toBeNull();
-	});
-
-	test('a field that reads and shows its own way (a time) still steps, holds and writes once', () => {
-		const fps = 25;
-		const tc: NumberSpec = {
-			step: 1 / fps,
-			snap: false,
-			min: 0,
-			read: (t) => (/^\d+:\d\d$/.test(t) ? Number(t.split(':')[0]) + Number(t.split(':')[1]) / fps : null),
-			show: (v) => `${Math.floor(v)}:${String(Math.round((v % 1) * fps)).padStart(2, '0')}`
-		};
-		const e = new NumberEdit<string>();
-		expect(e.focus('t', 2, tc)).toBe('2:00');
-		expect(e.step(1, false, tc)).toBe('2:01');
-		expect(e.step(-1, true, tc)).toBe('1:16');
-		expect(e.blur(tc, { scope: 't', value: 2 }).write).toEqual({ value: 1.64, scope: 't' });
-		e.focus('t', 2, tc);
-		e.type('2.5');
-		expect(e.blur(tc, { scope: 't', value: 2 })).toEqual({ write: null, text: '2:00', refused: '2.5' });
+		e.focus('clip-a', 1920, SIZE);
+		e.type('0');
+		expect(e.commit(SIZE, { scope: 'x', value: 1920 })).toEqual({
+			write: null,
+			text: '1920',
+			refused: { typed: '0', why: { kind: 'range', min: 2, max: 16384 } }
+		});
+		expect(e.blur(SIZE, { scope: 'x', value: 1920 }).refused).toBeNull();
 	});
 
 	test('a fresh focus drops an edit left behind', () => {
@@ -199,5 +253,78 @@ describe('one edit, from focus to the write', () => {
 		expect(e.dirty).toBe(false);
 		e.type('4');
 		expect(e.blur(SECONDS, { scope: 'x', value: 3 }).write).toEqual({ value: 4, scope: 'clip-b' });
+	});
+});
+
+describe('a time field: timecode read and shown on frames, the arrows a frame', () => {
+	// The Inspector's `timeRow`: `read` / `show` are `timeDisplay`'s `parseFrame` / `field` (`time-format.ts`).
+	for (const fps of [30, 29.97, 25]) {
+		const tc: NumberSpec = { step: 1 / fps, snap: false, read: (t) => parseFrameTime(t, fps, 'timecode'), show: (v) => formatField(v, fps, 'timecode') };
+		const at = (frame: number) => parseFrameTime(formatField(frame / fps, fps, 'timecode'), fps, 'timecode')!;
+
+		for (const [name, frame] of [
+			['20 minutes', Math.round(1200 * fps) + 1],
+			['an hour', Math.round(3600 * fps) + 1],
+			['ten hours', Math.round(36000 * fps) + 1]
+		] as const) {
+			const start = at(frame);
+			const edit = (keys: (e: NumberEdit<string>) => void) => {
+				const e = new NumberEdit<string>();
+				e.focus('title', start, tc);
+				keys(e);
+				return e.blur(tc, { scope: 'title', value: start }).write;
+			};
+
+			test(`${fps} fps, ${name} in: the same timecode typed again writes nothing`, () => {
+				expect(edit((e) => e.type(formatField(start, fps, 'timecode')))).toBeNull();
+			});
+
+			test(`${fps} fps, ${name} in: up then down writes nothing`, () => {
+				expect(
+					edit((e) => {
+						e.step(1, false, tc);
+						e.step(-1, false, tc);
+					})
+				).toBeNull();
+				expect(
+					edit((e) => {
+						e.step(1, true, tc);
+						e.step(-1, false, tc);
+						e.step(-1, true, tc);
+						e.step(1, false, tc);
+					})
+				).toBeNull();
+			});
+
+			test(`${fps} fps, ${name} in: a real change writes the parsed frame time exactly`, () => {
+				const w = edit((e) => {
+					e.step(1, false, tc);
+					e.step(1, false, tc);
+				});
+				expect(w).toEqual({ value: at(frame + 2), scope: 'title' });
+				const typed = formatField(at(frame + 5), fps, 'timecode');
+				expect(edit((e) => e.type(typed))).toEqual({ value: parseFrameTime(typed, fps, 'timecode')!, scope: 'title' });
+			});
+
+			test(`${fps} fps, ${name} in: a stored time off its frame, typed back as its timecode, writes nothing`, () => {
+				const e = new NumberEdit<string>();
+				const off = Number(start.toPrecision(12));
+				e.focus('title', off, tc);
+				e.type(formatField(off, fps, 'timecode'));
+				expect(e.blur(tc, { scope: 'title', value: off }).write).toBeNull();
+			});
+		}
+	}
+});
+
+describe('which scope a write in flight is shown on', () => {
+	test('the same value, or a scope rebuilt with the same fields', () => {
+		expect(sameScope('clip-a', 'clip-a')).toBe(true);
+		expect(sameScope('clip-a', 'clip-b')).toBe(false);
+		expect(sameScope({ clipId: 'a', time: 1 }, { clipId: 'a', time: 1 })).toBe(true);
+		expect(sameScope({ clipId: 'a', time: 1 }, { clipId: 'b', time: 1 })).toBe(false);
+		expect(sameScope({ clipId: 'a' }, { clipId: 'a', time: 1 })).toBe(false);
+		expect(sameScope<unknown>(undefined, undefined)).toBe(true);
+		expect(sameScope<unknown>(null, {})).toBe(false);
 	});
 });

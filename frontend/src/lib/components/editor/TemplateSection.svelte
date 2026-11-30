@@ -96,7 +96,9 @@
 		return commit({ el, id, control: c.id, typed: text, make });
 	}
 
-	/** A number typed into the number box: the same change, without a field to put back. */
+	/** A number typed into the number box: the same change, without a field to put back. The box reads what is typed by
+	 *  the template's own rules (`valueRefusal`: a plain number, inside the control's range) and refuses the rest with the
+	 *  same words the change itself would (`setTemplateValue`), so nothing is written for a number it would not take. */
 	function writeNumber(c: TemplateControl, value: number | null, id: string) {
 		if (value === null) return;
 		return commit({ id, control: c.id, typed: plainDecimal(value), make: (typed) => typed });
@@ -224,8 +226,10 @@
 							max={c.max}
 							step={numberStep(c)}
 							snap={false}
+							read={(typed) => (valueRefusal(c, typed) === null ? Number(typed.trim()) : null)}
 							pending={editor.locked}
 							scope={o.id}
+							onRefuse={(typed) => report(new Error(`${c.label}: ${valueRefusal(c, typed)}`))}
 							onCommit={(v, id) => writeNumber(c, v, id)}
 						/>
 					</div>

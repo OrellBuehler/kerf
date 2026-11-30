@@ -140,6 +140,9 @@
 		svgId: editor.selectedSvgOverlayId,
 		time: ui.time
 	});
+	/** Two scopes edit the same thing: the same clip and title, wherever the playhead is (a number box shows its write in
+	 *  flight only while it is still on what that goes to). */
+	const sameEdit = (a: Edit, b: Edit) => a.clipId === b.clipId && a.overlayId === b.overlayId && a.svgId === b.svgId;
 	/** A fade of the clip the edit began on, held to that clip's length. */
 	function setFade(at: Edit, to: { fade_in?: number; fade_out?: number }) {
 		const c = clipOf(at);
@@ -897,6 +900,7 @@
 				show={(v) => timeDisplay.field(v, fps)}
 				pending={editor.locked}
 				{scope}
+				sameTarget={sameEdit}
 				onRefuse={(text) => toast.error(`“${text.trim()}” is not a time — ${timeDisplay.hint()}`)}
 				onCommit={(v, at) => {
 					if (v !== null) onCommit(v, at);
@@ -1001,6 +1005,7 @@
 						snap={false}
 						pending={editor.locked}
 						{scope}
+						sameTarget={sameEdit}
 						onCommit={(n, at) => {
 							if (n !== null) onParam(i, k, n, at);
 						}}

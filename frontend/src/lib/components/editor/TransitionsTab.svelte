@@ -17,7 +17,8 @@
 	const off = $derived(reason !== null);
 	/** An edit is in flight, or the proposal is on screen: the controls ignore a press but keep focus. */
 	const hold = $derived(editor.locked);
-	/** The shortest a transition is (`set_transition` keeps it at 0.05 s too). */
+	/** The shortest a transition is (`set_transition` keeps it at 0.05 s too): a typed length of no time (0, -1) is refused
+	 *  and writes nothing, as it always did; a positive one shorter than this is held to it. */
 	const MIN_LENGTH = 0.05;
 	const clipById = (id: string | null) => editor.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
 
@@ -51,6 +52,8 @@
 						min={MIN_LENGTH}
 						step={0.1}
 						snap={false}
+						outside="clamp"
+						check={(v) => (v > 0 ? null : 'A transition takes some time.')}
 						unit="s"
 						pending={editor.locked}
 						scope={editor.selectedClipId}
