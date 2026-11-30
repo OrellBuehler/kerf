@@ -4,8 +4,8 @@ import { formatField, parseFrameTime } from './time-format';
 
 /** The editing lengths in Settings: a typed length was always held to the range and the half second. */
 const SECONDS: NumberSpec = { min: 0.5, max: 60, step: 0.5, digits: 1, unit: 's', outside: 'clamp' };
-/** The export's size: whole pixels from 2 to 16384, refused outside, not snapped (the engine evens a size). */
-const SIZE: NumberSpec = { min: 2, max: 16384, step: 2, snap: false, digits: 0, check: (v) => (Number.isInteger(v) ? null : 'Whole pixels.') };
+/** The export's size: whole pixels from 2 to 65535, refused outside, not snapped (the engine evens a size). */
+const SIZE: NumberSpec = { min: 2, max: 65535, step: 2, snap: false, digits: 0, check: (v) => (Number.isInteger(v) ? null : 'Whole pixels.') };
 const FREE: NumberSpec = { step: 0.1 };
 
 describe('reading what was typed', () => {
@@ -90,8 +90,8 @@ describe('ending an entry', () => {
 	});
 
 	test('any other field refuses a number past an end, and writes nothing', () => {
-		expect(entryFor('0', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'range', min: 2, max: 16384 } });
-		expect(entryFor('99999999999', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'range', min: 2, max: 16384 } });
+		expect(entryFor('0', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'range', min: 2, max: 65535 } });
+		expect(entryFor('99999999999', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'range', min: 2, max: 65535 } });
 		expect(entryFor('1280', 1920, SIZE)).toEqual({ kind: 'commit', value: 1280 });
 		expect(entryFor('1281', 1920, SIZE)).toEqual({ kind: 'commit', value: 1281 });
 		expect(entryFor('1280.5', 1920, SIZE)).toEqual({ kind: 'revert', refused: { kind: 'check', reason: 'Whole pixels.' } });
@@ -131,7 +131,7 @@ describe('ending an entry', () => {
 	test('a refusal in words', () => {
 		expect(refusalText({ kind: 'blank' })).toBe('Enter a number.');
 		expect(refusalText({ kind: 'word' })).toBe('Not a number.');
-		expect(refusalText({ kind: 'range', min: 2, max: 16384 })).toBe('Between 2 and 16384.');
+		expect(refusalText({ kind: 'range', min: 2, max: 65535 })).toBe('Between 2 and 65535.');
 		expect(refusalText({ kind: 'range', min: 0.01 })).toBe('At least 0.01.');
 		expect(refusalText({ kind: 'range', max: 9 })).toBe('At most 9.');
 		expect(refusalText({ kind: 'check', reason: 'Whole pixels.' })).toBe('Whole pixels.');
@@ -143,7 +143,7 @@ describe('the arrows', () => {
 		expect(stepped('5', 5, 1, false, SECONDS)).toBe(5.5);
 		expect(stepped('5', 5, -1, true, SECONDS)).toBe(0.5);
 		expect(stepped('59', 59, 1, true, SECONDS)).toBe(60);
-		expect(stepped('16383', 16383, 1, true, SIZE)).toBe(16384);
+		expect(stepped('65534', 65534, 1, true, SIZE)).toBe(65535);
 		expect(stepped('3', 3, -1, true, SIZE)).toBe(2);
 	});
 
@@ -240,7 +240,7 @@ describe('one edit, from focus to the write', () => {
 		expect(e.commit(SIZE, { scope: 'x', value: 1920 })).toEqual({
 			write: null,
 			text: '1920',
-			refused: { typed: '0', why: { kind: 'range', min: 2, max: 16384 } }
+			refused: { typed: '0', why: { kind: 'range', min: 2, max: 65535 } }
 		});
 		expect(e.blur(SIZE, { scope: 'x', value: 1920 }).refused).toBeNull();
 	});
@@ -314,6 +314,59 @@ describe('a time field: timecode read and shown on frames, the arrows a frame', 
 				expect(e.blur(tc, { scope: 'title', value: off }).write).toBeNull();
 			});
 		}
+	}
+});
+
+describe('a time stored off its frame', () => {
+	// A new Text title at 29.97 fps ends at 3.0 s, which is no frame of that rate; a 25 fps clip on a 30 fps cut has its In
+	// at 1/30 s, no frame of 25. Each reads as the frame it is nearest; typed back or stepped up and down again it is the
+	// stored time, and nothing is written. A step that changes what the box shows writes that frame exactly.
+	const cases = [
+		{ name: 'a title’s end at 29.97 fps', fps: 29.97, stored: 3.0, mode: 'timecode' as const },
+		{ name: 'an In of 1/30 s on a 25 fps clip', fps: 25, stored: 1 / 30, mode: 'timecode' as const },
+		{ name: 'a title’s end at 29.97 fps, in seconds', fps: 29.97, stored: 3.0, mode: 'seconds' as const }
+	];
+	for (const { name, fps, stored, mode } of cases) {
+		const tc: NumberSpec = { step: 1 / fps, snap: false, read: (t) => parseFrameTime(t, fps, mode), show: (v) => formatField(v, fps, mode) };
+		const edit = (keys: (e: NumberEdit<string>) => void) => {
+			const e = new NumberEdit<string>();
+			e.focus('x', stored, tc);
+			keys(e);
+			return e.blur(tc, { scope: 'x', value: stored }).write;
+		};
+
+		test(`${name}: it is off its frame, and reads as a frame`, () => {
+			const shown = formatField(stored, fps, mode);
+			expect(parseFrameTime(shown, fps, mode)).not.toBe(stored);
+		});
+
+		test(`${name}: typed back, nothing is written`, () => {
+			expect(edit((e) => e.type(formatField(stored, fps, mode)))).toBeNull();
+		});
+
+		test(`${name}: up then down, nothing is written`, () => {
+			expect(
+				edit((e) => {
+					e.step(1, false, tc);
+					e.step(-1, false, tc);
+				})
+			).toBeNull();
+			expect(
+				edit((e) => {
+					e.step(1, true, tc);
+					e.step(1, false, tc);
+					e.step(-1, false, tc);
+					e.step(-1, true, tc);
+				})
+			).toBeNull();
+		});
+
+		test(`${name}: up writes the next frame's time exactly`, () => {
+			const w = edit((e) => e.step(1, false, tc));
+			const next = formatField(parseFrameTime(formatField(stored, fps, mode), fps, mode)! + 1 / fps, fps, mode);
+			expect(next).not.toBe(formatField(stored, fps, mode));
+			expect(w).toEqual({ value: parseFrameTime(next, fps, mode)!, scope: 'x' });
+		});
 	}
 });
 

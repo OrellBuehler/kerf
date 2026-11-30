@@ -107,7 +107,7 @@ export type Refusal =
 	| { kind: 'range'; min?: number; max?: number }
 	| { kind: 'check'; reason: string };
 
-/** A refusal in words, for a field that says it in a toast (`Width: Between 2 and 16384.`); a field with rules of its
+/** A refusal in words, for a field that says it in a toast (`Width: Between 2 and 65535.`); a field with rules of its
  *  own (`read`) says its own. */
 export function refusalText(r: Refusal): string {
 	switch (r.kind) {
@@ -140,8 +140,13 @@ export function entryFor(text: string, current: number | null, s: NumberSpec): N
 	}
 	const why = s.check?.(read) ?? null;
 	if (why !== null) return { kind: 'revert', refused: { kind: 'check', reason: why } };
-	// What a field's own rules read is theirs to take or refuse, and is written exactly.
-	if (s.read) return same(read, current) ? { kind: 'revert' } : { kind: 'commit', value: read };
+	// What a field's own rules read is theirs to take or refuse, and is written exactly — unless the box would show what
+	// it already showed: a stored time off its frame (a title's 3.0 s end at 29.97 fps reads as 00;00;03;00) typed back,
+	// or stepped up and down again, is the stored time, not the frame the text names.
+	if (s.read) {
+		const unchanged = same(read, current) || (s.show !== undefined && current !== null && s.show(read) === s.show(current));
+		return unchanged ? { kind: 'revert' } : { kind: 'commit', value: read };
+	}
 	const past = (s.min !== undefined && read < s.min) || (s.max !== undefined && read > s.max);
 	if (past && (s.outside ?? 'refuse') === 'refuse') return { kind: 'revert', refused: { kind: 'range', min: s.min, max: s.max } };
 	// Plain digits land on the field's grid and digits.
