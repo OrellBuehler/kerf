@@ -194,8 +194,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `Audio ›` (`ui.audioFxClipboard`). Saved looks are `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40 looks,
   ≤ 32 effects, bad chroma colours dropped, names tidied, ≤ 24, not a built-in's), read once and written through like the
   workspaces; saved chips are `pending`, never natively disabled, so their menu (Rename / Delete, Undo on the toast) stays
-  reachable. `ui.lookOffPlayhead` / `selectionOffPlayhead` / `goToClip` are for the canvas package's Preview chip
-  (`**Looks on a selection**`).
+  reachable (`**Looks on a selection**`).
+- The Preview's off-playhead chip ("Playhead is outside broll.mp4 · Go to clip", `off-playhead.ts`) shows in Color / Motion
+  while the selected picture is off the playhead, and in every workspace only after a look landed off it (`ui.lookOffPlayhead`)
+  until the playhead is on one of its clips, the selection left them or it was pressed (that epoch kept past the panel's rebuild);
+  a selection alone never shows it in Edit; pressing it `ui.goToClip`s and blurs (`The Preview's off-playhead chip`).
 - A tile brings an open Inspector to the front of its group (`workspace.surface`: never when it shares the library's group,
   never raising a window) and the reveal scrolls to the added effect's row (`data-fx-row`) (`not only its section`).
 - One place per action: the Inspector tunes and creates nothing (its Color head's Copy / Paste look carry a look, none of the
@@ -551,7 +554,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 - Looks are pure data in `style-presets.ts`; `Color.temperature` renders as opposing `eq` per-channel gammas
   and is omitted at 0 so old graphs stay byte-identical; the caption style matches what `generate_captions`
-  writes in its `lines` style (`omitted at 0 so old graphs stay byte-identical`).
+  writes in its `lines` style (`omitted at 0 so old graphs stay byte-identical`). The Titles tab's style buttons say what each
+  looks like and that it is one line; *Animated* is a disclosure (chevron, never primary); the list stays last under
+  *On the cut · N* (`On the cut`).
 - Style with CSS-variable tokens inline, not Tailwind utilities, except what must react to the pointer,
   because an inline style cannot say `:hover` and an inline background beats any stylesheet rule
   (`an inline background beats any stylesheet rule`).
@@ -580,6 +585,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   abandon; one backend edit on release; laid out in engine units (`cqh`, `size` of the height, the title's
   font else shipped Geist); the box is as tall as the string's ink (as `drawtext`'s `text_h`), measured by
   `inkBox` with `FALLBACK_INK` 0.9 (`The box is as tall as the`).
+- A title is typed where it is drawn (`title-editor.ts`): double-click its box or Enter on the selected box (`role="button"`, a
+  click that does not drag focuses it); ONE edit when the field is left (Enter, focus elsewhere in the window), none on Escape; a
+  window losing focus keeps it open; keys are the field's (Space, Delete, J/K/L, undo); it goes unwritten with its box. A plain
+  title's field is one line because drawtext draws one (`clean_drawtext` turns a break into a space, the GPU text path too), so the
+  Inspector's Text stays an `<input>`; a preset with a subtitle (not Word pop) gets two lines, text then subtitle, one
+  `update_svg_overlay` with every parameter; custom / template titles have no field (`A title is typed where it is drawn`).
 - A keyframed title follows the Transform convention: moving keys the position at the playhead
   (`editor.moveOverlay`, an existing key within 20 ms is updated), because static `pos_x/pos_y` is not what an
   animated render reads; resizing always writes static `size` (`because the static`).
@@ -623,6 +634,13 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   unkeyed number moved by a free drag is keyed at every position key (Shift keeps it unkeyed); double-click
   keys every keyed position number at the nearest frame (`addKeyTracks`); counts as a page overlay for
   `routePreview` (`A position key is the union of the two`).
+- Mask handles (`MaskHandles.svelte`, `mask-handles.ts`): for the selected unlocked picture under the playhead with a mask; the
+  mask's frame is the picture the `geq` gets (after crop, fit and zoom, before rotation: the transform box, or the whole canvas for
+  a letterboxed identity layer, `maskFrame`); puck moves, edges size (opposite edge stays, Shift about the centre), the feather knob
+  softens; snapping as the handles'; one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed
+  ones, both as one `apply_edits`; Escape / cancel / lost capture / blur abandon (`beginDrag`); title boxes > mask handles >
+  transform handles, only the puck / edges / knob take the pointer; a same-shape Fill & crop picture held zoomed in is refused
+  (`maskRefusal`); page overlays for `routePreview` (`Mask handles in the Preview`).
 
 ## Delivery frame, export dialog, platform check
 
@@ -640,6 +658,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   through `setDeliveryFit` keeps the frame; a fit is named `fitName` everywhere (*Fill & crop* / *Fit & letterbox* /
   *Fit & blurred fill*); the follow-the-footage shape is **Footage**, not Source; a rate belongs to a frame, so the rate
   select is off while the project follows the footage (`rateOptions`) (`so the two surfaces cannot silently disagree`).
+- Each ticked Shapes to write shape that is not the frame's own draws a dashed, labelled guide over the rendered picture: its
+  centred window (`shape-guides.ts`), a guide to keep a subject inside every file, not each shot's crop (smart crop moves it,
+  titles are laid out again); counts as a page overlay for `routePreview` (`shape guide`).
 - Loudness is a select of targets (`LOUDNESS_TARGETS`, all -1 dBTP) writing `ExportOptions.loudness`; the old
   `loudnorm` flag is the YouTube target and `loudness` wins as in the engine; `withLoudness` clears the flag
   so Off cannot become YouTube; Keep the dynamics writes `loudness_static`; the Mixer True peak toggle is
