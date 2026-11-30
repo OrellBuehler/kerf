@@ -228,8 +228,8 @@
 		style="position:absolute;left:{rect.left}%;top:{rect.top}%;width:{rect.width}%;height:{rect.height}%;pointer-events:none"
 	>
 		{#if refusal}
-			<!-- A stretched clip has the transform handles' note too, where this one goes: this one sits above it. -->
-			<span data-mask-refused class="note" style:bottom={layer.stretched ? '31px' : undefined} use:tip={refusal}>Mask: set it in the Inspector</span>
+			<!-- A picture the transform handles draw no box on has their note too, where this one goes: this one sits above it. -->
+			<span data-mask-refused class="note" style:bottom={layer.unplaced ? '31px' : undefined} use:tip={refusal}>Mask: set it in the Inspector</span>
 		{:else if frame && m}
 			{@const [ku, kv] = featherKnob(m)}
 			<div

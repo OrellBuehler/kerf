@@ -18,7 +18,8 @@ import {
 	sweep,
 	toBase,
 	topLayerAt,
-	hitBox,
+	ghostGeometry,
+	posedClip,
 	type Canvas,
 	type Snapping
 } from './transform-handles';
@@ -112,35 +113,82 @@ describe('layers at the playhead', () => {
 		expect(topLayerAt(layers, pip.cx, pip.cy, (c) => c.id === 'pip')?.clip.id).toBe('base');
 	});
 
-	test('a stretched picture is not placed: a click stops on it (and moves nothing), no snap target', () => {
+	test('a stretched picture is placed with its stretch: its box is where it is drawn, and a snap target', () => {
 		const stretchedTl: Timeline = { tracks: [track('v1', [clip('base', 'a')]), track('v2', [clip('pip', 'b', 0, { scale: 0.25, pos_x: 0.3, pos_y: 0.3, scale_x: 1.5 })])] };
 		const placed = layersAt(stretchedTl, assets, W169, 1);
-		expect(placed.map((l) => [l.clip.id, l.stretched])).toEqual([
+		expect(placed.map((l) => [l.clip.id, l.unplaced])).toEqual([
 			['base', false],
-			['pip', true]
+			['pip', false]
 		]);
+		// `scale=iw*0.25*1.5:ih*0.25`: 720x270, centred at the position (its top at 405 + 324 = 729, down to even).
 		const pip = placed[1].box;
-		// The click finds the stretched picture, not the clip under it: the handles select it and start no gesture
-		// (`TransformHandles.svelte`'s `onHitDown` on `stretched`), so a drag there writes nothing on either clip.
-		const hit = topLayerAt(placed, pip.cx, pip.cy);
-		expect([hit?.clip.id, hit?.stretched]).toEqual(['pip', true]);
-		// It is found where it is drawn wider than its unstretched box (1.5 times as wide), not past that.
-		expect(topLayerAt(placed, pip.cx + (pip.w / 2) * 1.4, pip.cy)?.clip.id).toBe('pip');
-		expect(topLayerAt(placed, pip.cx + (pip.w / 2) * 1.6, pip.cy)?.clip.id).toBe('base');
-		expect(topLayerAt(placed, pip.cx, pip.cy + (pip.h / 2) * 1.1)?.clip.id).toBe('base');
-		expect(hitBox(placed[1])).toEqual({ ...pip, w: pip.w * 1.5 });
-		expect(hitBox(placed[0])).toBe(placed[0].box);
-		// A squash keeps the whole unstretched box (never shrunk), and a locked stretched picture is passed over.
+		expect([pip.w, pip.h, pip.cx, pip.cy]).toEqual([720, 270, 960 + 576, 728 + 135]);
+		expect(topLayerAt(placed, pip.cx + (pip.w / 2) * 0.95, pip.cy)?.clip.id).toBe('pip');
+		expect(topLayerAt(placed, pip.cx + (pip.w / 2) * 1.05, pip.cy)?.clip.id).toBe('base');
+		expect(otherBoxes(placed, 'base')).toEqual([pip]);
+		// A squashed picture is found on itself only: a click beside it reaches the clip below.
 		const squashed = layersAt({ tracks: [track('v1', [clip('base', 'a')]), track('v2', [clip('pip', 'b', 0, { scale: 0.25, pos_x: 0.3, pos_y: 0.3, scale_y: 0.5 })])] }, assets, W169, 1);
-		expect(topLayerAt(squashed, pip.cx, pip.cy + (pip.h / 2) * 0.9)?.clip.id).toBe('pip');
+		const flat = squashed[1].box;
+		expect([flat.w, flat.h]).toEqual([480, 135]);
+		expect(topLayerAt(squashed, flat.cx, flat.cy + (flat.h / 2) * 0.9)?.clip.id).toBe('pip');
+		expect(topLayerAt(squashed, flat.cx, flat.cy + (flat.h / 2) * 1.5)?.clip.id).toBe('base');
 		expect(topLayerAt(placed, pip.cx, pip.cy, (c) => c.id === 'pip')?.clip.id).toBe('base');
-		expect(otherBoxes(placed, 'base')).toEqual([]);
-		expect(otherBoxes(placed, 'pip')).toEqual([placed[0].box]);
-		expect(otherBoxes(layers, 'base')).toEqual([layers[1].box]);
-		// A moving stretch is one; keys holding it at 1 are none.
+		// A moving stretch is drawn on its frame at the playhead's factor: 0.5 to 2 over 2 s is 1.25 at 1 s.
 		const keyed = (values: number[]): Clip => ({ ...clip('k', 'a'), channels: [{ prop: 'scale_x', keys: values.map((value, i) => ({ time: i * 2, value })) }] });
-		expect(layersAt({ tracks: [track('v1', [keyed([1, 2])])] }, assets, W169, 1)[0].stretched).toBe(true);
-		expect(layersAt({ tracks: [track('v1', [keyed([1, 1])])] }, assets, W169, 1)[0].stretched).toBe(false);
+		const [moving] = layersAt({ tracks: [track('v1', [keyed([0.5, 2])])] }, assets, W169, 1);
+		expect(moving.placement.stretch).toBeTruthy();
+		expect(moving.geometry.stretch?.factor).toEqual([1.25, 1]);
+		expect([moving.box.w, moving.box.h, moving.box.cx, moving.box.cy, moving.unplaced]).toEqual([2400, 1080, 960, 540, false]);
+		// Keys holding it at 1 are no stretch: the plain still.
+		const [held] = layersAt({ tracks: [track('v1', [keyed([1, 1])])] }, assets, W169, 1);
+		expect([held.placement.stretch ?? null, held.placement.order ?? 'fitted', held.box.w]).toEqual([null, 'fitted', 1920]);
+	});
+
+	test('a moving stretch on a picture of odd height has no box: its last row is the chain`s to keep or cover', () => {
+		// 2000x1001 in a 1920x1080 frame is 1920x961.
+		const odd = [asset('o', 2000, 1001)];
+		const moving: Clip = { ...clip('m', 'o'), channels: [{ prop: 'scale_y', keys: [{ time: 0, value: 0.5 }, { time: 2, value: 1.5 }] }] };
+		const [l] = layersAt({ tracks: [track('v1', [moving])] }, odd, W169, 1);
+		expect([l.geometry.picture, l.unplaced]).toEqual([[1920, 961], true]);
+		// It still stops a click (selects it, moves nothing), is no snap target, and a held stretch on it is placed.
+		expect(topLayerAt([l], l.box.cx, l.box.cy)?.clip.id).toBe('m');
+		expect(otherBoxes([l], 'x')).toEqual([]);
+		const [h] = layersAt({ tracks: [track('v1', [clip('h', 'o', 0, { scale_y: 0.5 })])] }, odd, W169, 1);
+		expect([h.geometry.picture, h.unplaced]).toEqual([[1920, 480], false]);
+	});
+
+	test('a stretched clip is placed in its fit order: a zoom in under Contain is the fit`s own, Cover is not cut first', () => {
+		const assets169 = [asset('a', 1920, 1080)];
+		// Contain zoomed in: one `scale` to 1920*1.25 x 1080*1.25, then the stretch.
+		const [folded] = layersAt({ tracks: [track('v1', [clip('f', 'a', 0, { scale: 1.25, scale_x: 0.4 })])] }, assets169, W169, 1);
+		expect([folded.placement.order, folded.geometry.stages.map((s) => s.scaled)]).toEqual(['folded', [[2400, 1350], [960, 1350]]]);
+		// 16:9 under a 9:16 Cover frame, squashed to a quarter: the whole cover, 3413 wide, squashed to 853.
+		const tall: Canvas = { width: 1080, height: 1920, fit: 'cover' };
+		const [cover] = layersAt({ tracks: [track('v1', [clip('c', 'a', 0, { scale_x: 0.25 })])] }, assets169, tall, 1);
+		expect([cover.placement.order, cover.box.w, cover.box.h]).toEqual(['uncropped', 853, 1920]);
+		// Unstretched, the same clips keep the plain still's placement (fit then zoom), as before the stretch.
+		const [plain] = layersAt({ tracks: [track('v1', [clip('p', 'a', 0, { scale: 1.25 })])] }, assets169, W169, 1);
+		expect([plain.placement.order ?? 'fitted', plain.geometry.stages.length]).toEqual(['fitted', 2]);
+	});
+
+	test('a gesture`s ghost is placed as the clip the edit leaves: the order follows the zoom, the stretch stays', () => {
+		const assets169 = [asset('a', 1920, 1080)];
+		const [l] = layersAt({ tracks: [track('v1', [clip('s', 'a', 0, { scale: 0.8, scale_x: 1.5 })])] }, assets169, W169, 1);
+		expect(l.placement.order).toBe('fitted');
+		const g = ghostGeometry(l, W169, { scale: 1.25 })!;
+		expect(g.stages.map((s) => s.scaled)).toEqual([
+			[2400, 1350],
+			[3600, 1350]
+		]);
+		// A keyed number is keyed at the playhead, an unkeyed one set, and the stretch is left alone.
+		const keyed: Clip = { ...clip('k', 'a', 0, { scale_x: 1.5 }), channels: [{ prop: 'scale', keys: [{ time: 0, value: 1 }, { time: 4, value: 2 }] }] };
+		const posed = posedClip(keyed, 1, { scale: 3, pos_x: 0.2 });
+		expect(posed.channels?.find((c) => c.prop === 'scale')?.keys.map((k) => [k.time, k.value])).toEqual([
+			[0, 1],
+			[1, 3],
+			[4, 2]
+		]);
+		expect([posed.transform?.scale, posed.transform?.pos_x, posed.transform?.scale_x]).toEqual([1, 0.2, 1.5]);
 	});
 
 	test('a keyed clip is placed at its pose at the time', () => {
@@ -268,6 +316,28 @@ describe('crop keeps the rest of the picture where it was', () => {
 		expect(croppable(c, { ...W169, fit: 'blur' })).toBe(true);
 		expect(croppable({ ...c, channels: [{ prop: 'pos_x', keys: [{ time: 0, value: 0 }] }] }, W169)).toBe(false);
 		expect(croppable({ ...c, channels: [{ prop: 'opacity', keys: [{ time: 0, value: 1 }] }] }, W169)).toBe(true);
+		// A held stretch is cropped in place; one that moves is not (keeping the picture still moves with it).
+		expect(croppable(clip('s', 'a', 0, { scale_x: 1.5 }), W169)).toBe(true);
+		const moving: Clip = { ...c, channels: [{ prop: 'scale_y', keys: [{ time: 0, value: 1 }, { time: 1, value: 2 }] }] };
+		expect(croppable(moving, W169)).toBe(false);
+	});
+
+	test('a stretched picture`s cropped content stays where it was: the shift is stretched with the picture', () => {
+		const start = tf({ scale: 0.5, scale_x: 1.6, scale_y: 0.7, rotation: 30 });
+		const l = lay(W169, [1920, 1080], start);
+		// The left edge, turned: drag it a third of the way in along the picture's own horizontal.
+		const along = (d: number): [number, number] => [l.box.cx + d * Math.cos(l.box.angle), l.box.cy + d * Math.sin(l.box.angle)];
+		const m = cropPose(start, l, 'left', along(-l.box.w / 6), W169, off);
+		const after = pictureBox(geometryOf([1920, 1080], [1, 1], W169, tf({ ...start, ...m.patch }))!);
+		// The right edge (the far one) stays to `overlay`'s even pixel, the left lands under the pointer.
+		const edge = (b: typeof after, side: number): [number, number] => [b.cx + ((side * b.w) / 2) * Math.cos(b.angle), b.cy + ((side * b.w) / 2) * Math.sin(b.angle)];
+		const [rx0, ry0] = edge(l.box, 1);
+		const [rx1, ry1] = edge(after, 1);
+		expect(Math.hypot(rx1 - rx0, ry1 - ry0)).toBeLessThanOrEqual(2);
+		const [lx1, ly1] = edge(after, -1);
+		const [px, py] = along(-l.box.w / 6);
+		expect(Math.hypot(lx1 - px, ly1 - py)).toBeLessThanOrEqual(2);
+		expect(after.h).toBe(l.box.h);
 	});
 });
 

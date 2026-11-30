@@ -4,14 +4,27 @@
  * edge the file has. Gestures work in canvas pixels and answer the transform numbers they change;
  * snapping, the 90° detent and the Shift constraints are here, the pointer plumbing is
  * `TransformHandles.svelte`'s. One edit is written per gesture, on release (`set_transform_at`). A stretched picture
- * (Scale X / Scale Y) is not in that geometry, so it gets no box, rather than one where it is not drawn (`Layer.stretched`).
+ * (Scale X / Scale Y) is placed with its stretch (`placementOf`: its fit order, and the frame a moving one is drawn on);
+ * no gesture here writes the stretch. The one picture placed without a box is a moving stretch's of odd height
+ * (`Layer.unplaced`), whose last row the export draws or covers as its other filters fall.
  *
  * A clip's live behaviours (a sway, a shake, ...) move the picture, so the box is drawn **at the picture** (the pose
  * with the behaviours on top, where the frame on screen has it) and the gesture is worked out there, but what is
  * written is the pose they ride on (`toBase`): a drag moves the pose, and the behaviour goes on moving it. */
 
-import { baseTransformAt, clampProperty, isDriven, isStretched, keyTime, transformAt } from './channels';
-import { pixFmtSubsampling, resolveLayer, resolveLayerAnyGrid, YUV420, type LayerGeometry, type Resolved } from './layer-geometry';
+import { placementOf } from './clip-placement';
+import { baseTransformAt, isDriven, isKeyed, keyTime, propertyKeys, stretchMoves, transformAt, upsertKey } from './channels';
+import {
+	pixFmtSubsampling,
+	resolveLayer,
+	resolveLayerAnyGrid,
+	STILL,
+	stretchOf,
+	YUV420,
+	type LayerGeometry,
+	type Placement,
+	type Resolved
+} from './layer-geometry';
 import { trackRenders } from './levels';
 import { clipDuration, DEFAULT_TRANSFORM, type Asset, type Clip, type Fit, type Timeline, type Transform } from './types';
 
@@ -70,35 +83,73 @@ export interface Layer {
 	base: Transform;
 	geometry: LayerGeometry;
 	box: Box;
-	/** The picture is stretched (`isStretched`, `Clip::is_stretched`): the export draws it at a size kerf-core's
-	 *  `layer_geometry.rs`, which `layer-geometry.ts` ports, does not work out, so `geometry` and `box` are the picture
-	 *  unstretched, where it is not drawn. Nothing is placed on them: no box, no snap target (`otherBoxes`), no mask
-	 *  frame (`maskRefusal`), no motion path, and a click on it (`topLayerAt`, `hitBox`) selects it and moves nothing;
-	 *  the handles say why instead (`TRANSFORM_REFUSED_STRETCHED`). */
-	stretched: boolean;
+	/** How the still places the picture beyond its pose (`placementOf`): a stretched clip's fit order and the frame a
+	 *  moving stretch is drawn on; the plain still for every other clip. */
+	placement: Placement;
+	/** A stretch that moves on a picture of odd height: `pad` copies the last row onto the stretch's frame or covers it
+	 *  as the clip's other filters fall (a plain chain keeps it, a colour correction, a mask or an opacity covers it; a
+	 *  grayscale differs between the export and the still), so its bottom edge is not known to a row times the factor.
+	 *  It gets no box: no snap target (`otherBoxes`), no motion path, and a click on it (`topLayerAt`) selects it and
+	 *  moves nothing; the handles say why (`TRANSFORM_REFUSED_UNPLACED`). Its mask is cut before the frame and placed. */
+	unplaced: boolean;
 }
 
-export const TRANSFORM_REFUSED_STRETCHED =
-	"This clip is stretched (Scale X / Scale Y), and the Preview cannot yet place a stretched picture where the export draws it, so it draws no box. Set its position, scale, rotation and opacity in the Inspector; key the stretch itself in the Keyframes panel, or clear it with Reset stretch in the Inspector's Transform section.";
+export const TRANSFORM_REFUSED_UNPLACED =
+	"This clip's stretch (Scale X / Scale Y) moves, and its picture has an odd height: whether the export draws that picture's last row depends on the clip's other filters, so the Preview cannot say where its bottom edge is and draws no box. Set its position, scale, rotation and opacity in the Inspector.";
 
 /** Where the geometry puts the picture: the letterboxed picture of an identity layer (its
- *  matte is the canvas), else the picture centred in the overlaid (rotated) layer. */
+ *  matte is the canvas), else the picture centred in the overlaid (rotated) layer, a moving stretch's at the size it is
+ *  drawn this moment (`LayerGeometry::picture_box`). */
 export function pictureBox(g: LayerGeometry): Box {
 	if (g.matte) {
 		return { cx: g.picture_at[0] + g.picture_shows[0] / 2, cy: g.picture_at[1] + g.picture_shows[1] / 2, w: g.picture_shows[0], h: g.picture_shows[1], angle: 0 };
 	}
-	return { cx: g.origin[0] + g.layer[0] / 2, cy: g.origin[1] + g.layer[1] / 2, w: g.picture[0], h: g.picture[1], angle: g.rotation?.angle ?? 0 };
+	const [w, h] = g.stretch ? g.stretch.size : g.picture;
+	return { cx: g.origin[0] + g.layer[0] / 2, cy: g.origin[1] + g.layer[1] / 2, w, h, angle: g.rotation?.angle ?? 0 };
 }
 
-/** The geometry of `src` posed `pose`, as the still places it: on the picture's own chroma grid,
- *  else the one every grid agrees on, else (a crop that rounds differently per grid) 4:2:0's. Opacity
- *  moves nothing: a translucent picture of odd size has the box it has opaque. Null only when nothing
- *  is drawn (an empty crop). */
-export function geometryOf(src: [number, number], grid: [number, number] | null, canvas: Canvas, pose: Transform): LayerGeometry | null {
+/** The geometry of `src` posed `pose`, as the still places it (`placement`: a stretched clip's, `placementOf`): on the
+ *  picture's own chroma grid, else the one every grid agrees on, else (a crop that rounds differently per grid) 4:2:0's.
+ *  Opacity moves nothing: a translucent picture of odd size has the box it has opaque. Null only when nothing is drawn
+ *  (an empty crop). */
+export function geometryOf(
+	src: [number, number],
+	grid: [number, number] | null,
+	canvas: Canvas,
+	pose: Transform,
+	placement: Placement = STILL
+): LayerGeometry | null {
 	const size: [number, number] = [canvas.width, canvas.height];
-	let got: Resolved = grid ? resolveLayer(src, size, canvas.fit, pose, grid) : resolveLayerAnyGrid(src, size, canvas.fit, pose);
-	if ('err' in got && !grid) got = resolveLayer(src, size, canvas.fit, pose, YUV420);
+	let got: Resolved = grid ? resolveLayer(src, size, canvas.fit, pose, grid, placement) : resolveLayerAnyGrid(src, size, canvas.fit, pose, placement);
+	if ('err' in got && !grid) got = resolveLayer(src, size, canvas.fit, pose, YUV420, placement);
 	return 'ok' in got ? got.ok : null;
+}
+
+/** Whether a picture's bottom edge is not known (`Layer.unplaced`): a moving stretch's of odd height. */
+const unplacedOf = (g: LayerGeometry) => !!g.stretch && g.picture[1] % 2 === 1;
+
+/** `clip` as a transform edit written at clip-local `local` would leave it (`set_transform_at`: a key at `local` for a
+ *  number keyed in its own track, the static value otherwise): what a gesture's ghost is placed by. */
+export function posedClip(clip: Clip, local: number, patch: Partial<Transform>): Clip {
+	const transform: Transform = { ...DEFAULT_TRANSFORM, ...(clip.transform ?? {}) };
+	let channels = clip.channels ?? [];
+	for (const [k, v] of Object.entries(patch) as [keyof Transform, number | undefined][]) {
+		if (v === undefined) continue;
+		const prop = k as Parameters<typeof isKeyed>[1];
+		if (channels.some((c) => c.prop === prop && c.keys.length > 0)) {
+			channels = channels.map((c) => (c.prop === prop ? { ...c, keys: upsertKey(propertyKeys(clip, prop), { time: local, value: v }) } : c));
+		} else if (!isKeyed(clip, prop)) {
+			transform[k] = v;
+		}
+	}
+	return { ...clip, transform, channels };
+}
+
+/** The geometry a gesture's ghost is drawn from: `layer`'s picture posed with `patch`, placed as the clip the edit
+ *  would leave (its fit order and a moving stretch's frame move with its zoom, position and turn). */
+export function ghostGeometry(layer: Pick<Layer, 'clip' | 'local' | 'src' | 'grid' | 'pose' | 'base'>, canvas: Canvas, patch: Partial<Transform>): LayerGeometry | null {
+	const placement = placementOf(posedClip(layer.clip, layer.local, toBase(layer, patch)), layer.src, canvas);
+	return geometryOf(layer.src, layer.grid, canvas, { ...layer.pose, ...patch }, placement);
 }
 
 /** The pictures on screen at `time`, bottom to top (a later video track composites over an
@@ -116,9 +167,10 @@ export function layersAt(timeline: Timeline, assets: readonly Asset[], canvas: C
 		const local = keyTime(clip, time);
 		const pose = { ...DEFAULT_TRANSFORM, ...transformAt(clip, local) };
 		const base = { ...DEFAULT_TRANSFORM, ...baseTransformAt(clip, local) };
-		const geometry = geometryOf(src, grid, canvas, pose);
+		const placement = placementOf(clip, src, canvas);
+		const geometry = geometryOf(src, grid, canvas, pose, placement);
 		if (!geometry) continue;
-		out.push({ clip, local, src, grid, pose, base, geometry, box: pictureBox(geometry), stretched: isStretched(clip) });
+		out.push({ clip, local, src, grid, pose, base, geometry, box: pictureBox(geometry), placement, unplaced: unplacedOf(geometry) });
 	}
 	return out;
 }
@@ -137,30 +189,20 @@ export function contains(box: Box, x: number, y: number): boolean {
 	return Math.abs(lx) <= box.w / 2 && Math.abs(ly) <= box.h / 2;
 }
 
-/** Where a click finds a layer: its box, and for a stretched picture (whose box is the picture unstretched) that box
- *  grown by the stretch at the moment along each axis it widens, never shrunk, so a click anywhere the picture may be
- *  drawn finds it, not the clip under it (a click a little beside a squashed one finds it too, which selects and moves
- *  nothing). */
-export function hitBox(layer: Layer): Box {
-	if (!layer.stretched) return layer.box;
-	const grow = (v: number | undefined) => Math.max(1, clampProperty('scale_x', v ?? 1));
-	return { ...layer.box, w: layer.box.w * grow(layer.pose.scale_x), h: layer.box.h * grow(layer.pose.scale_y) };
-}
-
-/** The topmost picture under a point, skipping the clips `skip` says no to (a locked track). A stretched picture stops
- *  the search like any other (its box is not where it is drawn, so it is found by `hitBox`): the caller selects it and
- *  starts no gesture, rather than the click falling through to a clip under it and moving that one. */
+/** The topmost picture under a point (its box, where it is drawn: a squashed picture is found only on itself),
+ *  skipping the clips `skip` says no to (a locked track). A picture with no box (`Layer.unplaced`) stops the search like
+ *  any other, at the box it is drawn in to a row: the caller selects it and starts no gesture, rather than the click
+ *  falling through to a clip under it and moving that one. */
 export function topLayerAt(layers: readonly Layer[], x: number, y: number, skip: (c: Clip) => boolean = () => false): Layer | null {
 	for (let i = layers.length - 1; i >= 0; i--) {
-		if (!skip(layers[i].clip) && contains(hitBox(layers[i]), x, y)) return layers[i];
+		if (!skip(layers[i].clip) && contains(layers[i].box, x, y)) return layers[i];
 	}
 	return null;
 }
 
-/** The boxes of the pictures other than `clipId`'s, which a gesture snaps to: a stretched picture's box is not where it
- *  is drawn, so it is none. */
+/** The boxes of the pictures other than `clipId`'s, which a gesture snaps to (a picture with no box is none). */
 export function otherBoxes(layers: readonly Layer[], clipId: string): Box[] {
-	return layers.filter((l) => l.clip.id !== clipId && !l.stretched).map((l) => l.box);
+	return layers.filter((l) => l.clip.id !== clipId && !l.unplaced).map((l) => l.box);
 }
 
 /** Half the width and height of the box's axis-aligned bounds. */
@@ -347,10 +389,10 @@ export const MIN_CROP_LEFT = 0.02;
 
 /** Whether the edges of this layer can be cropped where it is drawn: a Contain or blurred fit (a
  *  Cover fit shows a frame-shaped window of the picture whatever the crop, so its edges are not the crop's),
- *  and a position, scale and rotation that neither are keyed nor are moved by a live behaviour (the crop is one
- *  number for the whole clip, and keeping the picture still while it changes moves those). */
+ *  and a position, scale, rotation and stretch that neither are keyed to move nor are moved by a live behaviour (the
+ *  crop is one number for the whole clip, and keeping the picture still while it changes moves those). */
 export function croppable(clip: Clip, canvas: Canvas): boolean {
-	return canvas.fit !== 'cover' && !(['scale', 'pos_x', 'pos_y', 'rotation'] as const).some((p) => isDriven(clip, p));
+	return canvas.fit !== 'cover' && !(['scale', 'pos_x', 'pos_y', 'rotation'] as const).some((p) => isDriven(clip, p)) && !stretchMoves(clip);
 }
 
 /** The contain fit's ideal factor for a `w`×`h` window: canvas px per source px. */
@@ -402,11 +444,14 @@ export function cropPose(start: Transform, layer: Pick<Layer, 'src' | 'box' | 'g
 	// The window's centre moved this far in the source; the picture's centre goes with it, turned.
 	const dsx = (iw * (crop.left - crop.right) - iw * (start.crop_left - start.crop_right)) / 2;
 	const dsy = (ih * (crop.top - crop.bottom) - ih * (start.crop_top - start.crop_bottom)) / 2;
+	// Canvas px per source px along the picture's own axes: the fit, the zoom and each axis's stretch (held: a moving one is
+	// not cropped here, `croppable`).
 	const k = start.scale * fitFactor(canvas, ww0, wh0);
+	const [ax, ay] = stretchOf(start);
 	const c = Math.cos(box.angle);
 	const s = Math.sin(box.angle);
-	const dx = (dsx * c - dsy * s) * k;
-	const dy = (dsx * s + dsy * c) * k;
+	const dx = (dsx * ax * c - dsy * ay * s) * k;
+	const dy = (dsx * ax * s + dsy * ay * c) * k;
 	const patch: Partial<Transform> = {
 		scale: fix('scale', Math.min(Math.max(scale, MIN_SCALE), MAX_SCALE)),
 		pos_x: fix('pos_x', start.pos_x + dx / canvas.width),

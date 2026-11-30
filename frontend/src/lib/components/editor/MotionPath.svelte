@@ -65,11 +65,11 @@
 	const layers = $derived(active && ui.motionPath ? layersAt(editor.timeline, editor.assets, canvas, ui.time) : []);
 	const lockedTrack = (clipId: string) => editor.timeline.tracks.some((t) => t.locked && t.clips.some((c) => c.id === clipId));
 
-	/** The one selected picture under the playhead, when its position moves (not a stretched one: its box, which the
-	 *  path is drawn through, is not where it is drawn). */
+	/** The one selected picture under the playhead, when its position moves (not one with no box, `Layer.unplaced`: the
+	 *  path is drawn through the box's centre). */
 	const layer = $derived.by(() => {
 		const mine = layers.filter((l) => editor.selectedSet.has(l.clip.id));
-		return mine.length === 1 && !mine[0].stretched && !lockedTrack(mine[0].clip.id) && positionKeyed(mine[0].clip) ? mine[0] : null;
+		return mine.length === 1 && !mine[0].unplaced && !lockedTrack(mine[0].clip.id) && positionKeyed(mine[0].clip) ? mine[0] : null;
 	});
 	const clip = $derived(layer?.clip ?? null);
 	const duration = $derived(clip ? clipDuration(clip) : 0);
