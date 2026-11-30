@@ -118,6 +118,8 @@ export const WARNING_SURFACE: Tint = { css: 'warning-surface', hue: 'orange-500'
 export const DANGER_SURFACE: Tint = { css: 'danger-surface', hue: 'red-500', weight: 0.12 };
 export const AGENT_SURFACE: Tint = { css: 'agent-surface', hue: 'agent-500', weight: 0.1 };
 export const SELECTION_FILL: Tint = { css: 'selection-fill', hue: 'kerf-500', weight: 0.16 };
+/** The transcript's selected words (`TranscriptPanel`): a text selection, stronger than the timeline's wash. */
+export const TRANSCRIPT_SELECTION: Tint = { css: 'transcript-selection', hue: 'kerf-500', weight: 0.28 };
 export const DIFF_REMOVE_SURFACE: Tint = { css: 'diff-remove-surface', hue: 'diff-remove', weight: 0.14 };
 /** The scopes are drawn on the preview matte in the text-on-video colour: their numbers and legend at 72 %, their graticule
  *  lines at 22 % (`--scope-label`, `--scope-graticule`). Both are the user's to edit (the matte and the text colour), so a
@@ -136,6 +138,7 @@ export const TINTED: TintPair[] = [
 	{ fg: 'red-400', tint: DANGER_SURFACE, min: READING, what: 'danger badge, failed analysis chip' },
 	{ fg: 'agent-300', tint: AGENT_SURFACE, min: READING, what: 'agent badge' },
 	{ fg: 'kerf-200', tint: SELECTION_FILL, min: READING, what: "amber badge (a running proxy or analysis, the preview's file name)" },
+	{ fg: 'text-primary', tint: TRANSCRIPT_SELECTION, min: READING, what: 'selected words in the transcript' },
 	// The timeline toolbar's lit toggles (snap, ripple, fades, heights, overview, delivery frame) draw
 	// kerf-300 on the selection wash; the toolbar is a panel, so the hover surface is not under it.
 	{ fg: 'kerf-300', tint: SELECTION_FILL, min: READING, what: 'lit toggle in the timeline toolbar', on: PANELS },

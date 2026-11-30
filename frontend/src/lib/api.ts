@@ -183,7 +183,8 @@ import type {
 	VoiceoverRequest,
 	VoiceoverResult,
 	VoiceoverStatus,
-	WaveformRange
+	WaveformRange,
+	Word
 } from './types';
 import { normalizeGrade } from './grade';
 import {
@@ -388,6 +389,11 @@ const sampleAssets: Asset[] = [
  *  them. The harness has no picker and no disk, so "choosing files" brings in the next sample that is not in the library. */
 const sampleCatalog: readonly Asset[] = structuredClone(sampleAssets);
 
+/** A sample line's words, `[text, start, end]` in source seconds. */
+function sampleWords(speaker: string, words: [string, number, number][]): Word[] {
+	return words.map(([text, start, end]) => ({ text, start, end, speaker }));
+}
+
 const sampleAnalysis: Record<string, AssetAnalysis> = {
 	[sampleAssets[0].id]: {
 		asset_id: sampleAssets[0].id,
@@ -396,9 +402,37 @@ const sampleAnalysis: Record<string, AssetAnalysis> = {
 			{ start: 60, end: 63.2 }
 		],
 		scene_changes: [0, 30, 75, 110],
+		// The first speaker's lines carry word times (as the in-process recognizer reports them), the second's none, so the
+		// Transcript panel selects words in one and whole lines in the other.
 		transcript: [
-			{ start: 0, end: 5.5, text: 'Welcome back to the channel.', speaker: 'S1' },
-			{ start: 5.5, end: 12.5, text: 'Today we are talking about non-destructive editing.', speaker: 'S1' },
+			{
+				start: 0,
+				end: 5.5,
+				text: 'Welcome back to the channel.',
+				speaker: 'S1',
+				words: sampleWords('S1', [
+					['Welcome', 0.3, 1.1],
+					['back', 1.2, 1.8],
+					['to', 1.9, 2.2],
+					['the', 2.3, 2.6],
+					['channel.', 2.7, 4.9]
+				])
+			},
+			{
+				start: 5.5,
+				end: 12.5,
+				text: 'Today we are talking about non-destructive editing.',
+				speaker: 'S1',
+				words: sampleWords('S1', [
+					['Today', 5.8, 6.4],
+					['we', 6.5, 6.8],
+					['are', 6.9, 7.2],
+					['talking', 7.3, 8.1],
+					['about', 8.2, 8.7],
+					['non-destructive', 8.8, 10.4],
+					['editing.', 10.5, 12.45]
+				])
+			},
 			{ start: 14, end: 22, text: 'The agent watches the footage with you and proposes a cut.', speaker: 'S2' }
 		],
 		loudness: { integrated_lufs: -16.2, loudness_range: 6.4, true_peak_dbtp: -1.5, threshold_lufs: -26.5 },

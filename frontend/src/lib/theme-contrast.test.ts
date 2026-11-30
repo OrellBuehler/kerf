@@ -76,7 +76,8 @@ describe('by token, and folded', () => {
 		expect(panel.some((f) => f.fg === 'text-primary')).toBe(true);
 		expect(panel.some((f) => f.fg === 'text-muted')).toBe(true);
 		for (let i = 1; i < panel.length; i++) expect(panel[i - 1].ratio / panel[i - 1].min).toBeLessThanOrEqual(panel[i].ratio / panel[i].min);
-		expect(by.get('kerf-500')).toBeUndefined();
+		// The agent's hue carries no main or muted text (the amber does: the transcript's selected words).
+		expect(by.get('agent-500')).toBeUndefined();
 		expect(findingsByToken([]).size).toBe(0);
 	});
 

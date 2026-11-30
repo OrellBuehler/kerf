@@ -1254,6 +1254,9 @@ describe('no key is hard-coded outside the registry', () => {
 			'lib/components/editor/TimecodeField.svelte',
 			'lib/components/editor/Timeline.svelte',
 			'lib/components/editor/TitlesControls.svelte',
+			// The transcript's list moves through its words with the arrows, as a text field does (Delete, Select all and
+			// Copy it takes by asking the registry, `listIntent`); its filter's Escape clears it.
+			'lib/components/editor/TranscriptPanel.svelte',
 			'lib/components/editor/TransformHandles.svelte',
 			'lib/components/editor/VoiceoverDialog.svelte',
 			'lib/components/editor/WorkspaceTabs.svelte',
