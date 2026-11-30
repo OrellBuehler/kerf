@@ -76,9 +76,16 @@ describe('the order a clip is fitted and zoomed in', () => {
 
 describe('the placement the Preview hands the geometry', () => {
 	const canvas = { width: 1920, height: 1080, fit: 'cover' as const };
-	test('an unstretched clip is the plain still, as it always was', () => {
-		expect(placementOf(clip({ scale: 1.5, pos_x: 0.2 }), [1440, 1080], canvas)).toBe(STILL);
+	test('every clip carries its order: the plain still only for one fitted then zoomed', () => {
+		// A 4:3 picture covering a 16:9 frame has more to show: zoomed, moved or stretched it is the whole cover.
+		expect(placementOf(clip({ scale: 1.5, pos_x: 0.2 }), [1440, 1080], canvas)).toEqual({ ...STILL, order: 'uncropped', stretch: null });
+		expect(placementOf(clip({ scale: 1.5 }), [1440, 1080], { ...canvas, fit: 'contain' })).toEqual({ ...STILL, order: 'folded', stretch: null });
+		// Fitted (the identity, a zoom out under Contain, keys holding the stretch at 1): the plain still itself.
+		expect(placementOf(clip(), [1440, 1080], canvas)).toBe(STILL);
+		expect(placementOf(clip({ scale: 0.5 }), [1440, 1080], { ...canvas, fit: 'contain' })).toBe(STILL);
 		expect(placementOf(clip({}, keys('scale_x', [1, 1])), [1440, 1080], canvas)).toBe(STILL);
+		// A mask keeps an overflowing cover cut to the frame first.
+		expect(placementOf(clip({ scale: 1.5 }, { mask: DEFAULT_MASK }), [1440, 1080], canvas)).toBe(STILL);
 	});
 
 	test('a stretched one carries its order, and the frame of a stretch that moves', () => {

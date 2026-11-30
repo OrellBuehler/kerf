@@ -166,15 +166,38 @@ describe('layers at the playhead', () => {
 		const tall: Canvas = { width: 1080, height: 1920, fit: 'cover' };
 		const [cover] = layersAt({ tracks: [track('v1', [clip('c', 'a', 0, { scale_x: 0.25 })])] }, assets169, tall, 1);
 		expect([cover.placement.order, cover.box.w, cover.box.h]).toEqual(['uncropped', 853, 1920]);
-		// Unstretched, the same clips keep the plain still's placement (fit then zoom), as before the stretch.
+		// Unstretched, a clip is placed in its order too: the zoom in is the fit's own `scale`, one stage.
 		const [plain] = layersAt({ tracks: [track('v1', [clip('p', 'a', 0, { scale: 1.25 })])] }, assets169, W169, 1);
-		expect([plain.placement.order ?? 'fitted', plain.geometry.stages.length]).toEqual(['fitted', 2]);
+		expect([plain.placement.order, plain.geometry.stages.map((s) => s.scaled)]).toEqual(['folded', [[2400, 1350]]]);
+		// A 16:9 picture under a 9:16 Cover frame zoomed to 0.6 is the whole cover times the zoom (`fit_scale(1080, 1920,
+		// 0.6, increase)`: 2048x1152), not the frame's window times it (648x1152), and is found anywhere on it.
+		const [wide] = layersAt({ tracks: [track('v1', [clip('w', 'a', 0, { scale: 0.6 })])] }, assets169, tall, 1);
+		expect([wide.placement.order, wide.box.w, wide.box.h]).toEqual(['uncropped', 2048, 1152]);
+		expect(topLayerAt([wide], 40, 960)?.clip.id).toBe('w');
+	});
+
+	test('a gesture`s ghost poses the clip as the edit would: a number keyed in the legacy bundle is keyed there', () => {
+		const bundled: Clip = {
+			...clip('b', 'a'),
+			keyframes: [
+				{ time: 0, scale: 1, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1 },
+				{ time: 4, scale: 2, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1 }
+			]
+		};
+		const posed = posedClip(bundled, 1, { scale: 3 });
+		expect(posed.keyframes?.map((k) => [k.time, k.scale])).toEqual([
+			[0, 1],
+			[1, 3],
+			[4, 2]
+		]);
+		// The clip on the page is not touched.
+		expect(bundled.keyframes?.length).toBe(2);
 	});
 
 	test('a gesture`s ghost is placed as the clip the edit leaves: the order follows the zoom, the stretch stays', () => {
 		const assets169 = [asset('a', 1920, 1080)];
 		const [l] = layersAt({ tracks: [track('v1', [clip('s', 'a', 0, { scale: 0.8, scale_x: 1.5 })])] }, assets169, W169, 1);
-		expect(l.placement.order).toBe('fitted');
+		expect(l.placement.order ?? 'fitted').toBe('fitted');
 		const g = ghostGeometry(l, W169, { scale: 1.25 })!;
 		expect(g.stages.map((s) => s.scaled)).toEqual([
 			[2400, 1350],

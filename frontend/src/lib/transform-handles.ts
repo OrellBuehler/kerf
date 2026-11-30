@@ -13,7 +13,7 @@
  * written is the pose they ride on (`toBase`): a drag moves the pose, and the behaviour goes on moving it. */
 
 import { placementOf } from './clip-placement';
-import { baseTransformAt, isDriven, isKeyed, keyTime, propertyKeys, stretchMoves, transformAt, upsertKey } from './channels';
+import { baseTransformAt, isDriven, keyTime, poseTransform, stretchMoves, transformAt } from './channels';
 import {
 	pixFmtSubsampling,
 	resolveLayer,
@@ -128,21 +128,18 @@ export function geometryOf(
 /** Whether a picture's bottom edge is not known (`Layer.unplaced`): a moving stretch's of odd height. */
 const unplacedOf = (g: LayerGeometry) => !!g.stretch && g.picture[1] % 2 === 1;
 
-/** `clip` as a transform edit written at clip-local `local` would leave it (`set_transform_at`: a key at `local` for a
- *  number keyed in its own track, the static value otherwise): what a gesture's ghost is placed by. */
+/** `clip` as a transform edit written at clip-local `local` would leave it (`set_transform_at`, `poseTransform`: a key at
+ *  `local` for a keyed number, in its own track or the legacy bundle, the static value otherwise), on a copy: what a
+ *  gesture's ghost is placed by. */
 export function posedClip(clip: Clip, local: number, patch: Partial<Transform>): Clip {
-	const transform: Transform = { ...DEFAULT_TRANSFORM, ...(clip.transform ?? {}) };
-	let channels = clip.channels ?? [];
-	for (const [k, v] of Object.entries(patch) as [keyof Transform, number | undefined][]) {
-		if (v === undefined) continue;
-		const prop = k as Parameters<typeof isKeyed>[1];
-		if (channels.some((c) => c.prop === prop && c.keys.length > 0)) {
-			channels = channels.map((c) => (c.prop === prop ? { ...c, keys: upsertKey(propertyKeys(clip, prop), { time: local, value: v }) } : c));
-		} else if (!isKeyed(clip, prop)) {
-			transform[k] = v;
-		}
-	}
-	return { ...clip, transform, channels };
+	const copy: Clip = {
+		...clip,
+		transform: { ...DEFAULT_TRANSFORM, ...(clip.transform ?? {}) },
+		...(clip.keyframes ? { keyframes: clip.keyframes.map((k) => ({ ...k })) } : {}),
+		...(clip.channels ? { channels: clip.channels.map((c) => ({ ...c, keys: c.keys.map((k) => ({ ...k })) })) } : {})
+	};
+	poseTransform(copy, local, patch);
+	return copy;
 }
 
 /** The geometry a gesture's ghost is drawn from: `layer`'s picture posed with `patch`, placed as the clip the edit
