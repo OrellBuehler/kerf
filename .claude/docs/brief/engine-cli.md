@@ -321,10 +321,13 @@ thumbnails.
   (last stage at fit size), Cover with a mask / vignette where the cover overhangs, reframed clips, titles. Folding the
   moving zoom was left (every stage between would run at source size, 4x pixels). The still follows
   (`still_clip_chain_graded(.., order, bound)`, judged at the delivery frame; a title's picture is the frame's, as in the
-  export) and bounds an `Uncropped` picture with the export's window on its own canvas (every length times canvas / frame
-  but the blur's 3 sigma, the still's own unscaled sigma: margin `8 * s + 3 sigma`): a mask or vignette is laid over that window,
-  and unbounded a same-shape cover zoomed to 2 had its mask over the whole frame. At a preview's size a mask edge is within
-  1 px at half the width, 2.0 px at a third. Golden `zoom-folded`,
+  export) and bounds an `Uncropped` picture with the export's window on its own canvas (every length, the blur's margin too,
+  times canvas / frame): a mask or vignette is laid over that window, and unbounded a same-shape cover zoomed to 2 had its mask
+  over the whole frame. At a preview's size a mask edge is within 1 px at half the width, 2.0 px at a third, with or without a
+  blur. Known left: the still's blur is unscaled while the margin is, so a blurred clip shows a band at the canvas edge (up to
+  ~51 px at a third for sigma 10, 12 levels); an unscaled `8 * s + 3 sigma` margin moved the mask 3.5 to 11.4 px and was reverted;
+  the follow-up is a wide crop for the blur then a second, proportional `bound_crop` after the last blur (`The follow-up`).
+  Golden `zoom-folded`,
   `cover-uncropped` and `still-` / `preview-` forms (`A zoom is part of the fit`, `Folding the moving zoom`, `and bounds an`).
 - The still pads a clip as the export does: by whether the clip is animated (`Clip::is_animated`, the export's
   `geom_identity = t.is_identity() && !anim`), not by the pose it samples, and takes the clip's own `fit_order`. Reading the
