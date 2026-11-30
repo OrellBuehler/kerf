@@ -352,7 +352,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - The stretch (Scale X / Scale Y) has no Inspector rows yet, but is admitted: `transformKeyRows` counts its keys (rows carry
   `stretch`), so a clip keyed only there reads its keyframes and offers Clear keyframes; `transformSummary` says `stretched 1.5 × 1`;
   a static or keyed stretch gets ONE read-only line (`stretchNote`, `data-stretch-note`) with More and *Reset stretch*
-  (`stretchResetEdits`: `set_transform` at 1 + `set_property_tracks` emptying keyed axes, ONE `apply_edits`); no slider, no ◇.
+  (`stretchResetEdits`: `set_transform` at 1 + `set_property_tracks` emptying BOTH axes, not just those the page saw keyed, so
+  a key landing meanwhile goes too; ONE `apply_edits`); no slider, no ◇.
   *Reset transform* is one `set_transform(DEFAULT_TRANSFORM)`, whose `scale_x` / `scale_y` are 1; it leaves keys alone, as for
   scale (`admits the stretch`).
 - `title-color.ts` is the port of the engine's `valid_color`: ffmpeg's name table (no `grey`), alpha read as the
@@ -624,7 +625,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   stretch, so the box would be the unstretched picture; it is no snap target (`otherBoxes`), no motion path; the port's
   `isIdentity` counts the stretch (`Transform::is_identity`); no gesture writes the stretch or folds it into `scale`
   (`A stretched picture has none either`). A click on it STOPS there: `topLayerAt` returns it (`hitBox`: the box grown by the
-  stretch, never shrunk) and `onHitDown` selects it and starts no gesture, never the clip under it (`A click on it`). The note
+  stretch, never shrunk) and `onHitDown` selects it and starts no gesture. Limits: a squashed picture's click area is its
+  unsquashed box; with the lower clip already selected its box sits above the hit layer and a drag moves it, as wherever two
+  pictures overlap (`A click on it`). The note
   and its tooltip say position / scale / rotation / opacity are the Inspector's, the stretch the Keyframes panel's or *Reset
   stretch*'s (`TRANSFORM_REFUSED_STRETCHED`).
 - Handles: snapping 6 px, Alt inverts; scale stops at 100 %; rotation lands on right angles within 5 deg;
@@ -726,7 +729,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - `kerf_core::platform` decides what each platform accepts, `platform-verdict.ts` only which answers to show;
   there are no size rules (a size warning needs an engine estimate first); `platforms.ts` is used only by the
   harness (`There are no size rules`).
-- Harness mirrors: `smart-crop.ts` mirrors only shape arithmetic (centre window); `captions.ts` is faithful
+- `smart-crop.ts` mirrors smart crop's shape arithmetic: `needsCrop`, `frameStretch` (`FramingStretch::frame`),
+  `framingStretchOf` (`FramingStretch::of`, its `fit_order` clauses pinned by a test reading the Rust); the Inspector's Smart crop
+  button gates on `framedAspect` (offered exactly when `smart_crop_inputs` has a window to choose, a held stretch included), the
+  harness frames with it (centre window) (`mirrors smart crop's *shape* arithmetic`).
+- Harness mirrors: `captions.ts` is faithful
   (the mirror caught a Rust collision) and `caption-import.ts` / `placeCues` the same; `importCaptionsText` is
   the harness / file-input variant, `importCaptions(path)` needs the desktop app
   (`so the harness produces exactly the captions the`).

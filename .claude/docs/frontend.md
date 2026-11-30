@@ -657,8 +657,9 @@ there reads its keyframes, its rows carry the stretch (`stretch`, drawn `· stre
 Transform summary says it (`transformSummary`: `100% · 0° · stretched 1.5 × 1`, `· stretched` for one that moves); and a static or
 keyed stretch gets ONE read-only line at the top of the Transform section (`stretchNote`: `Stretch 1.5 × 1`, `Stretch 1 × 1.3 ·
 keyed`, `Stretch keyed, changing over the clip`; `data-stretch-note`) with a More (how to change it) and **Reset stretch**
-(`editor.resetStretch` → `stretchResetEdits`: `set_transform` with both at 1 plus `set_property_tracks` emptying whichever axis is
-keyed, ONE `apply_edits` named *Reset stretch*). No slider and no ◇ for it: those are the next package. *Reset transform* (the
+(`editor.resetStretch` → `stretchResetEdits`: `set_transform` with both at 1 plus `set_property_tracks` emptying both axes'
+tracks, ONE `apply_edits` named *Reset stretch*; both always, not only the axes the page's copy shows keyed, so a key an edit
+lands in between cannot stay behind, and an empty track is pruned). No slider and no ◇ for it: those are the next package. *Reset transform* (the
 Inspector's context menu) is one `set_transform` of `DEFAULT_TRANSFORM`, which is `Transform::default()` with `scale_x` /
 `scale_y` at 1, so it clears a static stretch; like the other numbers it leaves keys alone. The harness's `setTransform` /
 `setTransformAt` check a patch as `TransformPatch::check_values` does (the stretch's `(0, 10]` included, and the crop) and leave a
@@ -739,8 +740,11 @@ next, read `1e-9 s` either side of the step because `(start + t) - start` can fa
 as the export's `if(lt(t,..))` does — but the timeline's volume line and
 waveform scaling still draw the static gain), a **Framing** section
 (a `Smart crop` button that frames *this* shot for the delivery frame, plus
-`Reset crop`, above the crop sliders it writes — greyed out with a reason when the
-shot already matches the frame or is 360), a **Mask** section (pictures only — as is every picture section, Transform to Animation: `picture` is a
+`Reset crop`, above the crop sliders it writes — greyed out with a reason when the shot is 360 or already lands on the frame's
+shape: its own, or the one its held stretch makes of it, `framedAspect` = `FramingStretch::of(clip).frame(aspect, fit).0`, the
+shape `smart_crop_inputs` asks `needs_crop` of, so the button is offered exactly when the core has a window to choose — a 16:9
+shot stretched 1.33 wide in a 16:9 Contain cut gets a 4:3 one, a 1440×1080 anamorphic shot stretched 4/3 there has nothing to
+reframe, *Stretched as it is, this shot already lands on the project frame*), a **Mask** section (pictures only — as is every picture section, Transform to Animation: `picture` is a
 picture asset *on a picture track*, so the sound half of a linked pair has none; None / Rectangle /
 Ellipse chips, then centre / size / feather / invert; picking a shape starts from
 a visible default rather than a collapsed one, and the caption carries the recipe
@@ -1058,10 +1062,13 @@ held off 1, or keyed to move): `layer_geometry.rs` has no stretch, so the port's
 not draw it. Rather than a box in the wrong place the handles show a note (*Stretched: transform in the Inspector, stretch in Keyframes*; its
 tooltip, `TRANSFORM_REFUSED_STRETCHED`: position / scale / rotation / opacity are set in the Inspector, the stretch is keyed in the
 Keyframes panel or cleared with *Reset stretch*), it is no snap target (`otherBoxes`) and it gets no motion path. **A click on it
-stops there**: `topLayerAt` returns the stretched layer (found by `hitBox`, its unstretched box grown by the stretch at the moment
-along each axis it widens, never shrunk, so a click a little beside a squashed picture finds it too) and `onHitDown` selects it and
-starts no gesture. It used to pass over it as over a locked track, so the click selected the clip hidden under it and a 3 px drag
-wrote `set_transform_at` on that one; a locked layer still passes the click through. The port's identity counts the
+stops there**: `topLayerAt` returns the stretched layer (found by `hitBox`: its unstretched box grown by the stretch at the
+moment along each axis it widens, never shrunk) and `onHitDown` selects it and starts no gesture. It used to pass over it as over
+a locked track, so the click selected the clip hidden under it and a 3 px drag wrote `set_transform_at` on that one; a locked
+layer still passes the click through. Two limits, until the port can place a stretched picture: the click area of a squashed
+picture is its unsquashed box, so a click a little beside it (where the clip under it shows) still finds it, and selects and moves
+nothing; and when the clip under it is already selected, that clip's transform box sits above the hit layer, so a press there is
+the box's and a drag moves the lower clip, as it does wherever two pictures overlap. The port's identity counts the
 stretch as `Transform::is_identity` does (a bun test reads the struct's fields from `look.rs`), and no gesture writes the stretch or
 folds it into `scale` (`toBase`, `scalePose`, `readout` know `scale` only). (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
 (`engine-cli.md`, "A zoom is part of the fit"): the port still places fit-then-zoom, within a pixel or two for Contain and, for
@@ -1322,10 +1329,12 @@ caps are prose in its `notes`), so a size warning would need an engine estimate 
 `kerf_core::platform` decides what each platform accepts; `platform-verdict.ts` only decides which of
 its answers to show. `src/lib/platforms.ts` is a bun-tested
 mirror used **only** by the browser harness, so the panel is drivable under
-`bun run dev`. `src/lib/smart-crop.ts` is the same arrangement for smart crop: only
-the *shape* arithmetic is mirrored (bun-tested), because the harness has no decoder
-to sample with and so lands on the centre window — which part of the shot survives
-is the half that only exists with media behind it. `src/lib/captions.ts` is the
+`bun run dev`. `src/lib/smart-crop.ts` mirrors smart crop's *shape* arithmetic
+(`needs_crop`, `FramingStretch::frame` as `frameStretch`, `FramingStretch::of` as `framingStretchOf`, whose `coverCutFirst` is
+`Clip::fit_order(Cover, true) == Fitted` for a held stretch, pinned to the Rust's clauses by a bun test that reads them), and it is
+not the harness's alone: the Inspector's *Smart crop* button gates on it (`framedAspect`). The harness frames with it too, but has
+no decoder to sample with and so lands on the centre window — which part of the shot survives is the half that only exists with
+media behind it. `src/lib/captions.ts` is the
 same arrangement again, but *faithful* rather than approximate — captioning is
 arithmetic all the way down, so the harness produces exactly the captions the
 backend would (the mirror caught the two-captions-at-once collision the Rust

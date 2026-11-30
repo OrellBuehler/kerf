@@ -351,8 +351,9 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   **Limit:** a stretch that moves has no one shape to land and is framed as none (too wide or barred wherever it is
   off 1). With no stretch every crop is the one made before, to the bit
   (`an_unstretched_framing_is_the_one_made_before_the_stretch_to_the_bit`), so stored framings stand and a re-run
-  writes no revision; a crop made before a stretch was set waits for the next pass (smart crop, or a multi-format
-  export that frames).
+  writes no revision; a delivery framing (`Clip.framings`) made before a stretch was set waits for the next framing pass (a multi-format
+  export that frames). The project-frame smart crop does not: it crops again a clip whose stretched shape still needs it, but
+  skips one that already lands on the frame and keeps the crop it had there, which only *Reset crop* clears.
   **One cut, every platform**: the same project can be delivered at several
   frames in one pass (a 9:16 Reel, a 1:1 post and a 16:9 upload), which is
   what exposed the tension in smart crop — its crop is baked into the

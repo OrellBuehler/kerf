@@ -305,7 +305,7 @@ factors that **multiply** `scale`, greater than 0 and at most 10, 1 = none, so 1
 0, a negative, past 10 and NaN as `invalid_params` before anything changes (the other numbers the call names are not set
 either); both descriptions say what the stretch is, its range and that 1 clears it, and `apply_edits` takes the two fields as
 the tools do (the same parameter structs; the GUI's *Reset stretch* is one `apply_edits` of `set_transform` at 1 and
-`set_property_tracks` emptying the keyed axes). Pinned by `set_transform_stretches_stages_clears_with_one_and_refuses_a_factor_out_of_range`
+`set_property_tracks` emptying both axes' tracks). Pinned by `set_transform_stretches_stages_clears_with_one_and_refuses_a_factor_out_of_range`
 (`mcp/tests.rs`), `a_stretch_that_is_not_a_number_is_refused` (`clip_look.rs`) and
 `the_stretch_batches_and_a_factor_out_of_range_refuses_the_batch_whole` (`batch.rs`). `set_transform_at` (`clip_id`, `time`,
 any transform field, the stretch's included) poses a clip at a moment of it in one edit without the agent first working out
