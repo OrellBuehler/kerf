@@ -195,9 +195,10 @@ pub(super) fn build_still_args_rendered(
         let steady = stabs[n].as_ref().map(|s| format!("{},", s.filters())).unwrap_or_default();
         let order = clip.fit_order(
             fmt.fit,
-            // (Judged at the delivery frame, as the export judges it, not at the preview's size.)
+            // (Judged at the delivery frame, as the export judges it, not at the preview's size. A reprojected
+            // picture and a title's come out at the frame's own size, as in the export: a title has no asset.)
             crate::layer_geometry::cover_overflows(
-                if rf.is_some() {
+                if rf.is_some() || clip.is_generated() {
                     Some((fmt.width, fmt.height))
                 } else {
                     picture_size(asset_of(clip.asset_id))
@@ -206,14 +207,15 @@ pub(super) fn build_still_args_rendered(
                 &tf,
             ),
         );
-        // The window the export keeps of an uncropped cover, on this canvas: every length of it (the margin too) scaled
-        // with the canvas, so a mask or a vignette laid over it is laid over the part of the picture the file's is.
+        // The window the export keeps of an uncropped cover, on this canvas: every length of it scaled with the canvas,
+        // so a mask or a vignette laid over it is laid over the part of the picture the file's is; but the blur's reach
+        // is the still's own sigma, which is not scaled (`video_effect_filter`), so the window keeps that much in full.
         let bound = flat.filter(|_| order == FitOrder::Uncropped).map(|flat| {
             bound_crop(
                 (ow, oh),
                 pan_reach(clip, &ClipTiming::new(clip, &fx[flat])),
                 turned(clip),
-                bound_margin(&clip.effects) * f64::from(ow) / f64::from(fmt.width),
+                BOUND_MARGIN * f64::from(ow) / f64::from(fmt.width) + blur_reach(&clip.effects),
             )
         });
         chains.push(format!(
@@ -348,7 +350,8 @@ pub(super) struct StillCanvas {
 /// `order` is [`Clip::fit_order`] (the identity of a clip that is not animated is `Fitted`): a zoom
 /// in under Contain is taken in the fit's own `scale`, as the export's chain takes it. `bound` is the
 /// export's centred `crop` of an [`FitOrder::Uncropped`] picture on this canvas ([`bound_crop`]): a mask
-/// or a vignette is laid over the window the file lays it over.
+/// or a vignette is laid over the window the file lays it over (every length scaled with the canvas but the
+/// blur's reach, which is the still's own unscaled sigma).
 ///
 /// `fades` are the clip's fades still changing the picture at the still's frame
 /// ([`still_fx`]): where the export's chain applies its `fade` steps, after the rotation and

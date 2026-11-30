@@ -8535,14 +8535,68 @@ fn the_still_bounds_an_uncropped_cover_with_the_exports_window_on_its_canvas() {
     assert!(export.contains(&fitted), "{export}");
     let still = still_graph_of(&tl, &assets, &opts, 1.0, 1920);
     assert!(still.contains(&fitted), "{still}");
-    // At half the size the window is half the export's, margin and all.
+    // At half the size the window is half the export's, its 8 px margin too, but the blur's 3 sigma is the still's own:
+    // it blurs with the clip's sigma on its smaller picture (960 + 2 * (4 + 12), 540 + 2 * (4 + 12)).
     let half = still_graph_of(&tl, &assets, &opts, 1.0, 960);
+    assert!(half.contains(",gblur=sigma=4,"), "{half}");
     assert!(
         half.contains(
-            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-980)/4)':h='ih-4*floor(max(0,ih-560)/4)',"
+            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-992)/4)':h='ih-4*floor(max(0,ih-572)/4)',"
         ),
         "{half}"
     );
+}
+
+/// A title's pictures come out at the frame's own size, so under Cover a title is ordered as a picture of the frame's
+/// shape, in the still as in the export (it has no asset, whose size the still read: unknown, so "hangs over"): zoomed
+/// in it is uncropped and bounded in both, zoomed out or moved it is cropped to the frame in both.
+#[test]
+fn a_title_under_cover_is_ordered_in_the_still_as_in_the_export() {
+    use crate::model::{Mask, TitleClip};
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 160 90\"><rect width=\"160\" height=\"90\" fill=\"#e04040\"/></svg>";
+    let opts = ExportOptions {
+        resolution: Some((1920, 1080)),
+        fit: Fit::Cover,
+        ..ExportOptions::default()
+    };
+    let title = |edit: &dyn Fn(&mut Clip)| {
+        let mut c = Clip::title(
+            TitleClip {
+                name: "Card".into(),
+                svg: svg.into(),
+                template: None,
+            },
+            0.0,
+            4.0,
+        );
+        edit(&mut c);
+        single(vec![c])
+    };
+    crate::svg::raster::with_pinned_dir("/kerf-test/svg", || {
+        let zoomed = title(&|c| {
+            c.transform.scale = 2.0;
+            c.mask = Some(Mask::default());
+        });
+        let window = "scale=1920*2:1080*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-1936)/4)':h='ih-4*floor(max(0,ih-1096)/4)',";
+        for graph in [
+            export_graph_of(&zoomed, &[], &opts),
+            still_graph_of(&zoomed, &[], &opts, 1.0, 1920),
+        ] {
+            assert!(graph.contains(window), "{graph}");
+        }
+        for (name, edit) in [
+            ("zoomed out", &(|c: &mut Clip| c.transform.scale = 0.8) as &dyn Fn(&mut Clip)),
+            ("moved", &|c: &mut Clip| c.transform.pos_x = 0.2),
+        ] {
+            let tl = title(edit);
+            for graph in [export_graph_of(&tl, &[], &opts), still_graph_of(&tl, &[], &opts, 1.0, 1920)] {
+                assert!(
+                    graph.contains("force_original_aspect_ratio=increase,crop=1920:1080,") && !graph.contains("iw-4*floor("),
+                    "{name}: {graph}"
+                );
+            }
+        }
+    });
 }
 
 #[test]
