@@ -1,0 +1,521 @@
+//! The scrubbed still of a clip whose transform is animated but samples to the identity, and of a
+//! `Cover` clip zoomed in taken through [`FitOrder::Uncropped`], held to the export's frame at the
+//! same moment (`#[ignore]`d: they drive the real `ffmpeg`).
+//!
+//! The export decides a clip's chain from the clip: a clip with any transform number keyed (or
+//! moved by a behaviour) is never padded to the frame, so its mask, its effects and the tracks
+//! below it see the fitted picture, and an `Uncropped` cover is bounded by a centred `crop` before
+//! the mask and the effects are laid over it. A still that decided from the pose it samples, or
+//! left the cover unbounded, cut a mask (or a vignette) on another picture than the file's.
+//!
+//! A lossless picture of four coloured quadrants (4:3, or the frame's own 16:9) goes through both;
+//! the frames are compared pixel by pixel after the same conversion to rgb24, and a hard-edged
+//! mask's cut is measured along the middle row. `KERF_STILL_VERBOSE=1` prints every case.
+//!
+//! `cargo test -p kerf-core --no-default-features -- --ignored still_pad_rendered`
+//! (`KERF_FFMPEG` / `KERF_FFPROBE` pick the build).
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use super::*;
+use crate::engine::test_support::{make_clip, test_asset, timeline_of, video_stream, StatusBounded};
+use crate::model::{Delivery, Mask, PropertyKey, Track};
+
+const FPS: f64 = 10.0;
+const FRAME: (u32, u32) = (640, 360);
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kerf-still-pad-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+/// The picture a case's clip shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    /// 720x540 (4:3): letterboxed into the 16:9 frame under `Contain`, hanging over it under `Cover`.
+    Wide,
+    /// 640x360: the frame's own shape.
+    Same,
+}
+
+/// A lossless 4 s picture of four bright quadrants (each another colour, so a picture mirrored or
+/// shifted shows), and a dark-blue 16:9 one for the track below.
+fn picture(dir: &Path, name: &str, (w, h): (u32, u32), quadrants: bool) -> Asset {
+    let path = dir.join(format!("{name}.mp4"));
+    if !path.exists() {
+        let chain = if quadrants {
+            let (hw, hh) = (w / 2, h / 2);
+            format!(
+                "color=c=0xE04040:s={w}x{h}:r=10:d=4,\
+                 drawbox=x={hw}:y=0:w={hw}:h={hh}:color=0x40D0D0:t=fill,\
+                 drawbox=x=0:y={hh}:w={hw}:h={hh}:color=0xE0E040:t=fill,\
+                 drawbox=x={hw}:y={hh}:w={hw}:h={hh}:color=0xF0F0F0:t=fill,\
+                 drawbox=x={x}:y={y}:w={s}:h={s}:color=0x40E040:t=fill,format=yuv420p",
+                x = w / 8,
+                y = h / 8,
+                s = w / 10,
+            )
+        } else {
+            format!("color=c=0x203080:s={w}x{h}:r=10:d=4,format=yuv420p")
+        };
+        let made = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(chain)
+            .args(["-c:v", "libx264", "-crf", "0", "-g", "1", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status_bounded()
+            .expect("run ffmpeg");
+        assert!(made.success());
+    }
+    let mut asset = test_asset(vec![video_stream(w, h, FPS)]);
+    asset.path = path.to_string_lossy().into_owned();
+    asset.duration = 4.0;
+    asset
+}
+
+fn options(fit: Fit) -> ExportOptions {
+    ExportOptions {
+        resolution: Some(FRAME),
+        fps: Some(FPS),
+        fit,
+        ..ExportOptions::default()
+    }
+}
+
+/// The export's frame `k` of `tl`, as raw rgb24.
+fn export_frame(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, dir: &Path, tag: &str, k: usize) -> Vec<u8> {
+    let (w, h) = FRAME;
+    let out = dir.join(format!("{tag}.rgb"));
+    let mut args = build_export_args(tl, assets, "unused.mkv", opts).unwrap();
+    let graph = args.iter().position(|a| a == "-filter_complex").unwrap() + 1;
+    args.truncate(graph + 1);
+    args.extend(
+        [
+            "-map",
+            "[outv]",
+            fps_mode_flag(),
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-y",
+        ]
+        .map(String::from),
+    );
+    args.push(out.to_string_lossy().into_owned());
+    let _script = externalize_filter_complex(&mut args, tag).unwrap();
+    let run = command(&ffmpeg_bin()).args(&args).stdin(Stdio::null()).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let raw = std::fs::read(&out).unwrap();
+    let _ = std::fs::remove_file(&out);
+    let size = (w * h * 3) as usize;
+    raw.chunks(size).nth(k).expect("the export has the frame").to_vec()
+}
+
+/// The scrubbed still of `tl` at `t`, at the delivery's size.
+fn still_frame(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, t: f64) -> Vec<u8> {
+    let (w, h) = FRAME;
+    let args = build_still_args(tl, assets, opts, t, w, None, &StillOutput::RgbPipe).unwrap();
+    let run = command(&ffmpeg_bin()).args(&args).stdin(Stdio::null()).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout.len(), (w * h * 3) as usize, "a still is one frame");
+    run.stdout
+}
+
+/// How far two rgb24 frames are apart: the worst channel and the mean over all of them.
+fn distance(a: &[u8], b: &[u8]) -> (u8, f64) {
+    assert_eq!(a.len(), b.len());
+    let worst = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+    let sum: u64 = a.iter().zip(b).map(|(x, y)| u64::from(x.abs_diff(*y))).sum();
+    (worst, sum as f64 / a.len() as f64)
+}
+
+/// The first and last-plus-one column of the middle row where the picture shows (any channel over
+/// 64: the canvas is black, every quadrant is bright).
+fn cut(frame: &[u8]) -> Option<(u32, u32)> {
+    let (w, h) = FRAME;
+    let y = h / 2;
+    let lit = |x: u32| {
+        let i = ((y * w + x) * 3) as usize;
+        frame[i..i + 3].iter().any(|v| *v > 64)
+    };
+    let first = (0..w).find(|x| lit(*x))?;
+    let last = (0..w).rev().find(|x| lit(*x))?;
+    Some((first, last + 1))
+}
+
+struct Case {
+    name: &'static str,
+    fit: Fit,
+    source: Source,
+    /// A dark-blue clip on a track below the case's.
+    under: bool,
+    edit: fn(&mut Clip),
+    /// The moment compared, on the timeline (the clip starts at 0); a whole frame of the 10 fps grid.
+    t: f64,
+    /// The case has a hard-edged mask whose cut is measured.
+    hard_mask: bool,
+}
+
+fn hard_mask(c: &mut Clip) {
+    c.mask = Some(Mask {
+        feather: 0.0,
+        ..Mask::default()
+    });
+}
+
+/// Opacity keyed from 0 to 1 over the first second: the pose is the identity from then on.
+fn fades_up(c: &mut Clip) {
+    c.set_property_keys(
+        Property::Opacity,
+        vec![PropertyKey::new(0.0, 0.0), PropertyKey::new(1.0, 1.0)],
+    );
+}
+
+fn cases() -> Vec<Case> {
+    let case = |name, fit, source, under, edit: fn(&mut Clip), t, hard_mask| Case {
+        name,
+        fit,
+        source,
+        under,
+        edit,
+        t,
+        hard_mask,
+    };
+    vec![
+        // A: a transform keyed somewhere, sampled where it is the identity.
+        case(
+            "animated-identity-mask",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| {
+                fades_up(c);
+                hard_mask(c);
+            },
+            3.0,
+            true,
+        ),
+        case(
+            "animated-identity-soft-mask",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| {
+                fades_up(c);
+                c.mask = Some(Mask::default());
+            },
+            3.0,
+            false,
+        ),
+        case(
+            "animated-identity-mask-blur-fit",
+            Fit::Blur,
+            Source::Wide,
+            false,
+            |c| {
+                fades_up(c);
+                hard_mask(c);
+            },
+            3.0,
+            true,
+        ),
+        case(
+            "animated-identity-plain",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            fades_up,
+            3.0,
+            false,
+        ),
+        case(
+            "animated-identity-over-a-track",
+            Fit::Contain,
+            Source::Wide,
+            true,
+            fades_up,
+            3.0,
+            false,
+        ),
+        case(
+            "animated-identity-blur-fit",
+            Fit::Blur,
+            Source::Wide,
+            false,
+            fades_up,
+            3.0,
+            false,
+        ),
+        case(
+            "animated-identity-blur-fit-over-a-track",
+            Fit::Blur,
+            Source::Wide,
+            true,
+            fades_up,
+            3.0,
+            false,
+        ),
+        case(
+            "animated-identity-vignette",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| {
+                fades_up(c);
+                c.effects = vec![VideoEffect::Vignette];
+            },
+            3.0,
+            false,
+        ),
+        case(
+            "animated-identity-screen-over-a-track",
+            Fit::Contain,
+            Source::Wide,
+            true,
+            |c| {
+                fades_up(c);
+                c.blend_mode = crate::model::BlendMode::Screen;
+            },
+            3.0,
+            false,
+        ),
+        case(
+            // The position moves (the export places it with its `perspective`), at 0 for the first two seconds.
+            "animated-identity-moving-position-mask",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| {
+                let keys = vec![
+                    PropertyKey::new(0.0, 0.0),
+                    PropertyKey::new(2.0, 0.0),
+                    PropertyKey::new(4.0, 0.2),
+                ];
+                c.set_property_keys(Property::PosX, keys);
+                hard_mask(c);
+            },
+            1.0,
+            true,
+        ),
+        case(
+            // The zoom moves (the placement, last in the chain), at 1 for the first two seconds.
+            "animated-identity-moving-zoom-mask",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| {
+                let keys = vec![
+                    PropertyKey::new(0.0, 1.0),
+                    PropertyKey::new(2.0, 1.0),
+                    PropertyKey::new(4.0, 1.5),
+                ];
+                c.set_property_keys(Property::Scale, keys);
+                hard_mask(c);
+            },
+            1.0,
+            true,
+        ),
+        case(
+            // A Cover picture hanging over the frame whose position is keyed (the export's order is `Uncropped`).
+            "animated-identity-cover-pan",
+            Fit::Cover,
+            Source::Wide,
+            false,
+            |c| {
+                let keys = vec![
+                    PropertyKey::new(0.0, 0.0),
+                    PropertyKey::new(2.0, 0.0),
+                    PropertyKey::new(4.0, 0.1),
+                ];
+                c.set_property_keys(Property::PosY, keys);
+                c.effects = vec![VideoEffect::Blur { sigma: 3.0 }];
+            },
+            1.0,
+            false,
+        ),
+        // B: Cover zoomed in, taken from the source in one resample and bounded round the centre.
+        case(
+            "uncropped-same-shape-mask",
+            Fit::Cover,
+            Source::Same,
+            false,
+            |c| {
+                c.transform.scale = 2.0;
+                hard_mask(c);
+            },
+            1.0,
+            true,
+        ),
+        case(
+            "uncropped-same-shape-vignette",
+            Fit::Cover,
+            Source::Same,
+            false,
+            |c| {
+                c.transform.scale = 2.0;
+                c.effects = vec![VideoEffect::Vignette];
+            },
+            1.0,
+            false,
+        ),
+        case(
+            "uncropped-same-shape-plain",
+            Fit::Cover,
+            Source::Same,
+            false,
+            |c| c.transform.scale = 2.0,
+            1.0,
+            false,
+        ),
+        case(
+            "uncropped-same-shape-blur",
+            Fit::Cover,
+            Source::Same,
+            false,
+            |c| {
+                c.transform.scale = 2.0;
+                c.effects = vec![VideoEffect::Blur { sigma: 3.0 }];
+            },
+            1.0,
+            false,
+        ),
+        case(
+            "uncropped-overhang-pan-blur",
+            Fit::Cover,
+            Source::Wide,
+            false,
+            |c| {
+                c.transform.scale = 1.5;
+                c.transform.pos_y = 0.1;
+                c.effects = vec![VideoEffect::Blur { sigma: 3.0 }];
+            },
+            1.0,
+            false,
+        ),
+    ]
+}
+
+/// What a case measured: the still against the export's frame.
+struct Measured {
+    worst: u8,
+    mean: f64,
+    export_cut: Option<(u32, u32)>,
+    still_cut: Option<(u32, u32)>,
+}
+
+fn run(dir: &Path, case: &Case) -> Measured {
+    let wide = picture(dir, "wide", (720, 540), true);
+    let same = picture(dir, "same", FRAME, true);
+    let blue = picture(dir, "blue", FRAME, false);
+    let source = match case.source {
+        Source::Wide => &wide,
+        Source::Same => &same,
+    };
+    let mut clip = make_clip(source.id, 0.0, 4.0, 0.0);
+    (case.edit)(&mut clip);
+    let mut tracks = Vec::new();
+    if case.under {
+        tracks.push(Track {
+            clips: vec![make_clip(blue.id, 0.0, 4.0, 0.0)],
+            ..Track::new(StreamKind::Video, "V1")
+        });
+    }
+    tracks.push(Track {
+        clips: vec![clip],
+        ..Track::new(StreamKind::Video, "V2")
+    });
+    let mut tl = timeline_of(tracks);
+    tl.format = Some(Delivery::new(FRAME.0, FRAME.1, case.fit));
+    let assets = [wide.clone(), same.clone(), blue.clone()];
+    let opts = options(case.fit);
+    let k = (case.t * FPS).round() as usize;
+    let exported = export_frame(&tl, &assets, &opts, dir, case.name, k);
+    let still = still_frame(&tl, &assets, &opts, case.t);
+    if let Some(out) = std::env::var_os("KERF_STILL_DUMP").map(PathBuf::from) {
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join(format!("{}-export.rgb", case.name)), &exported).unwrap();
+        std::fs::write(out.join(format!("{}-still.rgb", case.name)), &still).unwrap();
+    }
+    let (worst, mean) = distance(&exported, &still);
+    Measured {
+        worst,
+        mean,
+        export_cut: cut(&exported),
+        still_cut: cut(&still),
+    }
+}
+
+#[allow(clippy::print_stderr)]
+fn check(names: &[&str]) {
+    let dir = scratch(names[0]);
+    let verbose = std::env::var_os("KERF_STILL_VERBOSE").is_some();
+    let mut failures = Vec::new();
+    for case in cases().iter().filter(|c| names.contains(&c.name)) {
+        let m = run(&dir, case);
+        if verbose {
+            eprintln!(
+                "{:<42} worst {:>3}, mean {:>6.2}  cut: export {:?}, still {:?}",
+                case.name, m.worst, m.mean, m.export_cut, m.still_cut
+            );
+        }
+        if case.hard_mask && m.export_cut != m.still_cut {
+            failures.push(format!(
+                "{}: the mask cuts the export's middle row at {:?} and the still's at {:?}",
+                case.name, m.export_cut, m.still_cut
+            ));
+        }
+        if m.worst > 1 || m.mean > 0.1 {
+            failures.push(format!(
+                "{}: the still is {} levels off the export (mean {:.2})",
+                case.name, m.worst, m.mean
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_still_of_an_animated_clip_at_the_identity_pose_is_the_exports_frame() {
+    check(&[
+        "animated-identity-mask",
+        "animated-identity-soft-mask",
+        "animated-identity-mask-blur-fit",
+        "animated-identity-plain",
+        "animated-identity-over-a-track",
+        "animated-identity-blur-fit",
+        "animated-identity-blur-fit-over-a-track",
+        "animated-identity-vignette",
+        "animated-identity-screen-over-a-track",
+        "animated-identity-moving-position-mask",
+        "animated-identity-moving-zoom-mask",
+        "animated-identity-cover-pan",
+    ]);
+}
+
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_still_of_an_uncropped_cover_clip_is_the_exports_frame() {
+    check(&[
+        "uncropped-same-shape-mask",
+        "uncropped-same-shape-vignette",
+        "uncropped-same-shape-plain",
+        "uncropped-same-shape-blur",
+        "uncropped-overhang-pan-blur",
+    ]);
+}

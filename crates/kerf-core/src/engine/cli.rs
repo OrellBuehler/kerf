@@ -306,6 +306,10 @@ mod scrub_rendered;
 #[cfg(test)]
 mod still_rendered;
 
+/// The still of an animated clip at the identity pose and of an uncropped cover, held to the export (`#[ignore]`d).
+#[cfg(test)]
+mod still_pad_rendered;
+
 /// The sound of detached / linked clips: that `extract_audio` used to double, that a
 /// detached clip's *own* chain is the chain it had, and that its **level** survives
 /// the move between a picture track's fader and an audio track's (graph level, and
