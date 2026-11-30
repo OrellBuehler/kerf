@@ -456,3 +456,51 @@ describe('live behaviours: the box is at the picture, a drag writes the pose', (
 		expect(croppable({ ...clip('c', 'a'), behaviors: [{ kind: 'sway', amount: 0, speed: 1 }] }, W169), 'one that moves nothing is not live').toBe(true);
 	});
 });
+
+// Gestures on an ordinary (unstretched) clip, with snapping on, as they were before the stretch: an edit that changes
+// nothing writes nothing, the 100% detent writes exactly 1, a crop handle dragged past the frame writes its crop. (A
+// wider package that places every clip in its fit order must keep these.)
+describe('gestures on an ordinary clip write what they always did', () => {
+	const shot = [asset('a', 1920, 1080)];
+	const one = (t: Partial<Transform>, canvas: Canvas = W169) => layersAt({ tracks: [track('v1', [clip('c', 'a', 0, t)])] }, shot, canvas, 1)[0];
+	const snapOn = (canvas: Canvas = W169) => ({ on: true, targets: snapTargets(canvas, [], null), threshold: 6 });
+	const written = (l: ReturnType<typeof one>, patch: Partial<Transform>) => toBase(l, changed(l.pose, patch));
+	const corner = (l: ReturnType<typeof one>): [number, number] => [l.box.cx + l.box.w / 2, l.box.cy + l.box.h / 2];
+	const toward = (l: ReturnType<typeof one>, s: number): [number, number] => {
+		const c = corner(l);
+		return [l.box.cx + (c[0] - l.box.cx) * s, l.box.cy + (c[1] - l.box.cy) * s];
+	};
+
+	test('a full-frame clip`s corner released in the 100% detent writes nothing', () => {
+		const l = one({});
+		const m = scalePose(l.pose, l.box, corner(l), [corner(l)[0] + 4, corner(l)[1] + 2], snapOn());
+		expect(m.patch).toEqual({ scale: 1 });
+		expect(written(l, m.patch)).toEqual({});
+	});
+
+	test('a zoom of 105% dragged back near 100% writes exactly 1, under Contain and under Cover', () => {
+		const contain = one({ scale: 1.05 });
+		expect(written(contain, scalePose(contain.pose, contain.box, corner(contain), toward(contain, 1.0005 / 1.05), snapOn()).patch)).toEqual({ scale: 1 });
+		const tall: Canvas = { width: 1080, height: 1920, fit: 'cover' };
+		const cover = one({ scale: 1.05 }, tall);
+		expect(written(cover, scalePose(cover.pose, cover.box, corner(cover), toward(cover, 1.0005 / 1.05), snapOn(tall)).patch)).toEqual({ scale: 1 });
+	});
+
+	test('a centred picture-in-picture dragged away and back writes nothing', () => {
+		// (At 0.4 the overlay's offsets are even, so its box is centred to the pixel; a 0.25 one's is a row high, and a
+		// snap to the centre line writes that row, as it always has.)
+		const l = one({ scale: 0.4 });
+		const away = movePose(l.pose, l.box, 120, 80, W169, snapOn());
+		expect(written(l, away.patch)).not.toEqual({});
+		const back = movePose(l.pose, l.box, 3, 2, W169, snapOn());
+		expect(back.patch).toEqual({ pos_x: 0, pos_y: 0 });
+		expect(written(l, back.patch)).toEqual({});
+	});
+
+	test('a crop handle dragged past the frame`s edge and let go there writes the crop', () => {
+		// 12 CSS px past the left edge of a 1920 px frame drawn about 724 px wide (the harness at 1600x900): 32 canvas px.
+		const l = one({ scale: 1.2, crop_left: 0.3 });
+		const m = cropPose(l.pose, l, 'left', [-32, l.box.cy], W169, snapOn());
+		expect(written(l, m.patch)).toEqual({ pos_x: -0.0485, crop_left: 0.2192 });
+	});
+});
