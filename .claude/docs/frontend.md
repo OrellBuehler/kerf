@@ -1400,15 +1400,53 @@ pass (the default; `exportVariants`' `singlePass`), which the progress text show
 instead of `1/3 ·`; an export rendered in parts (`ExportProgress.part`, `export-progress.ts`'s `exportPartLabel`)
 adds `rendering part 2 of 5 ·` / `encoding ·` in front of the percentage (the dialog, the Deliver panel, the status bar); a stopped single pass rejects with `export cancelled; all N files were removed`, which
 the dialog's toast repeats. The
-**Transcript tab** of the library (`TranscriptPanel.svelte`, over the pure, bun-tested
-`src/lib/transcript.ts`) **is an editing surface** (its selection is drawn on the timeline lanes from `ui.transcriptSpans`,
-`{clip_id, track_id, start, end, cut}[]` in timeline seconds, which the panel is to publish — nothing writes it on this branch yet — and the timeline only draws): lines resolve to the clip carrying them,
-click seeks, the playhead line highlights, and `×` cuts the sentence from the timeline
-(`cut_clip_range`, over its words' bounds when it has words, so the pauses either side stay); cut
-lines render struck through. A line resolves to the clip showing most of its cut range (not its
-midpoint), so a line whose words are gone reads as cut. With two or more speakers a label heads each
+**Transcript tab** of the library (`TranscriptPanel.svelte`, over the pure, bun-tested `src/lib/transcript.ts` and
+`src/lib/transcript-select.ts`) **is text you select and cut**. Its pieces are a line's words when the line has word times, else
+the whole line (`layoutTranscript`; both it and the filter draw `wordsOf`, so a match is a word on screen). Click a word to move the
+playhead to it (it does not play), drag or Shift-click to select a run, a line's time selects the line, a double-click too; the drag is `beginDrag`, writes
+nothing, and Escape / pointercancel / blur put back the selection there was. **The list is one tab stop** (roving tabindex on the
+`role="option"` lines; the × on a line is pointer-only, `tabindex=-1`, and the bar under the list is the keyboard's way to
+it — it was a button per line plus an × per line): ↑ ↓ take the line before / after whole, ← → step a word or collapse a
+selection, Shift extends (a line at a time from the anchor, a whole line staying whole), Enter moves the playhead to the selection,
+Escape lets it go; Delete, Select all and Copy are whatever keys `edit.delete` / `edit.rippleDelete`, `edit.selectAll` and
+`edit.copy` are bound to (`listIntent` asks `settings.actionFor`) and are taken before the page sees them (Copy with nothing
+selected too: it is not the timeline's from here). A line's × and the selection bar's buttons never take the focus from a press
+(`onmousedown` `preventDefault`, the line or the list's tab stop focused instead; pressed from the keys, the bar's give it back to
+the list once the edit is done, unless the focus has gone somewhere else meanwhile, the filter say): a × that kept it was pressed
+again by Space (play) — also after a press slid off it, which fires no click — and one that blurred handed the next Delete or
+arrow to the timeline. The toolbar's Export .srt, Label speakers and Show all are ordinary buttons and do take it. The option is named by `aria-labelledby` (its time and words), not by
+the buttons in it; the selection's count is a polite live region mounted all along (inside the bar it came and went with
+the selection, so its first words were never announced). **A selection is cut as ONE
+revision** (`planCut` → `editor.applyEdits`): each run of selected pieces (a line the filter hides ends a run) is one source span
+from its first word's start to its last word's end — the pauses inside it go, those either side stay — and every part of it on the
+timeline is a `cut_clip_range` of one clip that shows it, the first by track, then time, its linked partners losing the same
+stretch; another clip showing the same footage is left alone (drawn `cut: false`). By track and `not "the sound first"`: a linked
+cut closes up only the named clip's own track and on its partners' tracks moves only linked clips, so naming the interview's sound
+on A1 left the b-roll on V1 standing behind a gap. The ops run latest on the timeline first, so the piece before each cut keeps
+its clip's id and no op needs a `"$K"` reference; it is one op per clip a run touches, so only a selection over more than
+`MAX_EDITS` (300, `MAX_USER_OPS`) pieces of the cut is refused, before asking, as is one on a locked track. The plan's spans are
+`ui.transcriptSpans` while something is selected, cleared when the panel goes. Everything that looks clips up reads one
+`indexClips` per timeline (clips by footage start for halving, link groups); the plan
+subtracts only the stretches a part overlaps — the first version re-scanned every clip per part and per partner, 226–498 ms a
+timeline change on 2,000 lines over 600 linked pairs, now a few ms (`a long transcript` in the test bounds it loosely).
+**What is gone is struck through word by word** (`goneTokens`: no clip of the asset shows more than `SHOWN_EPS` = 1e-6 s of it
+— `clipShowing` holds the same — because a linked partner's piece comes out of a cut at `0.30000000000000004` or
+`4.899999999999999`, and with "any overlap" the last cut word stayed unstruck and read "1 word · 0.0 s").
+Cut words stay struck through and inert: the cut's toast has Undo (`undoAction`, acting only while the cut is the newest edit),
+and a struck line's tooltip says what was cut comes back with Undo, the key read from the registry. **Restoring a cut from the
+transcript is deliberately not offered.** The one way the page has, a rippling `trim` of the piece before the cut, is not the cut
+undone: its ripple moves clips the cut left standing on the partners' tracks, and the sync lock moves clips on other tracks and can
+shorten a linked sound there (`settle_followers`), which no trim gives back. A version that offered it under ever tighter rules
+kept being found wrong by independent probes on the real engine (341 of 6,105 offers at the last). It needs a kerf-core op,
+roughly `restore_source_range(asset_id, from, to)`: re-insert the span into the piece it was cut from, rippling only what the
+original cut closed.
+The filter
+(`filterTranscript`) is `search_transcripts`' phrase match and folding (`transcript-search.ts`'s `matches`, its last word a
+prefix so it narrows while typing): it narrows the lines and underlines the words. A line still resolves to the clip showing most
+of its cut range (not its midpoint), so a line whose words are gone reads as cut. With two or more speakers a label heads each
 change of speaker and a select filters the lines to one; a transcript with no speakers offers **Label
-speakers** (`ui.refineTranscript` → `refine_transcript`, shown and stoppable like an analysis pass).
+speakers** (`ui.refineTranscript` → `refine_transcript`, shown and stoppable like an analysis pass). The harness's interview has
+word times on its first two lines and none on the third, so both kinds can be walked.
 When it is *empty* it says which
 of the five reasons applies (nothing selected / no backend / model not downloaded /
 not analyzed / no speech) and offers the matching action — a model picker + download,
