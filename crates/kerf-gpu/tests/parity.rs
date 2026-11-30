@@ -24129,3 +24129,1415 @@ fn checker_444b_stills_an_untagged_hd_picture_labelled_bt709_beside_a_tagged_one
     }
     tally.finish("the BT.709 label", 8);
 }
+
+// ==== checker/sp: a clip keyed in its transform, at a moment its pose samples to the identity, in a still ====
+//
+// The still pads a clip as the export does: by whether the clip is animated (`Clip::is_animated`), not by the pose it samples. A keyed
+// clip of another shape than the frame is the bare fitted picture laid by the `overlay` (or by the placement, where its zoom or position
+// moves), never the letterbox padded to the canvas: the track below shows beside it, its mask is cut from the picture and its effects run
+// on the picture. The plan follows (`Keyed::SAMPLED`, the clip's own `fit_order`). Checked independently of the implementer's cases with
+// the suite's exact comparator (`check`: planes, PNG, display, no bound); a failure is listed with the planes' own figures (differing
+// samples, largest difference, first differing (x, y)) and the case's images in `target/parity/`.
+
+/// Pictures for the family: the 4:3 test card in every tag, range and format the suite tells apart, pictures the fit leaves at their
+/// size whose overlay offset rounds (`(W - w) / 2` with a half whose whole part is odd, before the overlay's even rounding) or whose odd
+/// side carries the overlay's chroma tail, and a 4:3 untagged HD picture (labelled BT.709 beside footage that names a matrix).
+struct SpMedia {
+    p709: Asset,
+    p2020: Asset,
+    p170m: Asset,
+    pc: Asset,
+    yuvj: Asset,
+    p444: Asset,
+    p422: Asset,
+    gray: Asset,
+    rgb: Asset,
+    ten: Asset,
+    w481: Asset,
+    w483: Asset,
+    h201: Asset,
+    h203: Asset,
+    hd43: Asset,
+    /// Per-sample noise in all three planes at 480x360 for two seconds (`noise43` is 0.2 s, shorter than the keys).
+    noise: Asset,
+    /// A 1280x720 test card tagged BT.709 (stated to the encoder, so the tag holds on every build).
+    hd709: Asset,
+    /// 640x642 in 4:4:4, 4:2:2 and 4:2:0: a 640x360 Cover takes them at their size and crops 141 rows off the top, a row the 4:2:0
+    /// grid rounds to 140 and the picture's own grid does not (a second `scale` would put the crop on the native grid).
+    c444: Asset,
+    c422: Asset,
+    c420: Asset,
+}
+
+fn sp_media() -> &'static SpMedia {
+    static M: OnceLock<SpMedia> = OnceLock::new();
+    M.get_or_init(|| {
+        let dir = common::media_dir("parity-media-sp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let make = |name: &str, lavfi: &str, out: &[&str]| -> Asset {
+            let p = dir.join(name);
+            let mut args = vec!["-f", "lavfi", "-i", lavfi];
+            args.extend_from_slice(out);
+            args.push(p.to_str().unwrap());
+            ffmpeg(&args);
+            probed(&p)
+        };
+        let card = "testsrc2=size=480x360:rate=30:duration=2";
+        let untagged = "setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown";
+        let tagged = |space: &str, prim: &str, trc: &str| {
+            // (The conversion to 4:2:0 comes before the tag, or it replaces it with "unspecified".)
+            format!("{card},format=yuv420p,setparams=colorspace={space}:color_primaries={prim}:color_trc={trc}")
+        };
+        let ffv1 = |fmt: &'static str| ["-c:v", "ffv1", "-pix_fmt", fmt];
+        // (Lossless H.264, the tag stated to the encoder as well: FFmpeg 4.4 takes the encoder's from its input, not the frames.)
+        let x264 = |space: &'static str, prim: &'static str, trc: &'static str| {
+            [
+                "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p", "-colorspace", space, "-color_primaries",
+                prim, "-color_trc", trc,
+            ]
+        };
+        let p709 = make("p709-420.mp4", &tagged("bt709", "bt709", "bt709"), &x264("bt709", "bt709", "bt709"));
+        let p2020 = make("p2020-420.mp4", &tagged("bt2020nc", "bt2020", "bt709"), &x264("bt2020nc", "bt2020", "bt709"));
+        let p170m = make(
+            "p170m-420.mp4",
+            &tagged("smpte170m", "smpte170m", "smpte170m"),
+            &x264("smpte170m", "smpte170m", "smpte170m"),
+        );
+        for (a, want) in [(&p709, "bt709"), (&p2020, "bt2020nc"), (&p170m, "smpte170m")] {
+            assert_eq!(a.streams[0].color_space.as_deref(), Some(want), "{}: the probe records the tag", a.path);
+        }
+        let pc = make("pc.mkv", card, &["-c:v", "ffv1", "-pix_fmt", "yuv420p", "-color_range", "pc"]);
+        assert_eq!(pc.streams[0].color_range.as_deref(), Some("pc"), "the probe records the flag");
+        let yuvj = make("yuvj.mkv", card, &["-c:v", "mjpeg", "-qscale:v", "1", "-pix_fmt", "yuvj420p"]);
+        let p444 = make("p444.mkv", card, &ffv1("yuv444p"));
+        let p422 = make("p422.mkv", card, &ffv1("yuv422p"));
+        let gray = make("gray.mkv", card, &ffv1("gray"));
+        let rgb = make("rgb.mkv", card, &ffv1("bgr0"));
+        let ten = make("ten.mkv", card, &ffv1("yuv420p10le"));
+        // (`testsrc2` makes even sides: an odd one is cut with `crop ... exact=1`.)
+        let cut = |name: &str, size: &str, crop: &str| {
+            make(
+                name,
+                &format!("testsrc2=size={size}:rate=30:duration=2,{crop},{untagged}"),
+                &ffv1("yuv420p"),
+            )
+        };
+        let w481 = cut("w481.mkv", "482x360", "crop=w=481:h=360:x=0:y=0:exact=1");
+        let w483 = cut("w483.mkv", "484x360", "crop=w=483:h=360:x=1:y=0:exact=1");
+        let h201 = cut("h201.mkv", "360x202", "crop=w=360:h=201:x=0:y=1:exact=1");
+        let h203 = cut("h203.mkv", "360x204", "crop=w=360:h=203:x=0:y=0:exact=1");
+        for (a, (w, h)) in [(&w481, (481, 360)), (&w483, (483, 360)), (&h201, (360, 201)), (&h203, (360, 203))] {
+            assert_eq!((a.streams[0].width, a.streams[0].height), (Some(w), Some(h)), "{}", a.path);
+        }
+        let hd43 = make(
+            "hd43.mkv",
+            &format!("testsrc2=size=960x720:rate=10:duration=1,{untagged}"),
+            &ffv1("yuv420p"),
+        );
+        let noise = make(
+            "noise.mkv",
+            &format!("nullsrc=size=480x360:rate=30:duration=2,format=yuv420p,geq=lum='random(1)*255':cb='random(2)*255':cr='random(3)*255',{untagged}"),
+            &ffv1("yuv420p"),
+        );
+        let hd709 = make(
+            "hd709.mp4",
+            "testsrc2=size=1280x720:rate=10:duration=1,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709",
+            &x264("bt709", "bt709", "bt709"),
+        );
+        assert_eq!(hd709.streams[0].color_space.as_deref(), Some("bt709"), "the probe records the tag");
+        let tall = "testsrc2=size=640x642:rate=30:duration=2";
+        let c444 = make("c444.mkv", tall, &ffv1("yuv444p"));
+        let c422 = make("c422.mkv", tall, &ffv1("yuv422p"));
+        let c420 = make("c420.mkv", tall, &ffv1("yuv420p"));
+        SpMedia {
+            c444,
+            c422,
+            c420,
+            hd709,
+            noise,
+            p709,
+            p2020,
+            p170m,
+            pc,
+            yuvj,
+            p444,
+            p422,
+            gray,
+            rgb,
+            ten,
+            w481,
+            w483,
+            h201,
+            h203,
+            hd43,
+        }
+    })
+}
+
+/// The refusal an odd-height picture under the placement keeps (its own, not this family's subject).
+const ODD_UNDER_PLACEMENT: &str = "an odd-height picture";
+
+/// What a build whose effect kernels were not measured to be the compositor's refuses (`blur_probe`, the grade's conversions).
+const EFFECT_CAPS: [&str; 1] = ["video effects ("];
+
+/// What the composite colour policy of an FFmpeg refuses of a cut (9.0.2 negotiates the matrix and keeps a full-range picture's range).
+const POLICY_REFUSALS: [&str; 2] = [
+    "a colour matrix other than the composite's",
+    "a full-range picture in a still",
+];
+
+fn sp_prop(c: &mut Clip, p: kerf_core::Property, keys: &[(f64, f64)]) {
+    c.set_property_keys(p, keys.iter().map(|&(t, v)| kerf_core::PropertyKey::new(t, v)).collect());
+}
+
+fn sp_bundle(time: f64, scale: f64, (pos_x, pos_y): (f64, f64)) -> Keyframe {
+    Keyframe {
+        easing: Default::default(),
+        time,
+        scale,
+        pos_x,
+        pos_y,
+        rotation: 0.0,
+        opacity: 1.0,
+    }
+}
+
+/// A way of keying a clip's transform, and the moments (seconds into the clip, which starts at 0) at which its pose samples **exactly**
+/// to the identity: a key's own time, before the first key or after the last, a behaviour at its phase's zero.
+struct SpKeys {
+    name: &'static str,
+    at: &'static [f64],
+    key: fn(&mut Clip),
+    /// The zoom or the position moves: the still ends the clip's chain in the placement (`pad`, `perspective`, `crop`), where an
+    /// odd-height picture is refused (`pad` keeps or loses its last row by how the graph allocated the frame).
+    places: bool,
+}
+
+fn sp_keys() -> Vec<SpKeys> {
+    use kerf_core::{Behavior as B, Property as P};
+    vec![
+        SpKeys {
+            places: false,
+            name: "opacity ramped up",
+            at: &[1.0, 1.5],
+            key: |c| sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)]),
+        },
+        SpKeys {
+            places: false,
+            name: "opacity about to ramp down",
+            at: &[0.25, 0.5],
+            key: |c| sp_prop(c, P::Opacity, &[(0.5, 1.0), (1.5, 0.0)]),
+        },
+        SpKeys {
+            places: false,
+            name: "opacity keyed and held at 1",
+            at: &[0.75],
+            key: |c| sp_prop(c, P::Opacity, &[(0.0, 1.0), (1.9, 1.0)]),
+        },
+        SpKeys {
+            places: true,
+            name: "position through the centre",
+            at: &[1.0],
+            key: |c| {
+                sp_prop(c, P::PosX, &[(0.0, -0.2), (1.0, 0.0), (1.9, 0.2)]);
+                sp_prop(c, P::PosY, &[(0.0, 0.1), (1.0, 0.0), (1.9, -0.1)]);
+            },
+        },
+        SpKeys {
+            places: true,
+            name: "zoom through 1",
+            at: &[1.0],
+            key: |c| sp_prop(c, P::Scale, &[(0.0, 0.8), (1.0, 1.0), (1.9, 1.25)]),
+        },
+        SpKeys {
+            places: false,
+            name: "zoom keyed and held at 1",
+            at: &[1.0],
+            key: |c| sp_prop(c, P::Scale, &[(0.0, 1.0), (1.9, 1.0)]),
+        },
+        SpKeys {
+            places: false,
+            name: "bundle at the identity throughout",
+            at: &[1.0],
+            key: |c| c.keyframes = vec![sp_bundle(0.0, 1.0, (0.0, 0.0)), sp_bundle(1.9, 1.0, (0.0, 0.0))],
+        },
+        SpKeys {
+            places: true,
+            name: "bundle push-in before its first key",
+            at: &[0.0, 0.25],
+            key: |c| c.keyframes = vec![sp_bundle(0.25, 1.0, (0.0, 0.0)), sp_bundle(1.75, 1.3, (0.1, -0.05))],
+        },
+        SpKeys {
+            places: true,
+            name: "breathe at its start",
+            at: &[0.0],
+            key: |c| {
+                c.behaviors = vec![B::Breathe {
+                    amount: 0.12,
+                    speed: 0.7,
+                    phase: 0.0,
+                }];
+            },
+        },
+        SpKeys {
+            places: true,
+            name: "drift at its start",
+            at: &[0.0],
+            key: |c| {
+                c.behaviors = vec![B::Drift {
+                    speed: 0.15,
+                    angle: 200.0,
+                    phase: 0.0,
+                }];
+            },
+        },
+        SpKeys {
+            places: true,
+            name: "breathe and drift at their start",
+            at: &[0.0],
+            key: |c| {
+                c.behaviors = vec![
+                    B::Breathe {
+                        amount: 0.1,
+                        speed: 1.3,
+                        phase: 0.0,
+                    },
+                    B::Drift {
+                        speed: 0.2,
+                        angle: 30.0,
+                        phase: 0.0,
+                    },
+                ];
+            },
+        },
+    ]
+}
+
+fn sp_masks() -> Vec<(&'static str, Option<kerf_core::Mask>)> {
+    use kerf_core::MaskShape::{Ellipse, Rect};
+    vec![
+        ("no mask", None),
+        ("rect hard", Some(a_mask(Rect, 0.0, false))),
+        ("rect feathered", Some(a_mask(Rect, 0.15, false))),
+        ("ellipse feathered", Some(a_mask(Ellipse, 0.2, false))),
+        ("ellipse inverted", Some(a_mask(Ellipse, 0.1, true))),
+        ("rect inverted feathered", Some(a_mask(Rect, 0.3, true))),
+        ("ellipse wide feather", Some(a_mask(Ellipse, 0.6, false))),
+        (
+            "rect off centre",
+            Some(kerf_core::Mask {
+                shape: Rect,
+                x: 0.25,
+                y: 0.3,
+                width: 0.4,
+                height: 0.5,
+                feather: 0.05,
+                inverted: false,
+            }),
+        ),
+    ]
+}
+
+/// A picture of another shape than its frame: the clip's asset, the delivery, and what sits on the track below.
+struct SpShape {
+    name: &'static str,
+    top: Asset,
+    delivery: Delivery,
+    under: Asset,
+}
+
+fn sp_shapes() -> Vec<SpShape> {
+    let m = media();
+    let sp = sp_media();
+    let (pillar, odd_width) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall = Delivery::new(360, 640, Fit::Contain);
+    let shape = |name, top: &Asset, delivery, under: &Asset| SpShape {
+        name,
+        top: top.clone(),
+        delivery,
+        under: under.clone(),
+    };
+    vec![
+        shape("pillarboxed 480x360 in 640x360", pillar, wide, &m.bars),
+        shape(
+            "letterboxed 640x360 in 360x640 (fit to 360x203)",
+            &m.testsrc,
+            tall,
+            &m.portrait,
+        ),
+        shape("odd height 360x201 in 360x640, offset 219.5", &sp.h201, tall, &m.portrait),
+        shape("odd height 360x203 in 360x640, offset 218.5", &sp.h203, tall, &m.portrait),
+        shape("odd width 481x360 in 640x360, offset 79.5", &sp.w481, wide, &m.bars),
+        shape("odd width 483x360 in 640x360, offset 78.5", &sp.w483, wide, &m.bars),
+        shape("odd width 203x360 in 640x360", odd_width, wide, &m.bars),
+        shape("noise 480x360 in 640x360", &sp.noise, wide, &m.black),
+    ]
+}
+
+/// `top` (edited by `edit`) over `under` on the track below, or over the black base when `under` is `None`.
+fn sp_cut(top: &Asset, under: Option<&Asset>, delivery: Delivery, edit: &dyn Fn(&mut Clip)) -> (Timeline, Vec<Asset>) {
+    let mut c = clip(top, 0.0, top.duration.min(2.0), 0.0);
+    edit(&mut c);
+    match under {
+        Some(under) => (
+            timeline(
+                vec![vec![clip(under, 0.0, under.duration.min(2.0), 0.0)], vec![c]],
+                Some(delivery),
+            ),
+            vec![under.clone(), top.clone()],
+        ),
+        None => (timeline(vec![vec![c]], Some(delivery)), vec![top.clone()]),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SpPlane {
+    n: usize,
+    max: i32,
+    first: Option<(usize, usize)>,
+}
+
+/// The compositor's composite of `tl` at `t` (rendered at most `max_width` across) against FFmpeg's still of it, plane by plane (both in
+/// `yuv444p`, the compositor's taken there by FFmpeg's own conversion, as `check` does), **whatever the plan says**: what a refusal would
+/// have drawn, and the figures of a failure. `Err` is FFmpeg or the compositor saying no.
+fn sp_planes(
+    tl: &Timeline,
+    assets: &[Asset],
+    t: f64,
+    max_width: u32,
+    opts: &ExportOptions,
+) -> Result<((u32, u32), [SpPlane; 3]), String> {
+    let plan = RenderPlan::at(tl, assets, opts, t, policy()).map_err(|e| format!("plan: {e}"))?;
+    let size = plan.size(max_width);
+    let plan = plan.for_render(size);
+    let plan = plan.for_decode(&compositor().caps(), size).into_owned();
+    let (w, h, want) = kerf_core::timeline_frame_yuv_cancellable(tl, assets, opts, t, size.0, &|| false)
+        .map_err(|e| format!("FFmpeg's still: {e}"))?;
+    if (w, h) != size {
+        return Err(format!("FFmpeg's still is {w}x{h}, the plan's {size:?}"));
+    }
+    let frames = kerf_gpu::decode_layers(&plan.layers).map_err(|e| format!("decode: {e}"))?;
+    let drawn = compositor()
+        .composite_yuv(&plan, &frames, size)
+        .map_err(|e| format!("the compositor: {e}"))?;
+    let (w, h) = (w as usize, h as usize);
+    let got = ffmpeg_over_planes(&drawn, (w, h), "format=yuv444p", "yuv444p");
+    if got.len() != want.len() || got.len() != 3 * w * h {
+        return Err(format!("{} samples against {}", got.len(), want.len()));
+    }
+    let mut planes = [SpPlane::default(); 3];
+    for (p, plane) in planes.iter_mut().enumerate() {
+        let (a, b) = (&got[p * w * h..(p + 1) * w * h], &want[p * w * h..(p + 1) * w * h]);
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            let d = (i32::from(*x) - i32::from(*y)).abs();
+            if d != 0 {
+                plane.n += 1;
+                plane.max = plane.max.max(d);
+                plane.first.get_or_insert((i % w, i / w));
+            }
+        }
+    }
+    Ok((size, planes))
+}
+
+fn sp_figures(planes: &[SpPlane; 3]) -> String {
+    ["Y", "U", "V"]
+        .iter()
+        .zip(planes)
+        .map(|(name, p)| match p.first {
+            None => format!("{name} 0"),
+            Some((x, y)) => format!("{name} {} (max {}, first at ({x}, {y}))", p.n, p.max),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What the compositor's caps refuse of `tl` at `t`, at the full delivery size (as `check` plans it).
+fn sp_reasons(tl: &Timeline, assets: &[Asset], t: f64, opts: &ExportOptions) -> Vec<String> {
+    let plan = RenderPlan::at(tl, assets, opts, t, policy()).expect("plan");
+    let size = plan.size(u32::MAX);
+    let plan = plan.for_render(size);
+    let plan = plan.for_decode(&compositor().caps(), size).into_owned();
+    reasons(&plan, size)
+}
+
+/// One family's run: every frame judged, every failure listed at the end (the case, the FFmpeg, the frame, the planes' figures).
+#[derive(Default)]
+struct SpRun {
+    lines: Vec<String>,
+    failures: Vec<String>,
+    wide: Vec<String>,
+}
+
+/// Whether a case is run: `KERF_SP_CASES`, a `;` list of parts of case names, picks cases (a mutation check runs the ones that should
+/// catch it); unset, every case is.
+fn sp_wants(case: &str) -> bool {
+    match std::env::var("KERF_SP_CASES") {
+        Ok(list) if !list.is_empty() => list.split(';').any(|part| case.contains(part)),
+        _ => true,
+    }
+}
+
+impl SpRun {
+    /// Drawn by the plan, and FFmpeg's still to the sample (`check_with`: planes, PNG, display).
+    fn exact(&mut self, case: &str, tl: &Timeline, assets: &[Asset], times: &[f64]) {
+        self.exact_with(case, tl, assets, times, &ExportOptions::default());
+    }
+
+    fn exact_with(&mut self, case: &str, tl: &Timeline, assets: &[Asset], times: &[f64], opts: &ExportOptions) {
+        if !sp_wants(case) {
+            return;
+        }
+        for &t in times {
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                check_with(case, tl, assets, &[t], opts);
+            }));
+            match run {
+                Ok(()) => self.lines.push(format!("EXACT    {case} @ {t}")),
+                Err(e) => self.fail(case, tl, assets, t, opts, &mo_panic_text(&*e)),
+            }
+        }
+    }
+
+    fn fail(&mut self, case: &str, tl: &Timeline, assets: &[Asset], t: f64, opts: &ExportOptions, what: &str) {
+        let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sp_reasons(tl, assets, t, opts)))
+            .unwrap_or_else(|e| vec![format!("planning failed: {}", mo_panic_text(&*e))]);
+        let figures = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sp_planes(tl, assets, t, u32::MAX, opts))) {
+            Ok(Ok((size, planes))) => format!("{}x{}: {}", size.0, size.1, sp_figures(&planes)),
+            Ok(Err(e)) => e,
+            Err(e) => mo_panic_text(&*e),
+        };
+        let msg = format!(
+            "{case} @ {t} [{}]: {} | plan says {why:?} | planes {figures}",
+            kerf_core::ffmpeg_path(),
+            what.lines().next().unwrap_or_default()
+        );
+        self.lines.push(format!("FAIL     {msg}"));
+        self.failures.push(msg);
+    }
+
+    /// Drawn and exact where the plan draws it; where it refuses, FFmpeg renders the frame, and the refused frame is drawn anyway
+    /// (a refusal the compositor would have drawn exactly is listed as wider than it has to be).
+    fn exact_or_refused(&mut self, case: &str, tl: &Timeline, assets: &[Asset], times: &[f64], allowed: &[&str]) {
+        if !sp_wants(case) {
+            return;
+        }
+        let opts = ExportOptions::default();
+        for &t in times {
+            let why = sp_reasons(tl, assets, t, &opts);
+            if why.is_empty() {
+                self.exact_with(case, tl, assets, &[t], &opts);
+            } else if why.iter().all(|w| allowed.iter().any(|a| w.contains(a))) {
+                self.anyway(case, tl, assets, t, &opts, &why);
+            } else {
+                self.fail(
+                    case,
+                    tl,
+                    assets,
+                    t,
+                    &opts,
+                    &format!("refused for a reason not among {allowed:?}"),
+                );
+            }
+        }
+    }
+
+    /// Refused by the plan for `reason` (a failure otherwise), FFmpeg renders the frame, and the frame is drawn anyway.
+    fn refused(&mut self, case: &str, tl: &Timeline, assets: &[Asset], t: f64, reason: &str) {
+        if !sp_wants(case) {
+            return;
+        }
+        let opts = ExportOptions::default();
+        let why = sp_reasons(tl, assets, t, &opts);
+        if !why.iter().any(|w| w.contains(reason)) {
+            self.fail(case, tl, assets, t, &opts, &format!("expected a refusal saying {reason:?}"));
+            return;
+        }
+        self.anyway(case, tl, assets, t, &opts, &why);
+    }
+
+    fn anyway(&mut self, case: &str, tl: &Timeline, assets: &[Asset], t: f64, opts: &ExportOptions, why: &[String]) {
+        if !sp_wants(case) {
+            return;
+        }
+        let scratch = common::media_dir("parity-ref");
+        std::fs::create_dir_all(&scratch).unwrap();
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let png = scratch.join(format!(
+            "sp-refused-{}-{}.png",
+            std::process::id(),
+            CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        if let Err(e) = export_still(tl, assets, opts, t, &png, ImageFormat::Png, 0) {
+            self.fail(
+                case,
+                tl,
+                assets,
+                t,
+                opts,
+                &format!("refused, and FFmpeg's fallback failed: {e}"),
+            );
+            return;
+        }
+        let _ = std::fs::remove_file(&png);
+        let anyway = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sp_planes(tl, assets, t, u32::MAX, opts)));
+        let reasons = why.join("; ").chars().take(240).collect::<String>();
+        let line = match anyway {
+            Ok(Ok((_, planes))) if planes.iter().all(|p| p.n == 0) => {
+                self.wide.push(format!("{case} @ {t}: {reasons}"));
+                format!("REFUSED  {case} @ {t}: {reasons} | drawn anyway: EXACT (wider than it has to be)")
+            }
+            Ok(Ok((_, planes))) => format!(
+                "REFUSED  {case} @ {t}: {reasons} | drawn anyway: NEEDED, {}",
+                sp_figures(&planes)
+            ),
+            Ok(Err(e)) => format!(
+                "REFUSED  {case} @ {t}: {reasons} | drawn anyway: the compositor refuses too ({})",
+                e.chars().take(160).collect::<String>()
+            ),
+            Err(e) => format!(
+                "REFUSED  {case} @ {t}: {reasons} | drawn anyway: panicked ({})",
+                mo_panic_text(&*e)
+            ),
+        };
+        self.lines.push(line);
+    }
+
+    /// The still the preview asks for (the canvas at most `max_width` across): drawn by the plan at that size and FFmpeg's still there,
+    /// plane for plane.
+    fn preview(&mut self, case: &str, tl: &Timeline, assets: &[Asset], t: f64, max_width: u32) {
+        if !sp_wants(case) {
+            return;
+        }
+        let opts = ExportOptions::default();
+        let plan = RenderPlan::at(tl, assets, &opts, t, policy()).expect("plan");
+        let size = plan.size(max_width);
+        let plan = plan.for_render(size);
+        let plan = plan.for_decode(&compositor().caps(), size).into_owned();
+        let why = reasons(&plan, size);
+        let case = format!("{case} at {}x{}", size.0, size.1);
+        if !why.is_empty() {
+            let msg = format!("{case} @ {t} [{}]: refused: {why:?}", kerf_core::ffmpeg_path());
+            self.lines.push(format!("FAIL     {msg}"));
+            self.failures.push(msg);
+            return;
+        }
+        match sp_planes(tl, assets, t, max_width, &opts) {
+            Ok((_, planes)) if planes.iter().all(|p| p.n == 0) => self.lines.push(format!("EXACT    {case} @ {t}")),
+            Ok((_, planes)) => {
+                let msg = format!("{case} @ {t} [{}]: planes {}", kerf_core::ffmpeg_path(), sp_figures(&planes));
+                self.lines.push(format!("FAIL     {msg}"));
+                self.failures.push(msg);
+            }
+            Err(e) => {
+                let msg = format!("{case} @ {t} [{}]: {e}", kerf_core::ffmpeg_path());
+                self.lines.push(format!("FAIL     {msg}"));
+                self.failures.push(msg);
+            }
+        }
+    }
+
+    fn finish(self, family: &str) {
+        eprintln!("---- checker/sp/{family} on {} ----", kerf_core::ffmpeg_path());
+        for line in &self.lines {
+            eprintln!("{line}");
+        }
+        let count = |p: &str| self.lines.iter().filter(|l| l.starts_with(p)).count();
+        eprintln!(
+            "checker/sp/{family}: {} exact, {} refused ({} of them wider than needed), {} failed",
+            count("EXACT"),
+            count("REFUSED"),
+            self.wide.len(),
+            self.failures.len()
+        );
+        if std::env::var_os("KERF_PARITY_EXPLORE").is_some() {
+            return;
+        }
+        assert!(self.failures.is_empty(), "{}", self.failures.join("\n"));
+    }
+}
+
+/// A keyed clip of another shape than the frame, at a moment its opacity ramp has reached 1, under every mask shape (hard, feathered, wide
+/// feather, inverted, off centre), over a track below and over the black base: the mask is cut from the bare picture (its own fractions,
+/// not the canvas'), and the track below shows beside it. Then every shape of picture the fit leaves (odd sides at odd half offsets, the
+/// overlay's chroma tail, a busy picture) and an opacity the ramp samples below 1.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_keyed_letterbox_at_the_identity_is_cut_and_shown_through_as_the_bare_picture() {
+    use kerf_core::Property as P;
+    let mut run = SpRun::default();
+    let ramped = |c: &mut Clip| sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)]);
+    let shapes = sp_shapes();
+    for s in &shapes[..3] {
+        for (mask_name, mask) in sp_masks() {
+            for (over, under) in [("over a track", Some(&s.under)), ("over black", None)] {
+                let (tl, assets) = sp_cut(&s.top, under, s.delivery, &|c| {
+                    ramped(c);
+                    c.mask = mask;
+                });
+                run.exact(&format!("checker/sp/{}/{mask_name}/{over}", s.name), &tl, &assets, &[1.0]);
+            }
+        }
+    }
+    for s in &shapes {
+        for (mask_name, mask) in [
+            ("no mask", None),
+            ("rect feathered", Some(a_mask(kerf_core::MaskShape::Rect, 0.15, false))),
+        ] {
+            let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| {
+                ramped(c);
+                c.mask = mask;
+            });
+            run.exact(&format!("checker/sp/shape/{}/{mask_name}", s.name), &tl, &assets, &[1.5]);
+        }
+    }
+    // The ramp sampled below 1 (the RGB round trip of the sampled opacity, on the bare picture as it always was) and at a value the
+    // round trip's alpha table rounds on a tie.
+    for s in &shapes[..2] {
+        for (mask_name, mask) in [
+            ("no mask", None),
+            ("ellipse feathered", Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, false))),
+        ] {
+            let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| {
+                ramped(c);
+                c.mask = mask;
+            });
+            // (Refused where this FFmpeg's round trip, or its odd sizes, were not measured to be the compositor's: `TranslucentApproximate`,
+            // `translucent_odd`.)
+            run.exact_or_refused(
+                &format!("checker/sp/translucent/{}/{mask_name}", s.name),
+                &tl,
+                &assets,
+                &[0.5, 0.75],
+                &[
+                    "opacity below 1 (FFmpeg takes the layer through RGB and back, on swscale kernels",
+                    "a translucent layer of odd size",
+                ],
+            );
+        }
+    }
+    run.finish("masks and shapes");
+}
+
+/// Every way a pose samples exactly to the identity while the clip is keyed: an opacity ramp at its key, before it, held at 1; a position
+/// and a zoom through their rest value (the placement's chain); a zoom keyed and held at 1; the legacy bundle at the identity throughout
+/// and before its first key; a breathe and a drift at their phase's zero. Each on a pillarboxed and a letterboxed picture, over a track,
+/// with and without a mask.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_every_way_a_keyed_pose_samples_to_the_identity_is_the_bare_picture() {
+    let mut run = SpRun::default();
+    let shapes = sp_shapes();
+    for s in &shapes[..2] {
+        for k in sp_keys() {
+            for (mask_name, mask) in [
+                ("no mask", None),
+                ("ellipse feathered", Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, false))),
+            ] {
+                let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| {
+                    (k.key)(c);
+                    c.mask = mask;
+                });
+                let case = format!("checker/sp/keys/{}/{}/{mask_name}", s.name, k.name);
+                if k.places {
+                    // (An odd-height picture under the placement stays refused: the 640x360 picture fits a 360x640 frame at 203 rows.)
+                    run.exact_or_refused(&case, &tl, &assets, k.at, &[ODD_UNDER_PLACEMENT]);
+                } else {
+                    run.exact(&case, &tl, &assets, k.at);
+                }
+            }
+        }
+    }
+    // The odd sides under the placement's chain (a zoom through 1, a drift at its start).
+    for s in &shapes[2..7] {
+        for k in sp_keys()
+            .into_iter()
+            .filter(|k| ["zoom through 1", "drift at its start"].contains(&k.name))
+        {
+            let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| (k.key)(c));
+            run.exact_or_refused(
+                &format!("checker/sp/keys/{}/{}", s.name, k.name),
+                &tl,
+                &assets,
+                k.at,
+                &[ODD_UNDER_PLACEMENT],
+            );
+        }
+    }
+    run.finish("keys");
+}
+
+/// A keyed clip at the identity in a blurred-fill frame (an animated clip takes no fill: placed as under Contain), under effects that read
+/// the picture's edges (blur, sharpen, vignette) and its levels, inside a clip fade, a dissolve, a dip, a slide and a push, and stacked
+/// with another keyed letterbox and an unkeyed one.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_keyed_letterbox_at_the_identity_in_a_blur_fit_under_effects_in_transitions_and_stacked() {
+    use kerf_core::{Property as P, VideoEffect as E};
+    let m = media();
+    let sp = sp_media();
+    let (pillar, odd_width) = shapes();
+    let mut run = SpRun::default();
+    let ramped = |c: &mut Clip| sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)]);
+    let held = |c: &mut Clip| sp_prop(c, P::Opacity, &[(0.0, 1.0), (1.0, 1.0)]);
+    let keys = sp_keys();
+    for (name, top, delivery, under) in [
+        (
+            "pillarboxed 480x360 in a 640x360 blur fit",
+            pillar,
+            Delivery::new(640, 360, Fit::Blur),
+            &m.bars,
+        ),
+        (
+            "letterboxed 640x360 in a 360x640 blur fit",
+            &m.testsrc,
+            Delivery::new(360, 640, Fit::Blur),
+            &m.portrait,
+        ),
+        (
+            "odd height 360x201 in a 360x640 blur fit",
+            &sp.h201,
+            Delivery::new(360, 640, Fit::Blur),
+            &m.portrait,
+        ),
+    ] {
+        for k in keys
+            .iter()
+            .filter(|k| ["opacity ramped up", "position through the centre", "breathe at its start"].contains(&k.name))
+        {
+            for (mask_name, mask) in [
+                ("no mask", None),
+                ("ellipse feathered", Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, false))),
+            ] {
+                for (over, under) in [("over a track", Some(under)), ("over black", None)] {
+                    let (tl, assets) = sp_cut(top, under, delivery, &|c| {
+                        (k.key)(c);
+                        c.mask = mask;
+                    });
+                    let case = format!("checker/sp/blur fit/{name}/{}/{mask_name}/{over}", k.name);
+                    if k.places {
+                        run.exact_or_refused(&case, &tl, &assets, &k.at[..1], &[ODD_UNDER_PLACEMENT]);
+                    } else {
+                        run.exact(&case, &tl, &assets, &k.at[..1]);
+                    }
+                }
+            }
+        }
+    }
+    let shapes = sp_shapes();
+    for s in &shapes[..3] {
+        for (name, effects, color) in [
+            ("vignette", vec![E::Vignette], Color::default()),
+            ("blur 3", vec![E::Blur { sigma: 3.0 }], Color::default()),
+            ("sharpen", vec![E::Sharpen { amount: 1.2 }], Color::default()),
+            ("grayscale", vec![E::Grayscale], Color::default()),
+            ("invert", vec![E::Invert], Color::default()),
+            (
+                "brightness and saturation",
+                vec![],
+                Color {
+                    brightness: 0.08,
+                    saturation: 1.4,
+                    ..Color::default()
+                },
+            ),
+            ("vignette under a mask", vec![E::Vignette], Color::default()),
+        ] {
+            let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| {
+                ramped(c);
+                c.effects = effects.clone();
+                c.color = color;
+                if name.contains("mask") {
+                    c.mask = Some(a_mask(kerf_core::MaskShape::Rect, 0.1, false));
+                }
+            });
+            run.exact_or_refused(
+                &format!("checker/sp/effect/{}/{name}", s.name),
+                &tl,
+                &assets,
+                &[1.0],
+                &EFFECT_CAPS,
+            );
+            // The same clip unkeyed (padded, the effect on the whole frame): what a build that does not draw the effect as FFmpeg does shows
+            // without the keys too.
+            let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| {
+                c.effects = effects.clone();
+                c.color = color;
+                if name.contains("mask") {
+                    c.mask = Some(a_mask(kerf_core::MaskShape::Rect, 0.1, false));
+                }
+            });
+            run.exact_or_refused(
+                &format!("checker/sp/effect/{}/{name}/unkeyed (control)", s.name),
+                &tl,
+                &assets,
+                &[1.0],
+                // (Any refusal: the control is the old padded frame, judged where it is drawn.)
+                &[""],
+            );
+        }
+    }
+    // The clip's own fades, the keyed clip held opaque.
+    for s in &shapes[..3] {
+        let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| {
+            sp_prop(c, P::Opacity, &[(0.0, 1.0), (1.9, 1.0)]);
+            c.fade_in = 1.0;
+            c.fade_out = 0.8;
+        });
+        run.exact(&format!("checker/sp/fades/{}", s.name), &tl, &assets, &[0.4, 1.7]);
+    }
+    // Transitions into a keyed letterbox (the incoming clip's opacity keyed and held at 1), at 30 fps as the transition cases are.
+    let opts = ExportOptions {
+        fps: Some(30.0),
+        ..ExportOptions::default()
+    };
+    for (name, top, delivery, out) in [
+        ("pillarboxed 480x360", pillar, Delivery::new(640, 360, Fit::Contain), &m.bars),
+        (
+            "odd height 360x201",
+            &sp.h201,
+            Delivery::new(360, 640, Fit::Contain),
+            &m.portrait,
+        ),
+    ] {
+        for kind in [
+            TransitionKind::Crossfade,
+            TransitionKind::DipToBlack,
+            TransitionKind::DipToWhite,
+            TransitionKind::SlideLeft,
+            TransitionKind::SlideUp,
+            TransitionKind::PushRight,
+            TransitionKind::PushDown,
+        ] {
+            let mut incoming = clip(top, 0.0, 1.0, 1.0);
+            held(&mut incoming);
+            incoming.transition_in = Some(Transition { kind, duration: 0.6 });
+            let tl = timeline(vec![vec![clip(out, 0.0, 1.0, 0.0), incoming]], Some(delivery));
+            let assets = [out.clone(), top.clone()];
+            let case = format!("checker/sp/transition/{}/{name}", kind.as_str());
+            for t in [0.8, 1.1, 1.4] {
+                let why = sp_reasons(&tl, &assets, t, &opts);
+                if why.is_empty() {
+                    run.exact_with(&case, &tl, &assets, &[t], &opts);
+                } else {
+                    run.anyway(&case, &tl, &assets, t, &opts, &why);
+                }
+            }
+        }
+    }
+    // Stacks: two keyed letterboxes, one masked, over a track (each bare, each showing what is below); an unkeyed letterbox (padded,
+    // opaque bars) under a keyed one, and a keyed one under an unkeyed one (which covers it).
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let keyed = |a: &Asset, mask: bool| {
+        let mut c = clip(a, 0.0, 2.0, 0.0);
+        ramped(&mut c);
+        if mask {
+            c.mask = Some(a_mask(kerf_core::MaskShape::Ellipse, 0.25, false));
+        }
+        c
+    };
+    let assets = [m.bars.clone(), pillar.clone(), odd_width.clone()];
+    for (name, tracks) in [
+        (
+            "two keyed letterboxes over a track",
+            vec![
+                vec![clip(&m.bars, 0.0, 2.0, 0.0)],
+                vec![keyed(pillar, false)],
+                vec![keyed(odd_width, true)],
+            ],
+        ),
+        (
+            "a keyed letterbox over an unkeyed one",
+            vec![
+                vec![clip(&m.bars, 0.0, 2.0, 0.0)],
+                vec![clip(pillar, 0.0, 2.0, 0.0)],
+                vec![keyed(odd_width, true)],
+            ],
+        ),
+        (
+            "an unkeyed letterbox over a keyed one",
+            vec![
+                vec![clip(&m.bars, 0.0, 2.0, 0.0)],
+                vec![keyed(odd_width, true)],
+                vec![clip(pillar, 0.0, 2.0, 0.0)],
+            ],
+        ),
+    ] {
+        let tl = timeline(tracks, Some(wide));
+        run.exact(&format!("checker/sp/stack/{name}"), &tl, &assets, &[1.0, 1.5]);
+    }
+    run.finish("blur fit, effects, transitions, stacks");
+}
+
+/// A keyed letterbox at the identity in every colour matrix, range and pixel format the suite tells apart, over a track of the same or
+/// another tag, with and without a mask; an untagged HD picture labelled BT.709 beside a BT.709 clip; an HDR picture; a picture with an
+/// alpha plane. Drawn and exact where the plan draws it; where the plan refuses (the colour policy of this FFmpeg, a format), FFmpeg renders
+/// it and the refused frame is drawn anyway.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_keyed_letterbox_at_the_identity_of_every_matrix_range_and_format() {
+    use kerf_core::Property as P;
+    let m = media();
+    let sp = sp_media();
+    let (pillar, _) = shapes();
+    let mut run = SpRun::default();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let ramped = |c: &mut Clip| sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)]);
+    for (name, top, under) in [
+        ("bt709 over bt709", &sp.p709, &m.bars709),
+        ("bt2020 over bt2020", &sp.p2020, &m.bars2020),
+        ("smpte170m over untagged", &sp.p170m, &m.bars),
+        ("untagged over bt709", pillar, &m.bars709),
+        ("bt709 over untagged", &sp.p709, &m.bars),
+        ("bt709 over smpte170m", &sp.p709, &m.testsrc170m),
+        ("yuv420p flagged pc", &sp.pc, &m.bars),
+        ("yuvj420p", &sp.yuvj, &m.bars),
+        ("yuv444p", &sp.p444, &m.bars),
+        ("yuv422p", &sp.p422, &m.bars),
+        ("gray", &sp.gray, &m.bars),
+        ("bgr0", &sp.rgb, &m.bars),
+        ("yuv420p10le", &sp.ten, &m.bars),
+    ] {
+        for (mask_name, mask) in [
+            ("no mask", None),
+            ("ellipse feathered", Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, false))),
+        ] {
+            let (tl, assets) = sp_cut(top, Some(under), wide, &|c| {
+                ramped(c);
+                c.mask = mask;
+            });
+            run.exact_or_refused(
+                &format!("checker/sp/format/{name}/{mask_name}"),
+                &tl,
+                &assets,
+                &[1.0],
+                &POLICY_REFUSALS,
+            );
+        }
+        // The same picture unkeyed (the padded letterbox): what a build does to the format with no keys at all.
+        let (tl, assets) = sp_cut(top, Some(under), wide, &|_| {});
+        run.exact_or_refused(
+            &format!("checker/sp/format/{name}/unkeyed (control)"),
+            &tl,
+            &assets,
+            &[1.0],
+            &POLICY_REFUSALS,
+        );
+        // Over black too (a single layer: its own tag is the composite's).
+        let (tl, assets) = sp_cut(top, None, wide, &ramped);
+        run.exact_or_refused(
+            &format!("checker/sp/format/{name}/alone"),
+            &tl,
+            &assets,
+            &[1.0],
+            &POLICY_REFUSALS,
+        );
+    }
+    // The BT.709 label: a 4:3 untagged HD picture beside a BT.709 HD clip is labelled, one matrix with it, under either policy. At the
+    // HD canvas the picture is left at its size; at half of it, it is resized.
+    let phone = &sp.hd709;
+    for (canvas, delivery) in [
+        ("1280x720", Delivery::new(1280, 720, Fit::Contain)),
+        ("640x360", Delivery::new(640, 360, Fit::Contain)),
+    ] {
+        for (mask_name, mask) in [
+            ("no mask", None),
+            ("rect feathered", Some(a_mask(kerf_core::MaskShape::Rect, 0.15, false))),
+        ] {
+            let mut c = clip(&sp.hd43, 0.0, 1.0, 0.0);
+            sp_prop(&mut c, P::Opacity, &[(0.0, 0.0), (0.5, 1.0)]);
+            c.mask = mask;
+            let tl = timeline(vec![vec![clip(phone, 0.0, 1.0, 0.0)], vec![c]], Some(delivery));
+            let assets = [phone.clone(), sp.hd43.clone()];
+            assert_eq!(
+                labelled_layers(&tl, &assets, 0.5),
+                [false, true],
+                "the 4:3 HD picture is labelled"
+            );
+            run.exact(
+                &format!("checker/sp/label/untagged 960x720 over bt709 in {canvas}/{mask_name}"),
+                &tl,
+                &assets,
+                &[0.5],
+            );
+        }
+    }
+    // An HDR (HLG) picture, letterboxed in a tall frame, keyed at the identity.
+    match hd_media().files.get("detail/hlg") {
+        Some(hlg) => {
+            let mut c = clip(hlg, 0.0, 1.0, 0.0);
+            sp_prop(&mut c, P::Opacity, &[(0.0, 0.0), (0.5, 1.0)]);
+            let tl = timeline(
+                vec![vec![clip(&m.portrait, 0.0, 1.0, 0.0)], vec![c]],
+                Some(Delivery::new(360, 640, Fit::Contain)),
+            );
+            run.exact_or_refused(
+                "checker/sp/hdr/hlg letterboxed",
+                &tl,
+                &[m.portrait.clone(), hlg.clone()],
+                &[0.5],
+                &[
+                    "HDR footage needs tone mapping",
+                    "a colour matrix other than the composite's",
+                    "is not planar 8-bit 4:2:0",
+                ],
+            );
+        }
+        None => eprintln!("checker/sp/hdr: this FFmpeg made no HLG picture (no libx265 / zscale): not run"),
+    }
+    // A picture with an alpha plane (the left half opaque).
+    let (tl, assets) = sp_cut(&m.alpha, Some(&m.portrait), Delivery::new(360, 640, Fit::Contain), &ramped);
+    run.exact_or_refused(
+        "checker/sp/alpha/yuva420p letterboxed over a track",
+        &tl,
+        &assets,
+        &[1.0],
+        &["alpha channel", "is not planar 8-bit 4:2:0"],
+    );
+    run.finish("matrices, ranges, formats");
+}
+
+/// The still the preview asks for: the canvas scaled down (the ledger's 540 px, a third, an odd quarter), the keyed letterbox resized by
+/// the same chain to a picture of odd width at an odd half offset, with and without a mask.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_keyed_letterbox_at_the_identity_at_preview_sizes() {
+    use kerf_core::Property as P;
+    let mut run = SpRun::default();
+    let shapes = sp_shapes();
+    for s in &shapes[..3] {
+        for (mask_name, mask) in [
+            ("no mask", None),
+            ("ellipse feathered", Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, false))),
+        ] {
+            let (tl, assets) = sp_cut(&s.top, Some(&s.under), s.delivery, &|c| {
+                sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)]);
+                c.mask = mask;
+            });
+            for max_width in [540, 426, 270, 202] {
+                run.preview(
+                    &format!("checker/sp/preview/{}/{mask_name}", s.name),
+                    &tl,
+                    &assets,
+                    1.0,
+                    max_width,
+                );
+            }
+        }
+    }
+    run.finish("preview sizes");
+}
+
+/// What stays refused beside a keyed pose at the identity, each drawn anyway: a moving position or a drift under Cover where the cover
+/// hangs over the frame (the clip's own order is `Uncropped`, a fit FFmpeg takes in one resample: `FoldedFit`, new in a still at that
+/// moment, which drew the plain fit before), a same-shape Cover clip held zoomed in (`Uncropped`, bounded by the export's window now),
+/// a sway at its zero (`Behavior`), a stretch keyed through 1 (`Stretch`), a rotation keyed through 0.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_refusals_beside_a_keyed_identity_pose_drawn_anyway() {
+    use kerf_core::{Behavior as B, Property as P};
+    let m = media();
+    let (pillar, _) = shapes();
+    let mut run = SpRun::default();
+    let tall_cover = Delivery::new(360, 640, Fit::Cover);
+    let through = |c: &mut Clip| {
+        sp_prop(c, P::PosX, &[(0.0, -0.2), (1.0, 0.0), (1.9, 0.2)]);
+    };
+    let drift = |c: &mut Clip| {
+        c.behaviors = vec![B::Drift {
+            speed: 0.15,
+            angle: 10.0,
+            phase: 0.0,
+        }];
+    };
+    for (name, top) in [("640x360", &m.testsrc), ("480x360", pillar)] {
+        let (tl, assets) = sp_cut(top, Some(&m.portrait), tall_cover, &through);
+        run.refused(
+            &format!("checker/sp/refused/{name} in a 360x640 cover, position keyed through the centre"),
+            &tl,
+            &assets,
+            1.0,
+            "Cover clip that zooms or pans",
+        );
+        let (tl, assets) = sp_cut(top, Some(&m.portrait), tall_cover, &drift);
+        run.refused(
+            &format!("checker/sp/refused/{name} in a 360x640 cover, drift at its start"),
+            &tl,
+            &assets,
+            0.0,
+            "Cover clip that zooms or pans",
+        );
+        // ... and the same position keyed but never moving, which is no pan: the plain fit, drawn.
+        let (tl, assets) = sp_cut(top, Some(&m.portrait), tall_cover, &|c| {
+            sp_prop(c, P::PosX, &[(0.0, 0.0), (1.9, 0.0)]);
+        });
+        run.exact(
+            &format!("checker/sp/refused/{name} in a 360x640 cover, position keyed and held at the centre (control)"),
+            &tl,
+            &assets,
+            &[1.0],
+        );
+    }
+    // A same-shape Cover clip held zoomed in: `Uncropped`, its window the export's.
+    for (name, zoom) in [("zoomed in to 1.5", 1.5), ("zoomed in to 2", 2.0)] {
+        let (tl, assets) = sp_cut(&m.testsrc, Some(&m.bars), Delivery::new(640, 360, Fit::Cover), &|c| {
+            c.transform.scale = zoom;
+            c.mask = Some(a_mask(kerf_core::MaskShape::Rect, 0.0, false));
+        });
+        run.refused(
+            &format!("checker/sp/refused/same-shape cover {name} with a mask"),
+            &tl,
+            &assets,
+            1.0,
+            "Cover clip that zooms or pans",
+        );
+    }
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+        c.behaviors = vec![B::Sway {
+            amount: 8.0,
+            speed: 0.5,
+            phase: 0.0,
+        }];
+    });
+    run.exact_or_refused(
+        "checker/sp/refused/pillarboxed, sway at its zero",
+        &tl,
+        &assets,
+        &[0.0],
+        &["live behaviours"],
+    );
+    let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+        sp_prop(c, P::ScaleX, &[(0.0, 0.9), (1.0, 1.0), (1.9, 1.1)]);
+    });
+    run.exact_or_refused(
+        "checker/sp/refused/pillarboxed, stretch keyed through 1",
+        &tl,
+        &assets,
+        &[1.0],
+        &["a non-uniform scale"],
+    );
+    let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+        sp_prop(c, P::Rotation, &[(0.0, -10.0), (1.0, 0.0), (1.9, 10.0)]);
+    });
+    run.exact_or_refused(
+        "checker/sp/refused/pillarboxed, rotation keyed through 0",
+        &tl,
+        &assets,
+        &[1.0],
+        &["rotation"],
+    );
+    run.finish("refusals drawn anyway");
+}
+
+/// Plan only: no still plan of a keyed clip, at any moment, pads it to the frame or reaches the geometry's guard against a letterboxed
+/// picture under a placement (the refusal this change lifted), over every keying, shape and fit of the family and many moments (the
+/// identity ones included); and the same clips unkeyed at the identity are still the padded letterbox (the control).
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_no_still_plan_pads_a_keyed_clip_or_reaches_the_letterbox_under_a_placement_guard() {
+    use kerf_core::layer_geometry::Keyed;
+    let opts = ExportOptions::default();
+    let mut planned = 0;
+    for s in sp_shapes() {
+        for fit in [Fit::Contain, Fit::Blur, Fit::Cover] {
+            let delivery = Delivery::new(s.delivery.width, s.delivery.height, fit);
+            for k in sp_keys() {
+                let (tl, assets) = sp_cut(&s.top, Some(&s.under), delivery, &|c| (k.key)(c));
+                let mut times = vec![0.0, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 1.9];
+                times.extend_from_slice(k.at);
+                for t in times {
+                    let plan = RenderPlan::at(&tl, &assets, &opts, t, policy()).expect("plan");
+                    let size = plan.size(u32::MAX);
+                    let plan = plan.for_render(size);
+                    let why = reasons(&plan, size);
+                    assert!(
+                        !why.iter().any(|w| w.contains("letterboxed picture at the identity pose")),
+                        "{} / {fit:?} / {} @ {t}: {why:?}",
+                        s.name,
+                        k.name
+                    );
+                    let top = plan.layers.last().expect("the keyed clip is on screen");
+                    assert!(
+                        top.animated.is_some_and(|a| a.keys.is_some()),
+                        "{} / {}: keyed",
+                        s.name,
+                        k.name
+                    );
+                    assert_eq!(plan.placement(top).keyframed, Some(Keyed::SAMPLED), "{} / {}", s.name, k.name);
+                    if let Ok(g) = plan.layer_geometry(top, size) {
+                        assert!(
+                            !g.matte,
+                            "{} / {fit:?} / {} @ {t}: a keyed clip padded to the frame: {g:?}",
+                            s.name, k.name
+                        );
+                    }
+                    planned += 1;
+                }
+            }
+            // The control: unkeyed at the identity, under Contain, the picture is the padded letterbox (the whole frame).
+            if fit == Fit::Contain {
+                let (tl, assets) = sp_cut(&s.top, Some(&s.under), delivery, &|_| {});
+                let plan = RenderPlan::at(&tl, &assets, &opts, 1.0, policy()).expect("plan");
+                let size = plan.size(u32::MAX);
+                let plan = plan.for_render(size);
+                let top = plan.layers.last().unwrap();
+                if let Ok(g) = plan.layer_geometry(top, size) {
+                    assert!(g.matte, "{}: the unkeyed letterbox is padded: {g:?}", s.name);
+                }
+            }
+        }
+    }
+    eprintln!(
+        "checker/sp/plans: {planned} still plans of keyed clips, none padded, none at the letterbox-under-a-placement guard"
+    );
+}
+
+/// What the deleted `checker_a_the_still_at_the_identity_pose_of_a_letterboxed_picture_is_the_unplaced_still` asked (is the keyed
+/// letterbox's still at its identity moment the unkeyed clip's still?) has the other answer now, and both are drawn: the keyed clip's
+/// still is the bare picture with the track below beside it, the unkeyed one's the padded frame with opaque bars, FFmpeg's two stills
+/// differ, the plan pads the one and not the other, and the compositor draws each to the sample.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_a_keyed_letterbox_at_the_identity_and_the_same_clip_unkeyed_are_two_stills_each_drawn() {
+    use kerf_core::Property as P;
+    let mut run = SpRun::default();
+    let opts = ExportOptions::default();
+    let (pillar, odd_width) = shapes();
+    let m = media();
+    let push_in = |c: &mut Clip| c.keyframes = zoom_keys(1.0, 1.5, (0.0, 0.0));
+    let ramped = |c: &mut Clip| sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)]);
+    for (name, top, delivery, under) in [
+        ("pillarboxed 480x360", pillar, Delivery::new(640, 360, Fit::Contain), &m.bars),
+        ("odd width 203x360", odd_width, Delivery::new(640, 360, Fit::Contain), &m.bars),
+        (
+            "letterboxed 640x360 in 360x640",
+            &m.testsrc,
+            Delivery::new(360, 640, Fit::Contain),
+            &m.portrait,
+        ),
+    ] {
+        for (kname, key, t) in [
+            ("a push-in at its first key", &push_in as &dyn Fn(&mut Clip), 0.0),
+            ("an opacity ramp at its end", &ramped as &dyn Fn(&mut Clip), 1.0),
+        ] {
+            let (keyed, assets) = sp_cut(top, Some(under), delivery, key);
+            let (plain, _) = sp_cut(top, Some(under), delivery, &|_| {});
+            let rgb = |tl: &Timeline, tag: &str| {
+                let png = common::media_dir("parity-ref").join(format!("sp-two-stills-{}-{tag}.png", std::process::id()));
+                std::fs::create_dir_all(png.parent().unwrap()).unwrap();
+                export_still(tl, &assets, &opts, t, &png, ImageFormat::Png, 0).expect("FFmpeg still");
+                let rgb = ffmpeg(&["-i", png.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+                let _ = std::fs::remove_file(&png);
+                rgb
+            };
+            let (a, b) = (rgb(&keyed, "keyed"), rgb(&plain, "plain"));
+            let (differing, max) = differ(&a, &b);
+            eprintln!(
+                "checker/sp/two stills/{name}/{kname}: the keyed and the unkeyed still differ in {differing} samples (max {max})"
+            );
+            assert!(
+                differing > 0,
+                "{name} / {kname}: the keyed clip's still is the unkeyed clip's padded letterbox"
+            );
+            let geometry = |tl: &Timeline| {
+                let plan = RenderPlan::at(tl, &assets, &opts, t, policy()).expect("plan");
+                let size = plan.size(u32::MAX);
+                let plan = plan.for_render(size);
+                plan.layer_geometry(plan.layers.last().unwrap(), size).expect("geometry")
+            };
+            let (gk, gp) = (geometry(&keyed), geometry(&plain));
+            assert!(!gk.matte && gp.matte, "{name} / {kname}: keyed {gk:?}, unkeyed {gp:?}");
+            assert_eq!(gk.picture, gp.picture, "{name} / {kname}: the same fitted picture");
+            // (The push-in places the picture, and the 203-row fit of the tall frame is an odd height under the placement: refused.)
+            run.exact_or_refused(
+                &format!("checker/sp/two stills/{name}/{kname}/keyed"),
+                &keyed,
+                &assets,
+                &[t],
+                &[ODD_UNDER_PLACEMENT],
+            );
+            run.exact(
+                &format!("checker/sp/two stills/{name}/{kname}/unkeyed"),
+                &plain,
+                &assets,
+                &[t],
+            );
+        }
+    }
+    run.finish("two stills");
+}
+
+/// A keyed clip at the identity under Cover, where the crop of a picture left at its size starts on a row the 4:2:0 grid and the picture's
+/// own grid round apart (a still samples the keys to one `scale`: the crop is on the 4:2:0 grid, which a second `scale`, as the export's
+/// `eval=frame` zoom of a keyed scale, would move), and a keyed clip at the identity under a blend mode and a chroma key (no letterbox:
+/// the bare picture, blended or keyed over the track below).
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_keyed_clip_at_the_identity_under_a_cover_crop_a_blend_mode_and_a_chroma_key() {
+    use kerf_core::{BlendMode, Property as P};
+    let m = media();
+    let sp = sp_media();
+    let (pillar, _) = shapes();
+    let mut run = SpRun::default();
+    let ramped = |c: &mut Clip| sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)]);
+    let cover = Delivery::new(640, 360, Fit::Cover);
+    for (name, top) in [("yuv444p", &sp.c444), ("yuv422p", &sp.c422), ("yuv420p", &sp.c420)] {
+        for (mask_name, mask) in [
+            ("no mask", None),
+            ("rect feathered", Some(a_mask(kerf_core::MaskShape::Rect, 0.15, false))),
+        ] {
+            let (tl, assets) = sp_cut(top, Some(&m.bars), cover, &|c| {
+                ramped(c);
+                c.mask = mask;
+            });
+            run.exact(
+                &format!("checker/sp/cover crop/{name} 640x642 in a 640x360 cover/{mask_name}"),
+                &tl,
+                &assets,
+                &[1.0, 1.5],
+            );
+        }
+        // The same picture unkeyed (the plain fit), what a build does to the format with no keys at all.
+        let (tl, assets) = sp_cut(top, Some(&m.bars), cover, &|_| {});
+        run.exact_or_refused(
+            &format!("checker/sp/cover crop/{name} 640x642 in a 640x360 cover/unkeyed (control)"),
+            &tl,
+            &assets,
+            &[1.0],
+            &[""],
+        );
+    }
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    for mode in [
+        BlendMode::Screen,
+        BlendMode::Multiply,
+        BlendMode::Overlay,
+        BlendMode::Difference,
+    ] {
+        let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+            ramped(c);
+            c.blend_mode = mode;
+        });
+        run.exact_or_refused(
+            &format!("checker/sp/blend/{mode:?} pillarboxed 480x360"),
+            &tl,
+            &assets,
+            &[1.0],
+            &["blend mode"],
+        );
+    }
+    let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+        ramped(c);
+        c.effects = vec![a_key("green", 0.3, 0.2)];
+    });
+    run.exact_or_refused(
+        "checker/sp/chroma key/pillarboxed 480x360",
+        &tl,
+        &assets,
+        &[1.0],
+        &["chroma key"],
+    );
+    run.finish("cover crop, blend, key");
+}
