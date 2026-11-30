@@ -20,8 +20,14 @@
 //! The output is a recipe for the GPU: up to two resample stages (the fit scale,
 //! the transform's own scale), an optional rotation, and where the result lands
 //! on the canvas.
+//!
+//! A stretch (`Transform::scale_x` / `scale_y`, the picture's width and height scaled apart in its own
+//! axes, ahead of the rotation) is placed as `engine::cli::stretch` draws it: one that holds still is
+//! part of the zoom's `scale` (or a stage of its own after a fit that takes the zoom,
+//! [`Placement::order`]), one that moves is drawn on a frame of its own ([`Placement::stretch`],
+//! [`StretchDrawn`]). A layer with no stretch is placed as it always was.
 
-use crate::model::{Fit, Subsampling, Transform};
+use crate::model::{Fit, FitOrder, Property, Subsampling, Transform};
 
 /// A pixel rectangle in some picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +145,102 @@ pub struct LayerGeometry {
     /// Decided on the raw opacity, like the graph builder does: 0.999 still goes
     /// through RGB even though its alpha plane rounds to opaque.
     pub translucent: bool,
+    /// A stretch that moves, drawn on a frame of its own ([`Placement::stretch`]): `None` for every other layer.
+    /// The [`LayerGeometry::picture`] is then what the chain hands the frame (the mask's picture), and the frame,
+    /// not the picture, is what is turned and overlaid.
+    pub stretch: Option<StretchDrawn>,
+}
+
+/// A stretch that moves as the chain draws one moment of it (`engine::cli::stretch_box`): the picture padded with
+/// transparency to a frame of a fixed size, then stretched about the frame's centre by one bilinear `perspective`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StretchDrawn {
+    /// The frame, on the 4:2:0 grid (`pad` rounds its size down to even): the picture and 2 px past it at the least,
+    /// grown with its greatest magnification only as far as the canvas can show.
+    pub frame: (u32, u32),
+    /// What each axis is magnified by at this moment: the zoom times the stretch (the whole zoom is drawn here).
+    pub factor: (f64, f64),
+    /// The picture as drawn, in canvas pixels, centred on the frame: its whole 4:2:0 blocks times the factor. Sub-pixel:
+    /// the `perspective` resamples it. `pad` fills its right margin from the even-rounded width, so an odd last column
+    /// always goes; an odd last **row** goes where it fills the frame in place (an `eq`, a mask, an opacity before it) and
+    /// stays where it copies the picture (a plain chain, a chroma key; a grayscale differs between export and still):
+    /// the chain's buffers decide, as for a letterbox (`RenderPlan::odd_pad`), and this has it gone. Measured on 4.4.2
+    /// and 9.0.2 (`stretch_rendered`); a caller that must be exact refuses an odd-height picture.
+    pub size: (f64, f64),
+}
+
+/// Where a layer's picture is drawn on the canvas, in pixels (the edges of the pixels it covers, not their centres):
+/// what a box drawn over it, a click on it and its mask's fractions are measured against.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureBox {
+    pub cx: f64,
+    pub cy: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Clockwise radians.
+    pub angle: f64,
+}
+
+impl LayerGeometry {
+    /// The picture as it is drawn: the letterboxed picture of an identity layer (its matte is the canvas), else the
+    /// picture centred in the overlaid (turned) layer, a moving stretch's at the size it is drawn this moment.
+    pub fn picture_box(&self) -> PictureBox {
+        if self.matte {
+            return PictureBox {
+                cx: f64::from(self.picture_at.0) + f64::from(self.picture_shows.0) / 2.0,
+                cy: f64::from(self.picture_at.1) + f64::from(self.picture_shows.1) / 2.0,
+                w: f64::from(self.picture_shows.0),
+                h: f64::from(self.picture_shows.1),
+                angle: 0.0,
+            };
+        }
+        let (w, h) = self
+            .stretch
+            .map_or((f64::from(self.picture.0), f64::from(self.picture.1)), |s| s.size);
+        PictureBox {
+            cx: f64::from(self.origin.0) + f64::from(self.layer.0) / 2.0,
+            cy: f64::from(self.origin.1) + f64::from(self.layer.1) / 2.0,
+            w,
+            h,
+            angle: self.rotation.map_or(0.0, |r| r.angle),
+        }
+    }
+
+    /// The box a mask's fractions are of, on the canvas: the picture the mask's `geq` is handed, where it is drawn. A
+    /// letterboxed identity layer is padded to the canvas before the mask (the layer); a held stretch is the picture's
+    /// own (it comes before the mask); a moving one is laid over the masked picture, so the mask's frame is that whole
+    /// picture times the factor, an odd last column or row the frame's `pad` covers included (one pixel of the picture,
+    /// times the factor, past the right or bottom edge of [`StretchDrawn::size`], the left and top edges the same): exact
+    /// whichever way `pad` treats that row, since the mask is cut before it.
+    pub fn mask_box(&self) -> PictureBox {
+        if self.matte {
+            return PictureBox {
+                cx: f64::from(self.origin.0) + f64::from(self.layer.0) / 2.0,
+                cy: f64::from(self.origin.1) + f64::from(self.layer.1) / 2.0,
+                w: f64::from(self.layer.0),
+                h: f64::from(self.layer.1),
+                angle: 0.0,
+            };
+        }
+        let b = self.picture_box();
+        let Some(s) = self.stretch else {
+            return b;
+        };
+        // The covered last column / row sits on the right / bottom of the picture: the mask's frame reaches past the
+        // drawn picture there by half a pixel of the picture, times the factor, on each odd axis.
+        let (dx, dy) = (
+            f64::from(self.picture.0 % 2) * s.factor.0 / 2.0,
+            f64::from(self.picture.1 % 2) * s.factor.1 / 2.0,
+        );
+        let (sin, cos) = b.angle.sin_cos();
+        PictureBox {
+            cx: b.cx + dx * cos - dy * sin,
+            cy: b.cy + dx * sin + dy * cos,
+            w: f64::from(self.picture.0) * s.factor.0,
+            h: f64::from(self.picture.1) * s.factor.1,
+            angle: b.angle,
+        }
+    }
 }
 
 /// The shortest side of a picture of odd size that a compositor draws below full opacity. The vertical chroma filter of the round trip
@@ -188,6 +290,85 @@ pub struct Placement {
     /// `Some` for a clip whose zoom or position moves ([`Clip::placement_animated`]): the chain ends
     /// in the placement, a sub-pixel `perspective` on a canvas-sized frame ([`Placed`]).
     pub placed: Option<Placed>,
+    /// The order the clip's chain fits and zooms its picture in ([`Clip::fit_order`](crate::model::Clip::fit_order)):
+    /// `Fitted`, every caller's but the Preview's for a stretched clip, is fit then zoom; `Folded` and `Uncropped` take
+    /// the zoom in the fit's own `scale` (`fit_scale`), Cover not cut to the frame, a held stretch a stage of its own
+    /// after it. (The export cuts an `Uncropped` picture to what its frames can show, `bound_crop`, which moves its
+    /// overlay's rounding where the picture is wider than that window; the scrubbed still, which this is, does not.)
+    pub order: FitOrder,
+    /// `Some` for a clip whose stretch moves ([`Clip::stretch_moves`](crate::model::Clip::stretch_moves)): what bounds
+    /// the frame it is drawn on. The sampled transform's stretch and zoom are then drawn there, after the mask and
+    /// before the turn, and no `scale` zooms the picture ([`StretchDrawn`]). `None`: the sampled stretch holds still.
+    pub stretch: Option<StretchFrame>,
+}
+
+/// What bounds the frame a stretch that moves is drawn on (`engine::cli::StretchBound`), per axis: the factors of
+/// the greatest magnification the frame's `pad` multiplies the picture's side by, and the window a canvas can show.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StretchFrame {
+    pub most: (Magnification, Magnification),
+    pub cap: (u64, u64),
+}
+
+/// One axis's greatest magnification as the frame's `pad` writes it, `iw*a*b*...`: the factors in the graph's order,
+/// ones left out. FFmpeg evaluates the text left to right, so they are kept apart rather than multiplied first (the two
+/// round differently).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Magnification {
+    factors: [f64; Magnification::MAX],
+    len: usize,
+}
+
+impl Magnification {
+    /// The most a frame is written with: the zoom, a breath per behaviour, the stretch's reach.
+    pub const MAX: usize = 2 + crate::model::MAX_BEHAVIORS;
+    /// Never magnified past the picture's own size.
+    pub const NONE: Self = Self {
+        factors: [1.0; Self::MAX],
+        len: 0,
+    };
+
+    /// The factors, in order, ones left out. (Past [`Magnification::MAX`] — a hand-edited file with more behaviours than a
+    /// clip may carry — the rest are folded into the last.)
+    pub fn of(factors: &[f64]) -> Self {
+        let mut m = Self::NONE;
+        for f in factors.iter().copied().filter(|f| *f != 1.0) {
+            if m.len == Self::MAX {
+                m.factors[Self::MAX - 1] *= f;
+            } else {
+                m.factors[m.len] = f;
+                m.len += 1;
+            }
+        }
+        m
+    }
+
+    pub fn factors(&self) -> &[f64] {
+        &self.factors[..self.len]
+    }
+
+    /// Whether the axis is ever magnified past the picture: the factors' product, as the graph decides it.
+    pub fn grows(&self) -> bool {
+        self.factors().iter().product::<f64>() > 1.0 + 1e-9
+    }
+
+    /// `side*a*b*...` as FFmpeg evaluates it.
+    fn on(&self, side: f64) -> f64 {
+        self.factors().iter().fold(side, |v, f| v * f)
+    }
+
+    /// The frame's side for a picture side `d`: `d+4*ceil(max(0,min(d*M,cap)-d)/4)+4`, `d+4` on an axis that never
+    /// grows (`stretch_box`'s `pad`), before `pad` rounds it to the 4:2:0 grid.
+    fn frame_side(&self, d: u32, cap: u64) -> u64 {
+        let d = f64::from(d);
+        let side = if self.grows() {
+            let m = (self.on(d).min(cap as f64) - d).max(0.0);
+            d + 4.0 * (m / 4.0).ceil() + 4.0
+        } else {
+            d + 4.0
+        };
+        side.clamp(0.0, f64::from(u32::MAX)) as u64
+    }
 }
 
 /// A clip the graph ends in the placement: the picture it hands on is the one the chain made **before**
@@ -235,7 +416,37 @@ impl Placement {
         keyframed: None,
         offset: (0.0, 0.0),
         placed: None,
+        order: FitOrder::Fitted,
+        stretch: None,
     };
+}
+
+/// `stretch_scale`'s `tiny` (`engine::cli::stretch_tiny`): whether a stretch of `stretch` on a zoom of `zoom` can bring a side under
+/// [`TINY_SCALE`], where the graph keeps a pixel (`max(1,...)`).
+fn stretch_tiny(zoom: f64, stretch: (f64, f64)) -> bool {
+    zoom * stretch.0.min(stretch.1) < TINY_SCALE
+}
+
+/// A side of the box `fit_scale` fits a picture in when the fit takes the zoom (`W*z`, truncated; under
+/// [`TINY_SCALE`] at least a pixel), and `whole` (the input's) where it evaluates to nothing.
+fn fold_side(n: u32, zoom: f64, whole: u32) -> i64 {
+    let zoomed = (zoom - 1.0).abs() > 1e-9;
+    let v = if zoomed { f64::from(n) * zoom } else { f64::from(n) };
+    let v = if zoomed && zoom < TINY_SCALE { v.max(1.0) } else { v };
+    match v.clamp(0.0, 1e12) as i64 {
+        0 => i64::from(whole),
+        v => v,
+    }
+}
+
+/// One side of a `scale` to `side*factor` (truncated, as `scale` reads a size): a pixel at least where the graph says
+/// `max(1,...)` (`tiny`), else the input's side where it evaluates to nothing.
+fn scaled_side(v: f64, whole: u32, tiny: bool) -> u32 {
+    match (v.clamp(0.0, 1e12) as i64, tiny) {
+        (0, true) => 1,
+        (0, false) => whole,
+        (v, _) => v.min(i64::from(u16::MAX) * 4) as u32,
+    }
 }
 
 /// A scale below this is one a picture can be truncated to nothing by: `scale` reads a width or
@@ -433,15 +644,33 @@ impl LayerGeometry {
             return Err(GeometryError("a non-finite transform".into()));
         }
 
-        // 1. crop, 2. the fit scale (`force_original_aspect_ratio`).
+        // The stretch: one that moves is drawn on a frame of its own after everything that acts on the picture
+        // (below); one that holds still is a `scale` (the sampled pose's, `Transform::stretch`).
+        let moving = placement.stretch;
+        let held = Some(tf.stretch()).filter(|s| moving.is_none() && *s != (1.0, 1.0));
+        // A pose sampled to the identity is the plain fit, whatever the clip's order (a stretch that moves never is).
+        let order = if keyed.is_none() && moving.is_none() && tf.is_identity() {
+            FitOrder::Fitted
+        } else {
+            placement.order
+        };
+        let folded = order != FitOrder::Fitted;
+
+        // 1. crop, 2. the fit scale (`force_original_aspect_ratio`), into the frame or, where the fit takes the zoom
+        // (`fit_scale`), the frame times the zoom.
         let win = crop_window(iw, ih, tf, sub)?;
+        let (bw, bh) = if folded {
+            (fold_side(ow, tf.scale, win.w), fold_side(oh, tf.scale, win.h))
+        } else {
+            (i64::from(ow), i64::from(oh))
+        };
         let (tmp_w, tmp_h) = (
-            av_rescale(i64::from(oh), i64::from(win.w), i64::from(win.h)),
-            av_rescale(i64::from(ow), i64::from(win.h), i64::from(win.w)),
+            av_rescale(bh, i64::from(win.w), i64::from(win.h)),
+            av_rescale(bw, i64::from(win.h), i64::from(win.w)),
         );
         let (fw, fh) = match fit {
-            Fit::Contain | Fit::Blur => (tmp_w.min(i64::from(ow)), tmp_h.min(i64::from(oh))),
-            Fit::Cover => (tmp_w.max(i64::from(ow)), tmp_h.max(i64::from(oh))),
+            Fit::Contain | Fit::Blur => (tmp_w.min(bw), tmp_h.min(bh)),
+            Fit::Cover => (tmp_w.max(bw), tmp_h.max(bh)),
         };
         if fw <= 0 || fh <= 0 {
             return Err(GeometryError(format!("the fit scale leaves {fw}x{fh}")));
@@ -453,14 +682,19 @@ impl LayerGeometry {
         // transform's own scale after it (below) the crop still sees the native
         // format and rounds to its grid; without one the first scale has already
         // converted, and it is on the 4:2:0 grid whatever the source was.
-        // (A zoom the placement draws is no `scale`: the chain has none after the fit.)
+        // (A zoom the placement draws is no `scale`: the chain has none after the fit. A held stretch is one,
+        // whether or not the zoom is in it; a stretch that moves draws the zoom on its frame, with no `scale`.)
+        // A fit that takes the zoom is not cut to the frame.
         let placed = placement.placed;
         let zoom_placed = placed.is_some_and(|p| p.zoom);
         let zoom_keyed = keyed.is_some_and(|k| k.scale);
-        let second_scale = !zoom_placed && (zoom_keyed || (!tf.is_identity() && (tf.scale - 1.0).abs() > 1e-9));
+        let zoom_stage =
+            !folded && moving.is_none() && !zoom_placed && (zoom_keyed || (!tf.is_identity() && (tf.scale - 1.0).abs() > 1e-9));
+        let second_scale = zoom_stage || (held.is_some() && !folded);
         let cover_grid = if second_scale { sub } else { Subsampling::YUV420 };
         let keep = match fit {
             Fit::Contain | Fit::Blur => Rect::whole(fw, fh),
+            Fit::Cover if folded => Rect::whole(fw, fh),
             Fit::Cover => Rect {
                 x: cover_grid.round_w(lrint(f64::from(fw - ow) / 2.0)) as u32,
                 y: cover_grid.round_h(lrint(f64::from(fh - oh) / 2.0)) as u32,
@@ -476,8 +710,8 @@ impl LayerGeometry {
         let mut picture = (keep.w, keep.h);
 
         // 3. identity: Contain pads, Cover already fills the frame. A keyframed clip
-        // is never identity (see [`Placement`]).
-        if keyed.is_none() && tf.is_identity() {
+        // is never identity (see [`Placement`]), nor is one whose stretch moves.
+        if keyed.is_none() && moving.is_none() && tf.is_identity() {
             let origin = match fit {
                 Fit::Contain | Fit::Blur => (
                     even(((i64::from(ow) - i64::from(fw)) as f64 / 2.0) as i64) as i32,
@@ -541,13 +775,30 @@ impl LayerGeometry {
                 origin,
                 opacity: 1.0,
                 translucent: false,
+                stretch: None,
             });
         }
 
         // 3'. otherwise the transform's own scale: `scale=iw*sc:ih*sc`, truncated
         // (and a result of 0 means "keep the input size"). A keyframed clip's is the
         // per-frame `scale eval=frame`, always present, even when it lands on 1.
-        if !zoom_placed && (zoom_keyed || (tf.scale - 1.0).abs() > 1e-9) {
+        // A stretch that holds still is that `scale` with a factor per side (`stretch_scale`, `iw*sc*sx`, the zoom left
+        // out where the graph has none there: a moving one is the placement's), and a stage of its own (`iw*sx`) after a
+        // fit that took the zoom; it keeps a pixel where the zoom times the smaller factor is under `TINY_SCALE`.
+        if let Some(s) = held {
+            let z = if zoom_stage { tf.scale } else { 1.0 };
+            let tiny = stretch_tiny(z, s);
+            let (w, h) = (
+                scaled_side(f64::from(picture.0) * z * s.0, picture.0, tiny),
+                scaled_side(f64::from(picture.1) * z * s.1, picture.1, tiny),
+            );
+            stages.push(ScaleStage {
+                src: Rect::whole(picture.0, picture.1),
+                scaled: (w, h),
+                keep: Rect::whole(w, h),
+            });
+            picture = (w, h);
+        } else if zoom_stage {
             let w = (f64::from(picture.0) * tf.scale) as i64;
             let h = (f64::from(picture.1) * tf.scale) as i64;
             // A side that evaluates to 0 is "unset" to `scale`, which keeps the input's — except below
@@ -573,13 +824,32 @@ impl LayerGeometry {
         // render's to say, `translucent_odd`, not a geometry FFmpeg would fail to build.)
         let opacity_keyed = keyed.is_some_and(|k| k.opacity);
 
+        // 3''. a stretch that moves: the picture padded with transparency to its frame (`stretch_box`'s `pad`, its size
+        // rounded down to the 4:2:0 grid, the picture's odd last column / row under its margin) and stretched about the
+        // frame's centre by the zoom times the stretch of this moment, which is what the rest of the chain turns.
+        let stretch = moving.map(|frame| {
+            let (sx, sy) = tf.stretch();
+            let z = Property::Scale.clamp(tf.scale);
+            let factor = (z * sx, z * sy);
+            let side = |d: u32, most: &Magnification, cap: u64| (most.frame_side(d, cap) as u32) & !1;
+            StretchDrawn {
+                frame: (
+                    side(picture.0, &frame.most.0, frame.cap.0),
+                    side(picture.1, &frame.most.1, frame.cap.1),
+                ),
+                factor,
+                size: (f64::from(picture.0 & !1) * factor.0, f64::from(picture.1 & !1) * factor.1),
+            }
+        });
+        let body = stretch.map_or(picture, |s| s.frame);
+
         // 4. rotate (clockwise radians, box grown to hold the corners). Keyframed
         // rotation uses a fixed `hypot(iw,ih)` square, however far it is turned this
         // frame; a keyframed clip whose keys do not turn has no `rotate` at all.
         let rotation = match keyed.filter(|k| k.rotation) {
             Some(k) if !k.rotates => None,
             Some(_) => {
-                let side = ((f64::from(picture.0).hypot(f64::from(picture.1)) + 0.5) as u32).max(1);
+                let side = ((f64::from(body.0).hypot(f64::from(body.1)) + 0.5) as u32).max(1);
                 Some(Rotation {
                     angle: tf.rotation.to_radians(),
                     out: (side, side),
@@ -589,11 +859,11 @@ impl LayerGeometry {
                 let angle = tf.rotation.to_radians();
                 Rotation {
                     angle,
-                    out: rotated_box(picture.0, picture.1, angle),
+                    out: rotated_box(body.0, body.1, angle),
                 }
             }),
         };
-        let layer = rotation.map_or(picture, |r| r.out);
+        let layer = rotation.map_or(body, |r| r.out);
 
         // 5. overlay at `(W-w)/2 + (pos + travel)*W`; a placed layer is laid on the canvas by the
         // placement instead, and its geometry ends at the picture.
@@ -623,6 +893,7 @@ impl LayerGeometry {
                 1.0
             },
             translucent: !opacity_keyed && tf.opacity < 1.0,
+            stretch,
         })
     }
 }
@@ -1248,6 +1519,7 @@ mod tests {
             keyframed: Some(Keyed::all(rotates)),
             offset,
             placed: None,
+            ..Placement::STILL
         }
     }
 
@@ -1348,6 +1620,7 @@ mod tests {
             }),
             offset: (0.0, 0.0),
             placed: None,
+            ..Placement::STILL
         };
         let try_place = |tf: &Transform, placement| {
             LayerGeometry::resolve_with((640, 360), (360, 640), Fit::Contain, tf, Subsampling::YUV420, placement)
@@ -1392,6 +1665,7 @@ mod tests {
                 }),
                 offset: (0.0, 0.0),
                 placed: None,
+                ..Placement::STILL
             },
         );
         assert!(!g.translucent && g.opacity == 0.5);
@@ -1451,6 +1725,7 @@ mod tests {
                     keyframed: None,
                     offset: travel,
                     placed: None,
+                    ..Placement::STILL
                 },
             )
             .unwrap()
@@ -1469,5 +1744,241 @@ mod tests {
         assert_eq!(place(&moved, Fit::Contain, (0.15, 0.0)), (320, 90));
         // No travel is no change.
         assert_eq!(place(&t(), Fit::Contain, (0.0, 0.0)), (0, 0));
+    }
+
+    // ---- the stretch ------------------------------------------------------------------
+
+    fn ordered(order: FitOrder, stretch: Option<StretchFrame>) -> Placement {
+        Placement {
+            order,
+            stretch,
+            ..Placement::STILL
+        }
+    }
+
+    fn stretched(src: (u32, u32), canvas: (u32, u32), fit: Fit, tf: &Transform, placement: Placement) -> LayerGeometry {
+        LayerGeometry::resolve_with(src, canvas, fit, tf, Subsampling::YUV420, placement).unwrap()
+    }
+
+    /// A stretch that holds still is the zoom's own `scale` with a factor per side (`scale=iw*0.5*1.5:ih*0.5*0.8`,
+    /// truncated), or a `scale` of its own without a zoom: the box is the picture times both, centred by the overlay.
+    #[test]
+    fn a_held_stretch_is_the_zooms_scale_with_a_factor_per_side() {
+        let tf = Transform {
+            scale: 0.5,
+            scale_x: 1.5,
+            scale_y: 0.8,
+            ..t()
+        };
+        let g = stretched((640, 360), (640, 360), Fit::Contain, &tf, Placement::STILL);
+        assert_eq!(g.stages.len(), 2);
+        assert_eq!((g.stages[1].scaled, g.picture, g.origin), ((480, 144), (480, 144), (80, 108)));
+        assert!(g.stretch.is_none());
+        let b = g.picture_box();
+        assert_eq!((b.cx, b.cy, b.w, b.h), (320.0, 180.0, 480.0, 144.0));
+        // No zoom: the stretch alone, a second scale all the same (the letterbox's identity is gone).
+        let wide = Transform { scale_x: 1.5, ..t() };
+        let g = stretched((640, 360), (640, 360), Fit::Contain, &wide, Placement::STILL);
+        assert_eq!((g.stages.len(), g.picture, g.matte), (2, (960, 360), false));
+        // Turned, the stretched picture is what turns: the box of a 960x360 picture.
+        let turned = Transform { rotation: 90.0, ..wide };
+        let g = stretched((640, 360), (640, 360), Fit::Contain, &turned, Placement::STILL);
+        assert_eq!((g.picture, g.layer), ((960, 360), (360, 960)));
+        // A side under a pixel keeps one when the zoom times the stretch is tiny, else it is "unset" and keeps the input's.
+        let tiny = Transform {
+            scale: 0.005,
+            scale_x: 0.5,
+            ..t()
+        };
+        assert_eq!(
+            stretched((640, 360), (640, 360), Fit::Contain, &tiny, Placement::STILL).picture,
+            (1, 1)
+        );
+        let unset = Transform { scale_x: 0.012, ..t() };
+        assert_eq!(
+            stretched((60, 40), (60, 40), Fit::Contain, &unset, Placement::STILL).picture,
+            (60, 40)
+        );
+    }
+
+    /// Under a moving zoom (the placement's) a held stretch is a stage of its own; under a keyed zoom that holds, the
+    /// zoom's `scale eval=frame` carries it.
+    #[test]
+    fn a_held_stretch_under_a_keyed_or_placed_zoom() {
+        let tf = Transform {
+            scale: 0.6,
+            scale_y: 0.5,
+            ..t()
+        };
+        let keyed = Placement {
+            keyframed: Some(Keyed {
+                scale: true,
+                rotation: false,
+                rotates: false,
+                opacity: false,
+            }),
+            ..Placement::STILL
+        };
+        let g = stretched((640, 360), (640, 360), Fit::Contain, &tf, keyed);
+        assert_eq!(g.picture, (384, 108));
+        let placed = Placement {
+            keyframed: Some(Keyed::all(false)),
+            placed: Some(Placed { zoom: true }),
+            ..Placement::STILL
+        };
+        let g = stretched((640, 360), (640, 360), Fit::Contain, &tf, placed);
+        assert_eq!((g.stages.len(), g.picture, g.origin), (2, (640, 180), (0, 0)));
+    }
+
+    /// A zoom in under Contain is the fit's own resample (`scale=320*1.25:180*1.25:force_original_aspect_ratio=decrease`),
+    /// and the stretch a stage after it: 400x225, then 160x112.
+    #[test]
+    fn a_folded_fit_takes_the_zoom_and_the_stretch_follows() {
+        let tf = Transform {
+            scale: 1.25,
+            scale_x: 0.4,
+            scale_y: 0.5,
+            ..t()
+        };
+        for fit in [Fit::Contain, Fit::Blur] {
+            let g = stretched((640, 360), (320, 180), fit, &tf, ordered(FitOrder::Folded, None));
+            assert_eq!(g.stages[0].scaled, (400, 225));
+            assert_eq!(g.stages[0].keep, Rect::whole(400, 225));
+            assert_eq!((g.stages.len(), g.picture), (2, (160, 112)));
+            // Fitted, it is the fit to the frame and then one `scale` of the zoom and the stretch.
+            let fitted = stretched((640, 360), (320, 180), fit, &tf, Placement::STILL);
+            assert_eq!((fitted.stages[0].scaled, fitted.stages[1].scaled), ((320, 180), (160, 112)));
+        }
+        // Without a stretch the folded fit is one stage.
+        let zoomed = Transform { scale: 1.25, ..t() };
+        let g = stretched((640, 360), (320, 180), Fit::Contain, &zoomed, ordered(FitOrder::Folded, None));
+        assert_eq!((g.stages.len(), g.picture), (1, (400, 225)));
+    }
+
+    /// A Cover picture that hangs over the frame is not cut to it before the stretch (`Uncropped`): the 569x320 cover of a
+    /// 9:16 frame squashed to a quarter is 142 wide, where cut first it would have been 45.
+    #[test]
+    fn an_uncropped_cover_picture_is_squashed_whole() {
+        let tf = Transform { scale_x: 0.25, ..t() };
+        let g = stretched((640, 360), (180, 320), Fit::Cover, &tf, ordered(FitOrder::Uncropped, None));
+        assert_eq!((g.stages[0].scaled, g.stages[0].keep), ((569, 320), Rect::whole(569, 320)));
+        assert_eq!((g.picture, g.origin), ((142, 320), (18, 0)));
+        let cut = stretched((640, 360), (180, 320), Fit::Cover, &tf, Placement::STILL);
+        assert_eq!(cut.picture, (45, 320));
+        // A zoom is taken in the fit: the cover of 216x384.
+        let zoomed = Transform { scale: 1.2, ..tf };
+        let g = stretched(
+            (640, 360),
+            (180, 320),
+            Fit::Cover,
+            &zoomed,
+            ordered(FitOrder::Uncropped, None),
+        );
+        assert_eq!((g.stages[0].scaled, g.picture), ((683, 384), (170, 384)));
+    }
+
+    /// Fitted under Cover, a held stretch is a second `scale` after the crop, so the crop is on the picture's native grid.
+    #[test]
+    fn a_held_stretch_leaves_the_cover_crop_on_the_native_grid() {
+        let tf = Transform { scale_x: 1.5, ..t() };
+        let keep = |sub| {
+            LayerGeometry::resolve_with((640, 360), (178, 324), Fit::Cover, &tf, sub, Placement::STILL)
+                .unwrap()
+                .stages[0]
+                .keep
+                .x
+        };
+        assert_eq!((keep(Subsampling::NONE), keep(Subsampling::YUV420)), (199, 198));
+    }
+
+    /// A stretch that moves is drawn on a frame of its own: the picture and 2 px past it, grown with its greatest
+    /// magnification only as far as the canvas shows (`iw+4*ceil(max(0,min(iw*1.5,648)-iw)/4)+4`), stretched about the
+    /// frame's centre by this moment's zoom times stretch; the frame is what is turned and overlaid.
+    #[test]
+    fn a_moving_stretch_is_drawn_on_its_frame() {
+        let frame = |x: &[f64], y: &[f64], cap: (u64, u64)| {
+            Some(StretchFrame {
+                most: (Magnification::of(x), Magnification::of(y)),
+                cap,
+            })
+        };
+        let tf = Transform { scale_x: 1.2, ..t() };
+        let g = stretched(
+            (640, 360),
+            (640, 360),
+            Fit::Contain,
+            &tf,
+            ordered(FitOrder::Fitted, frame(&[1.5], &[], (648, 368))),
+        );
+        let s = g.stretch.expect("a frame");
+        assert_eq!((g.stages.len(), g.picture), (1, (640, 360)));
+        assert_eq!((s.frame, s.factor, s.size), ((652, 364), (1.2, 1.0), (768.0, 360.0)));
+        assert_eq!((g.layer, g.origin), ((652, 364), (-6, -2)));
+        let b = g.picture_box();
+        assert_eq!((b.cx, b.cy, b.w, b.h), (320.0, 180.0, 768.0, 360.0));
+        assert_eq!(g.mask_box(), b);
+        // The zoom is the frame's too (no `scale` before it), and the frame is what turns.
+        let turned = Transform {
+            scale: 0.5,
+            rotation: 90.0,
+            ..tf
+        };
+        let g = stretched(
+            (640, 360),
+            (640, 360),
+            Fit::Contain,
+            &turned,
+            ordered(FitOrder::Fitted, frame(&[0.5, 2.5], &[0.5], (700, 520))),
+        );
+        let s = g.stretch.unwrap();
+        assert_eq!((g.stages.len(), s.frame, s.factor), (1, (704, 364), (0.6, 0.5)));
+        assert_eq!(g.rotation.map(|r| r.out), Some((364, 704)));
+        // Keyed turns box the frame in a `hypot(iw,ih)` square.
+        let keyed = Placement {
+            keyframed: Some(Keyed::all(true)),
+            ..ordered(FitOrder::Fitted, frame(&[], &[], (648, 368)))
+        };
+        let g = stretched((640, 360), (640, 360), Fit::Contain, &tf, keyed);
+        assert_eq!(
+            (g.stretch.unwrap().frame, g.rotation.map(|r| r.out)),
+            ((644, 364), Some((740, 740)))
+        );
+        // Sampled to no stretch at all this moment, it is still drawn on its frame: never the letterboxed identity.
+        let g = stretched(
+            (640, 360),
+            (360, 640),
+            Fit::Contain,
+            &t(),
+            ordered(FitOrder::Fitted, frame(&[3.0], &[], (368, 648))),
+        );
+        assert!(!g.matte && g.stretch.is_some());
+        // An odd picture loses its last row under the frame's margin (360x203 in a 410-row frame: 202 rows drawn), and its
+        // mask's frame is the whole picture, half a row lower.
+        let tall = Transform { scale_y: 1.6, ..t() };
+        let g = stretched(
+            (640, 360),
+            (360, 640),
+            Fit::Contain,
+            &tall,
+            ordered(FitOrder::Fitted, frame(&[], &[2.0], (368, 648))),
+        );
+        let s = g.stretch.unwrap();
+        assert_eq!((g.picture, s.frame, s.size), ((360, 203), (364, 410), (360.0, 202.0 * 1.6)));
+        let (b, m) = (g.picture_box(), g.mask_box());
+        assert!((m.cy - b.cy - 0.8).abs() < 1e-9 && (m.h - 203.0 * 1.6).abs() < 1e-9 && m.cx == b.cx);
+    }
+
+    /// The frame grows only on an axis whose factors' product passes 1, and only to the cap; a factor of one is left out.
+    #[test]
+    fn a_frames_side_is_the_pads_arithmetic() {
+        let m = Magnification::of(&[1.0, 2.5, 1.0]);
+        assert_eq!(m.factors(), &[2.5]);
+        assert_eq!(m.frame_side(320, 2087), 320 + 480 + 4);
+        assert_eq!(m.frame_side(1920, 2087), 1920 + 168 + 4);
+        assert_eq!(Magnification::of(&[0.5, 1.5]).frame_side(320, 10_000), 324);
+        assert_eq!(Magnification::NONE.frame_side(203, 10_000), 207);
+        // Past the most factors a clip can have, the rest are folded into the last.
+        let many: Vec<f64> = (0..Magnification::MAX + 3).map(|_| 1.1).collect();
+        assert_eq!(Magnification::of(&many).factors().len(), Magnification::MAX);
     }
 }

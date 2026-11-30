@@ -4572,6 +4572,7 @@ impl Compositor {
                     origin: (0, 0),
                     opacity: geom.opacity,
                     translucent: false,
+                    stretch: None,
                 });
             }
             let geom = canvas_geom.as_ref().unwrap_or(geom);

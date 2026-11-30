@@ -13,6 +13,10 @@
 //! held and moving, a quarter turn and 30 degrees), and that a moving stretch's frame, bounded by what
 //! the canvas shows, draws what the unbounded frame would.
 //!
+//! The layer geometry places a stretched picture where these draw it ([`crate::layer_geometry`]): the box it works out,
+//! and a mask's box on the stretched picture, against the export's frames and the scrubbed still's, in every fit and
+//! order, held and moving.
+//!
 //! `cargo test -p kerf-core --no-default-features -- --ignored stretch_rendered`
 //! (`KERF_FFMPEG` / `KERF_FFPROBE` pick the build).
 
@@ -553,6 +557,365 @@ fn the_bounded_frame_draws_what_the_whole_frame_would() {
         } else {
             assert_eq!(bounded, whole, "{name}: the bound changed a pixel");
         }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A lossless 2 s white picture of `w`x`h`.
+fn white_of(dir: &Path, w: u32, h: u32) -> Asset {
+    let path = dir.join(format!("white-{w}x{h}.mp4"));
+    if !path.exists() {
+        let made = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(format!("color=c=white:s={w}x{h}:r=10:d=2"))
+            .args(["-c:v", "libx264", "-crf", "0", "-g", "1", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status_bounded()
+            .expect("run ffmpeg");
+        assert!(made.success());
+    }
+    let mut asset = test_asset(vec![video_stream(w, h, FPS)]);
+    asset.path = path.to_string_lossy().into_owned();
+    asset.duration = 2.0;
+    asset
+}
+
+/// The geometry of `clip` at clip-local `t` on a `frame`, as the still places it (`export: false`) or the export
+/// (`true`: the clip's keys make it a keyframed layer): its order, and the frame of a stretch that moves.
+fn geometry_at(
+    clip: &Clip,
+    src: (u32, u32),
+    frame: (u32, u32),
+    fit: Fit,
+    t: f64,
+    export: bool,
+) -> crate::layer_geometry::LayerGeometry {
+    use crate::layer_geometry::{Keyed, LayerGeometry, Placement};
+    let tf = clip.transform_at(t);
+    let order = clip.fit_order(fit, crate::layer_geometry::cover_overflows(Some(src), frame, &tf));
+    let placement = Placement {
+        keyframed: (export && clip.is_animated()).then(|| Keyed {
+            scale: clip.is_driven(Property::Scale),
+            rotation: clip.is_driven(Property::Rotation),
+            rotates: clip.rotation_turns(),
+            opacity: clip.is_keyed(Property::Opacity),
+        }),
+        order,
+        stretch: clip.stretch_moves().then(|| crate::stretch_frame(clip, frame)),
+        ..Placement::STILL
+    };
+    LayerGeometry::resolve_with(src, frame, fit, &tf, crate::model::Subsampling::YUV420, placement).expect("geometry")
+}
+
+/// The edges of the axis-aligned bounds of a box turned about its centre.
+fn bounds(b: crate::layer_geometry::PictureBox) -> (f64, f64, f64, f64) {
+    let (s, c) = (b.angle.sin().abs(), b.angle.cos().abs());
+    let (hx, hy) = ((b.w * c + b.h * s) / 2.0, (b.w * s + b.h * c) / 2.0);
+    (b.cx - hx, b.cy - hy, b.cx + hx, b.cy + hy)
+}
+
+/// A mask's own box inside its frame (`x`, `y`, `width`, `height` fractions of it), turned with it.
+fn mask_in(frame: crate::layer_geometry::PictureBox, m: &crate::model::Mask) -> crate::layer_geometry::PictureBox {
+    let (lx, ly) = ((m.x - 0.5) * frame.w, (m.y - 0.5) * frame.h);
+    let (s, c) = frame.angle.sin_cos();
+    crate::layer_geometry::PictureBox {
+        cx: frame.cx + lx * c - ly * s,
+        cy: frame.cy + lx * s + ly * c,
+        w: m.width * frame.w,
+        h: m.height * frame.h,
+        angle: frame.angle,
+    }
+}
+
+/// A stretched picture is drawn in the box the layer geometry works out for it: held (the zoom's `scale`, its own stage
+/// after a fit that takes the zoom, a Cover picture squashed whole, cut to the frame first, a crop, a turn, a keyed
+/// zoom) and moving (its frame, the zoom in it, turned, off the canvas, Cover, an odd picture), on every frame of the
+/// export and on the scrubbed still of a few. A white picture on black: the box of the pixels brighter than mid-grey is
+/// held to the geometry's box (its turned bounds) within the stretch's own two pixels, and the worst is printed. A mask
+/// cut on a stretched picture shows where the geometry's mask box (`mask_box`) puts it, held (cut after the stretch)
+/// and moving (cut before it, stretched with the picture).
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+#[allow(clippy::print_stderr)]
+fn the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_draw_it() {
+    use crate::model::{Mask, MaskShape};
+    let dir = scratch("geometry");
+    let key = |t: f64, v: f64| PropertyKey::new(t, v);
+    type Edit = Box<dyn Fn(&mut Clip)>;
+    // A name, the source's size, the frame, the fit, the clip's edit, and a mask cut on it (the box is then the mask's).
+    type GeometryCase = (&'static str, (u32, u32), (u32, u32), Fit, Edit, Option<Mask>);
+    let mask = |x: f64, y: f64, w: f64, h: f64| Mask {
+        shape: MaskShape::Rect,
+        x,
+        y,
+        width: w,
+        height: h,
+        feather: 0.0,
+        inverted: false,
+    };
+    let cases: Vec<GeometryCase> = vec![
+        (
+            "held",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.transform.scale_x = 1.5;
+                c.transform.scale_y = 0.8;
+                c.transform.pos_x = 0.1;
+                c.transform.pos_y = -0.05;
+            }),
+            None,
+        ),
+        (
+            "held-folded",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.25;
+                c.transform.scale_x = 0.4;
+                c.transform.scale_y = 0.5;
+            }),
+            None,
+        ),
+        (
+            "held-folded-blur",
+            (320, 180),
+            (180, 320),
+            Fit::Blur,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.3;
+                c.transform.scale_x = 0.7;
+                c.transform.pos_y = 0.1;
+            }),
+            None,
+        ),
+        (
+            "held-cover-squash",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| c.transform.scale_x = 0.25),
+            None,
+        ),
+        (
+            "held-cover-zoomed",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.2;
+                c.transform.scale_x = 0.3;
+                c.transform.scale_y = 0.7;
+                c.transform.pos_x = 0.2;
+            }),
+            None,
+        ),
+        (
+            "held-cover-same-shape",
+            (320, 180),
+            (320, 180),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| c.transform.scale_x = 0.5),
+            None,
+        ),
+        (
+            "held-crop-turned",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.6;
+                c.transform.scale_x = 1.4;
+                c.transform.crop_left = 0.1;
+                c.transform.crop_bottom = 0.15;
+                c.transform.rotation = 20.0;
+            }),
+            None,
+        ),
+        (
+            "held-keyed-zoom",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::Scale, vec![key(0.0, 0.6), key(2.0, 0.6)]);
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.5), key(2.0, 0.5)]);
+                c.transform.pos_x = -0.1;
+            }),
+            None,
+        ),
+        (
+            "moving",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.5), key(2.0, 1.5)]);
+            }),
+            None,
+        ),
+        (
+            "moving-turned",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.4;
+                c.transform.rotation = 30.0;
+                c.transform.pos_x = 0.12;
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.5), key(2.0, 1.8)]);
+            }),
+            None,
+        ),
+        (
+            "moving-past-the-canvas",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.pos_x = 0.0123;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.2), key(2.0, 4.0)]);
+            }),
+            None,
+        ),
+        (
+            "moving-cover",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.3), key(2.0, 0.9)]);
+            }),
+            None,
+        ),
+        (
+            "moving-odd",
+            (320, 180),
+            (180, 320),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.6), key(2.0, 2.2)]);
+                c.transform.scale_x = 0.9;
+                c.color.brightness = 0.05;
+            }),
+            None,
+        ),
+        (
+            "moving-odd-copied",
+            (320, 180),
+            (180, 320),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.6), key(2.0, 2.2)]);
+                c.transform.scale_x = 0.9;
+            }),
+            None,
+        ),
+        (
+            "moving-odd-width",
+            (180, 320),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.7), key(2.0, 2.6)]);
+                c.transform.pos_y = 0.05;
+            }),
+            None,
+        ),
+        (
+            "mask-held",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.7;
+                c.transform.scale_x = 1.3;
+                c.transform.scale_y = 0.6;
+                c.transform.pos_x = -0.05;
+            }),
+            Some(mask(0.35, 0.6, 0.4, 0.5)),
+        ),
+        (
+            "mask-moving",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.6;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.5), key(2.0, 1.6)]);
+            }),
+            Some(mask(0.35, 0.6, 0.4, 0.5)),
+        ),
+        (
+            "mask-moving-odd",
+            (320, 180),
+            (180, 320),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.8), key(2.0, 1.9)]);
+            }),
+            Some(mask(0.5, 0.75, 0.6, 0.3)),
+        ),
+    ];
+    let mut report = Vec::new();
+    for (name, src, frame, fit, edit, cut) in &cases {
+        let asset = white_of(&dir, src.0, src.1);
+        let assets = vec![asset.clone()];
+        let tl = one_clip(&asset, *frame, *fit, &|c: &mut Clip| {
+            edit(c);
+            c.mask = *cut;
+        });
+        let clip = tl.tracks[0].clips[0].clone();
+        let opts = options(*frame, *fit);
+        let frames = export_frames(&tl, &assets, &opts, &dir, name);
+        assert_eq!(frames.len(), 20, "{name}");
+        let want_at = |t: f64, export: bool| {
+            let g = geometry_at(&clip, *src, *frame, *fit, t, export);
+            match (cut, g.stretch) {
+                (Some(m), _) => bounds(mask_in(g.mask_box(), m)),
+                // A plain chain hands the frame's `pad` a picture it copies, odd last row and all (the geometry has the
+                // row covered, as a chain that fills the frame in place leaves it): one row times the factor lower.
+                (None, Some(s)) if name.ends_with("-copied") => {
+                    let (x0, y0, x1, y1) = bounds(g.picture_box());
+                    (x0, y0, x1, y1 + s.factor.1)
+                }
+                (None, _) => bounds(g.picture_box()),
+            }
+        };
+        let (mut export_worst, mut still_worst) = (0.0_f64, 0.0_f64);
+        for (k, f) in frames.iter().enumerate() {
+            let t = k as f64 / FPS;
+            let got = drawn(f, *frame).unwrap_or_else(|| panic!("{name}: frame {k} is black"));
+            let off = off_by(got, want_at(t, true), *frame);
+            export_worst = export_worst.max(off);
+            assert!(
+                off <= 2.0,
+                "{name}: export frame {k} drew {got:?}, the geometry says {:?} ({off} px off)",
+                want_at(t, true)
+            );
+        }
+        for k in [0, 7, 13, 19] {
+            let t = k as f64 / FPS;
+            let still = still_frame(&tl, &assets, &opts, t);
+            let got = drawn(&still, *frame).unwrap_or_else(|| panic!("{name}: still {k} is black"));
+            let off = off_by(got, want_at(t, false), *frame);
+            still_worst = still_worst.max(off);
+            assert!(
+                off <= 2.0,
+                "{name}: still at frame {k} drew {got:?}, the geometry says {:?} ({off} px off)",
+                want_at(t, false)
+            );
+        }
+        report.push(format!(
+            "{name}: export within {export_worst:.2} px, still within {still_worst:.2} px"
+        ));
+    }
+    for line in &report {
+        eprintln!("{line}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

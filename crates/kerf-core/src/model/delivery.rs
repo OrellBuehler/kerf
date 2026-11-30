@@ -29,11 +29,12 @@ pub enum Fit {
 /// How a clip's chain fits its picture to the delivery frame and applies the clip's static zoom
 /// ([`Clip::fit_order`]). The picture is resampled once whenever it can be: a zoom taken from
 /// a picture already fitted to the frame is a fraction of the source's detail, enlarged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FitOrder {
     /// Fit to the frame (`Cover` then crops to it), then zoom: the order every chain had, and
     /// still has for the identity transform, a zoom out, a moving zoom, and a `Cover` clip that
     /// shows nothing more than the frame (or has a mask or a vignette, laid out over the frame).
+    #[default]
     Fitted,
     /// `Contain`, zoomed in: one `scale` from the source to the fit of the frame times the zoom.
     Folded,
