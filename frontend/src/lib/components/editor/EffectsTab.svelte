@@ -226,7 +226,7 @@
 			<div style="display:flex;align-items:center;gap:6px;padding:2px 0">
 				<span style="flex:1;min-width:0;font-size:12px;color:var(--text-secondary)">{effectLabel(e)}</span>
 				<IconBtn
-					size={28}
+					size={24}
 					data-tone="quiet"
 					title={`Remove ${effectLabel(e)}`}
 					pending={editor.locked}
