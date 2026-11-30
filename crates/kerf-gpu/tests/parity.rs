@@ -5649,8 +5649,7 @@ fn noise43() -> &'static Asset {
 fn a_placed_picture_of_another_shape_or_format_is_placed_as_the_still_places_it() {
     let m = media();
     let (pillar, odd_width) = shapes();
-    // (Not 0.5: the clip starts there, at the identity pose, and a letterboxed picture at the identity pose is padded to the
-    // whole frame by the still before the placement, which is refused: see below.)
+    // (0.5 is held on its own below: the clip starts there, at the identity pose.)
     let times = [0.8, 1.2, 1.75];
     let over = |under: &Asset, asset: &Asset, from: f64, to: f64, pos: (f64, f64)| {
         let mut z = clip(asset, 0.0, 2.0, 0.5);
@@ -5669,14 +5668,10 @@ fn a_placed_picture_of_another_shape_or_format_is_placed_as_the_still_places_it(
             let (tl, assets) = over(&m.bars, asset, from, to, pos);
             check_placed(&format!("shape/{name}/{case}"), &tl, &assets, &times);
         }
+        // At the identity pose the letterboxed picture is the export's: the bare fit the placement lays, the track below
+        // beside it (it was padded to the whole frame by the still, opaque bars, and refused).
         let (tl, assets) = over(&m.bars, asset, 1.0, 1.5, (0.0, 0.0));
-        check_refused(
-            &format!("shape/{name}/at the identity pose"),
-            &tl,
-            &assets,
-            0.5,
-            Refusal::Plan("a letterboxed picture at the identity pose"),
-        );
+        check_placed(&format!("shape/{name}/at the identity pose"), &tl, &assets, &[0.5]);
     }
     // The format, the range and the matrix tag: drawn where the plan draws them (what the composite colour policy
     // refuses for the cut is refused), refused as `PlacedFormat` for another layout.
@@ -5856,6 +5851,33 @@ fn masks_cut_a_layer_to_a_shape() {
         ),
         &assets,
         &[0.5],
+    );
+    // The same picture with its opacity keyed, at a moment the pose samples to the identity: the export never pads a keyed
+    // clip, and the still draws it as the export does, so the mask is cut from the fitted picture and the track below shows
+    // beside it (the frame was padded, the mask cut from the whole of it, the bars opaque); without a mask the bars go too.
+    let keyed = |c: &mut Clip| {
+        c.set_property_keys(
+            kerf_core::Property::Opacity,
+            vec![kerf_core::PropertyKey::new(0.0, 0.0), kerf_core::PropertyKey::new(1.0, 1.0)],
+        )
+    };
+    check(
+        "mask/letterboxed 9:16, keyed at the identity pose",
+        &masked(
+            &|c| {
+                keyed(c);
+                c.mask = Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, false));
+            },
+            Some(Delivery::new(360, 640, Fit::Contain)),
+        ),
+        &assets,
+        &[1.5],
+    );
+    check(
+        "letterboxed 9:16, keyed at the identity pose",
+        &masked(&|c| keyed(c), Some(Delivery::new(360, 640, Fit::Contain))),
+        &assets,
+        &[1.5],
     );
     // A cropped clip Cover-fitted into a vertical frame, the clip's fades running.
     let tl = masked(
@@ -9838,7 +9860,8 @@ fn exact_if_drawn_as(tl: &Timeline, assets: &[Asset], told: &[Asset], t: f64) ->
 }
 
 /// The still's refusals of a placement that are left, drawn anyway (see `checker_a_refusals_drawn_anyway` in `motion_parity.rs`:
-/// the scratch patch and `KERF_CHECKER_ANYWAY`): a rotation, an opacity below 1, a letterboxed picture at the identity pose.
+/// the scratch patch and `KERF_CHECKER_ANYWAY`): a rotation, an opacity below 1. (A letterboxed picture at the identity pose is
+/// no refusal any more: the still no longer pads a keyed clip, and `shape/*/at the identity pose` holds it exactly.)
 /// Prints one line per case; judges nothing.
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough); the plan-level refusals need KERF_CHECKER_ANYWAY and the scratch patch"]
@@ -9876,57 +9899,6 @@ fn checker_a_stills_refusals_drawn_anyway() {
         &moving(&|c| c.keyframes.iter_mut().for_each(|k| k.opacity = 0.7)),
         &assets,
     );
-    let (pillar, _) = shapes();
-    let mut z = clip(pillar, 0.0, 2.0, 0.5);
-    z.keyframes = zoom_keys(1.0, 1.5, (0.0, 0.0));
-    let tl = timeline(vec![vec![clip(&m.bars, 0.0, 2.0, 0.0)], vec![z]], None);
-    show(
-        "letterboxed 480x360 at the identity pose",
-        &tl,
-        &[m.bars.clone(), pillar.clone()],
-    );
-}
-
-/// The refusal of a letterboxed picture at the identity pose (the instant a push-in starts at 1): is the still FFmpeg draws
-/// there any other than the one it draws of the same clip with no keys at all (which the compositor draws, exactly)? If it is
-/// the same picture, the refusal is wider than it has to be (it costs the one instant). Reports; asserts that the plan refuses.
-#[test]
-#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
-fn checker_a_the_still_at_the_identity_pose_of_a_letterboxed_picture_is_the_unplaced_still() {
-    let m = media();
-    let (pillar, odd_width) = shapes();
-    for (name, asset) in [("480x360 pillarboxed", pillar), ("203x360 odd width", odd_width)] {
-        let assets = [m.bars.clone(), asset.clone()];
-        let build = |keys: bool| {
-            let mut z = clip(asset, 0.0, 2.0, 0.5);
-            if keys {
-                z.keyframes = zoom_keys(1.0, 1.5, (0.0, 0.0));
-            }
-            timeline(vec![vec![clip(&m.bars, 0.0, 2.0, 0.0)], vec![z]], None)
-        };
-        let still = |tl: &Timeline, tag: &str| {
-            let png = common::media_dir("parity-ref").join(format!("checker-identity-{tag}.png"));
-            std::fs::create_dir_all(png.parent().unwrap()).unwrap();
-            export_still(tl, &assets, &ExportOptions::default(), 0.5, &png, ImageFormat::Png, 0).expect("FFmpeg still");
-            let rgb = ffmpeg(&["-i", png.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
-            let _ = std::fs::remove_file(&png);
-            rgb
-        };
-        let (keyed, plain) = (still(&build(true), "keyed"), still(&build(false), "plain"));
-        let differing = keyed.iter().zip(&plain).filter(|(a, b)| a != b).count();
-        eprintln!("checker/a/identity pose, {name}: the keyed clip's still and the unkeyed clip's differ in {differing} samples");
-        let plan = RenderPlan::at(&build(true), &assets, &ExportOptions::default(), 0.5, policy()).expect("plan");
-        let why = reasons(&plan, plan.size(u32::MAX));
-        assert!(
-            why.iter().any(|w| w.contains("letterboxed picture at the identity pose")),
-            "{name}: {why:?}"
-        );
-        let plan = RenderPlan::at(&build(false), &assets, &ExportOptions::default(), 0.5, policy()).expect("plan");
-        assert!(
-            reasons(&plan, plan.size(u32::MAX)).is_empty(),
-            "{name}: the unkeyed clip is drawn"
-        );
-    }
 }
 
 /// `PlacedFormat` in a still, drawn anyway by telling the plan the footage is plain 8-bit limited-range 4:2:0 (the decode makes

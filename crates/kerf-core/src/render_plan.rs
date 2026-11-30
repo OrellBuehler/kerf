@@ -837,8 +837,8 @@ pub struct PlanLayer {
     /// converts it ahead of the placement and the compositor has FFmpeg do those, instead of its own scaler and decode.
     pub fit: Option<FitCopy>,
     /// How the graph fits the picture to the frame and applies the clip's static zoom
-    /// ([`Clip::fit_order`]; `Fitted` for a still that samples a pose to the identity, which the
-    /// still draws as the plain fit). Anything but `Fitted` takes the picture from the source in
+    /// ([`Clip::fit_order`], in a still as in the export: a keyed pose the still samples to the
+    /// identity keeps the clip's order). Anything but `Fitted` takes the picture from the source in
     /// one resample, which no compositor pass draws: [`Unsupported::FoldedFit`].
     pub fit_order: FitOrder,
     /// The alpha the export's `geq` writes at this frame for an opacity keyed below 1:
@@ -3308,10 +3308,14 @@ impl RenderPlan {
 
     /// How the graph places this layer beyond its sampled transform ([`Placement`]):
     /// the keyframed clip of an export frame, and whatever a transition moves it by.
-    /// A still's layer is placed by its sampled transform alone.
+    /// A still's layer is placed by its sampled transform, but a keyframed clip is no more
+    /// padded to the frame there than in the export, whatever it samples to ([`Keyed::SAMPLED`]).
     pub fn placement(&self, layer: &PlanLayer) -> Placement {
         Placement {
-            keyframed: layer.animated.filter(|_| self.mode == PlanMode::Motion).and_then(|a| a.keys),
+            keyframed: layer.animated.and_then(|a| a.keys).map(|keys| match self.mode {
+                PlanMode::Motion => keys,
+                PlanMode::Still => Keyed::SAMPLED,
+            }),
             offset: layer.fx.motion,
             placed: layer
                 .animated
@@ -6048,15 +6052,14 @@ mod tests {
             plan.size(u32::MAX),
         );
         assert!(why.iter().any(|u| matches!(u, Unsupported::KeyedPlacement(_))), "{why:?}");
-        // A letterboxed picture at the identity pose in a still (frame 0 of a push-in that starts at 1): the still
-        // pads it to the whole frame before the placement.
-        let (why, _) = judge(video(480, 360), Some(Delivery::new(640, 360, Fit::Contain)), &zooming, 0.0);
-        assert!(
-            matches!(why.as_slice(), [Unsupported::Geometry(_, w)] if w.contains("letterboxed")),
-            "{why:?}"
-        );
-        let (why, _) = judge(video(480, 360), Some(Delivery::new(640, 360, Fit::Contain)), &zooming, 4.0);
-        assert!(why.is_empty(), "{why:?}");
+        // A letterboxed picture at the identity pose in a still (frame 0 of a push-in that starts at 1) is the picture the
+        // export places there: not padded to the frame (it was, and refused), the bare fit at the placement's origin.
+        for t in [0.0, 4.0] {
+            let (why, plan) = judge(video(480, 360), Some(Delivery::new(640, 360, Fit::Contain)), &zooming, t);
+            assert!(why.is_empty(), "{t}: {why:?}");
+            let geom = plan.layer_geometry(&plan.layers[0], (640, 360)).unwrap();
+            assert_eq!((geom.matte, geom.picture, geom.origin), (false, (480, 360), (0, 0)), "{t}");
+        }
     }
 
     #[test]

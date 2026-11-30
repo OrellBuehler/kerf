@@ -840,24 +840,20 @@ impl Planner {
                 } else {
                     Pick::AtOrAfter(source_time)
                 };
-                // A still that samples a keyed pose to the identity draws the plain fit; the export's chain
-                // for the clip (a keyed clip is never padded) is the clip's own. Under Cover it matters whether
-                // the cover of the frame hangs over it, judged from the picture as decoded (a reprojection
-                // comes out at the frame's size).
+                // The clip's own order, in a still as in the export: a still that samples a keyed pose to the
+                // identity draws the export's chain for the clip (never the padded plain fit). Under Cover it
+                // matters whether the cover of the frame hangs over it, judged from the picture as decoded (a
+                // reprojection comes out at the frame's size).
                 let canvas_size = (self.canvas.width, self.canvas.height);
-                let fit_order = if !motion && clip.transform_at(local).is_identity() {
-                    FitOrder::Fitted
+                let picture = if reframe.is_some() {
+                    Some(canvas_size)
                 } else {
-                    let picture = if reframe.is_some() {
-                        Some(canvas_size)
-                    } else {
-                        Some((stream.width, stream.height))
-                    };
-                    clip.fit_order(
-                        self.canvas.fit,
-                        crate::layer_geometry::cover_overflows(picture, canvas_size, &clip.transform),
-                    )
+                    Some((stream.width, stream.height))
                 };
+                let fit_order = clip.fit_order(
+                    self.canvas.fit,
+                    crate::layer_geometry::cover_overflows(picture, canvas_size, &clip.transform),
+                );
                 let blur_fill = (self.canvas.fit == crate::model::Fit::Blur
                     && crate::engine::blur_fill_clip(clip, planned.fx.alpha))
                 .then(|| {
@@ -2266,7 +2262,8 @@ mod tests {
         assert_eq!(geom.layer, (w, h));
 
         // A keyframed clip that happens to sit at identity is centred by the overlay rather
-        // than padded, in the export; the still pads it.
+        // than padded, in the export and in the still alike; only the export's zoom is a second
+        // `scale` (`eval=frame`), the still's sampled 1 none.
         let mut clip = make_clip(a.id, 0.0, 4.0, 0.0);
         clip.keyframes = vec![keyed(0.0, 1.0, 0.0), keyed(2.0, 1.0, 0.0)];
         let mut tl = single(vec![clip]);
@@ -2278,9 +2275,20 @@ mod tests {
             plan.layer_geometry(&plan.layers[0], (1080, 1920)).unwrap()
         };
         let (still, export) = (geometry(PlanMode::Still), geometry(PlanMode::Motion));
-        assert!(still.matte && still.stages.len() == 1);
+        assert!(!still.matte && still.stages.len() == 1);
         assert!(!export.matte && export.stages.len() == 2);
         assert_eq!((export.picture, export.origin), ((1080, 608), (0, 656)));
+        assert_eq!((still.picture, still.origin), (export.picture, export.origin));
+        // ... where an unkeyed clip at identity is padded in both.
+        let mut tl = single(vec![make_clip(a.id, 0.0, 4.0, 0.0)]);
+        tl.format = Some(Delivery::new(1080, 1920, Fit::Contain));
+        for mode in [PlanMode::Still, PlanMode::Motion] {
+            let plan = planner(&tl, std::slice::from_ref(&a), mode, &opts(30.0))
+                .at_frame(30)
+                .unwrap();
+            let geom = plan.layer_geometry(&plan.layers[0], (1080, 1920)).unwrap();
+            assert!(geom.matte && geom.stages.len() == 1, "{mode:?}");
+        }
     }
 
     #[test]

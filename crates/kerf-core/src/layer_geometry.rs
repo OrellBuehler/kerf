@@ -179,9 +179,13 @@ pub struct GeometryError(pub String);
 /// * a slide or push adds `offset` (frame widths and heights) to the overlay's
 ///   position in every branch, the identity one included: the padded full frame
 ///   itself travels.
+///
+/// The still draws a keyframed clip from its sampled numbers but pads it no more than the
+/// export does ([`Keyed::SAMPLED`]): a pose that samples to the identity is centred bare.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Placement {
-    /// `Some` for a clip with any keyed transform number: which of them are ([`Keyed`]).
+    /// `Some` for a clip with any keyed transform number: which of them are ([`Keyed`]; none of them
+    /// in a still, [`Keyed::SAMPLED`]).
     pub keyframed: Option<Keyed>,
     /// The transition's travel, in frame fractions.
     pub offset: (f64, f64),
@@ -227,6 +231,16 @@ impl Keyed {
             opacity: true,
         }
     }
+
+    /// A keyframed clip in a still: every number sampled at the still's moment and drawn as a static one (one
+    /// `scale`, the tight `rotw` box, the RGB round trip), and, as in the export, never padded to the frame,
+    /// whatever the moment samples to.
+    pub const SAMPLED: Self = Self {
+        scale: false,
+        rotation: false,
+        rotates: false,
+        opacity: false,
+    };
 }
 
 impl Placement {
@@ -511,9 +525,10 @@ impl LayerGeometry {
                 Fit::Cover => (picture, (0, 0), picture, false),
             };
             let origin = if matte { (0, 0) } else { origin };
-            // A letterboxed picture the still pads to the whole canvas before the placement takes it
-            // (the export's keyed clip is never the identity, so never padded): the placement would
-            // have to lay a frame whose bars are opaque, which the compositor's matte is not.
+            // A letterboxed picture padded to the whole canvas before the placement takes it: no graph
+            // builds that (a clip the placement takes is keyframed, which neither the export nor the still
+            // pads), and the placement would have to lay a frame whose bars are opaque, which the
+            // compositor's matte is not. Refused for a caller that asks anyway.
             if placed.is_some() && matte {
                 return Err(GeometryError(
                     "a letterboxed picture at the identity pose under a placement (FFmpeg pads it to the whole frame first)"
@@ -1273,11 +1288,20 @@ mod tests {
 
     #[test]
     fn a_keyframed_clip_is_never_padded_and_always_scales_again() {
-        // Sitting at identity this frame, the still pads the letterbox into a full frame
-        // and the export does not: its overlay centres the bare picture, and the zoom's
-        // `scale eval=frame` is a second stage even at 1.
-        let still = r420((640, 360), (360, 640), Fit::Contain, &t()).unwrap();
-        assert!(still.matte && still.stages.len() == 1);
+        // An unkeyed clip at identity is the letterbox padded into a full frame; a keyed one sitting
+        // at identity this frame is not: the export's overlay centres the bare picture, and the zoom's
+        // `scale eval=frame` is a second stage even at 1. The still draws it from the sampled numbers,
+        // a zoom of 1 no stage, and pads it no more than the export does.
+        let unkeyed = r420((640, 360), (360, 640), Fit::Contain, &t()).unwrap();
+        assert!(unkeyed.matte && unkeyed.stages.len() == 1);
+        let sampled = Placement {
+            keyframed: Some(Keyed::SAMPLED),
+            ..Placement::STILL
+        };
+        let still =
+            LayerGeometry::resolve_with((640, 360), (360, 640), Fit::Contain, &t(), Subsampling::YUV420, sampled).unwrap();
+        assert!(!still.matte && still.stages.len() == 1 && still.rotation.is_none());
+        assert_eq!((still.picture, still.layer, still.origin), ((360, 203), (360, 203), (0, 218)));
         let g = LayerGeometry::resolve_with(
             (640, 360),
             (360, 640),
