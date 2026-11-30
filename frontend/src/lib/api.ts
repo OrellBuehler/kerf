@@ -601,6 +601,18 @@ let devTimeline: Timeline = structuredClone(sampleTimeline);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `id-${Math.random().toString(36).slice(2)}`);
 const snapshot = () => structuredClone(devTimeline);
 
+/** What the page hands the harness, copied out of the page's state. A list built from a clip on screen (`[...effects,
+ *  fresh]`, `keys.filter(…)`) holds Svelte `$state` proxies, which `structuredClone` cannot copy — every `snapshot()` of
+ *  a cut that kept one threw — and keeping them would tie the harness's cut to the page's objects. The desktop app's IPC
+ *  copies an argument as JSON; this is that copy, with the numbers left as they are. */
+function fromPage<T>(value: T): T {
+	if (Array.isArray(value)) return value.map(fromPage) as T;
+	if (value !== null && typeof value === 'object') {
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fromPage(v)])) as T;
+	}
+	return value;
+}
+
 // ---- local edit history (browser dev fallback) ----------------------------
 // Mirrors kerf-core's snapshot history so undo/redo/revert work without Tauri.
 
@@ -3992,7 +4004,7 @@ export async function setTransition(clipId: string, transition: Transition | nul
 export async function setVideoEffects(clipId: string, effects: VideoEffect[]): Promise<Timeline> {
 	if (!inTauri()) {
 		const found = locate(devTimeline, clipId);
-		if (found) found[0].clips[found[1]].effects = effects;
+		if (found) found[0].clips[found[1]].effects = fromPage(effects);
 		recordDev('Set video effects');
 		return snapshot();
 	}
@@ -4003,7 +4015,7 @@ export async function setVideoEffects(clipId: string, effects: VideoEffect[]): P
 export async function setAudioEffects(clipId: string, effects: AudioEffect[]): Promise<Timeline> {
 	if (!inTauri()) {
 		const found = locate(devTimeline, clipId);
-		if (found) found[0].clips[found[1]].audio = effects;
+		if (found) found[0].clips[found[1]].audio = fromPage(effects);
 		recordDev('Set audio effects');
 		return snapshot();
 	}
@@ -4022,7 +4034,7 @@ export async function setKeyframes(clipId: string, keyframes: Keyframe[]): Promi
 		const found = locate(devTimeline, clipId);
 		if (found) {
 			const clip = found[0].clips[found[1]];
-			clip.keyframes = [...keyframes].sort((a, b) => a.time - b.time);
+			clip.keyframes = fromPage(keyframes).sort((a, b) => a.time - b.time);
 			pruneChannels(clip);
 		}
 		recordDev('Set keyframes');
