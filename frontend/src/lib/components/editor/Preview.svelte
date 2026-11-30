@@ -1834,10 +1834,13 @@
 	<!-- Transport: go to start, play / pause, go to end, the timecode with the
 	     timeline's rate, and the scrub bar. J / K / L stay on the keyboard. It narrows
 	     gracefully: below ~380 px of a measured width the duration and the rate go and
-	     the gaps close — the controls themselves always stay (`transport-bar.ts`). -->
+	     the gaps close — the controls themselves always stay (`transport-bar.ts`). A stacking context of its own, above
+	     the pane: nothing the pane's overlays draw past the frame (a handle, a mask's puck, a motion path's dot) can sit
+	     over it or take its clicks. -->
 	<div
 		bind:this={barEl}
-		style="height:40px;flex:none;display:flex;align-items:center;gap:{parts.tight ? 6 : 10}px;padding:0 {parts.tight ? 8 : 14}px;border-top:var(--line-width) solid var(--border-default);background:var(--surface-app)"
+		data-transport
+		style="position:relative;z-index:1;height:40px;flex:none;display:flex;align-items:center;gap:{parts.tight ? 6 : 10}px;padding:0 {parts.tight ? 8 : 14}px;border-top:var(--line-width) solid var(--border-default);background:var(--surface-app)"
 	>
 		<button
 			use:tip={settings.tip('Go to start', 'playback.toStart')}

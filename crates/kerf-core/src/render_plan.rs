@@ -3321,6 +3321,9 @@ impl RenderPlan {
                 .animated
                 .filter(|a| a.places && !a.still_motion)
                 .map(|a| crate::layer_geometry::Placed { zoom: a.zooms }),
+            // (The plan refuses a stretch and a fit that takes the zoom, `Unsupported::Stretch` / `FoldedFit`: its
+            // geometry is fit then zoom, a sampled stretch a stage.)
+            ..Placement::STILL
         }
     }
 

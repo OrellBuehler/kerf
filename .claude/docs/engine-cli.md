@@ -1600,7 +1600,13 @@ so the feature is **only** activated through these forwards — which is what ma
   (`StillStatic::of_clip`). Rendered: `stretch_rendered.rs` (static, folded, Cover squash, keyed held, moving, moving under a
   quarter turn, moving zoom on a held stretch, a still image: every frame within 1.2 px of the transform's box, the still the
   export's frame at 99 dB; a four-quadrant picture held and moving under 90 and 30 degrees, each quadrant's centroid within
-  2 px of where the transform puts it, so neither a mirror nor a turn the wrong way passes; 4.4.2 and 9.0.2).
+  2 px of where the transform puts it, so neither a mirror nor a turn the wrong way passes; 4.4.2 and 9.0.2). **The frame's
+  `pad` and an odd picture** (measured there, for `layer_geometry`'s `StretchDrawn`): `pad` fills the right margin from the
+  even-rounded width, so an odd last column is always covered; an odd last row is covered when `pad` fills the frame in place
+  (an `eq`, a mask's `geq`, an opacity before it) and copied with the picture under a plain chain or a chroma key, and a grayscale
+  differs between the export and the still: the chain's buffers decide, as for a letterbox (`RenderPlan::odd_pad`). The same
+  file pins `LayerGeometry`'s box and mask box of a stretched picture against both renders (`core-render-plan.md`, "The stretch in
+  the geometry").
   **Live behaviours in the graph** (`engine/cli/behavior.rs`; `core-model.md`). Every place a transform number becomes an expression of
   time goes through **`driven_expr(clip, prop, tvar)`**: the number's curve (or its static value, `curve_or_static`) and then each live
   behaviour that moves it, `(curve)+(term)` for position and rotation and `(curve)*(1+term)` for the zoom, where `term` is

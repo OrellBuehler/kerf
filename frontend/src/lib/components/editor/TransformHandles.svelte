@@ -12,7 +12,7 @@
 		changed,
 		croppable,
 		cropPose,
-		geometryOf,
+		ghostGeometry,
 		layersAt,
 		movePose,
 		otherBoxes,
@@ -27,7 +27,7 @@
 		sweep,
 		toBase,
 		topLayerAt,
-		TRANSFORM_REFUSED_STRETCHED,
+		TRANSFORM_REFUSED_UNPLACED,
 		type Box,
 		type Chrome,
 		type Edge,
@@ -64,9 +64,10 @@
 	const layers = $derived(active ? layersAt(editor.timeline, editor.assets, canvas, ui.time) : []);
 	const lockedTrack = (clipId: string) => editor.timeline.tracks.some((t) => t.locked && t.clips.some((c) => c.id === clipId));
 	const picked = $derived(layers.find((l) => l.clip.id === editor.selectedClipId && !lockedTrack(l.clip.id)) ?? null);
-	// A stretched picture gets no box, since its geometry is not where the export draws it: a note says so instead.
-	const selected = $derived(picked && !picked.stretched ? picked : null);
-	const refused = $derived(picked?.stretched ?? false);
+	// A picture whose edge the page cannot place (a moving stretch's of odd height, `Layer.unplaced`) gets no box: a note
+	// says so instead. A stretched picture otherwise has its box, with the stretch, and no gesture here writes the stretch.
+	const selected = $derived(picked && !picked.unplaced ? picked : null);
+	const refused = $derived(picked?.unplaced ?? false);
 
 	type Kind = 'move' | 'scale' | 'rotate' | 'crop';
 	type Drag = {
@@ -145,9 +146,9 @@
 		const hit = topLayerAt(layers, (e.clientX - r.left) * k, (e.clientY - r.top) * k, (c) => lockedTrack(c.id));
 		if (!hit) return;
 		if (editor.selectedClipId !== hit.clip.id) editor.selectClip(hit.clip.id);
-		// A stretched picture has no box to move (`Layer.stretched`): the click selects it and stops here, so nothing
+		// A picture with no box (`Layer.unplaced`) has nothing to move: the click selects it and stops here, so nothing
 		// under it is selected or moved.
-		if (hit.stretched) {
+		if (hit.unplaced) {
 			e.stopPropagation();
 			e.preventDefault();
 			return;
@@ -183,8 +184,8 @@
 				m = cropPose(start, d.layer, d.edge!, at, canvas, snap);
 				break;
 		}
-		const pose = { ...start, ...m.patch };
-		const g = geometryOf(d.layer.src, d.layer.grid, canvas, pose);
+		// Placed as the clip the edit would leave: a stretched clip's order and its moving stretch's frame follow the pose.
+		const g = ghostGeometry(d.layer, canvas, m.patch);
 		const travel = Math.hypot(at[0] - d.from[0], at[1] - d.from[1]) / d.k;
 		drag = {
 			...d,
@@ -267,7 +268,7 @@
 		<!-- A click on a picture selects its clip and can carry straight on into a move. -->
 		<div role="presentation" data-transform-hit onpointerdown={onHitDown} style="position:absolute;inset:0;pointer-events:auto"></div>
 		{#if refused}
-			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_STRETCHED}>Stretched: transform in the Inspector, stretch in Keyframes</span>
+			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_UNPLACED}>Moving stretch, odd-height picture: transform in the Inspector</span>
 		{/if}
 		{#if live}
 			{#each live.guides as g (`${g.axis}${g.at}`)}

@@ -114,6 +114,7 @@ fn case(rng: &mut Rng) -> Value {
                 (rng.frac(1.0), rng.frac(1.0))
             },
             placed: None,
+            ..Placement::STILL
         }
     } else {
         Placement::STILL

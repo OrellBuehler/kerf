@@ -17,7 +17,7 @@ import {
 	toFraction,
 	MaskGesture,
 	MASK_REFUSED_ANIMATED,
-	MASK_REFUSED_STRETCHED,
+	MASK_REFUSED_ZOOMED,
 	featherKnobOffset,
 	type MaskSnap
 } from './mask-handles';
@@ -311,22 +311,8 @@ describe('where the handles are refused', () => {
 		expect([...body.matchAll(/\btf\b/g)].length).toBe(2);
 	});
 
-	test('a stretched clip, held or moving, is refused: its mask is cut on a stretched picture the page does not place', () => {
-		const stretched = clip({ transform: tf({ scale_x: 1.5 }), mask: mask() });
-		const g = geometryOf([1920, 1080], [1, 1], W169, stretched.transform!)!;
-		for (const canvas of [W169, cover]) {
-			expect(maskRefusal(stretched, [1920, 1080], canvas, g)).toBe(MASK_REFUSED_STRETCHED);
-			expect(maskRefusal(stretched, [1440, 1080], canvas)).toBe(MASK_REFUSED_STRETCHED);
-		}
-		const keyed = (values: number[]) =>
-			clip({ mask: mask(), channels: [{ prop: 'scale_y', keys: values.map((value, i) => ({ time: i * 2, value })) }] });
-		// Held by its keys, or moving.
-		expect(maskRefusal(keyed([0.8, 0.8]), [1920, 1080], W169)).toBe(MASK_REFUSED_STRETCHED);
-		expect(maskRefusal(keyed([1, 2]), [1920, 1080], W169)).toBe(MASK_REFUSED_STRETCHED);
-		// Keys at 1 throughout draw no stretch: drawn, as an animated transform (refused only where letterboxed).
-		expect(maskRefusal(keyed([1, 1]), [1920, 1080], W169, geometryOf([1920, 1080], [1, 1], W169, tf())!)).toBeNull();
-		expect(maskRefusal(keyed([1, 1]), [1440, 1080], W169, geometryOf([1440, 1080], [1, 1], W169, tf())!)).toBe(MASK_REFUSED_ANIMATED);
-		// And the layer at the playhead says so, for the page.
+	test('a stretched clip`s mask is placed: on the stretched picture when it holds still, on the picture as drawn when it moves', () => {
+		const held = clip({ transform: tf({ scale: 0.5, scale_x: 1.5, scale_y: 0.8, rotation: 20 }), mask: mask() });
 		const asset: Asset = {
 			id: 'a',
 			path: '/a.mp4',
@@ -335,8 +321,40 @@ describe('where the handles are refused', () => {
 			imported_at: '',
 			streams: [{ index: 0, kind: 'video', codec: 'h264', width: 1920, height: 1080, pix_fmt: 'yuv420p' }]
 		};
-		const [layer] = layersAt({ tracks: [{ id: 'v1', kind: 'video', name: 'V1', clips: [stretched] }] }, [asset], W169, 1);
-		expect(layer.stretched).toBe(true);
+		const at = (c: Clip, canvas = W169) => layersAt({ tracks: [{ id: 'v1', kind: 'video', name: 'V1', clips: [c] }] }, [asset], canvas, 1)[0];
+		for (const canvas of [W169, cover]) expect(maskRefusal(held, [1920, 1080], canvas, at(held, canvas).geometry)).toBeNull();
+		// Held: the `scale` with the stretch comes before the `geq`, so the frame is the stretched picture (1440x432), turned.
+		const h = at(held);
+		expect(maskFrame(h.geometry)).toEqual(h.box);
+		expect([h.box.w, h.box.h, h.box.angle]).toEqual([1440, 432, (20 * Math.PI) / 180]);
+		// Moving: the masked picture is stretched about its frame's centre, so the frame is that picture as drawn.
+		const keyed = (values: number[]) =>
+			at(clip({ mask: mask(), channels: [{ prop: 'scale_y', keys: values.map((value, i) => ({ time: i * 2, value })) }] }), W169);
+		const m = keyed([0.5, 1.5]);
+		expect(maskRefusal(m.clip, [1920, 1080], W169, m.geometry)).toBeNull();
+		expect(maskFrame(m.geometry)).toEqual(m.box);
+		expect([m.box.w, m.box.h]).toEqual([1920, 1080]);
+		// An odd picture: `pad` covers its last row and column after the mask, which the frame keeps: one pixel of the
+		// picture past the drawn box's right and bottom edges, its left and top the same.
+		const odd: Clip = clip({ asset_id: 'o', mask: mask(), channels: [{ prop: 'scale_y', keys: [{ time: 0, value: 0.5 }, { time: 2, value: 1.5 }] }] });
+		const [o] = layersAt(
+			{ tracks: [{ id: 'v1', kind: 'video', name: 'V1', clips: [odd] }] },
+			[{ ...asset, id: 'o', streams: [{ ...asset.streams[0], width: 1999, height: 1001 }] }],
+			W169,
+			1
+		);
+		const f = maskFrame(o.geometry);
+		const [fx, fy] = o.geometry.stretch!.factor;
+		expect(o.geometry.picture).toEqual([1920, 961]);
+		near(f.cx - f.w / 2, o.box.cx - o.box.w / 2);
+		near(f.cy - f.h / 2, o.box.cy - o.box.h / 2);
+		near(f.cx + f.w / 2, o.box.cx + o.box.w / 2);
+		near(f.cy + f.h / 2, o.box.cy + o.box.h / 2 + fy);
+		near(f.h, 961 * fy);
+		expect(fx).toBe(1);
+		// Keys at 1 throughout draw no stretch: drawn, as an animated transform (refused only where letterboxed).
+		expect(maskRefusal(keyed([1, 1]).clip, [1920, 1080], W169, geometryOf([1920, 1080], [1, 1], W169, tf())!)).toBeNull();
+		expect(maskRefusal(keyed([1, 1]).clip, [1440, 1080], W169, geometryOf([1440, 1080], [1, 1], W169, tf())!)).toBe(MASK_REFUSED_ANIMATED);
 	});
 
 	test('the engine cuts the mask after a stretch that holds still and before one that moves', () => {
@@ -356,17 +374,21 @@ describe('where the handles are refused', () => {
 		expect(stillCut).toBeLessThan(stillMoving);
 	});
 
-	test('the zoom rule is `fit_order`s Uncropped for a clip with a mask, which a stretch never reaches', () => {
+	test('the zoom rule is `fit_order`s Uncropped for a clip with a mask, a held stretch`s too, never a moving one`s', () => {
 		const clipRs = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/model/clip.rs'), 'utf8');
 		const body = /pub fn fit_order\([\s\S]*?\n {4}\}/.exec(clipRs)![0];
-		// A moving stretch is Fitted and a held one reveals as a zoom: both stretched, so refused before the zoom rule.
+		// A moving stretch is Fitted (never the window); a held one reveals as a zoom, which only an overflowing cover does.
 		expect(body).toContain('|| self.zoom_animated() || self.stretch_moves()');
 		expect(body).toContain('let stretched = self.held_stretch()');
+		expect(body).toContain('let reveals = cover_overflows && (');
 		// A mask is picture-relative: an overflowing cover is Fitted, so only a same-shape one held zoomed in is Uncropped.
 		expect(body).toContain('let picture_relative = self.mask.is_some()');
 		expect(body).toContain('if cover_overflows && picture_relative {');
 		const zoomed = clip({ transform: tf({ scale: 1.5, scale_x: 2 }), mask: mask() });
-		expect(maskRefusal(zoomed, [3840, 2160], cover)).toBe(MASK_REFUSED_STRETCHED);
+		expect(maskRefusal(zoomed, [3840, 2160], cover)).toBe(MASK_REFUSED_ZOOMED);
+		expect(maskRefusal(zoomed, [1440, 1080], cover)).toBeNull();
+		const moving = clip({ transform: tf({ scale: 1.5 }), mask: mask(), channels: [{ prop: 'scale_x', keys: [{ time: 0, value: 1 }, { time: 1, value: 2 }] }] });
+		expect(maskRefusal(moving, [3840, 2160], cover)).toBeNull();
 	});
 
 	test('a transform is animated by its keys, the stretch`s included, or a behaviour: `Clip::is_animated`', () => {
