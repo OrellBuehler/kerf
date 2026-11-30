@@ -2146,7 +2146,7 @@ fn lively<'a, I: Iterator<Item = &'a Clip>>(clips: &dyn Fn() -> I, kind: Behavio
 }
 
 /// The families that come from the case's structure rather than from argv text.
-const STRUCTURAL: [&str; 68] = [
+const STRUCTURAL: [&str; 67] = [
     "speed-ramp-hold",
     "speed-ramp-reversed",
     "speed-ramp-tail",
@@ -2196,7 +2196,6 @@ const STRUCTURAL: [&str; 68] = [
     "preview-cover-uncropped",
     "still-cover-uncropped",
     "still-keyed-identity",
-    "still-bound-blur-preview",
     "behavior-sway",
     "behavior-breathe",
     "behavior-spin",
@@ -2514,31 +2513,6 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
                 })
             })
     };
-    // An uncropped still layer with a blur on a canvas narrower than the delivery's: the window keeps the blur's reach
-    // unscaled, as the still runs it (its margin is `8 * s + 3 sigma`, which was `(8 + 3 sigma) * s`).
-    let still_bound_blur = {
-        let fmt = export_format(&rendered, assets, &c.opts);
-        let frame = (fmt.width, fmt.height);
-        // (The still's canvas, as `still_canvas` makes it: a region's is capped at the delivery's width.)
-        let canvas_width = match c.region.map(Region::normalized) {
-            Some(r) => ((f64::from(c.still_width) / r.width).ceil() as u32).min(fmt.width),
-            None => c.still_width,
-        };
-        let narrower = crate::render_plan::still_size(fmt.width, fmt.height, canvas_width).0 < fmt.width;
-        narrower
-            && c.stills.iter().any(|(t, _)| {
-                layers(*t).iter().any(|l| {
-                    let k = l.active.clip;
-                    let picture = if k.reframe_at(l.active.local_time).is_some() || k.is_generated() {
-                        Some(frame)
-                    } else {
-                        picture_size(assets.iter().find(|a| a.id == k.asset_id))
-                    };
-                    let overflows = crate::layer_geometry::cover_overflows(picture, frame, &l.active.transform());
-                    blur_reach(&k.effects) > 0.0 && k.fit_order(fmt.fit, overflows) == FitOrder::Uncropped
-                })
-            })
-    };
     let moving: Vec<usize> = clips()
         .filter_map(|k| k.reframe.as_ref().filter(|r| r.keyframes.len() > 1))
         .map(channels)
@@ -2643,7 +2617,6 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         (cover_uncropped(&flat[2]), "preview-cover-uncropped"),
         (cover_uncropped(&flat[1]), "still-cover-uncropped"),
         (still_keyed_identity, "still-keyed-identity"),
-        (still_bound_blur, "still-bound-blur-preview"),
         // Live behaviours: the kind, written onto the number it moves (the text it leaves in the export), on
         // top of keys, one that moves nothing and so leaves nothing, and in a still and in the stream.
         (

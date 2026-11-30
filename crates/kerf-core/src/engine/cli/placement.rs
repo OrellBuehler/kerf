@@ -442,18 +442,9 @@ pub(super) fn bound_crop(frame: (u32, u32), pan: (f64, f64), rotation: Rotated, 
     format!("crop=w='iw-4*floor(max(0,iw-{nw})/4)':h='ih-4*floor(max(0,ih-{nh})/4)'")
 }
 
-/// The margin, in the delivery frame's pixels, a clip's [`bound_crop`] keeps past what the canvas shows:
-/// [`BOUND_MARGIN`] and what a blur reads past a pixel ([`blur_reach`]).
+/// The margin, in the delivery frame's pixels, a clip's [`bound_crop`] keeps past what the canvas shows: a blur
+/// reads about three sigma past a pixel.
 pub(super) fn bound_margin(effects: &[VideoEffect]) -> f64 {
-    BOUND_MARGIN + blur_reach(effects)
-}
-
-/// The pixels a [`bound_crop`] keeps past what the canvas shows when nothing reads further.
-pub(super) const BOUND_MARGIN: f64 = 8.0;
-
-/// How far past a pixel the clip's blurs read, in the pixels of the picture they run on: about three sigma of the
-/// widest.
-pub(super) fn blur_reach(effects: &[VideoEffect]) -> f64 {
     let sigma = effects
         .iter()
         .filter_map(|e| match e {
@@ -461,7 +452,7 @@ pub(super) fn blur_reach(effects: &[VideoEffect]) -> f64 {
             _ => None,
         })
         .fold(0.0_f64, f64::max);
-    (3.0 * sigma).ceil()
+    8.0 + (3.0 * sigma).ceil()
 }
 
 /// The width and height of the window, centred on the picture, that holds everything a `frame`-sized canvas can show of

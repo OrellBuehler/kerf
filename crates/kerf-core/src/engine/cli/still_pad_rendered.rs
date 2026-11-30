@@ -13,9 +13,9 @@
 //! mask's cut is measured along the middle row. `KERF_STILL_VERBOSE=1` prints every case.
 //!
 //! A title on a track is ordered as a picture of the frame's shape in both (its pictures are drawn at
-//! the frame's size; the still read the size of an asset it has none of). And at a preview's size the
-//! still's window keeps the reach of the blur it runs, the clip's own sigma on its smaller picture: the
-//! bounded still blurs what the whole cover would.
+//! the frame's size; the still read the size of an asset it has none of). And at a preview's size a
+//! blurred, masked cover keeps its mask where the export cuts it, scaled: the window's margin, the blur's
+//! three sigma included, is scaled with the canvas.
 //!
 //! `cargo test -p kerf-core --no-default-features -- --ignored still_pad_rendered`
 //! (`KERF_FFMPEG` / `KERF_FFPROBE` pick the build).
@@ -175,6 +175,18 @@ fn cut(frame: &[u8], (w, h): (u32, u32)) -> Option<(u32, u32)> {
     };
     let first = (0..w).find(|x| lit(*x))?;
     let last = (0..w).rev().find(|x| lit(*x))?;
+    Some((first, last + 1))
+}
+
+/// [`cut`] down the middle column: the first and last-plus-one row where the picture shows.
+fn cut_down(frame: &[u8], (w, h): (u32, u32)) -> Option<(u32, u32)> {
+    let x = w / 2;
+    let lit = |y: u32| {
+        let i = ((y * w + x) * 3) as usize;
+        frame[i..i + 3].iter().any(|v| *v > 64)
+    };
+    let first = (0..h).find(|y| lit(*y))?;
+    let last = (0..h).rev().find(|y| lit(*y))?;
     Some((first, last + 1))
 }
 
@@ -670,86 +682,78 @@ fn a_still_of_a_title_under_cover_is_the_exports_frame() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-/// How far in from the nearest edge of a `size` frame a sample of `a` is more than `levels` off `b` (`None`: none is).
-fn edge_band(a: &[u8], b: &[u8], (w, h): (u32, u32), levels: u8) -> Option<u32> {
-    let mut far = None;
-    for (i, (x, y)) in a.iter().zip(b).enumerate() {
-        if x.abs_diff(*y) > levels {
-            let (px, py) = ((i / 3) as u32 % w, (i / 3) as u32 / w);
-            let d = px.min(py).min(w - 1 - px).min(h - 1 - py);
-            far = Some(far.map_or(d, |f: u32| f.max(d)));
-        }
-    }
-    far
-}
-
-/// Its graph without the window an uncropped cover is bounded by (`crop=w='..':h='..'` and the comma after it): the
-/// whole cover, which the overlay cuts.
-fn without_the_window(graph: &str) -> String {
-    let at = graph.find("crop=w='iw-4*floor(").expect("a bounded cover");
-    let h = at + graph[at..].find(":h='").expect("its height");
-    let end = h + graph[h..].find(")/4)'").expect("its end") + ")/4)'".len();
-    let end = if graph[end..].starts_with(',') { end + 1 } else { end };
-    format!("{}{}", &graph[..at], &graph[end..])
-}
-
-/// At a preview's size the still blurs with the clip's own sigma on its smaller picture, so the window it bounds an uncropped
-/// cover with keeps that whole reach (3 sigma, unscaled; only the 8 px past it scale with the canvas). gblur's single-pass
-/// recursion reads on past three sigma, so even the export's own window leaves the edges of a busy picture blurred a few levels
-/// off the whole cover's (4 levels, up to 33 px in, at the delivery's size, sigma 10): at a preview's size the still is held to
-/// be off in no wider a band than that. With the margin scaled down whole (3 sigma too) it was 37 px at half the width and 49 at
-/// a third.
+/// A blurred Cover clip zoomed in, with a hard mask, at a preview's size: the mask is laid over the window the file lays it
+/// over, every length of that window scaled with the canvas, the blur's margin too, so its cut is the export's scaled to the
+/// still's canvas on both axes (within 2 px; within 1 at half the delivery's width) whatever the sigma. Footage of the frame's
+/// shape at sigma 4 and 10, and a title at sigma 6.
 #[test]
 #[ignore = "needs the ffmpeg binary"]
 #[allow(clippy::print_stderr)]
-fn a_bounded_cover_at_a_previews_size_keeps_the_reach_of_the_blur_the_still_runs() {
-    let dir = scratch("preview-blur");
-    // A busy picture (a clamped edge of a flat one would blur to itself).
-    let path = dir.join("busy.mp4");
-    let made = command(&ffmpeg_bin())
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
-        .arg(format!("testsrc2=size={}x{}:rate=10:duration=4", FRAME.0, FRAME.1))
-        .args(["-c:v", "libx264", "-crf", "0", "-g", "1", "-pix_fmt", "yuv420p"])
-        .arg(&path)
-        .status_bounded()
-        .expect("run ffmpeg");
-    assert!(made.success());
-    let mut same = test_asset(vec![video_stream(FRAME.0, FRAME.1, FPS)]);
-    same.path = path.to_string_lossy().into_owned();
-    same.duration = 4.0;
-    let mut clip = make_clip(same.id, 0.0, 4.0, 0.0);
-    clip.transform.scale = 2.0;
-    clip.effects = vec![VideoEffect::Blur { sigma: 10.0 }];
-    let mut tl = timeline_of(vec![Track {
-        clips: vec![clip],
-        ..Track::new(StreamKind::Video, "V1")
-    }]);
-    tl.format = Some(Delivery::new(FRAME.0, FRAME.1, Fit::Cover));
-    let opts = options(Fit::Cover);
-    let assets = [same];
+fn a_blurred_masked_cover_keeps_its_mask_where_the_export_cuts_it_at_a_previews_size() {
+    let dir = scratch("blurred-mask");
+    let verbose = std::env::var_os("KERF_STILL_VERBOSE").is_some();
     let mut failures = Vec::new();
-    let mut export_band = None;
-    for width in [FRAME.0, FRAME.0 / 2, FRAME.0 / 3] {
-        let size = crate::render_plan::still_size(FRAME.0, FRAME.1, width);
-        let bounded = still_frame(&tl, &assets, &opts, 1.0, size);
-        let whole = still_frame_with(&tl, &assets, &opts, 1.0, size, without_the_window);
-        let (worst, mean) = distance(&bounded, &whole);
-        let band = edge_band(&bounded, &whole, size, 2).unwrap_or(0);
-        if std::env::var_os("KERF_STILL_VERBOSE").is_some() {
-            eprintln!("bounded against whole at {size:?}: worst {worst}, mean {mean:.3}, off by more than 2 up to {band} px in");
+    crate::svg::raster::with_pinned_dir(dir.join("cache").to_str().unwrap(), || {
+        let same = picture(&dir, "same", FRAME, true);
+        for (name, sigma, title) in [
+            ("sigma-4", 4.0, false),
+            ("sigma-10", 10.0, false),
+            ("title-sigma-6", 6.0, true),
+        ] {
+            let mut clip = if title {
+                Clip::title(
+                    crate::model::TitleClip {
+                        name: "Card".into(),
+                        svg: QUADRANTS.into(),
+                        template: None,
+                    },
+                    0.0,
+                    4.0,
+                )
+            } else {
+                make_clip(same.id, 0.0, 4.0, 0.0)
+            };
+            clip.transform.scale = 2.0;
+            clip.effects = vec![VideoEffect::Blur { sigma }];
+            hard_mask(&mut clip);
+            let mut tl = timeline_of(vec![Track {
+                clips: vec![clip],
+                ..Track::new(StreamKind::Video, "V1")
+            }]);
+            tl.format = Some(Delivery::new(FRAME.0, FRAME.1, Fit::Cover));
+            let opts = options(Fit::Cover);
+            let assets = [same.clone()];
+            let exported = export_frame(&tl, &assets, &opts, &dir, name, 10);
+            let (across, down) = (cut(&exported, FRAME).unwrap(), cut_down(&exported, FRAME).unwrap());
+            for width in [FRAME.0 / 2, FRAME.0 / 3] {
+                let size = crate::render_plan::still_size(FRAME.0, FRAME.1, width);
+                let still = still_frame(&tl, &assets, &opts, 1.0, size);
+                let (sx, sy) = (f64::from(size.0) / f64::from(FRAME.0), f64::from(size.1) / f64::from(FRAME.1));
+                let (a, d) = (cut(&still, size).unwrap(), cut_down(&still, size).unwrap());
+                let off = [
+                    f64::from(a.0) - f64::from(across.0) * sx,
+                    f64::from(a.1) - f64::from(across.1) * sx,
+                    f64::from(d.0) - f64::from(down.0) * sy,
+                    f64::from(d.1) - f64::from(down.1) * sy,
+                ];
+                let worst = off.iter().fold(0.0_f64, |m, o| m.max(o.abs()));
+                if verbose {
+                    eprintln!(
+                        "{name:<14} at {size:?}: still cuts {a:?} across, {d:?} down; the export's scaled {:.1}..{:.1}, {:.1}..{:.1}; worst {worst:.1} px",
+                        f64::from(across.0) * sx,
+                        f64::from(across.1) * sx,
+                        f64::from(down.0) * sy,
+                        f64::from(down.1) * sy
+                    );
+                }
+                if worst > 2.0 {
+                    failures.push(format!(
+                        "{name} at {size:?}: the mask's cut is {worst:.1} px off the export's scaled ({off:?})"
+                    ));
+                }
+            }
         }
-        // At the delivery's size the still's window is the export's: what it leaves is the export's own.
-        let Some(allowed) = export_band else {
-            export_band = Some(band);
-            continue;
-        };
-        if band > allowed {
-            failures.push(format!(
-                "at {size:?} the bounded still is off the whole cover's up to {band} px in ({worst} levels, mean {mean:.3}), where the export's \
-                 window leaves {allowed}"
-            ));
-        }
-    }
+    });
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }

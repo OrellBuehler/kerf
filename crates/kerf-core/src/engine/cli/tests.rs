@@ -8535,13 +8535,12 @@ fn the_still_bounds_an_uncropped_cover_with_the_exports_window_on_its_canvas() {
     assert!(export.contains(&fitted), "{export}");
     let still = still_graph_of(&tl, &assets, &opts, 1.0, 1920);
     assert!(still.contains(&fitted), "{still}");
-    // At half the size the window is half the export's, its 8 px margin too, but the blur's 3 sigma is the still's own:
-    // it blurs with the clip's sigma on its smaller picture (960 + 2 * (4 + 12), 540 + 2 * (4 + 12)).
+    // At half the size the window is half the export's, margin and all, so the mask is laid over the same part of the
+    // picture (the still's blur is the clip's own sigma: a band at the canvas edge, `engine-cli.md`, "Known differences left").
     let half = still_graph_of(&tl, &assets, &opts, 1.0, 960);
-    assert!(half.contains(",gblur=sigma=4,"), "{half}");
     assert!(
         half.contains(
-            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-992)/4)':h='ih-4*floor(max(0,ih-572)/4)',"
+            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-980)/4)':h='ih-4*floor(max(0,ih-560)/4)',"
         ),
         "{half}"
     );
