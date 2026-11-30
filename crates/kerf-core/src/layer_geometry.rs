@@ -291,10 +291,10 @@ pub struct Placement {
     /// in the placement, a sub-pixel `perspective` on a canvas-sized frame ([`Placed`]).
     pub placed: Option<Placed>,
     /// The order the clip's chain fits and zooms its picture in ([`Clip::fit_order`](crate::model::Clip::fit_order)):
-    /// `Fitted`, every caller's but the Preview's for a stretched clip, is fit then zoom; `Folded` and `Uncropped` take
+    /// `Fitted` (the plan's; the Preview passes every clip's own) is fit then zoom; `Folded` and `Uncropped` take
     /// the zoom in the fit's own `scale` (`fit_scale`), Cover not cut to the frame, a held stretch a stage of its own
-    /// after it. (The export cuts an `Uncropped` picture to what its frames can show, `bound_crop`, which moves its
-    /// overlay's rounding where the picture is wider than that window; the scrubbed still, which this is, does not.)
+    /// after it. (The export cuts an `Uncropped` picture to what its frames can show, `bound_crop`, which moves nothing
+    /// for an upright picture and up to about 2 px for a turned one; the scrubbed still, which this is, does not.)
     pub order: FitOrder,
     /// `Some` for a clip whose stretch moves ([`Clip::stretch_moves`](crate::model::Clip::stretch_moves)): what bounds
     /// the frame it is drawn on. The sampled transform's stretch and zoom are then drawn there, after the mask and
@@ -1966,6 +1966,32 @@ mod tests {
         assert_eq!((g.picture, s.frame, s.size), ((360, 203), (364, 410), (360.0, 202.0 * 1.6)));
         let (b, m) = (g.picture_box(), g.mask_box());
         assert!((m.cy - b.cy - 0.8).abs() < 1e-9 && (m.h - 203.0 * 1.6).abs() < 1e-9 && m.cx == b.cx);
+        // An odd width (101x180): the last column is covered, so the drawn picture is 100 columns wide and the mask's
+        // frame the whole 101, half a column (times the factor) to the right; turned, along the picture's own axis.
+        let narrow = Transform { scale_x: 1.3, ..t() };
+        let g = stretched(
+            (180, 320),
+            (320, 180),
+            Fit::Contain,
+            &narrow,
+            ordered(FitOrder::Fitted, frame(&[2.6], &[], (328, 188))),
+        );
+        let (b, m) = (g.picture_box(), g.mask_box());
+        assert_eq!((g.picture, b.w), ((101, 180), 130.0));
+        assert!((m.cx - b.cx - 0.65).abs() < 1e-9 && (m.w - 131.3).abs() < 1e-9 && m.cy == b.cy && m.h == b.h);
+        let turned = Transform {
+            rotation: 90.0,
+            ..narrow
+        };
+        let g = stretched(
+            (180, 320),
+            (320, 180),
+            Fit::Contain,
+            &turned,
+            ordered(FitOrder::Fitted, frame(&[2.6], &[], (188, 328))),
+        );
+        let (b, m) = (g.picture_box(), g.mask_box());
+        assert!((m.cy - b.cy - 0.65).abs() < 1e-9 && (m.cx - b.cx).abs() < 1e-9, "{b:?} {m:?}");
     }
 
     /// The frame grows only on an axis whose factors' product passes 1, and only to the cap; a factor of one is left out.

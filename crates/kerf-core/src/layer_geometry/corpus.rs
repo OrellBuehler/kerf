@@ -336,6 +336,7 @@ fn random(rng: &mut Rng) -> Case {
 
 /// How many stretched cases the second generator appends, and how many clips pin the moving stretch's frame.
 const STRETCHED_CASES: usize = 240;
+const ORDERED_CASES: usize = 160;
 const STRETCH_FRAME_CASES: usize = 160;
 
 /// The window a `w`x`h` canvas shows of an unmoved, unturned picture (`window_need`), for the hand-made frames.
@@ -665,6 +666,29 @@ fn stretched_by_hand() -> Vec<Case> {
             fitted,
             frame(&[1.25, 1.3], &[1.1], cap(640, 360)),
         ),
+        // A picture of odd width (101x180): its last column under the frame's margin, its mask's frame past it.
+        c(
+            (180, 320),
+            (320, 180),
+            Fit::Contain,
+            Transform { scale_x: 1.3, ..t() },
+            fitted,
+            frame(&[2.6], &[], cap(320, 180)),
+        ),
+        c(
+            (180, 320),
+            (320, 180),
+            Fit::Contain,
+            Transform {
+                scale: 0.8,
+                scale_x: 1.9,
+                rotation: 30.0,
+                pos_y: 0.05,
+                ..t()
+            },
+            fitted,
+            frame(&[0.8, 2.6], &[0.8], (330, 250)),
+        ),
     ]
 }
 
@@ -700,6 +724,22 @@ fn random_stretched(rng: &mut Rng) -> Case {
         let cap = (reach(rng, c.canvas.0), reach(rng, c.canvas.1));
         c.placement.stretch = Some(StretchFrame { most, cap });
         c.placement.order = FitOrder::Fitted;
+    }
+    c
+}
+
+/// A random case with no stretch in a fit order that takes the zoom: the first generator's picture, canvas, pose, grid
+/// and placement, `Uncropped` under Cover and `Folded` (zoomed in) under Contain or a blurred fill.
+fn random_ordered(rng: &mut Rng) -> Case {
+    let mut c = random(rng);
+    if rng.below(5) == 0 && c.fit == Fit::Contain {
+        c.fit = Fit::Blur;
+    }
+    if c.fit == Fit::Cover {
+        c.placement.order = FitOrder::Uncropped;
+    } else {
+        c.tf.scale = rng.pick(&[1.25, 1.7, 2.5, 1.0001, 3.3]);
+        c.placement.order = FitOrder::Folded;
     }
     c
 }
@@ -795,15 +835,29 @@ fn stretch_frames() -> Value {
     json!(cases)
 }
 
-fn answer(c: &Case) -> Value {
-    let got = match c.sub {
+fn resolved(c: &Case) -> Result<LayerGeometry, GeometryError> {
+    match c.sub {
         Some(sub) => LayerGeometry::resolve_with(c.src, c.canvas, c.fit, &c.tf, sub, c.placement),
         None => LayerGeometry::resolve_any_grid_with(c.src, c.canvas, c.fit, &c.tf, c.placement),
-    };
-    match got {
+    }
+}
+
+fn answer(c: &Case) -> Value {
+    match resolved(c) {
         Ok(g) => json!({ "ok": geometry(&g) }),
         Err(e) => json!({ "err": e.0 }),
     }
+}
+
+fn picture_box_json(b: PictureBox) -> Value {
+    json!({ "cx": b.cx, "cy": b.cy, "w": b.w, "h": b.h, "angle": b.angle })
+}
+
+/// Whether a case is one the Preview's placement makes beyond the plain still (a stretch, a fit order): its boxes are
+/// written too, so the port's `pictureBox` / `maskFrame` are held to [`LayerGeometry::picture_box`] / `mask_box`. (The
+/// cases before them stay as they were.)
+fn writes_boxes(c: &Case) -> bool {
+    c.placement.order != FitOrder::Fitted || c.placement.stretch.is_some() || c.tf.is_stretched()
 }
 
 const PIX_FMTS: [&str; 22] = [
@@ -847,6 +901,9 @@ fn corpus() -> Value {
     cases.extend(stretched_by_hand());
     let mut rng = Rng(0x0073_7472_6574_6368);
     cases.extend((0..STRETCHED_CASES).map(|_| random_stretched(&mut rng)));
+    // The fit orders without a stretch (the Preview places every clip in its own), from a third generator.
+    let mut rng = Rng(0x006f_7264_6572_6564);
+    cases.extend((0..ORDERED_CASES).map(|_| random_ordered(&mut rng)));
     json!({
         "about": "Written by kerf-core (layer_geometry/corpus.rs); replayed by layer-geometry.test.ts. Regenerate: KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- layer_geometry_corpus",
         "cases": cases.iter().map(|c| {
@@ -866,6 +923,9 @@ fn corpus() -> Value {
             }
             if let Some(f) = &c.placement.stretch {
                 v["stretch"] = frame_json(f);
+            }
+            if let (true, Ok(g)) = (writes_boxes(c), resolved(c)) {
+                v["boxes"] = json!({ "picture": picture_box_json(g.picture_box()), "mask": picture_box_json(g.mask_box()) });
             }
             v
         }).collect::<Vec<_>>(),
@@ -907,6 +967,13 @@ fn the_corpus_has_answers_of_every_kind() {
     assert!(count(&|x| !x["expect"]["ok"]["stretch"].is_null() && !x["expect"]["ok"]["rotation"].is_null()) >= 15);
     assert!(count(&|x| !x["expect"]["ok"]["stretch"].is_null() && !x["keyed"].is_null()) >= 10);
     assert!(c["stretch_frames"].as_array().expect("frames").len() == STRETCH_FRAME_CASES);
+    // The fit orders with no stretch, and the boxes of every case the Preview places beyond the plain still, an odd
+    // picture's (whose mask frame reaches past the drawn box) included.
+    assert!(count(&|x| ok(x) && x.get("order").is_some() && !held(x) && x.get("stretch").is_none()) >= 100);
+    assert!(count(&|x| x.get("boxes").is_some()) >= 350);
+    let odd = |x: &Value, i: usize| x["expect"]["ok"]["picture"][i].as_u64().is_some_and(|v| v % 2 == 1);
+    assert!(count(&|x| !x["expect"]["ok"]["stretch"].is_null() && odd(x, 0)) >= 2);
+    assert!(count(&|x| !x["expect"]["ok"]["stretch"].is_null() && odd(x, 1)) >= 2);
     assert!(count(&|x| x["expect"].get("err").is_some()) >= 5);
     assert!(count(&|x| x["expect"]["ok"]["matte"] == true) >= 3);
     assert!(count(&|x| !x["expect"]["ok"]["rotation"].is_null() && x["expect"].get("ok").is_some()) >= 40);
