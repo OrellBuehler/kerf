@@ -157,11 +157,11 @@
 //! export's form now, bounded; cases 714 and 3808 are keyed clips under Cover at the identity pose, now in their
 //! uncropped order) and `still-stretch-cover-uncropped` (27: a held stretch between the cover and the window),
 //! each of them moved; no export, preview or parts digest moved (`KERF_GOLDEN_CASES` before / after).
-//! Then a title's picture read as the frame's (it has no asset) and the window keeping the still's own blur reach
-//! unscaled (`8 * s + 3 sigma`) re-blessed `still.txt` alone again: 46 cases moved, the 43 of the structural
-//! `still-bound-blur-preview` (all of it: an uncropped layer with a blur on a canvas narrower than the delivery's)
-//! and three titles zoomed out under Cover (6901, 7093, 7195: no longer uncropped; their argv dumped before and
-//! after, too few such cases for a family of their own).
+//! Then a title's picture read as the frame's (it has no asset) re-blessed `still.txt` alone again: against that
+//! state only three cases moved, titles zoomed out under Cover (6901, 7093, 7195: no longer uncropped; their argv
+//! dumped before and after, too few such cases for a family of their own). (A window keeping the still's blur reach
+//! unscaled moved 43 more, a structural `still-bound-blur-preview`, and was reverted with its family: it moved a
+//! blurred clip's mask at a preview's size.)
 //!
 //! **The export in parts has a file of its own** (`golden/parts.txt`, [`the_parts_argv_builders_produce_the_golden_digests`]):
 //! every case is planned with `segments::plan_export` under [`PARTS_LIMITS`] and the argv of every part and of the last pass is
