@@ -747,6 +747,10 @@
 	const canvas = $derived(renderCanvas(editor.timeline, editor.assets));
 	const canvasRect = $derived(containRect(canvas.width / canvas.height, aspect));
 	const shapes = $derived(empty || ui.playing || streaming ? [] : shapeGuides(canvas, formatsFor(ui.deliverShapes)));
+	/** The line each window is drawn in (and its label shows a sample of), in the order the windows come. */
+	const GUIDE_LINES = ['dashed', 'dotted', 'solid'] as const;
+	/** The HUD's height as drawn (its chips wrap onto more rows in a narrow pane): the shape labels start under it. */
+	let hudHeight = $state(19);
 
 	// "Playhead is outside <clip> — Go to clip" (`off-playhead.ts` says when): the Preview shows the frame under the
 	// playhead, and a look put on a clip it is not on changes nothing to be seen. Pressing it puts the playhead on the clip.
@@ -1599,26 +1603,31 @@
 				{/if}
 				{#if shapes.length}
 					<!-- Each shape the export will also write: the window of it a Fill & crop file keeps of a shot filling the
-					     frame (centred; smart crop moves it per shot, and titles are laid out again for it), or a label that a Fit
-					     file keeps the whole frame. A guide, not a crop. The labels sit under the HUD's top row, a step each. -->
+					     frame (centred; smart crop moves it per shot, and titles are laid out again for it), or only a label for a
+					     Fit file, which keeps the whole frame. A guide, not a crop. The labels are one column at the top right,
+					     under the HUD as it is measured (its chips wrap), each window's carrying a sample of its line. -->
 					<div
 						data-shape-guides
 						aria-hidden="true"
 						style="position:absolute;left:{canvasRect.left}%;top:{canvasRect.top}%;width:{canvasRect.width}%;height:{canvasRect.height}%;pointer-events:none"
 					>
-						{#each shapes as g, i (g.id)}
-							{#if g.window}
-								<div
-									data-shape-guide={g.id}
-									style="position:absolute;left:{g.window.left * 100}%;top:{g.window.top * 100}%;width:{g.window.width * 100}%;height:{g.window.height * 100}%;box-sizing:border-box;border:1px dashed color-mix(in srgb,var(--text-on-video) 75%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--scrim) 30%,transparent)"
-								>
-									<span class="hud" style="position:absolute;left:4px;top:{34 + i * 23}px;font-family:var(--font-mono)">{g.label}</span>
-								</div>
-							{:else}
-								<span data-shape-guide={g.id} data-whole class="hud" style="position:absolute;right:12px;top:{34 + i * 23}px;font-family:var(--font-mono)"
-									>{g.label}</span
-								>
-							{/if}
+						{#each shapes.filter((g) => g.window) as g, i (g.id)}
+							<div
+								data-shape-guide={g.id}
+								style="position:absolute;left:{g.window!.left * 100}%;top:{g.window!.top * 100}%;width:{g.window!.width * 100}%;height:{g.window!.height * 100}%;box-sizing:border-box;border:1px {GUIDE_LINES[i % GUIDE_LINES.length]} color-mix(in srgb,var(--text-on-video) 75%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--scrim) 30%,transparent)"
+							></div>
+						{/each}
+					</div>
+					<div
+						data-shape-labels
+						aria-hidden="true"
+						style="position:absolute;right:12px;top:{10 + hudHeight + 6}px;display:flex;flex-direction:column;align-items:flex-end;gap:4px;pointer-events:none"
+					>
+						{#each shapes as g (g.id)}
+							{@const line = g.window ? GUIDE_LINES[shapes.filter((x) => x.window).indexOf(g) % GUIDE_LINES.length] : null}
+							<span data-shape-label={g.id} data-whole={g.window ? undefined : ''} class="hud" style="font-family:var(--font-mono)"
+								>{#if line}<i class="line" style="border-top-style:{line}"></i>{/if}{g.label}</span
+							>
 						{/each}
 					</div>
 				{/if}
@@ -1767,6 +1776,7 @@
 				     on-video text colour, never bare text on the picture (a snow scene or the Light theme's pale
 				     placeholder swallowed it), and the timecode is the transport's, not a second copy here. -->
 				<div
+					bind:clientHeight={hudHeight}
 					style="position:absolute;left:12px;right:12px;top:10px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;pointer-events:none"
 				>
 					<div style="display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-width:62%">
@@ -1910,6 +1920,13 @@
 	}
 	.edit-note[data-refused] {
 		box-shadow: inset 0 0 0 1.5px var(--orange-500);
+	}
+	/* A sample of the line a shape guide's window is drawn in, in its label. */
+	.hud .line {
+		flex: none;
+		width: 14px;
+		border-top-width: 1.5px;
+		border-top-color: var(--text-on-video);
 	}
 	.hud .dot {
 		flex: none;
