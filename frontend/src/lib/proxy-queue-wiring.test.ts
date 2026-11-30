@@ -111,7 +111,9 @@ describe('the buttons', () => {
 	test('no other button is destructive: a row’s Cancel is an icon button that names its proxy', () => {
 		expect(panel.match(/variant="destructive"/g)?.length).toBe(1);
 		expect(panel).toContain('aria-label="Cancel the proxy of {row.name}"');
-		expect(panel).toContain('aria-label="Build the proxy of {row.name} next"');
+		// Its name begins with the words it shows where the row has room for them.
+		expect(panel).toContain('aria-label="Build next: the proxy of {row.name}"');
+		expect(panel).toContain('<span class="next-label">Build next</span>');
 		expect(panel).toContain('aria-label="Rebuild the proxy of {f.name}"');
 	});
 
@@ -133,9 +135,11 @@ describe('the buttons', () => {
 	test('a busy row is `pending` (it keeps focus), and only a real reason disables a button', () => {
 		expect(panel).toContain('pending={proxyQueue.busy.has(row.id)}');
 		expect(panel).toContain('pending={proxyQueue.working}');
-		// Cancel all with nothing queued (a paused, empty queue); Pause and Cancel all are not drawn when there is nothing to steer.
-		expect(panel.match(/disabled=\{/g)?.length).toBe(1);
+		// Nothing is greyed out: Pause and Cancel all are not drawn when there is nothing to steer, Cancel all not when there is
+		// nothing to cancel (a paused, empty queue keeps Resume).
+		expect(panel).not.toMatch(/disabled=\{/);
 		expect(panel).toContain('{#if queue && (jobs > 0 || queue.paused)}');
+		expect(panel).toMatch(/\{#if jobs > 0\}\s*<Btn[^>]*?data-testid="proxy-queue-cancel-all"|\{#if jobs > 0\}\s*<Btn\s[\s\S]*?data-testid="proxy-queue-cancel-all"/);
 	});
 });
 

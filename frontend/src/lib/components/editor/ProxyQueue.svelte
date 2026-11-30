@@ -114,7 +114,7 @@
 		const copy = cancelProxyQueueCopy(jobs);
 		if (!(await confirmAction(copy.message, copy.title, copy))) return;
 		await run(() => proxyQueue.cancelAll());
-		// The button is off with nothing left to cancel, and a button that goes off drops focus: keep it in the panel.
+		// With nothing left to cancel the button goes, and the focus with it: keep it in the panel.
 		if (keyboard) {
 			await tick();
 			root?.focus();
@@ -128,10 +128,11 @@
 	<header class="head">
 		<div class="count">
 			<span class="n" data-testid="proxy-queue-count">{summary.count}</span>
-			{#if queue}<span class="pipeline" data-testid="proxy-queue-pipeline" use:tip={pipelineHint(queue.pipeline)}>· {pipelineLine(queue.pipeline)}</span>{/if}
+			{#if queue && jobs > 0}<span class="pipeline" data-testid="proxy-queue-pipeline" use:tip={pipelineHint(queue.pipeline)}>· {pipelineLine(queue.pipeline)}</span>{/if}
 		</div>
 		{#if summary.time}<div class="time" data-testid="proxy-queue-time">{summary.time}</div>{/if}
-		<!-- Nothing queued and nothing paused, there is nothing to steer: the buttons go rather than sit greyed out. -->
+		<!-- Nothing queued and nothing paused, there is nothing to steer: the buttons go rather than sit greyed out (paused and
+		     empty, Resume stays and Cancel all, with nothing to cancel, goes). -->
 		{#if queue && (jobs > 0 || queue.paused)}
 			<div class="actions">
 				<Btn
@@ -143,18 +144,19 @@
 					data-testid="proxy-queue-pause"
 					onclick={pause}>{queue.paused ? 'Resume' : 'Pause'}</Btn
 				>
-				<Btn
-					size="sm"
-					variant="destructive"
-					data-quiet
-					icon="x"
-					iconSize={13}
-					pending={proxyQueue.working}
-					disabled={jobs === 0}
-					title={jobs === 0 ? 'Nothing is queued' : 'Stop building and forget every proxy in the queue'}
-					data-testid="proxy-queue-cancel-all"
-					onclick={cancelAll}>Cancel all</Btn
-				>
+				{#if jobs > 0}
+					<Btn
+						size="sm"
+						variant="destructive"
+						data-quiet
+						icon="x"
+						iconSize={13}
+						pending={proxyQueue.working}
+						title="Stop building and forget every proxy in the queue"
+						data-testid="proxy-queue-cancel-all"
+						onclick={cancelAll}>Cancel all</Btn
+					>
+				{/if}
 			</div>
 		{/if}
 		<div class="status" role="status">
@@ -201,13 +203,18 @@
 						</div>
 						<div class="acts">
 							{#if row.canPrioritize}
-								<IconBtn
-									size={24}
+								<!-- Says what it does where the row has room for it; a narrow panel keeps the glyph and its tooltip. -->
+								<Btn
+									size="sm"
+									variant="ghost"
+									class="next"
+									icon="arrow-up-to-line"
+									iconSize={13}
 									title={{ text: 'Build next', detail: 'Moves it to the front of the proxies that are waiting.' }}
-									aria-label="Build the proxy of {row.name} next"
+									aria-label="Build next: the proxy of {row.name}"
 									pending={proxyQueue.busy.has(row.id)}
 									data-testid="proxy-row-next"
-									onclick={(e: MouseEvent) => build(e, row.id)}><Icon n="arrow-up-to-line" s={13} /></IconBtn
+									onclick={(e: MouseEvent) => build(e, row.id)}><span class="next-label">Build next</span></Btn
 								>
 							{/if}
 							<IconBtn
@@ -439,10 +446,11 @@
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
-	/* Room for both buttons whether the row has one or two, so the times above them line up down the list. */
+	/* Room for both buttons whether the row has one or two, so the times above them line up down the list: Build next with
+	   its words and Cancel where the panel has room for them, the two glyphs where it has not. */
 	.acts {
 		box-sizing: border-box;
-		width: 52px;
+		width: 116px;
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
@@ -450,6 +458,22 @@
 	}
 	.failed .acts {
 		width: auto;
+	}
+	.acts :global(.k-btn.next) {
+		padding: 0 7px;
+	}
+	@container pq (max-width: 359.98px) {
+		.acts {
+			width: 52px;
+		}
+		.next-label {
+			display: none;
+		}
+		.acts :global(.k-btn.next) {
+			width: 24px;
+			height: 24px;
+			padding: 0;
+		}
 	}
 	.more {
 		display: flex;
