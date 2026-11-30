@@ -185,12 +185,15 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   chip (`say why they are off when nothing`).
 - Looks on a selection: a look is colour numbers + grade + video effects (never sound); a chip, Reset, a tile, Paste look or a
   saved look goes on every picture selected (`lookTargets` = `clipBlocks`' rule) as ONE `editor.applyEdits` revision writing only
-  what differs, nothing for a clip that has it; a chip is lit when every target has it; Reset = neutral colour and no grade,
-  effects stay. A LUT file a clip lacks cannot ride a batch (`apply_edits` refuses `lut_path`): the rest goes on and a warning
-  says the LUT was left. Copy / Paste look (clip menu `Look ›`, Inspector Color head, `edit.copyLook` / `edit.pasteLook` ⌘⌥C /
-  ⌘⌥V) copy a value (`ui.lookClipboard`); audio effects have their own pair in `Audio ›` (`ui.audioFxClipboard`). Saved looks are
-  `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40, names tidied, ≤ 24, not a built-in's), read once and
-  written through like the workspaces; Save look names in place, a chip's menu renames / deletes (Undo on the toast)
+  what differs, nothing for a clip that has it; more ops than `MAX_EDITS` is refused first in words (`planTooBig`); a chip is lit
+  when every target has it; Reset = the colour numbers only (as *Reset color*; grade, LUT, effects stay). A LUT file a clip lacks
+  cannot ride a batch (`apply_edits` refuses `lut_path`): the rest goes on and one warning names the file instead of the success
+  line (`lutNotice`). Copy / Paste look (clip menu `Look ›`, Inspector Color head, `edit.copyLook` / `edit.pasteLook` ⌘⌥C / ⌘⌥V)
+  copy a value (`ui.lookClipboard`; a copy works during a proposal preview, pastes are held); audio effects have their own pair in
+  `Audio ›` (`ui.audioFxClipboard`). Saved looks are `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40 looks,
+  ≤ 32 effects, bad chroma colours dropped, names tidied, ≤ 24, not a built-in's), read once and written through like the
+  workspaces; saved chips are `pending`, never natively disabled, so their menu (Rename / Delete, Undo on the toast) stays
+  reachable. `ui.lookOffPlayhead` / `selectionOffPlayhead` / `goToClip` are for the canvas package's Preview chip
   (`**Looks on a selection**`).
 - A tile brings an open Inspector to the front of its group (`workspace.surface`: never when it shares the library's group,
   never raising a window) and the reveal scrolls to the added effect's row (`data-fx-row`) (`not only its section`).

@@ -318,9 +318,12 @@ under the playhead (a look put on another clip than the one under it showed noth
 selection of a clip the playhead is not on — a click that never became a drag, a right-click that selects it, Enter / Space on a
 focused clip, the select keys (`selectTo`) — **parks the playhead on the clip's first frame** (`parkPlayheadOn` in `ops.ts` over the
 pure `playhead-park.ts`: `parkTime`, `playheadInside` from the first frame up to, not including, the end; `ui.goToClip` seeks
-`{ snap: 'up' }`). A playhead already on the clip stays; a modifier click (a selection gesture), a marquee and the press that starts a
-drag never park; a saved workspace reads as Edit and does not; Settings › Editing's *Move the playhead to the clip you select in
-Color and Motion* (`Settings.editing.park_playhead`, on by default) turns it off. The ruler
+`{ snap: 'up' }`), and so does entering Color or Motion with a clip selected (an effect on `workspace.shown` in `+page.svelte`). An
+Alt-click parks: it is a plain selection of the clip without its linked partners, not a selection gesture. A playhead already on the
+clip stays; **never while playing** (a selection must not jump the play); a Ctrl / Cmd or Shift click (which toggles or extends the
+selection), a marquee and the press that starts a drag never park; a saved workspace reads as Edit and does not; Settings ›
+Editing's *Move the playhead to the clip you select in Color and Motion* (`Settings.editing.park_playhead`, on by default) turns it
+off. The ruler
 (and the scrub bar, the minimap) seek. A click on empty lane space that has a selection to clear clears it and does not seek;
 with nothing selected it seeks. **The playhead is on a frame**: `ui.seek` rounds to the *nearest* frame of the cut (`frames.ts`
 `seekTime`; the end of the cut stays exactly the end), so a scrub or a click lands on `k / fps`, and

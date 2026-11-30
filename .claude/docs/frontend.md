@@ -866,29 +866,43 @@ library colour chip, Reset, an effect tile, Paste look, a saved look — goes on
 the Inspector's `clipBlocks` rule, so the sound half of a linked pair is left out and a title is in) as **one** `editor.applyEdits`
 revision named for what it did (`Look Cool (3 clips)`, `Paste look (2 clips)`); each op writes only what differs (`set_color` with
 all five numbers, `set_grade` with the parts that differ — `{}` clears curves or wheels, `""` removes a LUT —, the whole chain), and a
-clip that already has it gets nothing, so a click that changes nothing writes nothing. A library chip is lit when *every* clip it
-would go on has it. Reset is the ungraded picture: neutral numbers and no curves, wheels or LUT; the effects stay (each has its own
-×), and Reset is off while there is nothing to reset. **A LUT file is the one thing a batch cannot carry**: `apply_edits` refuses a
+clip that already has it gets nothing, so a click that changes nothing writes nothing. A plan of more ops than one batch takes
+(`MAX_EDITS`, 300; a look is up to three a clip) is refused before anything is asked, in words that say how many of the clips one
+change takes (`planTooBig`), never the backend's "`ops` lists 360 edits". The line over the chips says how many clips a look goes
+on and, when part of the selection cannot take one, of how many selected (`selectionLine`: "3 of the 4 selected clips have a
+picture"; the Audio tab says it for sound). A library chip is lit when *every* clip it would go on has it. **Reset is the colour
+numbers only**, back to neutral on every picture selected as one revision — what the Inspector's *Reset color* is: curves, wheels,
+a LUT file (costly to choose again) and the effects stay, each with its own way off; Reset is off while the numbers are neutral.
+**A LUT file is the one thing a batch cannot carry**: `apply_edits` refuses a
 `lut_path` because the file is read and checked before an edit takes the project. A pasted or saved look whose LUT a clip does not
-already have puts the rest on and says, as a warning, that the LUT was left (the same LUT file only moves its intensity). Lifting
+already have puts the rest on and says so in one warning *in place of* the success line (with its Undo; `lutNotice`): the file by
+name, one clip or several, and that a clip with a LUT of its own keeps it (the same LUT file only moves its intensity). Lifting
 that needs the GUI's `apply_edits` command to read the LUT files its ops name before it takes the lock (as `set_grade` does) and then
 admit them — an app-level change, not a kerf-core op. A clip whose colour numbers are keyed is named after the edit (its keys, not a
-look's static numbers, decide its colour). **Copy look / Paste look** (clip menu's *Look* group, the Inspector's Color section
+look's static numbers, decide its colour), and a look copied or saved from one says its colour keys are not part of it.
+**Copy look / Paste look** (clip menu's *Look* group, the Inspector's Color section
 head, `edit.copyLook` ⌘⌥C / Ctrl+Alt+C and `edit.pasteLook` ⌘⌥V / Ctrl+Alt+V, as Premiere's Paste Attributes and Final Cut's Paste
 Effects): the copy is a value (`ui.lookClipboard`), taken when copied — an edit of the source afterwards is not pasted, and it
-outlives the clip and the project; Paste says how many clips it goes on and is off with the reason when nothing is held, nothing
+outlives the clip and the project; a copy only reads, so it works on a proposal on screen too (the pastes are held, `heldForPreview`
+in `look-menu.ts`); Paste says how many clips it goes on and is off with the reason when nothing is held, nothing
 selected has a picture, or every target has it already. **Audio effects have their own pair** (*Copy audio effects* / *Paste audio
 effects*, the end of the clip menu's *Audio* group, `ui.audioFxClipboard`): pasting a look onto footage must not change what it
 sounds like; a paste replaces each sound clip's chain. **Saved looks** are chips after the five (`settings.looks`, the opaque
 `Settings.looks` = `{ version: 1, looks: [{ id, name, color, grade, effects }] }`, read once and written through one write at a time
 like the workspaces; `parseUserLooks` reads it field by field: a bad look costs only itself, numbers held to the engine's ranges,
-unknown effects dropped, at most 40, names tidied as a workspace's, ≤ 24 characters, never a built-in look's or another's). *Save
-look* (a ghost `Btn` after the chips, off with the reason: no picture selected, that look saved already, the room) keeps the
+unknown effects dropped, a chroma key whose colour the engine would refuse dropped (`validColor`, else the whole apply would fail),
+at most 32 effects a look and 40 looks, names tidied as a workspace's, ≤ 24 characters, never a built-in look's or another's). A
+saved chip is never natively disabled (`pending` instead): a disabled control may get no events in WebKit, and its menu must stay
+reachable with nothing selected; its tooltip always ends in the right-click hint. *Save
+look* (a ghost `Btn` after the chips, off with the reason: no picture selected, that look saved already, more than 32 effects, the
+room) keeps the
 selection's look as `Look N` and opens its name in place (selected, Enter names it, Escape keeps `Look N`, blur names it; a name that
 cannot be used is said and Enter keeps the field open); a saved chip's right-click is Apply / Rename / Delete, Delete with an Undo
-on its toast that puts it back where it was. A look put on clips none of which the playhead is on sets `ui.lookOffPlayhead`
-(`{clipIds, epoch}`) for the Preview's planned "the playhead is outside it — Go to clip" chip (`ui.goToClip`,
-`ui.selectionOffPlayhead`). An effect added from a tile brings an open Inspector to the front of its group (`workspace.surface`: a
+on its toast that puts it back where it was. A chip click says nothing when all went on (the chip lights). **For the canvas package's
+Preview chip** ("the playhead is outside it — Go to clip", `Preview.svelte`, not built yet): a look put on clips none of which the
+playhead is on sets `ui.lookOffPlayhead` (`{clipIds, epoch}`, `null` when one is under it), `ui.selectionOffPlayhead` is the selected
+clip while the playhead is off it, and `ui.goToClip(id)` seeks its first frame; `look-ops.test.ts` holds all three. An effect added
+from a tile brings an open Inspector to the front of its group (`workspace.surface`: a
 closed one is not opened, a window of its own is not raised, and nothing happens when the Inspector is a tab of the library's own
 group, which it would hide), and the Inspector's reveal scrolls to the effect's own row (`data-fx-row`), not only its section.
 Everything is styled with the CSS-variable tokens directly (inline `style`), not Tailwind
