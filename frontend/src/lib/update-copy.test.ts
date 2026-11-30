@@ -111,6 +111,8 @@ describe('the dialog holds still', () => {
 		expect(dialog).not.toMatch(/\.offsetHeight/);
 		expect(dialog).toContain("const bodyMin = $derived(u.update ? `max(${BODY_MIN_PX}px,${floor}px)` : '0');");
 		expect(dialog).toContain('min-height:{bodyMin}');
+		// The floor rises only while an update is on offer, so a tall failed check leaves nothing behind.
+		expect(dialog).toMatch(/if \(!u\.update\) return;\s*const h = entries/);
 	});
 
 	test('the warnings are icons, not a typed glyph', () => {

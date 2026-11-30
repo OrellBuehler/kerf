@@ -65,6 +65,8 @@
 		const el = body;
 		if (!el) return;
 		const ro = new ResizeObserver((entries) => {
+			// Only while an update is on offer: a tall failed check would otherwise leave an empty tall body after Check again.
+			if (!u.update) return;
 			const h = entries.at(-1)?.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height;
 			if (h > floor) floor = h;
 		});
