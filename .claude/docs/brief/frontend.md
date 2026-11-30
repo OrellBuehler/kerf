@@ -198,7 +198,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - The Preview's off-playhead chip ("Playhead is outside broll.mp4 · Go to clip", `off-playhead.ts`) shows in Color / Motion
   while the selected picture is off the playhead, and in every workspace only after a look landed off it (`ui.lookOffPlayhead`)
   until the playhead is on one of its clips, the selection left them or it was pressed (that epoch kept past the panel's rebuild);
-  a selection alone never shows it in Edit; pressing it `ui.goToClip`s and blurs (`The Preview's off-playhead chip`).
+  a selection alone never shows it in Edit; never while playing; pressing it `ui.goToClip`s and blurs
+  (`The Preview's off-playhead chip`).
 - A tile brings an open Inspector to the front of its group (`workspace.surface`: never when it shares the library's group,
   never raising a window) and the reveal scrolls to the added effect's row (`data-fx-row`) (`not only its section`).
 - One place per action: the Inspector tunes and creates nothing (its Color head's Copy / Paste look carry a look, none of the
@@ -587,10 +588,14 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `inkBox` with `FALLBACK_INK` 0.9 (`The box is as tall as the`).
 - A title is typed where it is drawn (`title-editor.ts`): double-click its box or Enter on the selected box (`role="button"`, a
   click that does not drag focuses it); ONE edit when the field is left (Enter, focus elsewhere in the window), none on Escape; a
-  window losing focus keeps it open; keys are the field's (Space, Delete, J/K/L, undo); it goes unwritten with its box. A plain
-  title's field is one line because drawtext draws one (`clean_drawtext` turns a break into a space, the GPU text path too), so the
-  Inspector's Text stays an `<input>`; a preset with a subtitle (not Word pop) gets two lines, text then subtitle, one
-  `update_svg_overlay` with every parameter; custom / template titles have no field (`A title is typed where it is drawn`).
+  window losing focus keeps it open; keys are the field's (Space, Delete, J/K/L, undo; a composing key is the IME's); it goes
+  unwritten with its box. It opens on the text as drawn and writes nothing if that is unchanged (a stored break opens as the space
+  drawtext draws, `drawnTitleText`; each preset part flattened as `clean_text` draws it); what the engine would refuse (no preset
+  text, a line over 200 characters) keeps the field open with the reason. A plain title's field is one line because drawtext
+  draws one (`clean_drawtext` turns a break into a space, the GPU text path too), so the Inspector's Text stays an `<input>`; a
+  preset with a subtitle (not Word pop) gets two lines, text then subtitle, placed where the preset draws its text
+  (`presetTextAnchor`), one `update_svg_overlay` with every parameter; custom / template titles have no field
+  (`A title is typed where it is drawn`).
 - A keyframed title follows the Transform convention: moving keys the position at the playhead
   (`editor.moveOverlay`, an existing key within 20 ms is updated), because static `pos_x/pos_y` is not what an
   animated render reads; resizing always writes static `size` (`because the static`).
@@ -636,11 +641,13 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `routePreview` (`A position key is the union of the two`).
 - Mask handles (`MaskHandles.svelte`, `mask-handles.ts`): for the selected unlocked picture under the playhead with a mask; the
   mask's frame is the picture the `geq` gets (after crop, fit and zoom, before rotation: the transform box, or the whole canvas for
-  a letterboxed identity layer, `maskFrame`); puck moves, edges size (opposite edge stays, Shift about the centre), the feather knob
-  softens; snapping as the handles'; one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed
-  ones, both as one `apply_edits`; Escape / cancel / lost capture / blur abandon (`beginDrag`); title boxes > mask handles >
-  transform handles, only the puck / edges / knob take the pointer; a same-shape Fill & crop picture held zoomed in is refused
-  (`maskRefusal`); page overlays for `routePreview` (`Mask handles in the Preview`).
+  a letterboxed layer with an unanimated identity transform, `maskFrame`); puck moves, edges size (opposite edge stays, Shift about
+  the centre), the feather knob (on the vertical axis, drawn 16 px right of it) softens along its axis; snapping as the handles';
+  one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
+  Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
+  handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a letterboxed clip whose transform is
+  animated (the export never pads it, the still does: an engine discrepancy) and a same-shape Fill & crop picture held zoomed in;
+  page overlays for `routePreview` (`Mask handles in the Preview`).
 
 ## Delivery frame, export dialog, platform check
 
@@ -658,9 +665,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   through `setDeliveryFit` keeps the frame; a fit is named `fitName` everywhere (*Fill & crop* / *Fit & letterbox* /
   *Fit & blurred fill*); the follow-the-footage shape is **Footage**, not Source; a rate belongs to a frame, so the rate
   select is off while the project follows the footage (`rateOptions`) (`so the two surfaces cannot silently disagree`).
-- Each ticked Shapes to write shape that is not the frame's own draws a dashed, labelled guide over the rendered picture: its
-  centred window (`shape-guides.ts`), a guide to keep a subject inside every file, not each shot's crop (smart crop moves it,
-  titles are laid out again); counts as a page overlay for `routePreview` (`shape guide`).
+- Each ticked Shapes to write shape that is not the frame's own draws a guide over the rendered picture, by the fit the export is
+  handed (`formatsFor`): a Fill & crop shape its centred window (a guide to keep a subject inside, not each shot's crop), a Fit
+  shape only a label that it keeps the whole frame with bars (`shape-guides.ts`); drawn only while paused, so they count as a page
+  overlay for `routePreview` only then and never send GPU playback to the JPEG (`shape guide`).
 - Loudness is a select of targets (`LOUDNESS_TARGETS`, all -1 dBTP) writing `ExportOptions.loudness`; the old
   `loudnorm` flag is the YouTube target and `loudness` wins as in the engine; `withLoudness` clears the flag
   so Off cannot become YouTube; Keep the dynamics writes `loudness_static`; the Mixer True peak toggle is

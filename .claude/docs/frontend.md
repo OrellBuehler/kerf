@@ -914,8 +914,9 @@ is the work) for as long as the selected *picture* is off the playhead — parki
 the playhead moved away on purpose or parking turned off; in **every** workspace only after a look landed off the playhead, until
 the playhead is on one of its clips, the selection has left all of them, or the chip was pressed (that look's epoch is kept in the
 Preview's module scope, since a workspace switch rebuilds the panel; a newer look is news again). So Edit is never nagged by a
-selection alone, which is the point of a click that selects and nothing more. A look on several clips names the first in time and
-"and N more"; pressing it goes to that one and blurs the button (Space stays the transport's). An effect added
+selection alone, which is the point of a click that selects and nothing more. Never while playing (the playhead is passing over
+clips). A look on several clips names the first in time and "and N more"; pressing it goes to that one and blurs the button (Space
+stays the transport's). An effect added
 from a tile brings an open Inspector to the front of its group (`workspace.surface`: a
 closed one is not opened, a window of its own is not raised, and nothing happens when the Inspector is a tab of the library's own
 group, which it would hide), and the Inspector's reveal scrolls to the effect's own row (`data-fx-row`), not only its section.
@@ -983,17 +984,25 @@ row packing, snapping, span trim) is `src/lib/titles.ts`, bun-tested.
 Enter on the selected box (the selected box is `role="button"`, `tabindex=0`; a click that does not drag leaves the keyboard on
 it), opens a field over it in the title's font and size, everything selected. Keys typed there are the field's: the page's key
 handler leaves a text field alone, so Space types a space, Delete and J / K / L edit the text, and the undo key undoes typing, not
-the cut. It writes **ONE** edit when it is left — Enter, or focus going elsewhere in the window (a click on the transport, the
+the cut; a key that belongs to an input method's composition (`isComposing`, `keyCode` 229) is the IME's, Enter and Escape
+included. It writes **ONE** edit when it is left — Enter, or focus going elsewhere in the window (a click on the transport, the
 timeline, another panel: the edit lands before the click's own action) — and **none on Escape**; Enter and Escape give the
-keyboard back to the box. A window that loses focus keeps the field open (`document.hasFocus()` at the blur). It opens only while
+keyboard back to the box. **It opens on the text as it is drawn and writes nothing when that is left as it was** (`from` is
+that text): a plain title stored with a break (an agent's `Name\nRole` through `add_text_overlay`) opens with the break as the
+space drawtext draws, `drawnTitleText`, so no word gap is lost; a preset's text and subtitle are each flattened as
+`clean_text` draws them (`drawnPresetLine`), so a break inside the text stays in the text and no word moves to the subtitle.
+**What the engine would refuse keeps the field open** with what was typed and the reason under it (a preset with no text, a
+text or subtitle over 200 characters, `check_params`'s words, worked out before the field closes); Escape puts the title back. A window that loses focus keeps the field open (`document.hasFocus()` at the blur). It opens only while
 the box is on screen (paused, no proposal previewed: `holdForPreview` says why otherwise) and goes, unwritten, with its box (a play
 started without leaving it, the title gone under an undo or an agent's edit). **What the field may hold is what can be drawn:** a
 plain title is drawtext's, which draws one line (kerf-core's `clean_drawtext` turns LF, CR, CRLF and U+2028 / U+2029 into a space,
 "the overlays are one line"; the GPU preview's text path lays out the same `text_as_drawn`), so its field is one `<input>` and a
 pasted break is the space the render draws (`plainTitleEdit`, whose test reads `text.rs`), with a note under it that a name over a
 role is the animated Lower third. An animated **preset** title draws a second line only as its subtitle (`fade_up`,
-`typewriter`, `lower_third`; not `word_pop`, by `list_svg_presets` and else that rule): its field is a two-row `<textarea>` over the
-box, the first line the text and the second the subtitle (Enter makes the second line while there is none, then keeps; a paste
+`typewriter`, `lower_third`; not `word_pop`, by `list_svg_presets` and else that rule): its field is a two-row `<textarea>` placed
+where the preset draws its text (`presetTextAnchor`: the lower third from 6 % across and its bar at 74 % down, the others centred,
+from `presets.rs`' layout; `artworkPoint` fits the artwork into the title's box as the engine does), the first line the text and
+the second the subtitle (Enter makes the second line while there is none, then keeps; a paste
 of more lines folds into the second, each preset line being one line too, `clean_text`), written as one `update_svg_overlay` with
 every parameter (`presetEdit`; no text is refused in the engine's words). A custom or template title's text is its source's or its
 template controls' (the Inspector): no field. So the Inspector's title Text stays a one-line `<input>` — a textarea there would
@@ -1108,15 +1117,18 @@ The path counts as a page overlay for `routePreview` like the handles. The harne
 
 **Mask handles in the Preview** (`MaskHandles.svelte`, pure math in `mask-handles.ts`, mounted after the transform handles and
 the motion path with the same `active`). The selected picture under the playhead, when it has a mask and is not on a locked
-track, shows its mask **where the export cuts it**: the mask's fractions are of the picture the clip's chain hands the mask's
+track, shows its mask on the picture the mask is cut on: its fractions are of the picture the clip's chain hands the mask's
 `geq` — after the crop, the fit and the clip's own zoom, before the rotation (`video_chain.rs`, `still_graph.rs`) — so the frame is
-the transform handles' picture box, turned with it (`maskFrame`), except a letterboxed identity layer, whose picture is padded to
-the whole canvas before the mask is cut (the frame is then the layer). A moved, scaled, cropped or turned clip carries its mask
+the transform handles' picture box, turned with it (`maskFrame`), except a letterboxed layer with an unanimated identity
+transform, whose picture is padded to the whole canvas before the mask is cut (the frame is then the layer). Where the page
+cannot put the handles on the box the export cuts the mask on *and* the paused picture shows it on, it draws none (below). A moved, scaled, cropped or turned clip carries its mask
 with it, and the delivery fit is the geometry's. The outline is drawn with the inner edge of its feather dashed (where the mask is
 fully kept, `1 - feather` of the way out, as the `geq` measures it: `max` of the axes for a rectangle, `hypot` for an ellipse,
 `shapeDistance`). **The centre puck moves it**, **an edge handle sizes it** (the opposite edge stays; **Shift** sizes about the
-centre and keeps a move to one axis), **the knob on the feather's inner edge** (towards the top right) softens it, measured from
-where the press began so a press beside it does not jump; snapping (the timeline's toggle, **Alt** inverts, 6 px) brings the
+centre and keeps a move to one axis), **the feather knob** softens it: it is measured on the mask's vertical axis, at the
+feather's inner edge (`1 - feather` of the half-height up, that edge for both shapes), and drawn `FEATHER_KNOB_OFFSET` (16 px)
+right of that point so it stays clear of the top edge handle at no feather and of the puck at full feather; dragged along its
+axis (down softer, up harder, across nothing), measured from where the press began so a press beside it does not jump; snapping (the timeline's toggle, **Alt** inverts, 6 px) brings the
 centre or an edge onto the picture's edges and centre lines and the feather onto a hard edge; a side is held to the engine's
 `0.01..=2`, the centre to the picture. While held the outline is a ghost of the numbers, the part the mask cuts away shaded
 (outside the shape, or inside it when **inverted**), with the transform handles' snap guides and a readout (`· key` when a keyed
@@ -1124,13 +1136,19 @@ number moves), and on the GPU route a `maskDraft` of the unkeyed numbers that mo
 numbers that changed (rounded to four places, as the transform handles write), the static mask (`set_mask`, built on the clip's
 own) for those that are not keyed, a key at `keyTime` (`set_property_tracks`, `upsertKey`) for those that are, and the pair as
 **one** `apply_edits` revision when a gesture moved one of each; Escape / pointercancel / lost capture / blur abandon it
-(`beginDrag`), as does the clip leaving the playhead mid-gesture. **Precedence:** title boxes and the title field are above the
+(`beginDrag`), as do the clip leaving the playhead mid-gesture and the Preview unmounting mid-drag (a teardown effect; the
+gesture's bookkeeping is `MaskGesture`, which ends once and clears its draft when abandoned). **Precedence:** title boxes and the title field are above the
 mask handles, the mask handles above the transform handles; only the puck, the edge handles and the knob take the pointer, so a
 drag anywhere else on the picture still moves the clip (a mask handle wins where it sits on a crop handle). **Refused, not
-guessed:** a Fill & crop picture of the frame's own shape held zoomed in (`FitOrder::Uncropped`: the cover is cut to a window
-around the overlay's reach, `bound_crop`, before the mask is laid over it) draws no handles, only a note to set the mask in the
-Inspector (`maskRefusal`, with `coverOverflows` and `heldScale` ported). The handles count as page overlays for `routePreview`.
-Per-axis scale, when the model gets it, enters through `pictureBox` / the geometry (`maskFrame` reads nothing else of the transform).
+guessed** — no handles, only a note to set the mask in the Inspector (`maskRefusal`): (1) a **letterboxed layer whose transform
+is animated** (a transform number keyed or moved by a behaviour, `Clip::is_animated` = `transformAnimated`) whose pose at the
+playhead is the identity: the export never pads such a clip (`geom_identity = t.is_identity() && !anim`) and cuts its mask on the
+fitted picture, while the scrubbed still and the plan's still mode pad a pose they sample to the identity and cut it on the whole
+frame (`still_graph.rs`' `letterboxed` reads the sampled `tf` alone) — an engine discrepancy, so the paused picture and the file
+put the mask in different places and no handle can be right for both; (2) a Fill & crop picture of the frame's own shape held
+zoomed in (`FitOrder::Uncropped`: the cover is cut to a window around the overlay's reach, `bound_crop`, before the mask is laid
+over it; `coverOverflows` and `heldScale` ported). The handles count as page overlays for `routePreview`. Besides the geometry
+(`pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`heldScale`, `coverOverflows`, `transformAnimated`).
 
 
 **The delivery frame has a frame rate** (`Delivery.fps`, optional, 1..240): what exports, the playback and the stills default
@@ -1164,11 +1182,15 @@ action column, plus a title-safe box; `settings.safeAreas`, **off by default**, 
 Settings › Preview or the preview context menu, which both write the same
 persisted `Settings.safe_areas` — it is held process-wide in `settings.rs`
 rather than in the engine, since nothing in kerf-core cares about it). Every shape ticked under **Shapes to write**
-(`ui.deliverShapes`) that is not the frame's own draws a dashed **shape guide** over the picture the cut renders (the canvas,
-letterboxed as the handles' is), labelled `9:16` / `1:1` …: the centred window of that shape (`shape-guides.ts`), which is what a
-file of that shape keeps of a shot filling the frame — smart crop moves it per shot and titles are laid out again for the shape
-(`Timeline::for_delivery`), so it is a guide to keep a face or a caption inside every file, not each shot's crop. The guides
-count as page overlays for `routePreview`. The export dialog's "Source" resolution relabels to
+(`ui.deliverShapes`) that is not the frame's own draws a **shape guide** over the picture the cut renders (the canvas,
+letterboxed as the handles' is), read from what the export is handed (`formatsFor`: each shape's frame *and its fit*, which
+`Timeline::for_delivery` keeps). A **Fill & crop** shape (`cover`: 9:16, 1:1, 4:5) is a dashed window, `9:16 · cropped`: the centred
+window of that shape a shot filling the frame keeps — smart crop moves it per shot and titles are laid out again for the shape,
+so it is a guide to keep a face or a caption inside the file, not each shot's crop. A **Fit** shape (`contain`: 16:9, or a blurred
+fill) keeps the whole picture with bars, so it has no window, only a label at the top right (`16:9 · whole frame, with bars`). The
+labels sit under the HUD's top row, a step each (`shape-guides.ts`). The guides are drawn **only while paused** (not playing, not
+streaming) and count as page overlays for `routePreview` only then, so ticking a shape never sends the GPU preview or GPU playback
+to the JPEG during a play. The export dialog's "Source" resolution relabels to
 **Project frame (WxH)** so the two surfaces cannot silently disagree. The dialog
 is **preset → destination → shapes to write → picture → sound → platform check → Advanced encoding** (the preset select is grouped Video / Social / Master / Audio, each described in a plain sentence of what you get and what it costs — `presetsByGroup`), with a
 `Quality` select of three named CRF points (Smaller file / Balanced / Higher
