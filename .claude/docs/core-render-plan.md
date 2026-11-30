@@ -485,7 +485,8 @@
   when the **sampled** `PlanLayer.transform.is_stretched()` or `Animated.stretches` (`Clip::stretch_moves`: refused at every frame, a
   frame where it samples to 1, 1 included, since the export still draws the frame); keys at 1 throughout refuse nothing. The planner
   counts a moving stretch's chain an unmeasured route (`Ends::Unread`). Lifting it needs the GPU drawing and parity cases (a later
-  package); `kerf-gpu`'s ledger (`tests/coverage.rs`) lists the variant.
+  package); `kerf-gpu`'s ledger (`tests/coverage.rs`) lists the variant. (`LayerGeometry` places a stretch, below; the plan's
+  `placement` passes no order and no frame, so its geometry of a stretched layer is the sampled stretch as a stage, refused anyway.)
   **A still image whose picture moves has two routes in the graph, and the plan says which** (`Animated.still_motion` is the export's own
   eligibility, `engine::cli::StillRoutes` = `still_motion_for` + `StillStatic::of_clip`, asked once per clip by the planner; a move that
   leaves the frame bare at any frame is not eligible and is drawn as footage with a moving zoom, the placement). **The moving still's route**
@@ -513,10 +514,28 @@
   a moving zoom or position and colour, a grade, an effect, a mask, a rotation, an opacity below 1, a dip to white, or a picture kind no chain
   was measured for) **is refused as `StillMotion`**: the footage placement would draw it from the compositor's decode and scaler, which no case
   holds a still to (only the two routes above are held, exact on 6.1.1 and 9.0.2).
-  `LayerGeometry` is **unchanged** (still fit-then-zoom: the compositor's order, and `layer-geometry.ts`, the Preview handles' port): a Contain
-  zoom's picture is within a pixel or two of the file's, and for Cover the handles show the zoomed *frame* where the file now has the
-  larger cover, cut by the canvas. Drawing these layers means a one-stage `LayerGeometry` (`scaled` = the folded box, `keep` = the centred
-  window), the port and the corpus following it, and parity cases on both FFmpegs.
+  `LayerGeometry` is **fit-then-zoom by default** (`Placement::order` `Fitted`, every caller's but the Preview's for a stretched clip: the
+  compositor's order, and `layer-geometry.ts`'s for every other clip): a Contain zoom's picture is within a pixel or two of the file's, and
+  for Cover the handles show the zoomed *frame* where the file now has the larger cover, cut by the canvas. **Told the order**
+  (`Placement::order` `Folded` / `Uncropped`) it places the one-stage fit the graph writes (`fit_scale`: `scale=W*z:H*z:force_original_aspect_ratio=..`,
+  `fold_side`: truncated, a pixel under `TINY_SCALE`, the window's side where it is 0; Cover not cut to the frame, `keep` whole) and a held
+  stretch as a stage after it; the export's `bound_crop` after an `Uncropped` picture is not modelled (it moves the overlay's rounding only where
+  the picture is wider than the window; the still has none). The plan still passes `Fitted` and refuses `FoldedFit`: drawing these layers
+  needs the compositor's one-stage pass and parity cases on both FFmpegs. **The stretch in the geometry** (`resolve_with`): the sampled
+  `Transform::stretch` held still is a factor per side on the zoom's stage (`iw*z*sx`, left to right as FFmpeg evaluates it, `stretch_tiny`
+  keeping a pixel; the zoom left out under a moving zoom), a stage of its own after a folded fit, and a second `scale` for the Cover crop's
+  grid; a moving one (`Placement::stretch`, a `StretchFrame` from `engine::stretch_frame`: each axis's factors as the `pad` writes them,
+  `Magnification`, kept apart because `iw*a*b` rounds unlike `iw*(a*b)`, and the window cap) adds no stage, `LayerGeometry::stretch`
+  (`StretchDrawn`) says the frame (`frame_side`, rounded down to even), the factor (clamped zoom times stretch) and the size drawn, and the
+  frame is what is turned (`rotw`, or the keyed `hypot` square) and overlaid. `picture_box` / `mask_box` are the boxes a caller draws: a
+  moving stretch's picture is its whole 4:2:0 blocks times the factor (`pad` always covers an odd last column; an odd last row it covers
+  when it fills the frame in place, an `eq` / mask / opacity before it, and copies under a plain chain or a chroma key, a grayscale differing
+  between export and still: measured, the geometry has it covered), its mask's frame the whole picture (cut before the frame). A neutral
+  stretch changes nothing: the corpus's 482 earlier cases are byte-identical and the stretched ones are appended
+  (`layer_geometry/corpus.rs`: 23 by hand, 240 from a second generator, 160 clips pinning `stretch_frame` for the port's `stretchFrameOf`).
+  **Rendered** (`stretch_rendered.rs`, `the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_draw_it`, 4.4.2 and
+  9.0.2 alike): held in every fit and order 0.00 px off on export and still (0.19 turned), moving 0 to 1.35 px (bilinear edges, a turn's
+  corners), masks on a held / moving / odd stretched picture within 1.3 px (the `geq`'s pixel-index edges).
   **What the compositor may draw is data**: `GpuCaps` (`Compositor::caps()`: the bits `motion`, `fades`,
   `transitions`, `dip_white`, `keyed_opacity`, `keyed_zoom`, `keyed_color`, `mask`, `text`, `reframe`, `hdr`, a `GradeKinds` bitset, an
   `EffectKinds` bitset, a `BlendKinds` bitset (`blend`: the modes this FFmpeg's blend probe matched, per matrix) and `BlendExtras` (`blend_extras`:

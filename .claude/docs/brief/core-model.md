@@ -101,7 +101,9 @@ Stabilization; Animated SVG overlays; Generated clips; Asset tags; Thumbnails; `
   meaning; omitted at 1), keyed per axis (`Property::STRETCH`) in tracks only, never the bundle (`is_transform()` false;
   `pose_transform` keys a keyed axis, sets an unkeyed one; clearing the transform's keys takes them). `(0, MAX_STRETCH]`
   refused on write, held on read (`Transform::stretch`); keys at 1 throughout are no stretch (`is_stretched`); a moving one
-  is `Fitted`, a held one reveals under Cover like a zoom (`The stretch: width and height scaled apart`).
+  is `Fitted`, a held one reveals under Cover like a zoom (`The stretch: width and height scaled apart`). `fit_order` and the
+  moving stretch's frame have TS mirrors (`clip-placement.ts`: `fitOrder`, `stretchFrameOf`): change them together
+  (`clip-placement.ts` mirrors `fit_order`).
 - `frontend/src/lib/channels.ts` is the faithful TS mirror (`upsertKey`, `rebaseHead`, `maskAt`, `cropWindowAt`,
   `keyableProblem`; its copies own their bezier easing via `ownEasing`, a reactive proxy breaks `structuredClone`); both
   suites pin the same samples (`is the faithful TS mirror`).

@@ -164,7 +164,10 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   at 1 throughout draw nothing, as a crop zoom held at 1) and `stretch_reach` (the greatest key: an eased curve never passes
   its keys) are what the engine and the plan decide from. `fit_order`: a moving stretch is `Fitted` (as a moving zoom); a
   held one counts as a zoom for Cover's "reveals" (a squash of a cover cropped first left bars). `channels.ts` mirrors it
-  (`STRETCH_PROPERTIES`, `MAX_STRETCH`, `transformAt` / `poseTransform`); `property-labels.test.ts` skips the stretch's
+  (`STRETCH_PROPERTIES`, `MAX_STRETCH`, `transformAt` / `poseTransform`); `clip-placement.ts` mirrors `fit_order` (`fitOrder`,
+  `pan_extent_over`, `held_scale`, `cover_overflows`, its clauses pinned against the Rust) and the moving stretch's frame
+  (`stretchFrameOf` = `engine::stretch_frame`, replayed over the layer-geometry corpus), which place a stretched picture in the
+  Preview (`core-render-plan.md`, "The stretch in the geometry"); `property-labels.test.ts` skips the stretch's
   Inspector rows until the Inspector has them.
   **Motion presets (B8a, `model/motion.rs`)** are pure data that expand into the channels above — no render path, no stored
   field, no migration, no golden change, so the export, the still and the GPU plan draw them as they draw typed keys

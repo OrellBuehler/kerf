@@ -406,9 +406,16 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   both modes when the sampled `PlanLayer.transform.is_stretched()` or `Animated.stretches` (a moving one, every frame, also
   where it samples to 1, 1); keys at 1 throughout refuse nothing; a moving stretch's chain is an unmeasured route. Lifting it
   is the GPU package's (drawing + parity cases). (`A stretch is refused whatever the caps`)
-- `LayerGeometry` is unchanged (still fit-then-zoom, also `layer-geometry.ts`); drawing folded fits needs a one-stage
-  `LayerGeometry` (`scaled` = folded box, `keep` = centred window), the port and corpus following, parity on both FFmpegs.
-  (`is **unchanged**`)
+- `LayerGeometry` is fit-then-zoom unless told the order (`Placement::order`, `Fitted` by default: the plan's, and the
+  Preview's for an unstretched clip); `Folded` / `Uncropped` is the one-stage `fit_scale` (Cover not cut, `keep` whole; the
+  export's `bound_crop` not modelled). The plan passes `Fitted` and refuses `FoldedFit` until the compositor draws it with
+  parity on both FFmpegs (`fit-then-zoom by default`).
+- The stretch in the geometry: held = a factor per side on the zoom's stage (`iw*z*sx` left to right), its own stage after a
+  folded fit, a second `scale` for the Cover crop's grid; moving = `Placement::stretch` (`StretchFrame` from
+  `engine::stretch_frame`, factors kept apart in `Magnification`) and `LayerGeometry::stretch` (`StretchDrawn`: frame, factor,
+  size; the frame turns and is overlaid). `picture_box` / `mask_box`; an odd last row on a moving stretch's frame is covered
+  or copied as the chain's buffers fall (the geometry has it covered). Neutral stretch: corpus's earlier cases byte-identical,
+  stretched ones appended (`stretch_frames` pins the port); rendered held 0.00 px, moving within 1.35 (`The stretch in the geometry`).
 
 ## Moving still images
 
