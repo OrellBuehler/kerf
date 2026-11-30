@@ -219,6 +219,7 @@ use behavior::driven_expr;
 /// A clip's width and height scaled apart: a `scale` while it holds still, a frame of its own and a
 /// `perspective` while it moves.
 mod stretch;
+pub use stretch::stretch_frame;
 use stretch::{frame_factor, stretch_bound, stretch_box, stretch_box_filters, stretch_scale, stretch_tiny, StretchBound};
 
 /// Non-uniform scale through the real `ffmpeg`: the drawn box, still and keyed, export and still (`#[ignore]`d).

@@ -77,6 +77,45 @@ const FRAME_MARGIN: f64 = 4.0;
 /// The [`StretchBound`] of `clip` (whose stretch moves) on a `canvas`-sized frame; `timing` is its timing
 /// in the cut, which a slide or push's travel adds to the position's reach.
 pub(super) fn stretch_bound(clip: &Clip, timing: &ClipTiming, canvas: (u32, u32)) -> StretchBound {
+    let (most, cap) = stretch_most(clip, timing, canvas);
+    let axis = |factors: &[f64]| {
+        let product: f64 = factors.iter().product();
+        let text = if factors.is_empty() {
+            "1".to_string()
+        } else {
+            factors.iter().map(|f| fnum(*f)).collect::<Vec<_>>().join("*")
+        };
+        (text, product > 1.0 + 1e-9)
+    };
+    let ((mx, gx), (my, gy)) = (axis(&most.0), axis(&most.1));
+    StretchBound {
+        most: (mx, my),
+        grows: (gx, gy),
+        cap,
+    }
+}
+
+/// The same bound as the geometry reads it ([`crate::layer_geometry::Placement::stretch`]): the frame a moment of
+/// `clip`'s moving stretch is drawn on, its factors kept apart as the `pad` writes them, for `clip` on its own (no
+/// transition's travel, nor a tail it is drawn on past its end): what the Preview's port works out
+/// (`clip-placement.ts`' `stretchFrameOf`, replayed over the layer-geometry corpus).
+pub fn stretch_frame(clip: &Clip, canvas: (u32, u32)) -> crate::layer_geometry::StretchFrame {
+    stretch_frame_in(clip, &ClipTiming::new(clip, &ClipFx::default()), canvas)
+}
+
+/// [`stretch_frame`] for `clip` with its `timing` in the cut.
+pub(super) fn stretch_frame_in(clip: &Clip, timing: &ClipTiming, canvas: (u32, u32)) -> crate::layer_geometry::StretchFrame {
+    use crate::layer_geometry::{Magnification, StretchFrame};
+    let (most, cap) = stretch_most(clip, timing, canvas);
+    StretchFrame {
+        most: (Magnification::of(&most.0), Magnification::of(&most.1)),
+        cap,
+    }
+}
+
+/// Each axis's greatest magnification as the factors the frame's `pad` multiplies by (the zoom's greatest value, a
+/// breath's most, the stretch's reach; ones left out), and the window a canvas can show ([`StretchBound`]).
+fn stretch_most(clip: &Clip, timing: &ClipTiming, canvas: (u32, u32)) -> ((Vec<f64>, Vec<f64>), (u64, u64)) {
     let zoom = if clip.is_keyed(Property::Scale) {
         clip.property_keys(Property::Scale)
             .iter()
@@ -94,26 +133,17 @@ pub(super) fn stretch_bound(clip: &Clip, timing: &ClipTiming, canvas: (u32, u32)
         })
         .collect();
     let (rx, ry) = clip.stretch_reach();
-    let axis = |reach: f64| {
-        let factors: Vec<f64> = std::iter::once(zoom)
+    let axis = |reach: f64| -> Vec<f64> {
+        std::iter::once(zoom)
             .chain(breaths.iter().copied())
             .chain([reach])
             .filter(|f| *f != 1.0)
-            .collect();
-        let product: f64 = factors.iter().product();
-        let text = if factors.is_empty() {
-            "1".to_string()
-        } else {
-            factors.iter().map(|f| fnum(*f)).collect::<Vec<_>>().join("*")
-        };
-        (text, product > 1.0 + 1e-9)
+            .collect()
     };
-    let ((mx, gx), (my, gy)) = (axis(rx), axis(ry));
-    StretchBound {
-        most: (mx, my),
-        grows: (gx, gy),
-        cap: window_need(canvas, pan_reach(clip, timing), turned(clip), FRAME_MARGIN),
-    }
+    (
+        (axis(rx), axis(ry)),
+        window_need(canvas, pan_reach(clip, timing), turned(clip), FRAME_MARGIN),
+    )
 }
 
 /// The filters that draw a stretch that moves (the export's, `per_frame`) or the one a moment of it has

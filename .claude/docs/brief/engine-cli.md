@@ -659,6 +659,9 @@ thumbnails.
   upright it changes nothing drawn, under any rotation its frame's size parity shifts the picture's edge by a constant
   0.5 px (`**The frame is bounded by what the canvas can`). Like a moving zoom it is `Fitted` (an overflowing Cover clip is
   cropped first: bars). Keys held at 1 count as animation (centred, not padded) but draw no stretch.
+- On a moving stretch's frame `pad` always covers an odd last column; an odd last row it covers when it fills in place (an
+  `eq`, a mask, an opacity before it) and copies under a plain chain or chroma key (grayscale: export and still differ), as
+  for a letterbox (`**The frame's`).
 - Live behaviours (`engine/cli/behavior.rs`, `core-model.md`): every transform number that becomes a time expression goes
   through `driven_expr(clip, prop, tvar)`: curve (or static) then each behaviour, `(curve)+(term)` for position /
   rotation, `(curve)*(1+term)` for zoom (`u` = `((tvar-<timeline_start>)+<phase>)`). Call sites: overlay `x`/`y` of an

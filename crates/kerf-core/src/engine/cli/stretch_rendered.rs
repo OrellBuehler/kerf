@@ -13,6 +13,10 @@
 //! held and moving, a quarter turn and 30 degrees), and that a moving stretch's frame, bounded by what
 //! the canvas shows, draws what the unbounded frame would.
 //!
+//! The layer geometry places a stretched picture where these draw it ([`crate::layer_geometry`]): the box it works out,
+//! and a mask's box on the stretched picture, against the export's frames and the scrubbed still's, in every fit and
+//! order, held and moving.
+//!
 //! `cargo test -p kerf-core --no-default-features -- --ignored stretch_rendered`
 //! (`KERF_FFMPEG` / `KERF_FFPROBE` pick the build).
 
@@ -553,6 +557,571 @@ fn the_bounded_frame_draws_what_the_whole_frame_would() {
         } else {
             assert_eq!(bounded, whole, "{name}: the bound changed a pixel");
         }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A lossless 2 s white picture of `w`x`h` with its top left quarter yellow: bright all over (the box), and which way
+/// round it is drawn shows (a mirror or a turn the wrong way puts the yellow elsewhere).
+fn marked_of(dir: &Path, w: u32, h: u32) -> Asset {
+    let path = dir.join(format!("marked-{w}x{h}.mp4"));
+    if !path.exists() {
+        let made = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(format!(
+                "color=c=white:s={w}x{h}:r=10:d=2,drawbox=x=0:y=0:w={}:h={}:color=yellow:t=fill",
+                w / 2,
+                h / 2
+            ))
+            .args(["-c:v", "libx264", "-crf", "0", "-g", "1", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status_bounded()
+            .expect("run ffmpeg");
+        assert!(made.success());
+    }
+    let mut asset = test_asset(vec![video_stream(w, h, FPS)]);
+    asset.path = path.to_string_lossy().into_owned();
+    asset.duration = 2.0;
+    asset
+}
+
+/// The geometry of `clip` at clip-local `t` on a `frame`, as the still places it (`export: false`) or the export
+/// (`true`: the clip's keys make it a keyframed layer): its order, and the frame of a stretch that moves.
+fn geometry_at(
+    clip: &Clip,
+    src: (u32, u32),
+    frame: (u32, u32),
+    fit: Fit,
+    t: f64,
+    export: bool,
+) -> crate::layer_geometry::LayerGeometry {
+    use crate::layer_geometry::{Keyed, LayerGeometry, Placement};
+    let tf = clip.transform_at(t);
+    let order = clip.fit_order(fit, crate::layer_geometry::cover_overflows(Some(src), frame, &tf));
+    let placement = Placement {
+        keyframed: (export && clip.is_animated()).then(|| Keyed {
+            scale: clip.is_driven(Property::Scale),
+            rotation: clip.is_driven(Property::Rotation),
+            rotates: clip.rotation_turns(),
+            opacity: clip.is_keyed(Property::Opacity),
+        }),
+        order,
+        stretch: clip.stretch_moves().then(|| crate::stretch_frame(clip, frame)),
+        ..Placement::STILL
+    };
+    LayerGeometry::resolve_with(src, frame, fit, &tf, crate::model::Subsampling::YUV420, placement).expect("geometry")
+}
+
+/// The edges of the axis-aligned bounds of a box turned about its centre.
+fn bounds(b: crate::layer_geometry::PictureBox) -> (f64, f64, f64, f64) {
+    let (s, c) = (b.angle.sin().abs(), b.angle.cos().abs());
+    let (hx, hy) = ((b.w * c + b.h * s) / 2.0, (b.w * s + b.h * c) / 2.0);
+    (b.cx - hx, b.cy - hy, b.cx + hx, b.cy + hy)
+}
+
+/// A mask's own box inside its frame (`x`, `y`, `width`, `height` fractions of it), turned with it.
+fn mask_in(frame: crate::layer_geometry::PictureBox, m: &crate::model::Mask) -> crate::layer_geometry::PictureBox {
+    let (lx, ly) = ((m.x - 0.5) * frame.w, (m.y - 0.5) * frame.h);
+    let (s, c) = frame.angle.sin_cos();
+    crate::layer_geometry::PictureBox {
+        cx: frame.cx + lx * c - ly * s,
+        cy: frame.cy + lx * s + ly * c,
+        w: m.width * frame.w,
+        h: m.height * frame.h,
+        angle: frame.angle,
+    }
+}
+
+/// How far the pixels of a frame disagree with a turned box, per side of the box in the picture's own axes (left, top,
+/// right, bottom): a bright pixel whose centre is outside it (`over`, overdraw) and a dark one whose centre is inside it
+/// (`under`), each the distance to the box's edge that side. Measured per pixel, so a box turned the wrong way, or a
+/// size, a position or an angle off, shows where a bounding box would not.
+#[derive(Debug, Default, Clone, Copy)]
+struct Sides {
+    over: [f64; 4],
+    under: [f64; 4],
+    /// Whether some of that side of the box is on the frame: a side off it is measured by nothing.
+    seen: [bool; 4],
+}
+
+impl Sides {
+    /// The worst disagreement of the sides seen, or `None` when no side was.
+    fn worst(&self) -> Option<f64> {
+        (0..4)
+            .filter(|i| self.seen[*i])
+            .map(|i| self.over[i].max(self.under[i]))
+            .reduce(f64::max)
+    }
+
+    fn join(&mut self, o: &Sides) {
+        for i in 0..4 {
+            self.over[i] = self.over[i].max(o.over[i]);
+            self.under[i] = self.under[i].max(o.under[i]);
+            self.seen[i] |= o.seen[i];
+        }
+    }
+
+    /// Per side, left / top / right / bottom: over and under, or `skipped` for a side never on the frame.
+    fn text(&self) -> String {
+        let side = |i: usize| {
+            if self.seen[i] {
+                format!("{:.2}/{:.2}", self.over[i], self.under[i])
+            } else {
+                "skipped".to_string()
+            }
+        };
+        format!("L {} T {} R {} B {}", side(0), side(1), side(2), side(3))
+    }
+}
+
+fn sides_of(frame: &[u8], (w, h): (u32, u32), b: crate::layer_geometry::PictureBox) -> Sides {
+    let (sin, cos) = b.angle.sin_cos();
+    let mut out = Sides::default();
+    // Which sides run across the frame: sampled along each, from corner to corner.
+    let on = |lx: f64, ly: f64| {
+        let (x, y) = (b.cx + lx * cos - ly * sin, b.cy + lx * sin + ly * cos);
+        (0.0..f64::from(w)).contains(&x) && (0.0..f64::from(h)).contains(&y)
+    };
+    for k in 0..=64 {
+        let u = f64::from(k) / 64.0 - 0.5;
+        out.seen[0] |= on(-b.w / 2.0, u * b.h);
+        out.seen[1] |= on(u * b.w, -b.h / 2.0);
+        out.seen[2] |= on(b.w / 2.0, u * b.h);
+        out.seen[3] |= on(u * b.w, b.h / 2.0);
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            let lit = frame[i..i + 3].iter().map(|v| u32::from(*v)).sum::<u32>() > 3 * 128;
+            let (dx, dy) = (f64::from(x) + 0.5 - b.cx, f64::from(y) + 0.5 - b.cy);
+            // Into the box's own axes: turned back by its angle (clockwise on the screen).
+            let (lx, ly) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+            let d = [-b.w / 2.0 - lx, -b.h / 2.0 - ly, lx - b.w / 2.0, ly - b.h / 2.0];
+            let (side, far) = d
+                .iter()
+                .enumerate()
+                .fold((0, f64::MIN), |m, (k, v)| if *v > m.1 { (k, *v) } else { m });
+            if lit && far > 0.0 {
+                out.over[side] = out.over[side].max(far);
+            } else if !lit && far < 0.0 {
+                out.under[side] = out.under[side].max(-far);
+            }
+        }
+    }
+    out
+}
+
+/// The centroid of the yellow pixels (pixel centres), if any.
+fn yellow_at(frame: &[u8], (w, h): (u32, u32)) -> Option<(f64, f64)> {
+    let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            if frame[i] > 150 && frame[i + 1] > 150 && frame[i + 2] < 100 {
+                sx += f64::from(x) + 0.5;
+                sy += f64::from(y) + 0.5;
+                n += 1.0;
+            }
+        }
+    }
+    (n > 0.0).then(|| (sx / n, sy / n))
+}
+
+/// A stretched picture is drawn in the box the layer geometry works out for it: held (the zoom's `scale`, its own stage
+/// after a fit that takes the zoom, a Cover picture squashed whole, cut to the frame first, a crop, a turn, a keyed
+/// zoom) and moving (its frame, the zoom in it, turned, off the canvas, Cover, an odd picture), and a picture with no
+/// stretch in the orders that take the zoom in the fit, on every frame of the export and on the scrubbed still of a few.
+/// A white picture with a yellow top left quarter, on black: every pixel is held to the geometry's turned box, a bright
+/// one outside it and a dark one inside it no further than 1 px from its edge (`Sides`), and under a turn that is not a
+/// quarter `rotate`'s own overdraw on top, outside only: 0.5 px on the picture's left and top, 1.5 on its right and
+/// bottom. The yellow's centroid lands where the box puts the picture's top left quarter (to 2 px: the nearest wrong
+/// way round is a quarter of the picture off), for a picture wholly on the frame. A side off the frame and a centroid not
+/// taken print `skipped`, and a case where neither check ran fails: every case measures what it claims. A mask cut on a stretched picture shows where the geometry's mask box
+/// (`mask_box`) puts it, held (cut after the stretch) and moving (cut before it, stretched with the picture).
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+#[allow(clippy::print_stderr)]
+fn the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_draw_it() {
+    use crate::model::{Mask, MaskShape};
+    let dir = scratch("geometry");
+    let key = |t: f64, v: f64| PropertyKey::new(t, v);
+    type Edit = Box<dyn Fn(&mut Clip)>;
+    // A name, the source's size, the frame, the fit, the clip's edit, and a mask cut on it (the box is then the mask's).
+    type GeometryCase = (&'static str, (u32, u32), (u32, u32), Fit, Edit, Option<Mask>);
+    let mask = |x: f64, y: f64, w: f64, h: f64| Mask {
+        shape: MaskShape::Rect,
+        x,
+        y,
+        width: w,
+        height: h,
+        feather: 0.0,
+        inverted: false,
+    };
+    let cases: Vec<GeometryCase> = vec![
+        (
+            "held",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.transform.scale_x = 1.5;
+                c.transform.scale_y = 0.8;
+                c.transform.pos_x = 0.1;
+                c.transform.pos_y = -0.05;
+            }),
+            None,
+        ),
+        (
+            "held-folded",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.25;
+                c.transform.scale_x = 0.4;
+                c.transform.scale_y = 0.5;
+            }),
+            None,
+        ),
+        (
+            "held-folded-blur",
+            (320, 180),
+            (180, 320),
+            Fit::Blur,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.3;
+                c.transform.scale_x = 0.7;
+                c.transform.pos_y = 0.1;
+            }),
+            None,
+        ),
+        (
+            "held-cover-squash",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| c.transform.scale_x = 0.25),
+            None,
+        ),
+        (
+            "held-cover-zoomed",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.2;
+                c.transform.scale_x = 0.3;
+                c.transform.scale_y = 0.7;
+                c.transform.pos_x = 0.2;
+            }),
+            None,
+        ),
+        (
+            "held-cover-same-shape",
+            (320, 180),
+            (320, 180),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| c.transform.scale_x = 0.5),
+            None,
+        ),
+        (
+            "held-crop-turned",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.4;
+                c.transform.scale_x = 1.4;
+                c.transform.crop_left = 0.1;
+                c.transform.crop_bottom = 0.15;
+                c.transform.rotation = 20.0;
+            }),
+            None,
+        ),
+        (
+            "held-keyed-zoom",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::Scale, vec![key(0.0, 0.6), key(2.0, 0.6)]);
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.5), key(2.0, 0.5)]);
+                c.transform.pos_x = -0.1;
+            }),
+            None,
+        ),
+        (
+            "moving",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.5), key(2.0, 1.5)]);
+            }),
+            None,
+        ),
+        (
+            "moving-turned",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.4;
+                c.transform.rotation = 30.0;
+                c.transform.pos_x = 0.12;
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.5), key(2.0, 1.8)]);
+            }),
+            None,
+        ),
+        (
+            "moving-past-the-canvas",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.pos_x = 0.0123;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.2), key(2.0, 4.0)]);
+            }),
+            None,
+        ),
+        (
+            "moving-cover",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.3), key(2.0, 0.9)]);
+            }),
+            None,
+        ),
+        (
+            "moving-odd",
+            (320, 180),
+            (180, 320),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.6), key(2.0, 2.2)]);
+                c.transform.scale_x = 0.9;
+                c.color.brightness = 0.05;
+            }),
+            None,
+        ),
+        (
+            "moving-odd-copied",
+            (320, 180),
+            (180, 320),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.6), key(2.0, 2.2)]);
+                c.transform.scale_x = 0.9;
+            }),
+            None,
+        ),
+        (
+            "moving-odd-width",
+            (180, 320),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.7), key(2.0, 2.6)]);
+                c.transform.pos_y = 0.05;
+            }),
+            None,
+        ),
+        (
+            "held-turned-back",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.35;
+                c.transform.scale_x = 1.4;
+                c.transform.scale_y = 0.8;
+                c.transform.rotation = -35.0;
+                c.transform.pos_x = 0.05;
+                c.transform.pos_y = 0.08;
+            }),
+            None,
+        ),
+        // No stretch, in the orders that take the zoom in the fit (the geometry places any picture in the order it is told).
+        (
+            "plain-folded",
+            (180, 320),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.4;
+                c.transform.pos_x = 0.1;
+            }),
+            None,
+        ),
+        (
+            "plain-uncropped",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.3;
+                c.transform.pos_y = 0.1;
+            }),
+            None,
+        ),
+        (
+            "plain-uncropped-turned",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.25;
+                c.transform.rotation = 25.0;
+            }),
+            None,
+        ),
+        (
+            "mask-held",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.7;
+                c.transform.scale_x = 1.3;
+                c.transform.scale_y = 0.6;
+                c.transform.pos_x = -0.05;
+            }),
+            Some(mask(0.35, 0.6, 0.4, 0.5)),
+        ),
+        (
+            "mask-moving",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.6;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.5), key(2.0, 1.6)]);
+            }),
+            Some(mask(0.35, 0.6, 0.4, 0.5)),
+        ),
+        (
+            "mask-moving-odd",
+            (320, 180),
+            (180, 320),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.8), key(2.0, 1.9)]);
+            }),
+            Some(mask(0.5, 0.75, 0.6, 0.3)),
+        ),
+    ];
+    let mut report = Vec::new();
+    for (name, src, frame, fit, edit, cut) in &cases {
+        let asset = marked_of(&dir, src.0, src.1);
+        let assets = vec![asset.clone()];
+        let tl = one_clip(&asset, *frame, *fit, &|c: &mut Clip| {
+            edit(c);
+            c.mask = *cut;
+        });
+        let clip = tl.tracks[0].clips[0].clone();
+        let opts = options(*frame, *fit);
+        let frames = export_frames(&tl, &assets, &opts, &dir, name);
+        assert_eq!(frames.len(), 20, "{name}");
+        let want_at = |t: f64, export: bool| {
+            let g = geometry_at(&clip, *src, *frame, *fit, t, export);
+            match (cut, g.stretch) {
+                (Some(m), _) => mask_in(g.mask_box(), m),
+                // A plain chain hands the frame's `pad` a picture it copies, odd last row and all (the geometry has the
+                // row covered, as a chain that fills the frame in place leaves it): one row times the factor lower.
+                (None, Some(s)) if name.ends_with("-copied") => {
+                    let b = g.picture_box();
+                    let (sin, cos) = b.angle.sin_cos();
+                    crate::layer_geometry::PictureBox {
+                        cx: b.cx - s.factor.1 / 2.0 * sin,
+                        cy: b.cy + s.factor.1 / 2.0 * cos,
+                        h: b.h + s.factor.1,
+                        ..b
+                    }
+                }
+                (None, _) => g.picture_box(),
+            }
+        };
+        // `rotate`'s overdraw, allowed only where it turns the picture by other than a quarter.
+        let allowed = |b: crate::layer_geometry::PictureBox| {
+            let quarter = (b.angle / std::f64::consts::FRAC_PI_2 - (b.angle / std::f64::consts::FRAC_PI_2).round()).abs() < 1e-9;
+            let turn = if quarter { [0.0; 4] } else { [0.5, 0.5, 1.5, 1.5] };
+            (turn.map(|t| 1.0 + t), [1.0; 4])
+        };
+        // Where the box puts the yellow: the source's top left quarter, of the window the crop keeps (fractions of it).
+        let tf = clip.transform;
+        let quarter = (
+            ((0.5 - tf.crop_left) / (1.0 - tf.crop_left - tf.crop_right)).clamp(0.0, 1.0) / 2.0,
+            ((0.5 - tf.crop_top) / (1.0 - tf.crop_top - tf.crop_bottom)).clamp(0.0, 1.0) / 2.0,
+        );
+        let (fw, fh) = (f64::from(frame.0), f64::from(frame.1));
+        let check = |what: &str,
+                     k: usize,
+                     f: &[u8],
+                     b: crate::layer_geometry::PictureBox,
+                     sides: &mut Sides,
+                     centroid: &mut Option<f64>| {
+            let got = sides_of(f, *frame, b);
+            let (over, under) = allowed(b);
+            for i in 0..4 {
+                assert!(
+                    got.over[i] <= over[i] && got.under[i] <= under[i],
+                    "{name}: {what} frame {k}, side {i}: {got:?} against {b:?}"
+                );
+            }
+            sides.join(&got);
+            let (x0, y0, x1, y1) = bounds(b);
+            if cut.is_none() && x0 >= 0.0 && y0 >= 0.0 && x1 <= fw && y1 <= fh {
+                let (sin, cos) = b.angle.sin_cos();
+                let (lx, ly) = ((quarter.0 - 0.5) * b.w, (quarter.1 - 0.5) * b.h);
+                let want = (b.cx + lx * cos - ly * sin, b.cy + lx * sin + ly * cos);
+                let at = yellow_at(f, *frame).unwrap_or_else(|| panic!("{name}: {what} frame {k} has no yellow"));
+                let off = (at.0 - want.0).hypot(at.1 - want.1);
+                *centroid = Some(centroid.map_or(off, |c: f64| c.max(off)));
+                assert!(
+                    off <= 2.0,
+                    "{name}: {what} frame {k}: the yellow at {at:?}, the box puts it at {want:?}"
+                );
+            }
+        };
+        let (mut export_sides, mut still_sides) = (Sides::default(), Sides::default());
+        let (mut export_centroid, mut still_centroid) = (None, None);
+        for (k, f) in frames.iter().enumerate() {
+            let t = k as f64 / FPS;
+            check("export", k, f, want_at(t, true), &mut export_sides, &mut export_centroid);
+        }
+        for k in [0, 7, 13, 19] {
+            let t = k as f64 / FPS;
+            let still = still_frame(&tl, &assets, &opts, t);
+            check("still", k, &still, want_at(t, false), &mut still_sides, &mut still_centroid);
+        }
+        // A case measures something: some side of its box on the frame, or the picture wholly on it.
+        for (what, sides, centroid) in [
+            ("export", &export_sides, export_centroid),
+            ("still", &still_sides, still_centroid),
+        ] {
+            assert!(
+                sides.worst().is_some() || centroid.is_some(),
+                "{name}: the {what} measured nothing (no side of the box on the frame, the picture not wholly on it)"
+            );
+        }
+        let worst = |s: &Sides| s.worst().map_or("skipped".to_string(), |v| format!("{v:.2} px"));
+        let yellow = |c: Option<f64>| c.map_or("skipped".to_string(), |v| format!("{v:.2} px"));
+        report.push(format!(
+            "{name}: export worst {} ({}), yellow {}; still worst {} ({}), yellow {}",
+            worst(&export_sides),
+            export_sides.text(),
+            yellow(export_centroid),
+            worst(&still_sides),
+            still_sides.text(),
+            yellow(still_centroid)
+        ));
+    }
+    for line in &report {
+        eprintln!("{line}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1733,8 +1733,9 @@
 					{#if showStretchWhy}
 						<p id="stretch-why" style="font-size:12px;line-height:1.45;color:var(--text-muted);margin:0 0 6px">
 							Scale X and Scale Y scale the picture's width and height apart, on top of Scale. Key them in the Keyframes panel;
-							Reset stretch puts both back to 1 and takes out their keys. The Preview draws no box on a stretched clip, so set
-							its position, scale, rotation and opacity here.
+							Reset stretch puts both back to 1 and takes out their keys. The Preview draws the stretched picture's box: drag it
+							to move, a corner to scale, the knob to turn (none of them changes the stretch). Only a stretch that changes over
+							the clip, on a picture of odd height, gets no box; set that one's position, scale, rotation and opacity here.
 						</p>
 					{/if}
 				{/if}

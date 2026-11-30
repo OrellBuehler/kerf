@@ -624,15 +624,18 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   the export puts it (`layer-geometry.ts` = port of `layer_geometry.rs`, replayed against a Rust-written
   corpus); body moves, corners scale, knob rotates, edges crop (only under Contain with position / scale /
   rotation unkeyed) (`where the export puts it`).
-- A stretched picture (`Layer.stretched` = `isStretched`, held or moving) gets no box but a note: `layer_geometry.rs` has no
-  stretch, so the box would be the unstretched picture; it is no snap target (`otherBoxes`), no motion path; the port's
-  `isIdentity` counts the stretch (`Transform::is_identity`); no gesture writes the stretch or folds it into `scale`
-  (`A stretched picture has none either`). A click on it STOPS there: `topLayerAt` returns it (`hitBox`: the box grown by the
-  stretch, never shrunk) and `onHitDown` selects it and starts no gesture. Limits: a squashed picture's click area is its
-  unsquashed box; with the lower clip already selected its box sits above the hit layer and a drag moves it, as wherever two
-  pictures overlap (`A click on it`). The note
-  and its tooltip say position / scale / rotation / opacity are the Inspector's, the stretch the Keyframes panel's or *Reset
-  stretch*'s (`TRANSFORM_REFUSED_STRETCHED`).
+- A stretched picture is placed with its stretch: `placementOf` (`clip-placement.ts`: `fitOrder` = `Clip::fit_order`, and a
+  moving stretch's frame, `stretchFrameOf` = `engine::stretch_frame`, the clip on its own) goes to the geometry; an unstretched
+  clip gets `STILL` (fit then zoom) as before. Its box is a snap target with a motion path, the click area is the box (a squashed
+  picture only; `hitBox` is gone); the ghost is placed as the clip the edit leaves (`ghostGeometry`, `posedClip` via
+  `poseTransform`, the legacy bundle included); gestures snap against the box pressed; gestures never write the stretch; a held
+  one crops in place (`cropPose` stretch-aware), a moving one not (`croppable`) (`A stretched picture is placed with its stretch`).
+- The one boxless picture is `Layer.unplaced`: a moving stretch on an odd-height picture (`pad` covers or copies its last row as
+  the chain falls); a note (`TRANSFORM_REFUSED_UNPLACED`), no snap target, no path, a click on it selects and moves nothing
+  (`**One picture gets no`).
+- The transport bar is its own stacking context above the pane (`data-transport`, `position:relative; z-index:1`): an oversize
+  box (a Contain zoom in, a stretched Cover clip) may put handles off the panel, but never covers Play or takes its clicks
+  (`the transport bar is a stacking context`).
 - Handles: snapping 6 px, Alt inverts; scale stops at 100 %; rotation lands on right angles within 5 deg;
   Shift = 15 deg steps / one axis; one `setTransformAt` (`set_transform_at`) on release at `keyTime`, the
   unrounded clip-local playhead, which the Inspector's keyed writes use too, so both hit one key; only numbers
@@ -675,9 +678,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   side on screen) softens along its axis; snapping as the handles';
   one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
   Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
-  handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a stretched clip, held (cut after the
-  stretch) or moving (cut before it), first, its note above the transform handles', its tooltip naming the Keyframes panel and
-  *Reset stretch* for the stretch (`MASK_REFUSED_STRETCHED`); a letterboxed clip whose transform is
+  handles, only the puck / edges / knob take the pointer; a stretched clip is placed (`maskFrame` = `mask_box`: held, the
+  stretched picture; moving, the whole masked picture times the factor; a moving one skips the zoom rule, being `Fitted`); refused
+  with a note (`maskRefusal`): a letterboxed clip whose transform is
   animated (the export never pads it, the still does: an engine discrepancy; `transformAnimated` pinned to `Clip::is_animated`) and a
   same-shape Fill & crop picture held zoomed in (`coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).
@@ -1515,8 +1518,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 ## Open ends the full file states
 
-- Transform handles: the stretch in the Preview is not done (its box needs the stretch in `layer_geometry.rs` and its port, then
-  stretch handles); a live GPU picture during the handle drag (A3) is not done (`Not done: the stretch in the Preview`).
+- Transform handles: not done are stretch handles (edge handles / Inspector rows for Scale X / Y), a box on a moving stretch's
+  odd-height picture, a live GPU picture during the drag (A3), and every clip in its fit order with reachable handles (an
+  unstretched zoomed Fill & crop clip's box is the window; it jumps to the cover once a stretch is held). That package's acceptance
+  list: no snap rounding noise (100 % detent writes nothing; PiP back writes nothing), crop handle stays mounted past the frame,
+  no corners stacked on the centre (d0 near 0), clips just off the frame grabbable, full-frame knob and stem unchanged; plus the
+  "gestures on an ordinary clip" tests (`Not done: handles that stretch`).
 - No size warnings on the platform check until an engine estimate exists (`There are no size rules`).
 - WebKit and WebView2 are unmeasured for the playback transport; `CANVAS_PAINTER` stays off
   (`WebKit and WebView2`).
