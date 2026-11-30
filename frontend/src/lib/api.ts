@@ -187,6 +187,7 @@ import type {
 	Word
 } from './types';
 import { normalizeGrade } from './grade';
+import { evenSize } from './export-presets';
 import {
 	batchLabel,
 	capLabel,
@@ -6388,8 +6389,11 @@ async function simulateExport(paths: string[], options: ExportOptions, formats: 
 	const secs = span ? span[1] - span[0] : full;
 	const audioOnly = options.video_codec == null;
 	return paths.map((path, i) => {
-		const w = formats[i]?.width ?? options.resolution?.[0] ?? devTimeline.format?.width ?? 1920;
-		const h = formats[i]?.height ?? options.resolution?.[1] ?? devTimeline.format?.height ?? 1080;
+		// As the engine writes it: evened, never under 2 (`export_format.rs`), so the outcome says what the dialog said.
+		const [w, h] = evenSize([
+			formats[i]?.width ?? options.resolution?.[0] ?? devTimeline.format?.width ?? 1920,
+			formats[i]?.height ?? options.resolution?.[1] ?? devTimeline.format?.height ?? 1080
+		]);
 		return {
 			path,
 			size_bytes: Math.round(secs * (audioOnly ? 24_000 : (w * h) / 85)),

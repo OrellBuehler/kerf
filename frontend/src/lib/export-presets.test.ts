@@ -385,7 +385,8 @@ describe('a size as the engine writes it', () => {
 		expect(evenSize([1920, 1080])).toEqual([1920, 1080]);
 		expect(evenSize([3, 2])).toEqual([2, 2]);
 		expect(evenSize([2, 2])).toEqual([2, 2]);
-		expect(MAX_EXPORT_SIDE).toBe(16384);
+		expect(MAX_EXPORT_SIDE).toBe(65535);
+		expect(MAX_EXPORT_SIDE).toBeLessThan(2 ** 32);
 		const engine = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/engine/cli/export_format.rs'), 'utf8');
 		expect(engine).toContain('fmt.width = (fmt.width & !1).max(2);');
 		expect(engine).toContain('fmt.height = (fmt.height & !1).max(2);');

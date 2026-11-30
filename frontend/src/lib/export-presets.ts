@@ -523,9 +523,11 @@ export const carriesSubtitles = (c: Container) => c === 'mp4' || c === 'mov' || 
 /** Whether a container keeps chapters (`side_files::carries_chapters`). */
 export const carriesChapters = (c: Container) => carriesSubtitles(c) || c === 'm4a';
 
-/** The largest side an export may ask for, px: the largest Kerf draws anywhere (a blurred fill's cover, a template's
- *  frame), 16 384. The engine itself takes any `u32`, and a size past that cannot even be read. */
-export const MAX_EXPORT_SIDE = 16_384;
+/** The largest side the dialog takes for a custom export size, px: a bound on what is typed, not the engine's limit. The
+ *  engine takes any `u32` (an agent's export can ask for more) and evens it; 65 535 is GIF's own largest side and well
+ *  inside that, so nothing a format can write is refused here, and a codec's own limit (H.264's, HEVC's) is what the
+ *  export reports when it fails. */
+export const MAX_EXPORT_SIDE = 65_535;
 
 /** A size as the engine writes it: an odd side is evened down, and never under 2 (`(w & !1).max(2)` in
  *  `export_format.rs`: 4:2:0 needs even sides). What the dialog says and judges is this, not what was typed. */
