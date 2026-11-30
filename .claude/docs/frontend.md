@@ -892,12 +892,13 @@ a saved look keeps its LUT by path, so the file can go): the look goes on *witho
 than none of it — the standalone `set_grade` refuses such a file, so the LUT is what is refused, not the colour, curves and
 effects beside it. On a refusal of a batch that carried the file, `runPlan` asks the file itself (`withoutLut`: one `inspectLut`,
 only then, since the batch's words name an op, not the look); if the file is why, the look is planned again with `lut: false`
-(`lutLeft`, those clips keep the LUT they have) and run, and one warning says so *in place of* the success line (with its Undo;
+(`lutLeft`, those clips keep the LUT they have) on the clips as the cut has them **now** — looked up again by id, a gone one dropped,
+so an edit that landed during the two round trips is neither undone nor tripped over — and run, and one warning says so *in place of* the success line (with its Undo;
 `lutNotice`): the file by name and how many clips it was left off, in its own clause (`… onto 1 clip — film.cube was left off 2
 clips`: the clips changed and the clips without the LUT are two counts), then where it is and why (`Kerf can't find /looks/film.cube`,
 `can't open`, `is not a LUT Kerf can use`, from `lutProblem`), what to do, and that a clip with a LUT of its own keeps it. A file that
-reads, or a second refusal, is the batch's own error (`report`). The harness's batch takes any path, as its `setGrade` does, so the
-refusal is walked with a stand-in batch in `look-ops.test.ts`. A clip whose colour numbers are keyed is named after the edit (its keys, not a
+reads, or a second refusal, is the batch's own error (`report`). The harness's batch asks its `inspectLut` about each file first
+(`readLuts`), so a `?missing=1` LUT is refused there as the app refuses a gone one and the fallback can be walked in the harness. A clip whose colour numbers are keyed is named after the edit (its keys, not a
 look's static numbers, decide its colour), and a look copied or saved from one says its colour keys are not part of it.
 **Copy look / Paste look** (clip menu's *Look* group, the Inspector's Color section
 head, `edit.copyLook` ⌘⌥C / Ctrl+Alt+C and `edit.pasteLook` ⌘⌥V / Ctrl+Alt+V, as Premiere's Paste Attributes and Final Cut's Paste
@@ -2321,8 +2322,9 @@ library audio, linking, `add_clip_to_timeline`, `fit_music`, …) is refused in 
 (several single-op functions let it pass); `ripple` on an op is the project's flag forced for that call (`withRipple`). **The arguments
 are the MCP tool's, which differ from the same-named `api.ts` function in places** (`set_delivery_format` without `fps` keeps the rate, the
 function's clears it; `set_grade` patches, and its `lut_path` is a file the backend reads once before the batch takes the project (a file that
-cannot be used refuses the batch; the harness has no files and sets the path at the intensity given, else the clip's of that file, else 1, as its
-`setGrade` takes any path); `set_mask` keeps what it leaves out; `set_transition` takes a `kind` and a
+cannot be used refuses the batch; every path named is checked, so leave out one that is not changing; the harness asks its `inspectLut` about
+each file before any op runs, `readLuts`, refusing as `op K (set_grade): …`, then sets the path at the intensity given, else the clip's of
+that file, else 1); `set_mask` keeps what it leaves out; `set_transition` takes a `kind` and a
 `duration`). The tests that drive the harness restore ripple mode, the history and the editor in an `afterAll`. `batch-edits.test.ts` fails
 when `BATCHABLE_TOOLS` or `MAX_EDITS` differs from `mcp/batch.rs`.
 `music-fit.ts` is the same arrangement for fit-to-length (`plan_music_fit`, `music_fit_clips` and

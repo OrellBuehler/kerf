@@ -340,7 +340,8 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
   refusals are the tool's own (`every batchable tool is`).
 - A dry run keeps nothing and emits no `project-changed` (`is replaced by that value of op K's`).
 - The GUI's `apply_edits` Tauri command calls the same `check` / `read_luts` / `run_ops` as the user (live, never staged, up to
-  `MAX_USER_OPS` and `USER_DEADLINE`; its LUT check is the GUI `set_grade`'s, `inspect_lut`); keep them free of agent-only logic
+  `MAX_USER_OPS` and `USER_DEADLINE`; its LUT check is the GUI `set_grade`'s, `inspect_lut`, made of every path named); keep them
+  free of agent-only logic
   (`runs the same ops through`).
 - `run_ops` takes a deadline, checked between ops (the agent's `AGENT_DEADLINE` 10 s, the GUI's 4 s): past it the batch is refused
   whole and rolled back. The tool is `async` over `blocking()`. References copy at most `MAX_REFERENCE_BYTES` per batch, digits

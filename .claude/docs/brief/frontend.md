@@ -189,7 +189,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   when every target has it; Reset = the colour numbers only (as *Reset color*; grade, LUT, effects stay). A look carries its LUT
   file in the same revision (`set_grade` `lut_path`, read once by the batch before the lock; `LookPlan.lutFile`); a file that cannot be used
   refuses that batch, and then — only then — the file is asked (`withoutLut`, one `inspectLut`) and the look goes on without it (`lut: false`,
-  `lutLeft`): one warning names the file, where it is and why, and how many clips it was left off, instead of the success line (`lutNotice`;
+  `lutLeft`), planned on the clips as they are now (looked up again by id, gone ones dropped): one warning names the file, where it is and why, and how many clips it was left off, instead of the success line (`lutNotice`;
   `**A look carries its LUT file**`). Copy / Paste look (clip menu `Look ›`, Inspector Color head, `edit.copyLook` / `edit.pasteLook` ⌘⌥C / ⌘⌥V)
   copy a value (`ui.lookClipboard`; a copy works during a proposal preview from the clip menu or its key — the Inspector is inert
   then —, pastes are held); audio effects have their own pair in
@@ -1282,8 +1282,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   and its test pins the tool list and the caps (300 ops, 1 MiB of references, 200 characters of name) to `mcp/batch.rs`
   (`applyEdits(edits, label?, {dryRun?})`). The args are the MCP tool's, which differ from the same-named `api.ts` function in places
   (`set_delivery_format` without `fps` keeps the rate). A `set_grade` `lut_path` is a file the backend reads before the batch: `checkEdits`
-  refuses one written as a `"$K…"` reference, as `check` does; the harness, with no files, sets the path as its `setGrade` does
-  (`is a file the backend reads once`). Text a user typed that goes into `args` goes through `literal()` (a leading
+  refuses one written as a `"$K…"` reference, as `check` does; every path named is checked, so leave out an unchanged one; the harness
+  asks its `inspectLut` about each file before any op runs (`readLuts`, `op K (set_grade): …`) (`is a file the backend reads once`). Text a user typed that goes into `args` goes through `literal()` (a leading
   `$` is a reference; `$100` is sent as `$$100`).
 - `types.ts` is checked against the serde types (`types-mirror.test.ts`): names only (not field types or
   optionality); types whose shape the source does not decide are unjudged; on failure fix `types.ts` (missing

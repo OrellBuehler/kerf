@@ -216,9 +216,11 @@ snake_case arguments, ids as strings, `ripple` / `link` per op). **The arguments
 same-named GUI command in places**: `set_delivery_format` without `fps` keeps the project's rate (the GUI command's clears
 it; `0` clears it here), `set_grade` patches the parts it names (the command replaces the whole grade), `set_mask` keeps
 the fields it leaves out, `set_transition` takes a `kind` and a `duration`. **A `set_grade` op's LUT file is read before the
-lock** (`batch::read_luts` with `read_lut`): each distinct non-empty `lut_path` once, with the GUI `set_grade`'s own check of a new
-file (`inspect_lut`, what `check_grade` refuses with; not the agent's workspace / local-file rules, which the GUI `set_grade` does
-not make either), so a look pasted onto 300 clips reads its file once; a file that fails refuses the whole batch before anything
+lock** (`batch::read_luts` with `read_lut`): each distinct non-empty `lut_path` once, with the check the GUI `set_grade` makes of a
+new file (`inspect_lut`, what `check_grade` refuses with; not the agent's workspace / local-file rules, which the GUI `set_grade` does
+not make either). That command skips the check when the clip keeps its path (`linked_av.rs`); a batch does not know the clips before
+the lock and checks **every** path it names, so a caller leaves out a path it is not changing (the looks send `lut_intensity` alone
+then). A look pasted onto 300 clips reads its file once; a file that fails refuses the whole batch before anything
 is written, as `op K (set_grade): ` and `set_grade`'s words (K the first op naming it). Under `lock_user` the op stores the checked
 path and reads nothing; `run_ops` refuses a LUT path `read_luts` did not answer. The reading is not lock time (`USER_DEADLINE`
 starts in `run_ops`) and a LUT's bytes never enter an op or answer (not counted in `MAX_REFERENCE_BYTES`; each file is held to
