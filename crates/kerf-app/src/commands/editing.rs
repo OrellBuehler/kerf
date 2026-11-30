@@ -364,29 +364,43 @@ pub(crate) async fn apply_edits(
     blocking(move || apply_edits_now(&shared, ops, label.as_deref(), dry_run.unwrap_or(false))).await
 }
 
-/// [`apply_edits`] on the shared project: the ops are checked before the lock is taken, the batch runs under it for
-/// at most [`batch::USER_DEADLINE`], and nothing is emitted (the page takes the timeline from the answer, as it does
-/// from every edit command).
+/// [`apply_edits`] on the shared project: the ops are checked and their LUT files read ([`read_lut`]) before the lock
+/// is taken, the batch runs under it for at most [`batch::USER_DEADLINE`], and nothing is emitted (the page takes the
+/// timeline from the answer, as it does from every edit command).
 pub(crate) fn apply_edits_now(
     project: &Mutex<Project>,
     ops: Vec<EditOp>,
     label: Option<&str>,
     dry_run: bool,
 ) -> CmdResult<AppliedEdits> {
-    apply_edits_within(project, ops, label, dry_run, Some(batch::USER_DEADLINE))
+    apply_edits_within(project, ops, label, dry_run, Some(batch::USER_DEADLINE), read_lut)
 }
 
-/// [`apply_edits_now`] with the time the batch may hold the lock given.
+/// A LUT file the page's batch names, read and checked with the check the GUI's own `set_grade` makes of a newly
+/// chosen one (`color_lut::check_grade`, whose check is `inspect_lut`): once a file, with the project unlocked
+/// ([`batch::read_luts`]). Unlike that command, which skips the check when the clip keeps the path it has, a batch
+/// checks **every** non-empty `lut_path` it names (it does not know the clips before the lock): a caller leaves out a
+/// path it is not changing, as the looks do (`lut_intensity` alone). The page's user picked the file, so the agent's
+/// workspace and local-file rules (`KerfMcp::lut_file`) are not this one's, as they are not the GUI `set_grade`'s.
+fn read_lut(path: &str) -> Result<String, rmcp::ErrorData> {
+    kerf_core::color_lut::inspect_lut(path)
+        .map(|_| path.to_string())
+        .map_err(|e| rmcp::ErrorData::invalid_params(e.to_string(), None))
+}
+
+/// [`apply_edits_now`] with the time the batch may hold the lock and the reading of a LUT file given.
 fn apply_edits_within(
     project: &Mutex<Project>,
-    ops: Vec<EditOp>,
+    mut ops: Vec<EditOp>,
     label: Option<&str>,
     dry_run: bool,
     deadline: Option<std::time::Duration>,
+    read: impl FnMut(&str) -> Result<String, rmcp::ErrorData>,
 ) -> CmdResult<AppliedEdits> {
     batch::check(&ops, batch::MAX_USER_OPS).map_err(|e| e.message.into_owned())?;
+    let luts = batch::read_luts(&mut ops, read).map_err(|e| e.message.into_owned())?;
     let project = lock_user(project);
-    let done = batch::run_ops(&project, ops, label, dry_run, deadline).map_err(|e| e.message.into_owned())?;
+    let done = batch::run_ops(&project, ops, label, dry_run, deadline, &luts).map_err(|e| e.message.into_owned())?;
     Ok(AppliedEdits {
         timeline: done.after,
         results: done.result,
@@ -740,7 +754,10 @@ mod tests {
             {"tool": "trim", "args": {"clip_id": ids[0], "rippel": true}},
         ]))
         .starts_with("op 1 (trim): unknown argument \"rippel\" for trim"));
-        assert!(run(json!([{"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": "/a.cube"}}])).contains("lut_path"));
+        assert!(
+            run(json!([{"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": "$0.grade.lut.path"}}]))
+                .starts_with("op 0 (set_grade): a lut_path is a file read before the edits run")
+        );
         let many: Vec<Value> = (0..=batch::MAX_USER_OPS)
             .map(|_| json!({"tool": "set_volume", "args": {"clip_id": ids[0], "volume": 0.5}}))
             .collect();
@@ -852,7 +869,15 @@ mod tests {
             err.message
         );
         let revisions = history(&project).len();
-        let done = apply_edits_within(&project, edits(Value::Array(many(batch::MAX_USER_OPS))), None, false, None).unwrap();
+        let done = apply_edits_within(
+            &project,
+            edits(Value::Array(many(batch::MAX_USER_OPS))),
+            None,
+            false,
+            None,
+            read_lut,
+        )
+        .unwrap();
         assert_eq!(done.results.len(), batch::MAX_USER_OPS);
         assert_eq!(history(&project).len(), revisions + 1, "all of them, one revision");
     }
@@ -896,9 +921,16 @@ mod tests {
             {"tool": "set_volume", "args": {"clip_id": ids[1], "volume": 0.5}},
             {"tool": "set_clip_enabled", "args": {"clip_id": ids[1], "enabled": false}},
         ]);
-        let err = apply_edits_within(&project, edits(ops.clone()), None, false, Some(std::time::Duration::ZERO))
-            .map(|_| ())
-            .unwrap_err();
+        let err = apply_edits_within(
+            &project,
+            edits(ops.clone()),
+            None,
+            false,
+            Some(std::time::Duration::ZERO),
+            read_lut,
+        )
+        .map(|_| ())
+        .unwrap_err();
         assert!(
             err.starts_with("op 1 (set_volume): the 1 edit before it took more than 0 s under the project lock"),
             "{err}"
@@ -916,9 +948,10 @@ mod tests {
             None,
             false,
             Some(std::time::Duration::from_secs(60)),
+            read_lut,
         )
         .unwrap();
-        apply_edits_within(&project, edits(ops), None, false, None).unwrap();
+        apply_edits_within(&project, edits(ops), None, false, None, read_lut).unwrap();
         // The GUI's own deadline is the one `apply_edits_now` runs under.
         assert_eq!(batch::USER_DEADLINE, std::time::Duration::from_secs(4));
     }
@@ -1053,6 +1086,145 @@ mod tests {
         )
         .unwrap();
         assert!(applied.applied);
+    }
+
+    /// A directory of its own holding `film.cube` (a usable LUT) and `notes.cube` (a file that is no LUT).
+    fn luts() -> (std::path::PathBuf, String, String) {
+        let dir = std::env::temp_dir().join(format!("kerf-batch-luts-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (film, notes) = (dir.join("film.cube"), dir.join("notes.cube"));
+        std::fs::write(&film, kerf_core::color_lut::Lut3d::identity(2).to_cube(0.5)).unwrap();
+        std::fs::write(&notes, "not a table").unwrap();
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let (film, notes) = (text(&film), text(&notes));
+        (dir, film, notes)
+    }
+
+    #[test]
+    fn a_lut_pasted_onto_every_clip_is_read_once_with_the_project_unlocked_and_is_one_revision() {
+        let (project, ids) = sample();
+        let (dir, film, _) = luts();
+        let revisions = history(&project).len();
+        // A look pasted onto many clips: the same file in every op, up to the cap.
+        let ops: Vec<Value> = (0..batch::MAX_USER_OPS)
+            .map(|i| json!({"tool": "set_grade", "args": {"clip_id": ids[i % 2], "lut_path": film, "lut_intensity": 0.5}}))
+            .collect();
+        let mut reads = Vec::new();
+        let done = apply_edits_within(&project, edits(Value::Array(ops)), Some("Paste look"), false, None, |path| {
+            assert!(project.try_lock().is_ok(), "a LUT file was read with the project locked");
+            reads.push(path.to_string());
+            read_lut(path)
+        })
+        .unwrap();
+        assert_eq!(reads, [film.as_str()], "one read for the one file");
+        assert_eq!(history(&project).len(), revisions + 1, "one revision");
+        for id in &ids {
+            let lut = done.timeline.clip(id.parse().unwrap()).unwrap().grade.lut.clone().unwrap();
+            assert_eq!((lut.path.as_str(), lut.intensity), (film.as_str(), 0.5));
+        }
+        project.lock().unwrap().undo().unwrap();
+        let undone = project.lock().unwrap().timeline().unwrap();
+        assert!(ids
+            .iter()
+            .all(|id| undone.clip(id.parse().unwrap()).unwrap().grade.lut.is_none()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_lut_that_cannot_be_used_refuses_the_whole_batch_in_set_grades_own_words() {
+        let (project, ids) = sample();
+        let (dir, film, notes) = luts();
+        let gone = dir.join("gone.cube").to_string_lossy().into_owned();
+        let (before, revisions) = (snap(&project), history(&project).len());
+        // What the GUI's own set_grade says of a file it is given.
+        let standalone = |path: &str| {
+            let lut = Some(kerf_core::ClipLut {
+                path: path.to_string(),
+                intensity: 1.0,
+            });
+            kerf_core::color_lut::check_grade(&kerf_core::Grade {
+                lut,
+                ..Default::default()
+            })
+            .unwrap_err()
+            .to_string()
+        };
+        for (bad, why) in [(&gone, "cannot open LUT"), (&notes, "not a usable .cube LUT")] {
+            let mut reads = 0;
+            let err = apply_edits_within(
+                &project,
+                edits(json!([
+                    {"tool": "set_color", "args": {"clip_id": ids[0], "brightness": 0.2}},
+                    {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": film}},
+                    {"tool": "set_grade", "args": {"clip_id": ids[1], "lut_path": bad}},
+                    {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": bad}},
+                ])),
+                None,
+                false,
+                None,
+                |path| {
+                    reads += 1;
+                    read_lut(path)
+                },
+            )
+            .map(|_| ())
+            .unwrap_err();
+            assert_eq!(err, format!("op 2 (set_grade): {}", standalone(bad)));
+            assert!(err.contains(why), "{err}");
+            assert_eq!(reads, 2, "the good file, then the bad one, and no further");
+            assert_eq!((snap(&project), history(&project).len()), (before.clone(), revisions));
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reading_a_lut_is_not_time_under_the_lock() {
+        let (project, ids) = sample();
+        let (dir, film, _) = luts();
+        let ops = json!([
+            {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": film}},
+            {"tool": "set_grade", "args": {"clip_id": ids[1], "lut_path": film}},
+        ]);
+        let deadline = std::time::Duration::from_millis(200);
+        let slow = |path: &str| {
+            // A file on a slow disk: the deadline counts from the lock, after this.
+            std::thread::sleep(deadline + std::time::Duration::from_millis(100));
+            read_lut(path)
+        };
+        let done = apply_edits_within(&project, edits(ops), None, false, Some(deadline), slow).unwrap();
+        assert!(ids
+            .iter()
+            .all(|id| done.timeline.clip(id.parse().unwrap()).unwrap().grade.lut.is_some()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn nothing_under_the_lock_looks_at_the_lut_file_again() {
+        let (project, ids) = sample();
+        // The reader vouches for a file that is not there: were anything under the lock to open, parse or even stat it,
+        // the batch would fail.
+        let nowhere = std::env::temp_dir()
+            .join(format!("kerf-nowhere-{}", Uuid::new_v4().simple()))
+            .join("x.cube")
+            .to_string_lossy()
+            .into_owned();
+        let done = apply_edits_within(
+            &project,
+            edits(json!([
+                {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": "/looks/film.cube"}},
+                {"tool": "set_grade", "args": {"clip_id": ids[1], "lut_path": "/looks/film.cube", "lut_intensity": 0.3}},
+            ])),
+            None,
+            false,
+            None,
+            |_| Ok(nowhere.clone()),
+        )
+        .unwrap();
+        for (id, intensity) in [(&ids[0], 1.0), (&ids[1], 0.3)] {
+            let lut = done.timeline.clip(id.parse().unwrap()).unwrap().grade.lut.clone().unwrap();
+            assert_eq!((lut.path.as_str(), lut.intensity), (nowhere.as_str(), intensity));
+        }
+        assert!(!std::path::Path::new(&nowhere).exists());
     }
 
     /// The Inspector's *Reset stretch* as the page sends it: the static stretch back to 1 and the stretch's keys taken

@@ -186,9 +186,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - Looks on a selection: a look is colour numbers + grade + video effects (never sound); a chip, Reset, a tile, Paste look or a
   saved look goes on every picture selected (`lookTargets` = `clipBlocks`' rule) as ONE `editor.applyEdits` revision writing only
   what differs, nothing for a clip that has it; more ops than `MAX_EDITS` is refused first in words with a clip count that always fits (`planTooBig`); a chip is lit
-  when every target has it; Reset = the colour numbers only (as *Reset color*; grade, LUT, effects stay). A LUT file a clip lacks
-  cannot ride a batch (`apply_edits` refuses `lut_path`): the rest goes on and one warning names the file and how many clips it was left off instead of the success
-  line (`lutNotice`). Copy / Paste look (clip menu `Look ›`, Inspector Color head, `edit.copyLook` / `edit.pasteLook` ⌘⌥C / ⌘⌥V)
+  when every target has it; Reset = the colour numbers only (as *Reset color*; grade, LUT, effects stay). A look carries its LUT
+  file in the same revision (`set_grade` `lut_path`, read once by the batch before the lock; `LookPlan.lutFile`); a file that cannot be used
+  refuses that batch, and then — only then — the file is asked (`withoutLut`, one `inspectLut`) and the look goes on without it (`lut: false`,
+  `lutLeft`), planned on the clips as they are now (looked up again by id, gone ones dropped): one warning names the file, where it is and why, and how many clips it was left off, instead of the success line (`lutNotice`;
+  `**A look carries its LUT file**`). Copy / Paste look (clip menu `Look ›`, Inspector Color head, `edit.copyLook` / `edit.pasteLook` ⌘⌥C / ⌘⌥V)
   copy a value (`ui.lookClipboard`; a copy works during a proposal preview from the clip menu or its key — the Inspector is inert
   then —, pastes are held); audio effects have their own pair in
   `Audio ›` (`ui.audioFxClipboard`). Saved looks are `Settings.looks` (opaque, `user-looks.ts` reads field by field, ≤ 40 looks,
@@ -1302,7 +1304,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   dry run); `batch-edits.ts` holds the checks, `"$K.path"`, `compactAnswer` and the table of the clip-level ops (the rest are refused by name),
   and its test pins the tool list and the caps (300 ops, 1 MiB of references, 200 characters of name) to `mcp/batch.rs`
   (`applyEdits(edits, label?, {dryRun?})`). The args are the MCP tool's, which differ from the same-named `api.ts` function in places
-  (`set_delivery_format` without `fps` keeps the rate). Text a user typed that goes into `args` goes through `literal()` (a leading
+  (`set_delivery_format` without `fps` keeps the rate). A `set_grade` `lut_path` is a file the backend reads before the batch: `checkEdits`
+  refuses one written as a `"$K…"` reference, as `check` does; every path named is checked, so leave out an unchanged one; the harness
+  asks its `inspectLut` about each file before any op runs (`readLuts`, `op K (set_grade): …`) (`is a file the backend reads once`). Text a user typed that goes into `args` goes through `literal()` (a leading
   `$` is a reference; `$100` is sent as `$$100`).
 - `types.ts` is checked against the serde types (`types-mirror.test.ts`): names only (not field types or
   optionality); types whose shape the source does not decide are unjudged; on failure fix `types.ts` (missing
