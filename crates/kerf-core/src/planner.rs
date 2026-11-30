@@ -1213,10 +1213,11 @@ mod tests {
         };
         let moving =
             |c: &mut Clip| c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(2.0, 2.0)]);
-        let cases: [(&str, &dyn Fn(&mut Clip)); 3] = [
+        type Edit<'a> = &'a dyn Fn(&mut Clip);
+        let cases: [(&str, Edit); 3] = [
             ("static", &|c: &mut Clip| c.transform.scale_y = 0.8),
             ("keyed and held", &|c: &mut Clip| {
-                c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.5), PropertyKey::new(2.0, 1.5)])
+                c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.5), PropertyKey::new(2.0, 1.5)]);
             }),
             ("moving", &moving),
         ];
