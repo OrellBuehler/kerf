@@ -64,10 +64,10 @@ describe('ending an entry', () => {
 		expect(entryFor('500', 5, SECONDS)).toEqual({ kind: 'commit', value: 60 });
 	});
 
-	test('nothing is written for the same value, a word or an empty box: never NaN', () => {
+	test('nothing is written for the same value, a word or an empty box: never NaN; only the word is refused', () => {
 		expect(entryFor('5', 5, SECONDS)).toEqual({ kind: 'revert' });
 		expect(entryFor('5.1', 5, SECONDS)).toEqual({ kind: 'revert' });
-		expect(entryFor('abc', 5, SECONDS)).toEqual({ kind: 'revert' });
+		expect(entryFor('abc', 5, SECONDS)).toEqual({ kind: 'revert', refused: true });
 		expect(entryFor('', 5, SECONDS)).toEqual({ kind: 'revert' });
 	});
 
@@ -113,7 +113,7 @@ describe('one edit, from focus to the write', () => {
 		const e = new NumberEdit<string>();
 		e.focus('clip-a', value, spec);
 		keys(e);
-		const w = e.blur(spec, { scope: 'now', value });
+		const { write: w } = e.blur(spec, { scope: 'now', value });
 		if (w) writes.push(w);
 		return writes;
 	};
@@ -132,14 +132,14 @@ describe('one edit, from focus to the write', () => {
 		e.focus('clip-a', 5, SECONDS);
 		e.type('6');
 		expect(e.commit(SECONDS, { scope: 'x', value: 5 }).write).toEqual({ value: 6, scope: 'clip-a' });
-		expect(e.blur(SECONDS, { scope: 'x', value: 6 })).toBeNull();
+		expect(e.blur(SECONDS, { scope: 'x', value: 6 }).write).toBeNull();
 
 		e.focus('clip-a', 5, SECONDS);
 		e.type('6');
 		expect(e.commit(SECONDS, { scope: 'x', value: 5 }).write?.value).toBe(6);
 		e.step(1, false, SECONDS);
 		expect(e.commit(SECONDS, { scope: 'x', value: 6 }).write?.value).toBe(6.5);
-		expect(e.blur(SECONDS, { scope: 'x', value: 6.5 })).toBeNull();
+		expect(e.blur(SECONDS, { scope: 'x', value: 6.5 }).write).toBeNull();
 	});
 
 	test('Escape puts the text back and writes nothing; with nothing to put back it is left to the dialog', () => {
@@ -149,7 +149,7 @@ describe('one edit, from focus to the write', () => {
 		e.type('9');
 		expect(e.escape(SECONDS)).toBe(true);
 		expect(e.text).toBe('5.0');
-		expect(e.blur(SECONDS, { scope: 'x', value: 5 })).toBeNull();
+		expect(e.blur(SECONDS, { scope: 'x', value: 5 }).write).toBeNull();
 	});
 
 	test('a field only looked at, or typed back to where it was, writes nothing', () => {
@@ -161,7 +161,34 @@ describe('one edit, from focus to the write', () => {
 	test('a blur with no focus behind it reads the field as it is now', () => {
 		const e = new NumberEdit<string>();
 		e.type('7');
-		expect(e.blur(SECONDS, { scope: 'now', value: 5 })).toEqual({ value: 7, scope: 'now' });
+		expect(e.blur(SECONDS, { scope: 'now', value: 5 }).write).toEqual({ value: 7, scope: 'now' });
+	});
+
+	test('a word typed is refused once, with what was typed, and the box goes back', () => {
+		const e = new NumberEdit<string>();
+		e.focus('clip-a', 5, SECONDS);
+		e.type('five');
+		expect(e.commit(SECONDS, { scope: 'x', value: 5 })).toEqual({ write: null, text: '5.0', refused: 'five' });
+		expect(e.blur(SECONDS, { scope: 'x', value: 5 }).refused).toBeNull();
+	});
+
+	test('a field that reads and shows its own way (a time) still steps, holds and writes once', () => {
+		const fps = 25;
+		const tc: NumberSpec = {
+			step: 1 / fps,
+			snap: false,
+			min: 0,
+			read: (t) => (/^\d+:\d\d$/.test(t) ? Number(t.split(':')[0]) + Number(t.split(':')[1]) / fps : null),
+			show: (v) => `${Math.floor(v)}:${String(Math.round((v % 1) * fps)).padStart(2, '0')}`
+		};
+		const e = new NumberEdit<string>();
+		expect(e.focus('t', 2, tc)).toBe('2:00');
+		expect(e.step(1, false, tc)).toBe('2:01');
+		expect(e.step(-1, true, tc)).toBe('1:16');
+		expect(e.blur(tc, { scope: 't', value: 2 }).write).toEqual({ value: 1.64, scope: 't' });
+		e.focus('t', 2, tc);
+		e.type('2.5');
+		expect(e.blur(tc, { scope: 't', value: 2 })).toEqual({ write: null, text: '2:00', refused: '2.5' });
 	});
 
 	test('a fresh focus drops an edit left behind', () => {
@@ -171,6 +198,6 @@ describe('one edit, from focus to the write', () => {
 		e.focus('clip-b', 3, SECONDS);
 		expect(e.dirty).toBe(false);
 		e.type('4');
-		expect(e.blur(SECONDS, { scope: 'x', value: 3 })).toEqual({ value: 4, scope: 'clip-b' });
+		expect(e.blur(SECONDS, { scope: 'x', value: 3 }).write).toEqual({ value: 4, scope: 'clip-b' });
 	});
 });

@@ -1,14 +1,15 @@
 <script lang="ts">
 	// The Inspector's Template section for an animated SVG title, floating or on a track. A title that came from a template shows one field
 	// per control — text, color, number, font, image — and each committed change is one `set_template_values` edit: a
-	// text, color or font field on change, a number on blur or Enter (every step of its arrows would be an edit), never
-	// per keystroke. A change made while another edit runs keeps what was typed and is made when that edit is done.
+	// text, color or font field on change, a number (the kit's `NumberField`) on blur or Enter (a run of its arrows is
+	// one edit), never per keystroke. A change made while another edit runs keeps what was typed and is made when that edit is done.
 	// A custom title instead offers to be kept as a template. The
 	// artwork stays the engine's: nothing here edits the SVG, and a picture is shown only as an <img> data URL.
 	import { untrack } from 'svelte';
 	import InspectorSection from './InspectorSection.svelte';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
+	import NumberField from './NumberField.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { FieldEdits } from '#lib/field-edit';
@@ -22,11 +23,12 @@
 		normalizeValue,
 		numberStep,
 		pickColor,
+		plainDecimal,
 		swatchOf,
 		targetsLine,
 		valueRefusal
 	} from '#lib/template-ui';
-	import { NUMBER_COL } from '#lib/slider-row';
+	import { ROW_GRID } from '#lib/slider-row';
 	import { swatchHex } from '#lib/title-color';
 	import { tip } from '#lib/tip';
 	import type { TemplateControl, TemplateInstance } from '#lib/types';
@@ -59,12 +61,15 @@
 	/** A change that came in while another edit was running: the field keeps what was typed and the change is made when
 	 *  that edit has finished (`editor.busy` ends), one at a time. */
 	interface Change {
-		el: HTMLInputElement | HTMLSelectElement;
+		/** The field, put back to what the title has when nothing is written. A `NumberField` has none: it puts itself back. */
+		el?: HTMLInputElement | HTMLSelectElement;
 		/** The title the field took focus on. */
 		id: string;
 		control: string;
 		typed: string;
 		make: (typed: string, was: string) => string;
+		/** A held change was made or dropped: the number box shows what was typed until then. */
+		done?: () => void;
 	}
 	let held = $state.raw<Change[]>([]);
 
@@ -72,7 +77,7 @@
 		if (editor.busy || held.length === 0) return;
 		const [next, ...rest] = held;
 		held = rest;
-		untrack(() => void commit(next));
+		untrack(() => void commit({ ...next, done: undefined }).finally(() => next.done?.()));
 	});
 
 	/** What a field shows for a control now: the title's value (a color picker, its swatch). */
@@ -91,9 +96,16 @@
 		return commit({ el, id, control: c.id, typed: text, make });
 	}
 
-	async function commit({ el, id, control: controlId, typed, make }: Change) {
+	/** A number typed into the number box: the same change, without a field to put back. */
+	function writeNumber(c: TemplateControl, value: number | null, id: string) {
+		if (value === null) return;
+		return commit({ id, control: c.id, typed: plainDecimal(value), make: (typed) => typed });
+	}
+
+	async function commit(change: Change) {
+		const { el, id, control: controlId, typed, make } = change;
 		const back = () => {
-			if (el.isConnected) el.value = shownNow(el, id, controlId);
+			if (el?.isConnected) el.value = shownNow(el, id, controlId);
 		};
 		const title = editor.titleById(id);
 		const control = title?.template?.controls.find((x) => x.id === controlId);
@@ -108,8 +120,11 @@
 		if (holdForPreview()) return back();
 		// An edit in flight: what was typed stays in the field until that edit is done.
 		if (editor.busy) {
-			held = [...held.filter((h) => h.el !== el), { el, id, control: controlId, typed, make }];
-			return;
+			const same = (h: Change) => (el ? h.el === el : !h.el && h.id === id && h.control === controlId);
+			return new Promise<void>((done) => {
+				for (const h of held) if (same(h)) h.done?.();
+				held = [...held.filter((h) => !same(h)), { ...change, done }];
+			});
 		}
 		try {
 			await setTemplateValue(id, control, next);
@@ -136,9 +151,6 @@
 	const caption = 'font-size:12px;color:var(--text-muted)';
 	/** A row's label, the ink of the slider rows' labels. */
 	const label = 'font-size:12px;color:var(--text-secondary)';
-	/** The Inspector's row: a label column of 72 px, the field, a number column and the keyframe slot's width (the same columns
-	 *  the slider rows and `Inspector.svelte`'s `ROW_GRID` have), so a control reads like the rows around it. */
-	const ROW = `display:grid;grid-template-columns:72px minmax(0,1fr) ${NUMBER_COL}px 24px;align-items:center;column-gap:8px;padding:3px 0`;
 	const fonts = $derived(ui.availableFonts);
 </script>
 
@@ -151,8 +163,8 @@
 		{#each template.controls as c (c.id)}
 			{@const missing = gone(c)}
 			{@const value = valueOf(c)}
-			<!-- A control is a row of the Inspector's own grid: its label in the label column, the field beside it. -->
-			<div data-control={c.id} data-kind={c.kind} style={ROW}>
+			<!-- A control is a row of the Inspector's own grid (`ROW_GRID`): its label in the label column, the field beside it. -->
+			<div data-control={c.id} data-kind={c.kind} style={ROW_GRID}>
 				<span use:tip={{ text: c.label, detail: targetsLine(c) }} style="{label};overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
 					>{c.label}</span
 				>
@@ -198,26 +210,23 @@
 						/>
 					</div>
 				{:else if c.kind === 'number'}
+					{@const n = value.trim() === '' ? Number.NaN : Number(value)}
 					<div style="grid-column:2 / 5;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0">
 						{#if c.min !== undefined || c.max !== undefined}
 							<span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);font-variant-numeric:tabular-nums"
 								>{c.min ?? ''}–{c.max ?? ''}</span
 							>
 						{/if}
-						<input
-							type="number"
-							{value}
+						<NumberField
+							label={c.label}
+							value={Number.isFinite(n) ? n : null}
 							min={c.min}
 							max={c.max}
 							step={numberStep(c)}
-							{...off}
-							aria-label={c.label}
-							onfocus={noteFocus}
-							oninput={noteTyped}
-							oncompositionend={noteTyped}
-							onblur={(e) => write(e.currentTarget, c)}
-							onkeydown={(e) => e.key === 'Enter' && write(e.currentTarget, c)}
-							style="{field};width:90px;flex:none;font-family:var(--font-mono);text-align:right"
+							snap={false}
+							pending={editor.locked}
+							scope={o.id}
+							onCommit={(v, id) => writeNumber(c, v, id)}
 						/>
 					</div>
 				{:else if c.kind === 'font'}

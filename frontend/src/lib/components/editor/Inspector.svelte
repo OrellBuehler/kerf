@@ -9,6 +9,7 @@
 	import EmptyState from './EmptyState.svelte';
 	import CheckRow from './CheckRow.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import NumberField from './NumberField.svelte';
 	import GradeSections from './GradeSections.svelte';
 	import SpeedRamp from './SpeedRamp.svelte';
 	import StabilizeSection from './StabilizeSection.svelte';
@@ -97,7 +98,7 @@
 	import { isRamped } from '#lib/speed-ramp';
 	import { rampSummary } from '#lib/speed-ramp-edit';
 	import MusicStructure from './MusicStructure.svelte';
-	import { DEGREES, NUMBER_COL, PERCENT, SECONDS, TIMES, readout, type RowSpec } from '#lib/slider-row';
+	import { DEGREES, PERCENT, ROW_GRID, SECONDS, TIMES, readout, type RowSpec } from '#lib/slider-row';
 	import { FieldEdits } from '#lib/field-edit';
 	import { tip } from '#lib/tip';
 	import ComposedMusic from './ComposedMusic.svelte';
@@ -837,8 +838,6 @@
 
 	// One height for every field in the panel (`--control-sm`), so a number, a text and a select sit on one line.
 	const FIELD = 'box-sizing:border-box;height:var(--control-sm);background:var(--surface-inset);border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);color:var(--text-primary);font-size:var(--text-sm)';
-	/** A number: mono, right-aligned, in the value column. */
-	const inputCss = `${FIELD};width:90px;font-family:var(--font-mono);padding:0 7px;text-align:right`;
 	/** Words — a title's text, an effect's string parameter — are set in the sans, not the number face. */
 	const textCss = `${FIELD};padding:0 8px`;
 	const fxNum = `${FIELD};width:58px;font-family:var(--font-mono);padding:0 5px;text-align:right`;
@@ -864,8 +863,6 @@
 		...SECONDS,
 		limit: { min: MIN_TRANSITION, max: Math.max(clipDuration(c), MIN_TRANSITION) }
 	});
-	/** The rows that are not sliders share the sliders' label column and end where the sliders' numbers do; a field's unit sits in the keyframe slot. */
-	const ROW_GRID = `display:grid;grid-template-columns:72px minmax(0,1fr) ${NUMBER_COL}px 24px;align-items:center;column-gap:8px;padding:3px 0`;
 	/** What a fade reads as in its row, so the section's summary says the same. */
 	const SECONDS_SPEC: RowSpec = { min: 0, max: 0, step: 0.1, ...SECONDS };
 	const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -879,34 +876,30 @@
 {/snippet}
 
 {#snippet timeRow(label: string, value: number, fps: number, onCommit: (v: number, at: Edit) => void)}
-	<!-- A time is typed as timecode or as seconds (`parseTime` takes either) and shown on a frame — the number
-	     field it replaces showed 4.633333 and took only seconds. -->
+	<!-- A time is typed as timecode or as seconds (`parseTime` takes either) and shown on a frame, in the kit's number box at
+	     its time width: the arrows step a frame (Shift ten), Enter or leaving writes once, to the clip or title the field
+	     took focus on (`scope`); what is not a time is refused with the spellings that are. The box runs to the row's end, as
+	     the text fields above and below it do, its unit (seconds) inside it. -->
 	<label style={ROW_GRID}>
 		<span style="font-size:12px;color:var(--text-secondary);white-space:nowrap">{label}</span>
-		<input
-			type="text"
-			spellcheck="false"
-			autocomplete="off"
-			value={timeDisplay.field(value, fps)}
-			readonly={editor.locked}
-			aria-disabled={editor.locked || undefined}
-			aria-label={`${label}, as ${timeDisplay.mode === 'seconds' ? 'seconds' : 'timecode or seconds'}`}
-			onfocus={noteFocus}
-			oninput={noteTyped}
-			oncompositionend={noteTyped}
-			onchange={(e) => {
-				const { scope: at, text } = endEdit(e.currentTarget);
-				const v = timeDisplay.parseFrame(text, fps);
-				// Put the field back to what the clip has first: a refused entry then doesn't sit there
-				// showing something that was ignored, while an accepted one re-renders over this.
-				e.currentTarget.value = timeDisplay.field(value, fps);
-				if (editor.locked) return;
-				if (v === null) toast.error(`“${text.trim()}” is not a time — ${timeDisplay.hint()}`);
-				else onCommit(v, at);
-			}}
-			style="{inputCss};width:112px;grid-column:2 / 4;justify-self:end"
-		/>
-		<span aria-hidden="true" style="font-size:var(--text-sm);color:var(--text-muted)">{timeDisplay.mode === 'seconds' ? 's' : ''}</span>
+		<span style="grid-column:2 / 5;justify-self:end;display:flex">
+			<NumberField
+				size="tc"
+				label={`${label}, as ${timeDisplay.mode === 'seconds' ? 'seconds' : 'timecode or seconds'}`}
+				{value}
+				step={1 / fps}
+				snap={false}
+				unit={timeDisplay.mode === 'seconds' ? 's' : undefined}
+				read={(text) => timeDisplay.parseFrame(text, fps)}
+				show={(v) => timeDisplay.field(v, fps)}
+				pending={editor.locked}
+				{scope}
+				onRefuse={(text) => toast.error(`“${text.trim()}” is not a time — ${timeDisplay.hint()}`)}
+				onCommit={(v, at) => {
+					if (v !== null) onCommit(v, at);
+				}}
+			/>
+		</span>
 	</label>
 {/snippet}
 
@@ -996,21 +989,18 @@
 						{k.replaceAll('_', ' ')}
 					</CheckRow>
 				{:else}
-					<input
-						type="number"
+					<NumberField
+						size="xs"
+						label={k.replaceAll('_', ' ')}
+						title={k}
 						value={v as number}
-						use:tip={k}
-						step="0.1"
-						{...off}
-						onfocus={noteFocus}
-						oninput={noteTyped}
-						oncompositionend={noteTyped}
-						onchange={(ev) => {
-							const { scope: at, text } = endEdit(ev.currentTarget);
-							const n = parseFloat(text);
-							if (Number.isFinite(n)) onParam(i, k, n, at);
+						step={0.1}
+						snap={false}
+						pending={editor.locked}
+						{scope}
+						onCommit={(n, at) => {
+							if (n !== null) onParam(i, k, n, at);
 						}}
-						style={fxNum}
 					/>
 				{/if}
 			{/each}

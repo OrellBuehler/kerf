@@ -11,16 +11,16 @@
 	import Tile from './Tile.svelte';
 	import ChoiceChips from './ChoiceChips.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import NumberField from './NumberField.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { listMotionPresets } from '#lib/api';
 	import {
 		MOTION_GROUPS,
+		MOTION_LENGTH,
 		MOTION_MODES,
-		lengthText,
 		motionReason,
 		motionTargets,
-		parseMotionLength,
 		presetTip
 	} from '#lib/motion-ui';
 	import { MAX_MOTION_INTENSITY, MIN_MOTION_INTENSITY, motionPresets } from '#lib/motion-presets';
@@ -73,25 +73,14 @@
 	</div>
 	<div class="field">
 		<label class="lab" for="motion-length">Length</label>
-		<span class="length">
-			<input
-				id="motion-length"
-				type="text"
-				inputmode="decimal"
-				autocomplete="off"
-				spellcheck="false"
-				placeholder="default"
-				aria-label="Motion length in seconds, blank for the preset’s own"
-				value={lengthText(ui.motionLength)}
-				onchange={(e) => {
-					const v = parseMotionLength(e.currentTarget.value);
-					// A number that is no entry goes back to what the field held: nothing was changed.
-					if (v !== undefined) ui.motionLength = v;
-					e.currentTarget.value = lengthText(ui.motionLength);
-				}}
-			/>
-			<span class="unit">s</span>
-		</span>
+		<NumberField
+			{...MOTION_LENGTH}
+			id="motion-length"
+			label="Motion length in seconds, blank for the preset’s own"
+			value={ui.motionLength}
+			placeholder="default"
+			onCommit={(v) => (ui.motionLength = v)}
+		/>
 	</div>
 	<div class="field">
 		<span class="lab">Strength</span>
@@ -175,26 +164,5 @@
 	}
 	.slider {
 		margin-left: -8px;
-	}
-	.length {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		color: var(--text-muted);
-		font-size: var(--text-sm);
-	}
-	/* The Inspector's number field: one height (`--control-sm`), mono, right-aligned. */
-	.length input {
-		box-sizing: border-box;
-		width: 90px;
-		height: var(--control-sm);
-		padding: 0 7px;
-		background: var(--surface-inset);
-		border: var(--line-width) solid var(--border-strong);
-		border-radius: var(--radius-sm);
-		color: var(--text-primary);
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		text-align: right;
 	}
 </style>

@@ -28,6 +28,9 @@
 		testid = undefined,
 		title = undefined,
 		scope = undefined,
+		read = undefined,
+		show = undefined,
+		onRefuse = undefined,
 		onCommit
 	}: {
 		/** The accessible name. */
@@ -57,11 +60,16 @@
 		title?: TipInput;
 		/** What the field is editing as it is now; handed back, as it was when the edit began, with the value. */
 		scope?: S;
+		/** A number not written as digits (a time: timecode or seconds): how the text is read (`null`: not one) and shown. */
+		read?: (text: string) => number | null;
+		show?: (v: number) => string;
+		/** What was typed was not a number at all (the box has gone back): say what to type. */
+		onRefuse?: (typed: string) => void;
 		/** The value an edit ended on, to `scope`: once per edit. */
 		onCommit: (v: number | null, scope: S) => unknown;
 	} = $props();
 
-	const spec = $derived<NumberSpec>({ min, max, step, digits, snap, optional, unit });
+	const spec = $derived<NumberSpec>({ min, max, step, digits, snap, optional, unit, read, show });
 	const edit = new NumberEdit<S>();
 	let editing = $state(false);
 	let text = $state('');
@@ -92,7 +100,8 @@
 	}
 	function leave() {
 		editing = false;
-		const w = edit.blur(spec, now());
+		const { write: w, refused } = edit.blur(spec, now());
+		if (refused !== null) onRefuse?.(refused);
 		if (w) void write(w.value, w.scope);
 	}
 	function typed(e: Event & { currentTarget: HTMLInputElement }) {
@@ -111,10 +120,11 @@
 			el.value = text;
 			el.select();
 		} else if (e.key === 'Enter') {
-			const { write: w, text: t } = edit.commit(spec, now());
+			const { write: w, text: t, refused } = edit.commit(spec, now());
 			text = t;
 			el.value = t;
 			el.select();
+			if (refused !== null) onRefuse?.(refused);
 			if (w) void write(w.value, w.scope);
 		} else if (e.key === 'Escape') {
 			if (!edit.escape(spec)) return;

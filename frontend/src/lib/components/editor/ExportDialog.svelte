@@ -5,6 +5,7 @@
 	import Icon from './Icon.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import SliderRow from './SliderRow.svelte';
+	import NumberField from './NumberField.svelte';
 	import SectionHead from './SectionHead.svelte';
 	import ScrollArea from './ScrollArea.svelte';
 	import FormRow from './FormRow.svelte';
@@ -500,25 +501,30 @@
 				{#if customRes}
 					<FormRow label="Custom size">
 						{#snippet control()}
+							<!-- Whole pixels from 2; an odd size is the engine's to even (`fmt.width & !1`), as it always was. -->
 							<div style="display:flex;align-items:center;gap:8px">
-								<input
-									type="number"
-									min="2"
-									step="2"
-									aria-label="Width"
+								<NumberField
+									label="Width"
 									value={opts.resolution?.[0] ?? 1920}
-									onchange={(e) => patch({ resolution: [parseInt(e.currentTarget.value) || 1920, opts.resolution?.[1] ?? 1080] })}
-									style="{FIELD};width:84px;text-align:right"
+									min={2}
+									step={2}
+									digits={0}
+									snap={false}
+									onCommit={(w) => {
+										if (w !== null) patch({ resolution: [w, opts.resolution?.[1] ?? 1080] });
+									}}
 								/>
 								<span style="color:var(--text-muted)">×</span>
-								<input
-									type="number"
-									min="2"
-									step="2"
-									aria-label="Height"
+								<NumberField
+									label="Height"
 									value={opts.resolution?.[1] ?? 1080}
-									onchange={(e) => patch({ resolution: [opts.resolution?.[0] ?? 1920, parseInt(e.currentTarget.value) || 1080] })}
-									style="{FIELD};width:84px;text-align:right"
+									min={2}
+									step={2}
+									digits={0}
+									snap={false}
+									onCommit={(h) => {
+										if (h !== null) patch({ resolution: [opts.resolution?.[0] ?? 1920, h] });
+									}}
 								/>
 							</div>
 						{/snippet}

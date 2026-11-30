@@ -19,6 +19,10 @@ export interface NumberSpec {
 	optional?: boolean;
 	/** The unit shown after the digits; typed after the digits it is accepted and ignored. */
 	unit?: string;
+	/** A field whose number is not written as digits (a time, as timecode or seconds): how it is read and shown. `read`
+	 *  gives `null` for what it cannot read; `show` is what the box shows. Steps and the ends still apply. */
+	read?: (text: string) => number | null;
+	show?: (v: number) => string;
 }
 
 /** Float noise off a computed value: 0.30000000000000004 is 0.3. */
@@ -45,6 +49,7 @@ export function hold(v: number, s: NumberSpec): number {
 /** The value as the box shows it: `digits` decimals, or as it is; empty for none. */
 export function format(v: number | null, s: Partial<NumberSpec>): string {
 	if (v === null || !Number.isFinite(v)) return '';
+	if (s.show) return s.show(v);
 	const n = s.digits !== undefined ? Number(v.toFixed(s.digits)) : clean(v);
 	const shown = Object.is(n, -0) ? 0 : n;
 	return s.digits !== undefined ? shown.toFixed(s.digits) : plain(shown);
@@ -67,18 +72,23 @@ export function parse(text: string, s: Partial<NumberSpec>): number | 'blank' | 
 	if (t === '') return 'blank';
 	const unit = s.unit?.trim();
 	if (unit && t.toLowerCase().endsWith(unit.toLowerCase())) t = t.slice(0, -unit.length).trim();
+	if (s.read) {
+		const n = s.read(t);
+		return n !== null && Number.isFinite(n) ? n : null;
+	}
 	if (!NUMBER.test(t)) return null;
 	const n = Number(t);
 	return Number.isFinite(n) ? n : null;
 }
 
-/** What ending an edit does: write `value` (a number, or `null` for an emptied optional field), or put the text back. */
-export type NumberEntry = { kind: 'commit'; value: number | null } | { kind: 'revert' };
+/** What ending an edit does: write `value` (a number, or `null` for an emptied optional field), or put the text back —
+ *  `refused` when what was typed is not a number at all (a field may say so; the same value is no refusal). */
+export type NumberEntry = { kind: 'commit'; value: number | null } | { kind: 'revert'; refused?: true };
 
 /** The text typed over `current`: what to write, if anything. */
 export function entryFor(text: string, current: number | null, s: NumberSpec): NumberEntry {
 	const read = parse(text, s);
-	if (read === null) return { kind: 'revert' };
+	if (read === null) return { kind: 'revert', refused: true };
 	if (read === 'blank') return s.optional && current !== null ? { kind: 'commit', value: null } : { kind: 'revert' };
 	const value = hold(read, s);
 	return same(value, current) ? { kind: 'revert' } : { kind: 'commit', value };
@@ -107,6 +117,14 @@ export function stepped(text: string, current: number | null, dir: 1 | -1, coars
 export interface NumberWrite<S> {
 	value: number | null;
 	scope: S;
+}
+
+/** What Enter or leaving the field comes to: the write (or none), the text the box shows, and what was typed if it
+ *  was refused as not a number. */
+export interface NumberCommit<S> {
+	write: NumberWrite<S> | null;
+	text: string;
+	refused: string | null;
 }
 
 /** One edit of a field, from focus to the write: what it began on (the scope and the value it had then), the text in
@@ -151,26 +169,28 @@ export class NumberEdit<S> {
 		return true;
 	}
 
-	/** Enter, or the field is left: what to write, if anything; the text is what the box shows after. `now` is the
-	 *  field as it is, for an edit that never began (a blur with no focus). */
-	commit(s: NumberSpec, now: { scope: S; value: number | null }): { write: NumberWrite<S> | null; text: string } {
+	/** Enter, or the field is left: what to write, if anything; the text is what the box shows after, and `refused`
+	 *  what was typed when it was not a number at all. `now` is the field as it is, for an edit that never began (a blur
+	 *  with no focus). */
+	commit(s: NumberSpec, now: { scope: S; value: number | null }): NumberCommit<S> {
 		const began = this.#began ?? now;
-		const entry: NumberEntry = this.dirty ? entryFor(this.text, began.value, s) : { kind: 'revert' };
+		const typed = this.text;
+		const entry: NumberEntry = this.dirty ? entryFor(typed, began.value, s) : { kind: 'revert' };
 		this.dirty = false;
 		if (entry.kind === 'revert') {
 			this.text = format(began.value, s);
-			return { write: null, text: this.text };
+			return { write: null, text: this.text, refused: entry.refused ? typed : null };
 		}
 		this.#began = { scope: began.scope, value: entry.value };
 		this.text = format(entry.value, s);
-		return { write: { value: entry.value, scope: began.scope }, text: this.text };
+		return { write: { value: entry.value, scope: began.scope }, text: this.text, refused: null };
 	}
 
 	/** The field lost focus: the edit is written (if it changed anything) and is over. */
-	blur(s: NumberSpec, now: { scope: S; value: number | null }): NumberWrite<S> | null {
-		const { write } = this.commit(s, now);
+	blur(s: NumberSpec, now: { scope: S; value: number | null }): NumberCommit<S> {
+		const out = this.commit(s, now);
 		this.#began = null;
-		return write;
+		return out;
 	}
 
 	/** What the edit under way began on, if one is. */

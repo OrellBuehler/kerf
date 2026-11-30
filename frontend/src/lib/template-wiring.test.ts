@@ -73,12 +73,17 @@ describe('the Inspector', () => {
 		expect(section).toContain('setTemplateValue(id, control, next)');
 	});
 
-	test('a number commits on blur or Enter, not on every step of its arrows', () => {
+	test('a number is the kit’s number box: it commits on blur or Enter, not on every step of its arrows, to the title it began on', () => {
 		const section = read(`${EDITOR}TemplateSection.svelte`);
-		const field = /<input\s+type="number"[^>]*?\/>|<input\s+type="number"[\s\S]*?style="[^"]*"\s*\/>/.exec(section)![0];
-		expect(field).toContain('onblur={(e) => write(e.currentTarget, c)}');
-		expect(field).toContain("e.key === 'Enter'");
-		expect(field).not.toContain('onchange');
+		expect(section).not.toContain('type="number"');
+		const field = /<NumberField[\s\S]*?\/>/.exec(section)![0];
+		expect(field).toContain('scope={o.id}');
+		expect(field).toContain('onCommit={(v, id) => writeNumber(c, v, id)}');
+		expect(field).toContain('pending={editor.locked}');
+		const box = read(`${EDITOR}NumberField.svelte`);
+		expect(box).toContain('onblur={leave}');
+		expect(box).toContain("e.key === 'Enter'");
+		expect(box).not.toContain('onchange');
 	});
 
 	test('a change made while another edit runs is held and made after it, not put back', () => {

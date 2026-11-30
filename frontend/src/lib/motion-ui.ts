@@ -3,6 +3,7 @@
 // something afterwards. The presets themselves are `motion-presets.ts`.
 
 import { MIN_MOTION_SECONDS, motionSpec, wasClamped } from './motion-presets';
+import type { NumberSpec } from './number-field';
 import type { MotionOptions } from './api';
 import type { Clip, MotionKind, MotionMode, MotionPreset, MotionPresetInfo, MotionWindow, Timeline } from './types';
 
@@ -47,18 +48,10 @@ export function motionReason(timeline: Timeline, selected: readonly Clip[]): str
 	return null;
 }
 
-/** What the length field means: blank is the preset's own (`null`), a number of at least a hundredth of a second is
- *  that length, anything else (`undefined`) is not an entry and the field goes back to what it held. A length longer
- *  than a clip is the backend's to clamp, not the field's to refuse. */
-export function parseMotionLength(text: string): number | null | undefined {
-	const t = text.trim();
-	if (t === '') return null;
-	const v = Number(t.replace(',', '.'));
-	return Number.isFinite(v) && v >= MIN_MOTION_SECONDS ? v : undefined;
-}
-
-/** A length as the field shows it: `0.5`, `1.25`, nothing for the preset's own. */
-export const lengthText = (seconds: number | null): string => (seconds === null ? '' : String(Number(seconds.toFixed(3))));
+/** The length field (a `NumberField`): blank is the preset's own (`null`), a number is that length, held to at least a
+ *  hundredth of a second; a word is not an entry and the field goes back to what it held. A length longer than a clip
+ *  is the backend's to clamp, not the field's to refuse; the arrows move a tenth of a second. */
+export const MOTION_LENGTH = { min: MIN_MOTION_SECONDS, step: 0.1, snap: false, optional: true, unit: 's' } as const satisfies NumberSpec;
 
 /** The options a click sends: what is at its default is left out, so the backend's defaults stay the backend's. */
 export function motionOptions(mode: MotionMode, length: number | null, intensity: number): MotionOptions {
