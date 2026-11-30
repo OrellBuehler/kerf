@@ -29,7 +29,11 @@ const svelteFiles = uiSources(SRC)
 
 /** Every element (plain or component) of a component: its node, the source and the line. */
 function elements(file: string): { node: Node; source: string; at: string }[] {
-	const source = read(file);
+	return elementsIn(read(file), file);
+}
+
+/** The same, of a component's source as given (the guards' self-tests plant one). */
+function elementsIn(source: string, file: string): { node: Node; source: string; at: string }[] {
 	const ast = parse(source, { modern: true });
 	const out: { node: Node; source: string; at: string }[] = [];
 	const walk = (n: unknown) => {
@@ -100,40 +104,122 @@ describe('buttons are named', () => {
 });
 
 describe('a chip that is on or off says which', () => {
-	// A plain button styled by a helper (`style={look(on)}`) is a control look drawn by hand: whatever the helper is called
-	// (it was `chip(on)`, a copy was renamed), it is one of these, each with why, or it is the kit's (`Chip`,
-	// `ChoiceChips`, `ToolbarToggle`, `IconBtn`).
+	// A plain button's style that draws a control's look by hand — wherever declarations go in it (its start, or after a
+	// `;`, in a quoted style or a template literal): a helper's call, plain or a member (`look(on)`, `looks.chip(on)`, it
+	// was `chip(on)` and a copy was renamed), or a choice between two written looks (`on ? 'border-color:…' : '…'`).
+	// A helper is one of these, named with why, or the control is the kit's (`Chip`, `ChoiceChips`, `ToolbarToggle`,
+	// `IconBtn`); a look that follows a state says the state. Not caught: `style:` and `class:` toggles, and a look
+	// built from values inside a declaration (`color:{x}`).
 	const HAND_DRAWN = new Map<string, string>([
 		['keycap', 'Settings › Keyboard: a shortcut drawn as its keys, an action that records a new one; lit while it records, which its label says'],
 		['flagBtn', 'a track header’s flag (S, M, lock): a letter in a 24 px square in its own hue, `aria-pressed`']
 	]);
-	/** The helper a plain button's style is drawn by, and what it is handed. */
-	const helperOf = (node: Node, source: string): { name: string; args: string } | null => {
+	interface Expr {
+		type: string;
+		start: number;
+		end: number;
+		[key: string]: unknown;
+	}
+	/** A style attribute as its text and the expressions in it, in order; a template literal is opened into its pieces. */
+	const styleParts = (node: Node): ({ text: string } | { expr: Expr })[] => {
 		const style = attr(node, 'style');
-		if (!style) return null;
-		const m = /^style="?\{([A-Za-z_$][\w$]*)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/.exec(source.slice(style.start, style.end));
-		return m ? { name: m[1], args: m[2].trim() } : null;
+		if (!style || style.value === true) return [];
+		const out: ({ text: string } | { expr: Expr })[] = [];
+		for (const p of (Array.isArray(style.value) ? style.value : [style.value]) as { type: string; data?: string; expression?: Expr }[]) {
+			if (p.type === 'Text') out.push({ text: p.data ?? '' });
+			else if (p.expression?.type === 'TemplateLiteral') {
+				const quasis = p.expression.quasis as { value: { cooked: string } }[];
+				const exprs = p.expression.expressions as Expr[];
+				quasis.forEach((q, i) => {
+					out.push({ text: q.value.cooked });
+					if (exprs[i]) out.push({ expr: exprs[i] });
+				});
+			} else if (p.expression) out.push({ expr: p.expression });
+		}
+		return out;
 	};
-	const stated = (node: Node) => ['aria-pressed', 'aria-checked', 'aria-selected', 'aria-current'].some((a) => hasAttr(node, a));
-
-	test('no button is drawn by a look helper but the named ones, and a look that follows a state says the state', () => {
+	const constant = (e: Expr | undefined): string | null =>
+		!e
+			? null
+			: e.type === 'Literal' && typeof e.value === 'string'
+				? (e.value as string)
+				: e.type === 'TemplateLiteral' && (e.expressions as unknown[]).length === 0
+					? ((e.quasis as { value: { cooked: string } }[])[0]?.value.cooked ?? '')
+					: e.type === 'Identifier' && e.name === 'undefined'
+						? ''
+						: null;
+	type Look = { kind: 'helper'; name: string; arg: string } | { kind: 'choice'; text: string };
+	/** The looks drawn by hand in a button's style. */
+	const looksOf = (node: Node, source: string): Look[] => {
+		const out: Look[] = [];
+		let before = '';
+		for (const p of styleParts(node)) {
+			if ('text' in p) {
+				before += p.text;
+				continue;
+			}
+			const e = p.expr;
+			if (/(^|;)\s*$/.test(before)) {
+				if (e.type === 'CallExpression') {
+					const callee = e.callee as Expr;
+					const args = e.arguments as Expr[];
+					const name = source.slice(callee.start, callee.end);
+					const last = callee.type === 'MemberExpression' ? source.slice((callee.property as Expr).start, (callee.property as Expr).end) : name;
+					if (!/^(String|Number|Math\.)/.test(name)) out.push({ kind: 'helper', name: last, arg: args[0] ? source.slice(args[0].start, args[0].end) : '' });
+				} else if (e.type === 'ConditionalExpression') {
+					const a = constant(e.consequent as Expr);
+					const b = constant(e.alternate as Expr);
+					if (a !== null && b !== null && /:/.test(a + b)) out.push({ kind: 'choice', text: source.slice(e.start, e.end) });
+				}
+			}
+			before += 'x';
+		}
+		return out;
+	};
+	const stated = (node: Node) => ['aria-pressed', 'aria-checked', 'aria-selected', 'aria-current', 'aria-expanded'].some((a) => hasAttr(node, a));
+	/** What is wrong with the buttons of these elements, and the helpers they use. */
+	const lookOffenders = (els: { node: Node; source: string; at: string }[], used = new Set<string>()): string[] => {
 		const offenders: string[] = [];
-		const used = new Set<string>();
-		for (const file of svelteFiles) {
-			for (const { node, source, at } of elements(file)) {
-				if (node.type !== 'RegularElement' || node.name !== 'button') continue;
-				const helper = helperOf(node, source);
-				if (!helper) continue;
-				used.add(helper.name);
-				if (!HAND_DRAWN.has(helper.name)) offenders.push(`${at}  <button> drawn by ${helper.name}(): use Chip / ChoiceChips / ToolbarToggle, or name it here with why`);
+		for (const { node, source, at } of els) {
+			if (node.type !== 'RegularElement' || node.name !== 'button') continue;
+			for (const look of looksOf(node, source)) {
+				if (look.kind === 'choice') {
+					if (!stated(node)) offenders.push(`${at}  <button> chooses its look (${look.text.slice(0, 40)}) and says nothing about being on`);
+					continue;
+				}
+				used.add(look.name);
+				if (!HAND_DRAWN.has(look.name)) offenders.push(`${at}  <button> drawn by ${look.name}(): use Chip / ChoiceChips / ToolbarToggle, or name it here with why`);
 				// `look()` and `look(true)` / `look(false)` are a look; `look(on)` is a state, and says so.
-				else if (!['', 'true', 'false'].includes(helper.args.split(',')[0].trim()) && !stated(node))
-					offenders.push(`${at}  <button> is ${helper.name}(${helper.args}) and says nothing about being on`);
+				else if (!['', 'true', 'false'].includes(look.arg) && !stated(node)) offenders.push(`${at}  <button> is ${look.name}(${look.arg}) and says nothing about being on`);
 			}
 		}
-		expect(offenders).toEqual([]);
+		return offenders;
+	};
+
+	test('no button is drawn by a look helper but the named ones, and a look that follows a state says the state', () => {
+		const used = new Set<string>();
+		expect(svelteFiles.flatMap((f) => lookOffenders(elements(f), used))).toEqual([]);
 		// every exemption is still needed
 		for (const name of HAND_DRAWN.keys()) expect(used.has(name), `${name} draws no button any more: drop it`).toBe(true);
+	});
+
+	test('the scan finds a hand-drawn look wherever it is in the style, and however the helper is reached', () => {
+		const planted = (markup: string) => lookOffenders(elementsIn(markup, 'planted.svelte'));
+		// not first in the style
+		expect(planted('<button style="display:flex;{chip(on)}">x</button>')).toHaveLength(1);
+		expect(planted('<button style="display:flex; {chip(on)};gap:2px">x</button>')).toHaveLength(1);
+		// in a template literal
+		expect(planted('<button style={`gap:4px;${chip(on)}`}>x</button>')).toHaveLength(1);
+		expect(planted('<button style={`${looks.chip(on)};gap:4px`}>x</button>')).toHaveLength(1);
+		// a member call
+		expect(planted('<button style={looks.chip(on)}>x</button>')).toHaveLength(1);
+		// a choice between two written looks, unless it says its state
+		expect(planted("<button style={on ? 'border-color:var(--kerf-500)' : 'border-color:var(--border-strong)'}>x</button>")).toHaveLength(1);
+		expect(planted("<button aria-pressed={on} style={on ? 'border-color:var(--kerf-500)' : ''}>x</button>")).toEqual([]);
+		// a named helper with a state says it; a value inside a declaration is no look
+		expect(planted('<button style={keycap(on)}>x</button>')).toHaveLength(1);
+		expect(planted('<button aria-pressed={on} style={keycap(on)}>x</button>')).toEqual([]);
+		expect(planted('<button style="left:{Math.round(x)}px;width:{w(x)}px">x</button>')).toEqual([]);
 	});
 
 	test('no plain button carries the chip’s on wash by hand', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse } from 'svelte/compiler';
 import { posix, SRC, uiSources } from './test-sources';
 
 // The controls kit is the only vocabulary for a chip, a number in a box, a heading over a group and a panel's inset: the
@@ -66,11 +67,49 @@ describe('a number is typed into the kit’s NumberField', () => {
 		['FitMusicDialog.svelte', 'a form: the length is a draft, checked on Fit'],
 		['TemplateControlEditor.svelte', 'a form: the range is a draft, checked on Save']
 	]);
-	// No `g`: a global pattern keeps its `lastIndex` between `.test()` calls, and the next file is then searched from the
-	// middle (a hand-built field at the top of a file after one that matched went unseen).
-	const NUMBER_INPUT = /<input\b[^>]*?(?:type="number"|inputmode="(?:decimal|numeric)")/;
+	// The markup is parsed, not matched: a pattern stopped at the first `>` (`oninput={(e) => …}` or `min={a > b ? 1 : 0}`
+	// before `type=` hid the input), knew one quoting of `type` of four, and with a `g` flag carried its `lastIndex` from
+	// one file into the next.
+	interface El {
+		type: string;
+		name?: string;
+		attributes?: { type: string; name: string; value: unknown }[];
+		[key: string]: unknown;
+	}
+	/** An attribute's value as text when it is written out (`"number"`, `'number'`, `number`, `{'number'}`, `` {`number`} ``),
+	 *  else `null`. */
+	const written = (value: unknown): string | null => {
+		if (value === undefined) return null;
+		if (value === true) return '';
+		const parts = (Array.isArray(value) ? value : [value]) as { type: string; data?: string; expression?: El }[];
+		let out = '';
+		for (const p of parts) {
+			if (p.type === 'Text') out += p.data ?? '';
+			else if (p.expression?.type === 'Literal' && typeof p.expression.value === 'string') out += p.expression.value as string;
+			else if (p.expression?.type === 'TemplateLiteral' && (p.expression.expressions as unknown[]).length === 0)
+				out += (p.expression.quasis as { value: { cooked: string } }[])[0]?.value.cooked ?? '';
+			else return null;
+		}
+		return out;
+	};
+	/** How many `<input>`s of a component are number inputs: `type` number, or `inputmode` decimal / numeric. */
+	const numberInputCount = (source: string): number => {
+		let n = 0;
+		const walk = (node: unknown) => {
+			if (!node || typeof node !== 'object') return;
+			if (Array.isArray(node)) return node.forEach(walk);
+			const el = node as El;
+			if (el.type === 'RegularElement' && el.name === 'input') {
+				const value = (attr: string) => written(el.attributes?.find((a) => a.type === 'Attribute' && a.name.toLowerCase() === attr)?.value);
+				if (value('type')?.trim().toLowerCase() === 'number' || /^(decimal|numeric)$/i.test(value('inputmode')?.trim() ?? '')) n += 1;
+			}
+			for (const k of Object.keys(el)) if (k !== 'parent') walk(el[k]);
+		};
+		walk(parse(source, { modern: true }).fragment);
+		return n;
+	};
 	const numberInputs = (files: { name: string; source: string }[]) =>
-		files.filter((f) => NUMBER_INPUT.test(f.source) && !OWN_NUMBER.has(f.name)).map((f) => f.name);
+		files.filter((f) => numberInputCount(f.source) > 0 && !OWN_NUMBER.has(f.name)).map((f) => f.name);
 
 	test('no other number input', () => {
 		expect(numberInputs(svelte.map((f) => ({ name: name(f), source: read(f) })))).toEqual([]);
@@ -87,9 +126,27 @@ describe('a number is typed into the kit’s NumberField', () => {
 		expect(numberInputs(files.map((f, i) => (i === own + 1 ? { ...f, source: planted + f.source } : f)))).toEqual([files[own + 1].name]);
 	});
 
+	test('the scan finds a number input however its attributes are written', () => {
+		for (const markup of [
+			'<input oninput={(e) => go(e)} type="number" />',
+			'<input min={a > b ? 1 : 0} type="number" />',
+			"<input type='number' />",
+			'<input type=number />',
+			"<input type={'number'} />",
+			'<input type={`number`} />',
+			'<input TYPE="Number" />',
+			'<input class="x" inputmode=decimal />',
+			"<input inputmode={'numeric'} />",
+			'<div><span>{#if on}<input value={x > 1 ? 2 : 3} type="number">{/if}</span></div>'
+		])
+			expect(numberInputCount(markup), markup).toBe(1);
+		for (const markup of ['<input type="text" />', '<input type={kind} />', '<label>type="number"</label>', '<input inputmode="text" />'])
+			expect(numberInputCount(markup), markup).toBe(0);
+	});
+
 	test('the Inspector keeps one, the title colour’s opacity', () => {
 		const inspector = read(`${EDITOR}Inspector.svelte`);
-		expect(inspector.match(/<input\b[^>]*?(?:type="number"|inputmode="(?:decimal|numeric)")/g)?.length).toBe(1);
+		expect(numberInputCount(inspector)).toBe(1);
 		expect(inspector).toMatch(/inputmode="numeric"[\s\S]{0,400}opacity in percent/);
 	});
 
