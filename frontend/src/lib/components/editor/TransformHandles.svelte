@@ -268,7 +268,7 @@
 		<!-- A click on a picture selects its clip and can carry straight on into a move. -->
 		<div role="presentation" data-transform-hit onpointerdown={onHitDown} style="position:absolute;inset:0;pointer-events:auto"></div>
 		{#if refused}
-			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_UNPLACED}>Stretch on an odd-height picture: transform in the Inspector</span>
+			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_UNPLACED}>Moving stretch, odd-height picture: transform in the Inspector</span>
 		{/if}
 		{#if live}
 			{#each live.guides as g (`${g.axis}${g.at}`)}

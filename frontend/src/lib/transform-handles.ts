@@ -95,7 +95,7 @@ export interface Layer {
 }
 
 export const TRANSFORM_REFUSED_UNPLACED =
-	"This clip's stretch (Scale X / Scale Y) moves, and its picture has an odd height: whether the export draws that picture's last row depends on the clip's other filters, so the Preview cannot say where its bottom edge is and draws no box. Set its position, scale, rotation and opacity in the Inspector.";
+	"This clip's stretch (Scale X / Scale Y) changes over the clip, and its picture, fitted to the frame, has an odd height: whether the export draws that picture's last row depends on the clip's other filters, so the Preview cannot say where its bottom edge is and draws no box. Set its position, scale, rotation and opacity in the Inspector.";
 
 /** Where the geometry puts the picture: the letterboxed picture of an identity layer (its
  *  matte is the canvas), else the picture centred in the overlaid (rotated) layer, a moving stretch's at the size it is
