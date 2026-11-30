@@ -432,6 +432,8 @@ impl KerfMcp {
         let clip_id = parse_arg("clip_id", &p.clip_id)?;
         let patch = kerf_core::TransformPatch {
             scale: p.scale,
+            scale_x: None,
+            scale_y: None,
             pos_x: p.pos_x,
             pos_y: p.pos_y,
             rotation: p.rotation,

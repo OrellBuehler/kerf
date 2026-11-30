@@ -408,7 +408,8 @@ impl Project {
     }
 
     /// Update a clip's geometric transform. Each `None` leaves that field
-    /// unchanged. Realized when compositing at export.
+    /// unchanged. Realized when compositing at export. (The stretch is
+    /// [`Project::set_transform_patch`]'s.)
     #[allow(clippy::too_many_arguments)]
     pub fn set_transform(
         &self,
@@ -423,17 +424,28 @@ impl Project {
         crop_top: Option<f64>,
         crop_bottom: Option<f64>,
     ) -> Result<Clip> {
-        let patch = TransformPatch {
-            scale,
-            pos_x,
-            pos_y,
-            rotation,
-            opacity,
-            crop_left,
-            crop_right,
-            crop_top,
-            crop_bottom,
-        };
+        self.set_transform_patch(
+            clip_id,
+            TransformPatch {
+                scale,
+                pos_x,
+                pos_y,
+                rotation,
+                opacity,
+                crop_left,
+                crop_right,
+                crop_top,
+                crop_bottom,
+                ..TransformPatch::default()
+            },
+        )
+    }
+
+    /// Update the static numbers of a clip's transform that `patch` names, the stretch
+    /// ([`Transform::scale_x`] / `scale_y`: the width and the height scaled apart, on top of `scale`)
+    /// included; each `None` is left as it is. One revision (an agent's is staged). A number that is
+    /// keyed is read from its keys, not from this static value, until they are cleared.
+    pub fn set_transform_patch(&self, clip_id: Uuid, patch: TransformPatch) -> Result<Clip> {
         patch.check_values()?;
         self.edit_timeline("Set transform", move |timeline| {
             let (ti, ci) = timeline.locate(clip_id).ok_or(Error::ClipNotFound(clip_id))?;

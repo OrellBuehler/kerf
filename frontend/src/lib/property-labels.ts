@@ -35,7 +35,9 @@ export const PROPERTY_NAMES: Record<Property, PropertyName> = {
 	mask_feather: { group: 'Mask', label: 'Feather' },
 	crop_zoom: { group: 'Crop', label: 'Zoom' },
 	crop_x: { group: 'Crop', label: 'Pan X' },
-	crop_y: { group: 'Crop', label: 'Pan Y' }
+	crop_y: { group: 'Crop', label: 'Pan Y' },
+	scale_x: { group: 'Transform', label: 'Scale X' },
+	scale_y: { group: 'Transform', label: 'Scale Y' }
 };
 
 /** The Inspector's label for the number's row. */

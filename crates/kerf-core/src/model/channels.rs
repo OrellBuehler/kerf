@@ -67,10 +67,14 @@ pub enum Property {
     /// ... and where its window sits, -1 (left / top) to 1 (right / bottom).
     CropX,
     CropY,
+    /// The stretch of the picture's width alone, a factor on [`Property::Scale`] ([`Transform::scale_x`]) ...
+    ScaleX,
+    /// ... and of its height alone ([`Transform::scale_y`]).
+    ScaleY,
 }
 
 impl Property {
-    pub const ALL: [Property; 19] = [
+    pub const ALL: [Property; 21] = [
         Property::Scale,
         Property::PosX,
         Property::PosY,
@@ -90,6 +94,8 @@ impl Property {
         Property::CropZoom,
         Property::CropX,
         Property::CropY,
+        Property::ScaleX,
+        Property::ScaleY,
     ];
 
     /// The five numbers of a [`Transform`] that [`Clip::keyframes`] animates together.
@@ -122,6 +128,10 @@ impl Property {
     /// The three numbers of the animated crop.
     pub const CROP: [Property; 3] = [Property::CropZoom, Property::CropX, Property::CropY];
 
+    /// The two numbers of the stretch: a [`Transform`]'s, but never in the bundle ([`Clip::keyframes`]
+    /// predates them), so they are keyed in tracks of their own only.
+    pub const STRETCH: [Property; 2] = [Property::ScaleX, Property::ScaleY];
+
     /// The wire name (the JSON the model, the Tauri commands and the MCP tools share).
     pub fn as_str(self) -> &'static str {
         match self {
@@ -144,6 +154,8 @@ impl Property {
             Property::CropZoom => "crop_zoom",
             Property::CropX => "crop_x",
             Property::CropY => "crop_y",
+            Property::ScaleX => "scale_x",
+            Property::ScaleY => "scale_y",
         }
     }
 
@@ -173,6 +185,16 @@ impl Property {
         Self::CROP.contains(&self)
     }
 
+    pub fn is_stretch(self) -> bool {
+        Self::STRETCH.contains(&self)
+    }
+
+    /// A number that multiplies the picture's size, so it must stay above 0 (a size of 0 is "unset" to
+    /// FFmpeg's `scale`): the zoom and the stretch.
+    fn is_factor(self) -> bool {
+        matches!(self, Property::Scale | Property::ScaleX | Property::ScaleY)
+    }
+
     /// The range the static setter accepts (`None` is unbounded on that side) — what a key's
     /// value is checked against when it is written and held to when it is read.
     pub fn range(self) -> (Option<f64>, Option<f64>) {
@@ -190,19 +212,21 @@ impl Property {
             Property::MaskWidth | Property::MaskHeight => (Some(MIN_MASK_SIZE), Some(MAX_MASK_SIZE)),
             Property::CropZoom => (Some(1.0), Some(MAX_CROP_ZOOM)),
             Property::CropX | Property::CropY => (Some(-1.0), Some(1.0)),
+            Property::ScaleX | Property::ScaleY => (Some(0.0), Some(MAX_STRETCH)),
         }
     }
 
     /// Whether `value` is a legal key value (a finite number inside [`Property::range`]; a scale
-    /// is strictly positive).
+    /// and a stretch are strictly positive).
     pub fn check(self, value: f64) -> Result<()> {
         let (lo, hi) = self.range();
         let bad = !value.is_finite()
-            || (self == Property::Scale && value <= 0.0)
+            || (self.is_factor() && value <= 0.0)
             || lo.is_some_and(|lo| value < lo)
             || hi.is_some_and(|hi| value > hi);
         if bad {
             let range = match (lo, hi) {
+                (Some(_), Some(hi)) if self.is_factor() => format!("a finite value > 0 and <= {hi}"),
                 (Some(lo), Some(hi)) => format!("within {lo}..={hi}"),
                 (Some(_), None) => "a finite value > 0".to_string(),
                 _ => "finite".to_string(),
@@ -223,7 +247,7 @@ impl Property {
             return self.neutral();
         }
         let (lo, hi) = self.range();
-        let value = if self == Property::Scale {
+        let value = if self.is_factor() {
             value.max(MIN_CHANNEL_SCALE)
         } else {
             value
@@ -240,7 +264,9 @@ impl Property {
             | Property::Saturation
             | Property::Gamma
             | Property::Volume
-            | Property::CropZoom => 1.0,
+            | Property::CropZoom
+            | Property::ScaleX
+            | Property::ScaleY => 1.0,
             Property::MaskX | Property::MaskY | Property::MaskWidth | Property::MaskHeight => 0.5,
             Property::MaskFeather => DEFAULT_MASK_FEATHER,
             _ => 0.0,
@@ -260,6 +286,8 @@ impl Property {
             Property::CropZoom => "crop zoom",
             Property::CropX => "crop x",
             Property::CropY => "crop y",
+            Property::ScaleX => "scale x",
+            Property::ScaleY => "scale y",
             other => other.as_str(),
         }
     }
@@ -451,6 +479,8 @@ impl Clip {
             Property::MaskFeather => self.mask.map_or(DEFAULT_MASK_FEATHER, |m| m.normalized().feather),
             Property::CropZoom => 1.0,
             Property::CropX | Property::CropY => 0.0,
+            Property::ScaleX => self.transform.scale_x,
+            Property::ScaleY => self.transform.scale_y,
         }
     }
 
@@ -560,6 +590,42 @@ impl Clip {
         )
     }
 
+    /// Whether the stretch moves: a keyed axis ([`Property::STRETCH`]) whose values differ from its first
+    /// key's. The picture's width and height then change apart from frame to frame, which the export
+    /// draws on a frame of a fixed size (`engine::cli::stretch`).
+    pub fn stretch_moves(&self) -> bool {
+        Property::STRETCH.iter().any(|p| {
+            let keys = self.property_keys(*p);
+            keys.first()
+                .is_some_and(|f| keys.iter().any(|k| (k.value - f.value).abs() > 1e-9))
+        })
+    }
+
+    /// The stretch the clip holds still at, `(width, height)` factors: each axis's static value
+    /// ([`Transform::stretch`]), or the one value its keys hold. `None` for a stretch that moves.
+    pub fn held_stretch(&self) -> Option<(f64, f64)> {
+        if self.stretch_moves() {
+            return None;
+        }
+        let (sx, sy) = self.transform.stretch();
+        let held = |p: Property, s: f64| self.property_keys(p).first().map_or(s, |k| k.value);
+        Some((held(Property::ScaleX, sx), held(Property::ScaleY, sy)))
+    }
+
+    /// Whether the picture's width and height are ever scaled apart: the stretch moves, or holds still
+    /// off 1, 1. Keys that hold it at 1 throughout draw nothing (as a crop whose zoom never leaves 1).
+    pub fn is_stretched(&self) -> bool {
+        self.held_stretch() != Some((1.0, 1.0))
+    }
+
+    /// The most each axis is ever stretched, `(width, height)`: the greatest of its keys' values (the
+    /// eased curve between them never passes them, [`Easing`]), else its static value.
+    pub fn stretch_reach(&self) -> (f64, f64) {
+        let (sx, sy) = self.transform.stretch();
+        let most = |p: Property, s: f64| self.property_keys(p).iter().map(|k| k.value).reduce(f64::max).unwrap_or(s);
+        (most(Property::ScaleX, sx), most(Property::ScaleY, sy))
+    }
+
     // ---- edits ------------------------------------------------------------------
 
     /// Give `prop` a track to edit: the one it has, else a new one holding what drives it
@@ -634,10 +700,11 @@ impl Clip {
     pub fn pose_transform(&mut self, time: f64, patch: &TransformPatch) {
         let numbers = patch.animatable();
         let tracked = |c: &Clip, p: Property| c.channel(p).is_some_and(|t| !t.keys.is_empty());
+        // (Only the bundle's own five can be driven by it: a stretch with no track is static.)
         let bundled: Vec<(Property, f64)> = numbers
             .iter()
             .copied()
-            .filter(|(p, _)| self.channel(*p).is_none() && self.is_keyed(*p))
+            .filter(|(p, _)| p.is_transform() && self.channel(*p).is_none() && self.is_keyed(*p))
             .collect();
         if !bundled.is_empty() {
             let mut kf = Keyframe::from_transform(time, &self.base_transform_at(time));
@@ -663,22 +730,17 @@ impl Clip {
             if tracked(self, p) {
                 self.insert_property_key(p, PropertyKey::new(time, v));
             } else if !bundled.iter().any(|(b, _)| *b == p) {
-                match p {
-                    Property::Scale => statics.scale = Some(v),
-                    Property::PosX => statics.pos_x = Some(v),
-                    Property::PosY => statics.pos_y = Some(v),
-                    Property::Rotation => statics.rotation = Some(v),
-                    _ => statics.opacity = Some(v),
-                }
+                statics.set(p, v);
             }
         }
         statics.apply(&mut self.transform);
     }
 
-    /// Back to the static transform: the bundle and every transform property's track go.
+    /// Back to the static transform: the bundle and every transform property's track go, the
+    /// stretch's included.
     pub fn clear_transform_animation(&mut self) {
         self.keyframes.clear();
-        self.channels.retain(|c| !c.prop.is_transform());
+        self.channels.retain(|c| !c.prop.is_transform() && !c.prop.is_stretch());
     }
 
     /// The channels' share of [`Clip::rebase_animation`]: the start moved `by` seconds later
@@ -1763,5 +1825,153 @@ mod tests {
         assert_eq!(c.transform.opacity, 0.7);
         assert_eq!(c.keyframes.len(), 3, "position is keyed in the bundle");
         assert_eq!(c.transform_at(1.0).pos_x, 0.1);
+    }
+
+    #[test]
+    fn the_stretch_is_two_numbers_of_their_own_never_in_the_bundle() {
+        assert_eq!(Property::STRETCH.map(Property::as_str), ["scale_x", "scale_y"]);
+        assert_eq!(Property::ScaleX.label(), "scale x");
+        assert!(Property::ScaleX.is_stretch() && !Property::ScaleX.is_transform());
+        assert_eq!(Property::ScaleY.neutral(), 1.0);
+        // A key is a finite factor above 0, at most MAX_STRETCH.
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, MAX_STRETCH + 0.5] {
+            let err = Property::ScaleX.check(bad).unwrap_err().to_string();
+            assert!(
+                err.contains("scale_x keyframe values must be a finite value > 0 and <= 10"),
+                "{bad}: {err}"
+            );
+        }
+        assert!(Property::ScaleY.check(1e-6).is_ok() && Property::ScaleY.check(MAX_STRETCH).is_ok());
+        // Read back held to that, a number that is not one being no stretch.
+        assert_eq!(Property::ScaleX.clamp(f64::NAN), 1.0);
+        assert_eq!(Property::ScaleX.clamp(-3.0), 1e-6);
+        assert_eq!(Property::ScaleY.clamp(1e9), MAX_STRETCH);
+        // A bundle animates the five numbers it has, never the stretch.
+        let mut c = clip();
+        c.transform.scale_x = 1.5;
+        c.keyframes = vec![
+            bundle_key(0.0, 1.0, 1.0, Easing::Linear),
+            bundle_key(2.0, 2.0, 0.5, Easing::Linear),
+        ];
+        assert!(!c.is_keyed(Property::ScaleX) && c.property_keys(Property::ScaleX).is_empty());
+        assert_eq!(c.property_at(Property::ScaleX, 1.0), 1.5);
+        assert_eq!(c.static_value(Property::ScaleY), 1.0);
+        assert!((c.transform_at(1.0).scale - 1.5).abs() < 1e-12 && c.transform_at(1.0).scale_x == 1.5);
+    }
+
+    #[test]
+    fn a_transform_without_a_stretch_writes_none_and_one_saved_before_it_reads_none() {
+        let json = serde_json::to_string(&Transform::default()).unwrap();
+        assert!(!json.contains("scale_x") && !json.contains("scale_y"), "{json}");
+        let old: Transform = serde_json::from_str(r#"{"scale":2.0,"pos_x":0.1}"#).unwrap();
+        assert_eq!((old.scale_x, old.scale_y), (1.0, 1.0));
+        assert!(!old.is_stretched());
+        let stretched = Transform {
+            scale_x: 1.25,
+            ..Transform::default()
+        };
+        let json = serde_json::to_string(&stretched).unwrap();
+        assert!(json.starts_with(r#"{"scale":1.0,"scale_x":1.25,"pos_x""#), "{json}");
+        assert_eq!(serde_json::from_str::<Transform>(&json).unwrap(), stretched);
+        // A hand-edited file is drawn held to the keys' range: nothing for a number that is not one.
+        for (x, drawn) in [(f64::NAN, 1.0), (0.0, 1e-6), (-2.0, 1e-6), (1e300, MAX_STRETCH), (0.5, 0.5)] {
+            let t = Transform {
+                scale_x: x,
+                ..Transform::default()
+            };
+            assert_eq!(t.stretch(), (drawn, 1.0), "{x}");
+        }
+    }
+
+    #[test]
+    fn a_stretch_holds_moves_or_draws_nothing_and_reaches_its_greatest_key() {
+        let mut c = clip();
+        assert!(!c.is_stretched() && !c.stretch_moves());
+        assert_eq!(c.held_stretch(), Some((1.0, 1.0)));
+        // Static.
+        c.transform.scale_y = 0.6;
+        assert_eq!(c.held_stretch(), Some((1.0, 0.6)));
+        assert!(c.is_stretched() && !c.is_animated(), "a static stretch is no animation");
+        assert_eq!(c.stretch_reach(), (1.0, 0.6));
+        // Keyed and held: the keys' value, not the static one.
+        c.set_property_keys(
+            Property::ScaleY,
+            vec![key(0.0, 1.3, Easing::Linear), key(2.0, 1.3, Easing::Hold)],
+        );
+        assert_eq!(c.held_stretch(), Some((1.0, 1.3)));
+        assert!(c.is_animated() && !c.stretch_moves());
+        // Keyed at 1 throughout: nothing to draw.
+        c.transform.scale_y = 2.0;
+        c.set_property_keys(
+            Property::ScaleY,
+            vec![key(0.0, 1.0, Easing::Linear), key(1.0, 1.0, Easing::Linear)],
+        );
+        assert!(!c.is_stretched());
+        // Moving: no held value; its reach is its greatest key, whatever the easing between.
+        c.set_property_keys(
+            Property::ScaleX,
+            vec![
+                key(0.0, 0.5, Easing::EaseInOut),
+                key(
+                    1.0,
+                    2.5,
+                    Easing::Bezier {
+                        x1: 0.2,
+                        y1: 1.0,
+                        x2: 0.3,
+                        y2: 1.0,
+                    },
+                ),
+                key(2.0, 1.5, Easing::Linear),
+            ],
+        );
+        assert!(c.stretch_moves() && c.is_stretched() && c.held_stretch().is_none());
+        assert_eq!(c.stretch_reach(), (2.5, 1.0));
+        for i in 0..=200 {
+            let at = f64::from(i) * 0.01;
+            let x = c.transform_at(at).scale_x;
+            assert!((0.5..=2.5).contains(&x), "{at}: {x}");
+        }
+        // Out of range on file, held on read (the edits refuse it).
+        let track = c.channels.iter_mut().find(|t| t.prop == Property::ScaleY).unwrap();
+        track.keys = vec![key(0.0, f64::NAN, Easing::Linear), key(1.0, 50.0, Easing::Linear)];
+        assert_eq!(
+            c.property_keys(Property::ScaleY).iter().map(|k| k.value).collect::<Vec<_>>(),
+            [1.0, MAX_STRETCH]
+        );
+        assert_eq!(c.stretch_reach(), (2.5, MAX_STRETCH));
+    }
+
+    #[test]
+    fn a_pose_keys_a_keyed_stretch_and_sets_a_static_one_and_clearing_takes_its_keys() {
+        let mut c = clip();
+        c.keyframes = vec![
+            bundle_key(0.0, 1.0, 1.0, Easing::Linear),
+            bundle_key(2.0, 2.0, 1.0, Easing::Linear),
+        ];
+        c.set_property_keys(
+            Property::ScaleX,
+            vec![key(0.0, 1.0, Easing::Linear), key(2.0, 2.0, Easing::Linear)],
+        );
+        c.pose_transform(
+            1.0,
+            &TransformPatch {
+                scale_x: Some(0.5),
+                scale_y: Some(1.5),
+                ..TransformPatch::default()
+            },
+        );
+        assert_eq!(c.property_keys(Property::ScaleX).len(), 3, "keyed: a key at the pose's time");
+        assert_eq!(c.property_at(Property::ScaleX, 1.0), 0.5);
+        assert_eq!(c.transform.scale_y, 1.5, "unkeyed: its static value, not a key in the bundle");
+        assert!(c.keyframes.iter().all(|k| k.time != 1.0), "nothing went into the bundle");
+        assert_eq!(c.base_transform_at(1.0).scale_x, 0.5);
+        let mut patch = TransformPatch::default();
+        patch.set(Property::ScaleY, 0.75);
+        patch.set(Property::Volume, 3.0);
+        assert_eq!((patch.scale_y, patch.scale, patch.opacity), (Some(0.75), None, None));
+        c.clear_transform_animation();
+        assert!(c.channels.is_empty() && c.keyframes.is_empty());
+        assert_eq!(c.transform_at(1.0).scale_x, 1.0, "back to the static value");
     }
 }

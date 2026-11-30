@@ -229,9 +229,11 @@ impl Project {
             let near = |k: &Keyframe| (k.time - time).abs() <= 1e-3;
             let bundled = clip.keyframes.iter().any(near);
             // The transform key at that moment: the bundle's, and the key of every transform
-            // number that has taken a track of its own off the bundle.
+            // number that has taken a track of its own off the bundle (or never had one in it: the
+            // stretch).
             let tracked: Vec<Property> = Property::TRANSFORM
                 .into_iter()
+                .chain(Property::STRETCH)
                 .filter(|p| {
                     clip.channel(*p)
                         .is_some_and(|t| t.keys.iter().any(|k| (k.time - time).abs() <= 1e-3))
@@ -256,7 +258,7 @@ impl Project {
     }
 
     /// Remove all transform keyframes from a clip (back to the static transform): the bundle
-    /// and every transform number's own track. Colour and volume keys stay — clear those with
+    /// and every transform number's own track, the stretch's included. Colour and volume keys stay — clear those with
     /// [`Project::set_property_keyframes`].
     pub fn clear_keyframes(&self, clip_id: Uuid) -> Result<Clip> {
         self.edit_timeline("Clear keyframes", move |timeline| {

@@ -428,6 +428,10 @@ export interface FastGpuStatus {
 
 export interface Transform {
 	scale: number;
+	/** The width alone scaled by this on top of `scale` (a stretch; absent is 1). Held to (0, 10]. */
+	scale_x?: number;
+	/** The height alone scaled by this on top of `scale` (absent is 1). */
+	scale_y?: number;
 	pos_x: number;
 	pos_y: number;
 	rotation: number;
@@ -603,8 +607,9 @@ export interface Keyframe {
 }
 
 /** One animatable number of a clip (kerf-core's `Property`): a transform number, a colour
- *  number, the clip's own gain (linear), a number of its mask or the animated crop (a zoom into
- *  the picture and where its window sits). */
+ *  number, the clip's own gain (linear), a number of its mask, the animated crop (a zoom into
+ *  the picture and where its window sits) or the stretch (`scale_x` / `scale_y`, keyed in tracks
+ *  of their own only). */
 export type Property =
 	| 'scale'
 	| 'pos_x'
@@ -624,7 +629,9 @@ export type Property =
 	| 'mask_feather'
 	| 'crop_zoom'
 	| 'crop_x'
-	| 'crop_y';
+	| 'crop_y'
+	| 'scale_x'
+	| 'scale_y';
 
 /** One key of a property's own animation. `time` is seconds from the clip's start. */
 export interface PropertyKey {

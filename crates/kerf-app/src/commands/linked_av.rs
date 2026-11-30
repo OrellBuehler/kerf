@@ -225,6 +225,8 @@ pub(crate) fn set_transform_at(
     let project = state.project();
     let patch = kerf_core::TransformPatch {
         scale,
+        scale_x: None,
+        scale_y: None,
         pos_x,
         pos_y,
         rotation,

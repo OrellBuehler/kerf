@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROPERTIES } from './channels';
+import { PROPERTIES, STRETCH_PROPERTIES } from './channels';
 import { PROPERTY_NAMES, clipProperties, inspectorLabel, rowName } from './property-labels';
 
 const INSPECTOR = readFileSync(join(import.meta.dir, 'components/editor/Inspector.svelte'), 'utf8');
@@ -27,7 +27,9 @@ describe('property labels', () => {
 	test('the Inspector calls each number what the table says', () => {
 		const rows = inspectorRows();
 		expect(rows.length).toBeGreaterThan(15);
-		for (const p of PROPERTIES) {
+		// (The stretch's rows are not in the Inspector yet: the engine and the Keyframes panel key it, the Inspector's rows
+		// come with its controls. Take this out when they do.)
+		for (const p of PROPERTIES.filter((q) => !STRETCH_PROPERTIES.includes(q))) {
 			const want = inspectorLabel(p);
 			const row = rows.find((r) => r.label === want && r.words.has(p));
 			expect(row, `${p} should be the Inspector's "${want}" row`).toBeDefined();

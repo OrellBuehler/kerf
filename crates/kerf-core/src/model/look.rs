@@ -10,6 +10,16 @@ pub struct Transform {
     /// (1.0 = fit). Values < 1.0 shrink the picture for picture-in-picture.
     #[serde(default = "one")]
     pub scale: f64,
+    /// A non-uniform stretch on top of `scale`: the factor the picture's **width** alone is
+    /// multiplied by (1.0 = none), so the drawn width is the fit's times `scale` times this.
+    /// Applied in the picture's own axes, before any rotation. Held to `(0, MAX_STRETCH]` by the
+    /// edits and on read ([`Transform::stretch`]); omitted from the file at 1, so a project saved
+    /// before it existed reads and renders as it always did.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale_x: f64,
+    /// The same for the picture's **height** alone.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale_y: f64,
     /// Horizontal offset as a fraction of the frame width (0.0 = centered).
     #[serde(default)]
     pub pos_x: f64,
@@ -33,10 +43,21 @@ pub struct Transform {
     pub crop_bottom: f64,
 }
 
+/// The most a picture may be stretched along one axis ([`Transform::scale_x`] / `scale_y` and their
+/// keys): a tenth of it the other way is the same squash, and a stretch that moves is drawn on a frame
+/// this many times the picture's own on that axis.
+pub const MAX_STRETCH: f64 = 10.0;
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
 impl Default for Transform {
     fn default() -> Self {
         Self {
             scale: 1.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
             pos_x: 0.0,
             pos_y: 0.0,
             rotation: 0.0,
@@ -65,12 +86,28 @@ impl Transform {
     pub fn has_crop(&self) -> bool {
         self.crop_left > 0.0 || self.crop_right > 0.0 || self.crop_top > 0.0 || self.crop_bottom > 0.0
     }
+
+    /// The stretch as it is drawn, `(width, height)` factors: each held to what its keys are held to
+    /// ([`Property::clamp`]: a number that is not one is no stretch, the rest within
+    /// `MIN..=MAX_STRETCH`), so a hand-edited file never hands a filter a size it refuses.
+    pub fn stretch(&self) -> (f64, f64) {
+        (Property::ScaleX.clamp(self.scale_x), Property::ScaleY.clamp(self.scale_y))
+    }
+
+    /// True when the picture's width and height are scaled apart ([`Transform::stretch`] is not 1, 1).
+    pub fn is_stretched(&self) -> bool {
+        self.stretch() != (1.0, 1.0)
+    }
 }
 
 /// Some numbers of a [`Transform`], as a partial edit names them: `None` leaves a number alone.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TransformPatch {
     pub scale: Option<f64>,
+    /// The stretch of the width alone ([`Transform::scale_x`]).
+    pub scale_x: Option<f64>,
+    /// The stretch of the height alone ([`Transform::scale_y`]).
+    pub scale_y: Option<f64>,
     pub pos_x: Option<f64>,
     pub pos_y: Option<f64>,
     pub rotation: Option<f64>,
@@ -90,16 +127,36 @@ impl TransformPatch {
             (Property::PosY, self.pos_y),
             (Property::Rotation, self.rotation),
             (Property::Opacity, self.opacity),
+            (Property::ScaleX, self.scale_x),
+            (Property::ScaleY, self.scale_y),
         ]
         .into_iter()
         .filter_map(|(p, v)| v.map(|v| (p, v)))
         .collect()
     }
 
+    /// Name `value` for the animatable number `prop` (a number a [`Transform`] has no field for is
+    /// left alone).
+    pub fn set(&mut self, prop: Property, value: f64) {
+        let field = match prop {
+            Property::Scale => &mut self.scale,
+            Property::ScaleX => &mut self.scale_x,
+            Property::ScaleY => &mut self.scale_y,
+            Property::PosX => &mut self.pos_x,
+            Property::PosY => &mut self.pos_y,
+            Property::Rotation => &mut self.rotation,
+            Property::Opacity => &mut self.opacity,
+            _ => return,
+        };
+        *field = Some(value);
+    }
+
     /// Write the numbers it names into `t`.
     pub fn apply(&self, t: &mut Transform) {
         let fields = [
             (&mut t.scale, self.scale),
+            (&mut t.scale_x, self.scale_x),
+            (&mut t.scale_y, self.scale_y),
             (&mut t.pos_x, self.pos_x),
             (&mut t.pos_y, self.pos_y),
             (&mut t.rotation, self.rotation),

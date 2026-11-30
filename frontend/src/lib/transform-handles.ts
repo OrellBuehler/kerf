@@ -413,7 +413,7 @@ export function changed(start: Transform, patch: Partial<Transform>): Partial<Tr
 	const out: Partial<Transform> = {};
 	for (const k of Object.keys(patch) as (keyof Transform)[]) {
 		const v = patch[k];
-		if (v !== undefined && v !== fix(k, start[k])) out[k] = v;
+		if (v !== undefined && v !== fix(k, start[k] ?? 1)) out[k] = v;
 	}
 	return out;
 }
@@ -437,7 +437,7 @@ export function readout(kind: 'move' | 'scale' | 'rotate' | 'crop', pose: Transf
 			return `${Math.round(pose.rotation * 10) / 10}°`;
 		case 'crop': {
 			const key = `crop_${edge ?? 'left'}` as keyof Transform;
-			return `crop ${edge} ${pct(pose[key])}`;
+			return `crop ${edge} ${pct(pose[key] ?? 0)}`;
 		}
 	}
 }

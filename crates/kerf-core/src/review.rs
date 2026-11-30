@@ -894,14 +894,16 @@ pub(crate) fn scale_jump(a: &Clip, b: &Clip) -> f64 {
     (a.transform.scale - b.transform.scale).abs() / a.transform.scale.abs().max(1e-6)
 }
 
-/// Whether the framing changes across a cut — a punch-in, a move, a keyed zoom or a new 360
+/// Whether the framing changes across a cut — a punch-in, a move, a stretch, a keyed zoom or a new 360
 /// view — which is how a jump cut is made deliberate. A live behaviour (a shake, a breath) is a
 /// look laid over the same framing, not a new one, so only the clips' keys count.
 fn reframed(a: &Clip, b: &Clip) -> bool {
-    let keyed = |c: &Clip| Property::TRANSFORM.iter().any(|p| c.is_keyed(*p));
+    let keyed = |c: &Clip| Property::TRANSFORM.iter().chain(&Property::STRETCH).any(|p| c.is_keyed(*p));
     let (ta, tb) = (&a.transform, &b.transform);
     let scale = scale_jump(a, b);
     let moved = [
+        (ta.stretch().0, tb.stretch().0),
+        (ta.stretch().1, tb.stretch().1),
         (ta.pos_x, tb.pos_x),
         (ta.pos_y, tb.pos_y),
         (ta.crop_left, tb.crop_left),
@@ -1268,6 +1270,19 @@ mod tests {
         for t in [jump(0.0, 1.0), jump(20.0, 1.0), jump(1.0, 1.15)] {
             assert!(found(&inputs(t, vec![a.clone()], vec![]), Check::JumpCut).is_empty());
         }
+        // Stretched on one side of the cut, statically or by keys: the framing changed.
+        let mut stretched = jump(1.0, 1.0);
+        stretched.tracks[0].clips[1].transform.scale_x = 1.3;
+        assert!(found(&inputs(stretched, vec![a.clone()], vec![]), Check::JumpCut).is_empty());
+        let mut keyed = jump(1.0, 1.0);
+        keyed.tracks[0].clips[1].set_property_keys(
+            Property::ScaleY,
+            vec![
+                crate::model::PropertyKey::new(0.0, 1.0),
+                crate::model::PropertyKey::new(1.0, 1.2),
+            ],
+        );
+        assert!(found(&inputs(keyed, vec![a.clone()], vec![]), Check::JumpCut).is_empty());
         // A scene change between the two windows: the file cut to another shot there.
         let scenes = AssetAnalysis {
             asset_id: a.id,

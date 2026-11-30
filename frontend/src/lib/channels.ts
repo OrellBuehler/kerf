@@ -40,12 +40,16 @@ export const PROPERTIES: readonly Property[] = [
 	'mask_feather',
 	'crop_zoom',
 	'crop_x',
-	'crop_y'
+	'crop_y',
+	'scale_x',
+	'scale_y'
 ];
 export const TRANSFORM_PROPERTIES: readonly Property[] = ['scale', 'pos_x', 'pos_y', 'rotation', 'opacity'];
 export const COLOR_PROPERTIES: readonly Property[] = ['brightness', 'contrast', 'saturation', 'gamma', 'temperature'];
 export const MASK_PROPERTIES: readonly Property[] = ['mask_x', 'mask_y', 'mask_width', 'mask_height', 'mask_feather'];
 export const CROP_PROPERTIES: readonly Property[] = ['crop_zoom', 'crop_x', 'crop_y'];
+/** The stretch: a transform's two numbers that are never in the bundle (`Property::STRETCH`). */
+export const STRETCH_PROPERTIES: readonly Property[] = ['scale_x', 'scale_y'];
 
 /** The most a clip's volume channel may reach (the master bus's own ceiling, +12 dB). */
 export const MAX_CHANNEL_VOLUME = 4;
@@ -53,6 +57,8 @@ export const MAX_CHANNEL_VOLUME = 4;
 export const MAX_CHANNEL_KEYS = 1000;
 /** The deepest the animated crop zooms (`MAX_CROP_ZOOM`). */
 export const MAX_CROP_ZOOM = 10;
+/** The most a picture is stretched along one axis (`MAX_STRETCH`). */
+export const MAX_STRETCH = 10;
 /** The smallest and largest a mask's side may be (`MIN_MASK_SIZE` / `MAX_MASK_SIZE`). */
 export const MIN_MASK_SIZE = 0.01;
 export const MAX_MASK_SIZE = 2;
@@ -65,6 +71,9 @@ export const isTransformProperty = (p: Property) => TRANSFORM_PROPERTIES.include
 export const isColorProperty = (p: Property) => COLOR_PROPERTIES.includes(p);
 export const isMaskProperty = (p: Property) => MASK_PROPERTIES.includes(p);
 export const isCropProperty = (p: Property) => CROP_PROPERTIES.includes(p);
+export const isStretchProperty = (p: Property) => STRETCH_PROPERTIES.includes(p);
+/** A number that multiplies the picture's size, held above 0: the zoom and the stretch. */
+const isFactor = (p: Property) => p === 'scale' || isStretchProperty(p);
 
 /** A short name for a sentence ("opacity keyframes 2 → 3", "mask x keyframes changed"). */
 export function propertyLabel(p: Property): string {
@@ -107,6 +116,9 @@ export function propertyRange(p: Property): [number | undefined, number | undefi
 		case 'crop_x':
 		case 'crop_y':
 			return [-1, 1];
+		case 'scale_x':
+		case 'scale_y':
+			return [0, MAX_STRETCH];
 	}
 }
 
@@ -114,7 +126,7 @@ export function propertyRange(p: Property): [number | undefined, number | undefi
 export function neutral(p: Property): number {
 	if (['mask_x', 'mask_y', 'mask_width', 'mask_height'].includes(p)) return 0.5;
 	if (p === 'mask_feather') return DEFAULT_MASK_FEATHER;
-	return ['scale', 'opacity', 'contrast', 'saturation', 'gamma', 'volume', 'crop_zoom'].includes(p) ? 1 : 0;
+	return ['scale', 'opacity', 'contrast', 'saturation', 'gamma', 'volume', 'crop_zoom', 'scale_x', 'scale_y'].includes(p) ? 1 : 0;
 }
 
 /** `value` brought into range; a number that is not one becomes the neutral value
@@ -122,7 +134,7 @@ export function neutral(p: Property): number {
 export function clampProperty(p: Property, value: number): number {
 	if (!Number.isFinite(value)) return neutral(p);
 	const [lo, hi] = propertyRange(p);
-	let v = p === 'scale' ? Math.max(value, MIN_CHANNEL_SCALE) : value;
+	let v = isFactor(p) ? Math.max(value, MIN_CHANNEL_SCALE) : value;
 	if (lo !== undefined) v = Math.max(v, lo);
 	if (hi !== undefined) v = Math.min(v, hi);
 	return v;
@@ -132,10 +144,16 @@ export function clampProperty(p: Property, value: number): number {
 export function propertyProblem(p: Property, value: number): string | undefined {
 	const [lo, hi] = propertyRange(p);
 	const bad =
-		!Number.isFinite(value) || (p === 'scale' && value <= 0) || (lo !== undefined && value < lo) || (hi !== undefined && value > hi);
+		!Number.isFinite(value) || (isFactor(p) && value <= 0) || (lo !== undefined && value < lo) || (hi !== undefined && value > hi);
 	if (!bad) return undefined;
 	const range =
-		lo !== undefined && hi !== undefined ? `within ${lo}..=${hi}` : lo !== undefined ? 'a finite value > 0' : 'finite';
+		lo !== undefined && hi !== undefined
+			? isFactor(p)
+				? `a finite value > 0 and <= ${hi}`
+				: `within ${lo}..=${hi}`
+			: lo !== undefined
+				? 'a finite value > 0'
+				: 'finite';
 	return `${p} keyframe values must be ${range} (got ${value})`;
 }
 
@@ -277,6 +295,10 @@ export function staticValue(clip: Animatable, prop: Property): number {
 		case 'crop_x':
 		case 'crop_y':
 			return 0;
+		case 'scale_x':
+			return t.scale_x ?? 1;
+		case 'scale_y':
+			return t.scale_y ?? 1;
 	}
 }
 
@@ -318,8 +340,9 @@ export const isDriven = (clip: Animatable, prop: Property): boolean => isKeyed(c
 /** Whether any transform number is keyed: the keys alone, a behaviour not counted. What routes an edit of a number
  *  (a key at the playhead, or the static value). */
 export const transformKeyed = (clip: Animatable) => TRANSFORM_PROPERTIES.some((p) => isKeyed(clip, p));
-/** Whether any transform number is keyed or moved by a live behaviour (`Clip::is_animated`). */
-export const transformAnimated = (clip: Animatable) => TRANSFORM_PROPERTIES.some((p) => isDriven(clip, p));
+/** Whether any transform number is keyed (the stretch's included) or moved by a live behaviour (`Clip::is_animated`). */
+export const transformAnimated = (clip: Animatable) =>
+	TRANSFORM_PROPERTIES.some((p) => isDriven(clip, p)) || STRETCH_PROPERTIES.some((p) => isKeyed(clip, p));
 /** Whether any colour number is keyed (`Clip::color_animated`). */
 export const colorAnimated = (clip: Animatable) => COLOR_PROPERTIES.some((p) => isKeyed(clip, p));
 /** Whether the clip's volume is keyed (`Clip::volume_animated`). */
@@ -336,6 +359,7 @@ export function transformAt(clip: Animatable, local: number): Transform {
 	const t: Transform = { ...DEFAULT_TRANSFORM, ...(clip.transform ?? {}) };
 	if (!transformAnimated(clip)) return t;
 	t.scale = propertyAt(clip, 'scale', local);
+	stretchAt(clip, t, (p) => propertyAt(clip, p, local));
 	t.pos_x = propertyAt(clip, 'pos_x', local);
 	t.pos_y = propertyAt(clip, 'pos_y', local);
 	t.rotation = propertyAt(clip, 'rotation', local);
@@ -347,13 +371,25 @@ export function transformAt(clip: Animatable, local: number): Transform {
  *  (`Clip::base_transform_at`). What the Inspector's sliders show and every key-writing edit samples. */
 export function baseTransformAt(clip: Animatable, local: number): Transform {
 	const t: Transform = { ...DEFAULT_TRANSFORM, ...(clip.transform ?? {}) };
-	if (!transformKeyed(clip)) return t;
+	if (!transformKeyed(clip) && !STRETCH_PROPERTIES.some((p) => isKeyed(clip, p))) return t;
 	t.scale = baseAt(clip, 'scale', local);
+	stretchAt(clip, t, (p) => baseAt(clip, p, local));
 	t.pos_x = baseAt(clip, 'pos_x', local);
 	t.pos_y = baseAt(clip, 'pos_y', local);
 	t.rotation = baseAt(clip, 'rotation', local);
 	t.opacity = baseAt(clip, 'opacity', local);
 	return t;
+}
+
+/** The stretch of `t` sampled by `at`: an axis with keys reads them, one without keeps its static value (absent at 1,
+ *  as the file has it). */
+function stretchAt(clip: Animatable, t: Transform, at: (p: Property) => number) {
+	for (const [p, field] of [
+		['scale_x', 'scale_x'],
+		['scale_y', 'scale_y']
+	] as const) {
+		if (isKeyed(clip, p)) t[field] = at(p);
+	}
 }
 
 /** Whether the keyed values of `prop` differ from its first key's (the test `zoom_animated` and its kin use). */
@@ -553,11 +589,11 @@ export function setPropertyEasing(clip: Clip, prop: Property, time: number, easi
 	return true;
 }
 
-/** Back to the static transform: the bundle and every transform number's track go. */
+/** Back to the static transform: the bundle and every transform number's track go, the stretch's included. */
 export function clearTransformAnimation(clip: Clip) {
 	clip.keyframes = [];
 	if (clip.channels) {
-		clip.channels = clip.channels.filter((c) => !isTransformProperty(c.prop));
+		clip.channels = clip.channels.filter((c) => !isTransformProperty(c.prop) && !isStretchProperty(c.prop));
 		if (clip.channels.length === 0) delete clip.channels;
 	}
 }
@@ -567,11 +603,11 @@ export function clearTransformAnimation(clip: Clip) {
  *  of the bundle at its sampled values, **without** behaviours: they ride on top, they are not the pose) — and
  *  every other number, the crop always, its static value. */
 export function poseTransform(clip: Clip, time: number, patch: Partial<Transform>) {
-	const numbers = TRANSFORM_PROPERTIES.filter((p) => patch[p as keyof Transform] !== undefined).map(
-		(p) => [p, patch[p as keyof Transform] as number] as const
-	);
+	const numbers = [...TRANSFORM_PROPERTIES, ...STRETCH_PROPERTIES]
+		.filter((p) => patch[p as keyof Transform] !== undefined)
+		.map((p) => [p, patch[p as keyof Transform] as number] as const);
 	const tracked = (p: Property) => (channelOf(clip, p)?.keys.length ?? 0) > 0;
-	const bundled = numbers.filter(([p]) => !channelOf(clip, p) && isKeyed(clip, p));
+	const bundled = numbers.filter(([p]) => isTransformProperty(p) && !channelOf(clip, p) && isKeyed(clip, p));
 	if (bundled.length) {
 		const tf = baseTransformAt(clip, time);
 		const key: Keyframe = { time, scale: tf.scale, pos_x: tf.pos_x, pos_y: tf.pos_y, rotation: tf.rotation, opacity: tf.opacity };
