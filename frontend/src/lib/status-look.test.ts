@@ -77,6 +77,14 @@ describe('status look', () => {
 		expect(page.match(/toast\.agent\(/g)?.length).toBe(3);
 	});
 
+	test('a toast’s action is drawn in the amber held to 4.5:1 on every wash', () => {
+		expect(rule(LAYOUT, "[data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button]")).toContain('color: var(--toast-action)');
+		expect(read('lib/styles/kerf-tokens.css')).toMatch(/--toast-action: var\(--kerf-300\);/);
+		const contrast = read('lib/theme-contrast.ts');
+		expect(contrast).toContain("TOAST_WASHES.map((tint): TintPair => ({ fg: 'kerf-300', tint, min: READING");
+		expect(contrast).toContain("{ fg: 'text-primary', tint: AGENT_SURFACE, min: READING, what: 'agent toast', on: ['surface-raised'] }");
+	});
+
 	test('the toaster and the log take their glyphs from the one list', () => {
 		const toaster = read('lib/components/ui/sonner/sonner.svelte');
 		const log = read('lib/components/editor/NotificationCenter.svelte');

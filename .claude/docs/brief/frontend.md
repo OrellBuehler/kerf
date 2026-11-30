@@ -573,7 +573,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - Toasts are themed (`ui/sonner`) on Kerf's scheme; one status list shared with the notification log
   (`status-look.ts`); text on the washes is held to 4.5:1 (`one list shared with the notification log`). An info notice is Kerf's own,
   drawn in the neutral `--info` (`--text-secondary`); what the agent did is `toast.agent`, the only cyan kind (class `k-agent-toast`, its
-  glyph handed over by the toaster, `useAgentGlyph`); a plain note is a speech bubble in the log, never the bell that opens it
+  glyph handed over by the toaster, `useAgentGlyph`); a toast's action is `--toast-action` (kerf-300), held to 4.5:1 on each wash
+  (`TOAST_WASHES`); a plain note is a speech bubble in the log, never the bell that opens it
   (`An info notice is neutral`; `what the agent did is a kind of its own`).
 
 ## Titles lane, Preview title boxes, transform handles, motion

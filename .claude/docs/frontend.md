@@ -946,7 +946,9 @@ sonner's inverse pill, and — one list shared with the notification log, `statu
 moved): the one kind drawn in the agent's cyan (`--agent-300`, the agent's 10 % wash, a `bot` glyph), recorded as `agent` in the log;
 sonner has no type for it, so it is the class `k-agent-toast`, and its glyph is a component the toaster hands over when it mounts
 (`useAgentGlyph`: the module does not import one itself, since bun's tests load it without Svelte). `status-look.test.ts` holds that only
-the agent kind is cyan and that the three agent notices of `+page.svelte` use it. A plain note is a speech bubble (`message-square`) in
+the agent kind is cyan and that the three agent notices of `+page.svelte` use it. A toast's action (Undo, Review, Show in folder) is
+`--toast-action` (kerf-300), held to 4.5:1 on every toast wash and the agent toast's title on its wash (`TOAST_WASHES` in
+`theme-contrast.ts`): the old kerf-400 read 3.5:1 on Kerf Light's washes. A plain note is a speech bubble (`message-square`) in
 the log, not the bell that opens the log. **Titles are their own items, not part of a clip.** `Timeline.overlays` has always
 been timeline-level, and the UI now says so: the Timeline has a **titles lane**
 (`T`, above V1; `data-title-lane`) where every title / lower-third / caption is a

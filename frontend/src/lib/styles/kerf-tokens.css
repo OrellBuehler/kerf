@@ -117,6 +117,9 @@
 	--danger-surface: color-mix(in srgb, var(--red-500) 12%, transparent);
 	/* A notice from Kerf itself is neutral: cyan is the agent's, and a toast that says a track is locked is not the agent. */
 	--info: var(--text-secondary);
+	/* A toast's action (Undo, Review, Show in folder) sits on the kind's wash: the amber that is held to 4.5:1 for text there
+	   (`theme-contrast.ts`, TOAST_WASHES). kerf-400 read 3.5:1 on Kerf Light's washes. */
+	--toast-action: var(--kerf-300);
 
 	/* ---------- AI proposal DIFF states (timeline preview) ---------- */
 	--diff-add: #28c585;

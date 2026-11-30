@@ -263,7 +263,7 @@ input[type='number']:focus::-webkit-inner-spin-button {
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button] {
 	background: transparent;
-	color: var(--kerf-400);
+	color: var(--toast-action);
 	border: var(--line-width) solid var(--border-strong);
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button]:hover {
