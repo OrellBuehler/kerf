@@ -32,6 +32,7 @@
 	import { MAX_GAIN } from '#lib/mixer';
 	import { AUDIO_FX, VIDEO_FX } from '#lib/effect-presets';
 	import { applySvgSource, changePreset, convertToCustom, svgPresetInfos } from '#lib/title-actions';
+	import { drawnPresetLine, drawnTitleText, plainTitleEdit } from '#lib/title-editor';
 	import { copyKeyframesOf, pasteKeyframesOnto, report } from '#lib/ops';
 	import { keyframeOffer } from '#lib/keyframe-copy';
 	import { copyLook, lookSelection, pasteLook } from '#lib/look-ops';
@@ -580,7 +581,7 @@
 	 *  refusal is a toast, and the field goes back to what the title has (it would otherwise keep showing what was refused). */
 	async function patchSvg(
 		el: HTMLInputElement | HTMLSelectElement,
-		patch: (typed: string, o: SvgOverlay) => SvgOverlayPatch,
+		patch: (typed: string, o: SvgOverlay) => SvgOverlayPatch | null,
 		shown: (o: SvgOverlay) => string
 	) {
 		const { scope: at, text } = endEdit(el);
@@ -591,9 +592,10 @@
 			const showing = svgOf(scope);
 			if (showing && el.isConnected) el.value = shown(showing);
 		};
-		if (editor.locked) return back();
+		const next = editor.locked ? null : patch(text, o);
+		if (!next) return back();
 		try {
-			await editor.updateSvgOverlay(o.id, patch(text, o));
+			await editor.updateSvgOverlay(o.id, next);
 		} catch (e) {
 			report(e);
 			back();
@@ -1130,14 +1132,19 @@
 	<InspectorSection title="Text" id="title-text" summary={timeDisplay.range(o.start, o.end)} open>
 		<label style={ROW_GRID}>
 			<span style="font-size:12px;color:var(--text-secondary)">Text</span>
+			<!-- The text as drawtext draws it: an input would drop a stored line break, and with it the word gap it is drawn as. -->
 			<input
 				type="text"
-				value={o.text}
+				value={drawnTitleText(o.text)}
 				{...off}
 				onfocus={noteFocus}
 				oninput={noteTyped}
 				oncompositionend={noteTyped}
-				onchange={(e) => patchTitle(e.currentTarget, (typed) => ({ text: typed }))}
+				onchange={(e) =>
+					patchTitle(e.currentTarget, (typed, t) => {
+						const text = plainTitleEdit(t, typed);
+						return text === null ? null : { text };
+					}, (t) => drawnTitleText(t.text))}
 				style="{textCss};grid-column:2 / 5;min-width:0"
 			/>
 		</label>
@@ -1364,12 +1371,17 @@
 				<span style="font-size:12px;color:var(--text-secondary)">Text</span>
 				<input
 					type="text"
-					value={preset.params.text}
+					value={drawnPresetLine(preset.params.text)}
 					{...off}
 					onfocus={noteFocus}
 					oninput={noteTyped}
 					oncompositionend={noteTyped}
-					onchange={(e) => patchSvg(e.currentTarget, (typed, t) => presetPatch(t, { text: typed }), (t) => t.preset?.params.text ?? '')}
+					onchange={(e) =>
+						patchSvg(
+							e.currentTarget,
+							(typed, t) => (drawnPresetLine(typed) === drawnPresetLine(t.preset?.params.text ?? '') ? null : presetPatch(t, { text: typed })),
+							(t) => drawnPresetLine(t.preset?.params.text ?? '')
+						)}
 					style="{textCss};grid-column:2 / 5;min-width:0"
 				/>
 			</label>
@@ -1378,7 +1390,7 @@
 					<span style="font-size:12px;color:var(--text-secondary)">Subtitle</span>
 					<input
 						type="text"
-						value={preset.params.subtitle ?? ''}
+						value={drawnPresetLine(preset.params.subtitle ?? '')}
 						placeholder="none"
 						{...off}
 						onfocus={noteFocus}
@@ -1387,8 +1399,11 @@
 						onchange={(e) =>
 							patchSvg(
 								e.currentTarget,
-								(typed, t) => presetPatch(t, { subtitle: typed.trim() === '' ? null : typed }),
-								(t) => t.preset?.params.subtitle ?? ''
+								(typed, t) =>
+									drawnPresetLine(typed) === drawnPresetLine(t.preset?.params.subtitle ?? '')
+										? null
+										: presetPatch(t, { subtitle: typed.trim() === '' ? null : typed }),
+								(t) => drawnPresetLine(t.preset?.params.subtitle ?? '')
 							)}
 						style="{textCss};grid-column:2 / 5;min-width:0"
 					/>
