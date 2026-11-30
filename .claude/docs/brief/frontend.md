@@ -349,6 +349,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   are the union of both stores; removing a moment held by both is two undo steps, no single call exists); every key
   button, a number whose edit is a key, and every key writer refuse while the playhead is off the clip; while a speed
   ramp is set Rate is off (`One way to write a time`).
+- The stretch (Scale X / Scale Y) has no Inspector rows yet, but is admitted: `transformKeyRows` counts its keys (rows carry
+  `stretch`), so a clip keyed only there reads its keyframes and offers Clear keyframes; `transformSummary` says `stretched 1.5 × 1`;
+  a static or keyed stretch gets ONE read-only line (`stretchNote`, `data-stretch-note`) with More and *Reset stretch*
+  (`stretchResetEdits`: `set_transform` at 1 + `set_property_tracks` emptying keyed axes, ONE `apply_edits`); no slider, no ◇.
+  *Reset transform* is one `set_transform(DEFAULT_TRANSFORM)`, whose `scale_x` / `scale_y` are 1; it leaves keys alone, as for
+  scale (`admits the stretch`).
 - `title-color.ts` is the port of the engine's `valid_color`: ffmpeg's name table (no `grey`), alpha read as the
   engine reads it, nothing written that it refuses; a colour change is built from the title the edit began on
   (`colorEdit`), never from the selected one; swatches note their pick on `input` and a field with nothing to write goes
@@ -615,9 +621,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   corpus); body moves, corners scale, knob rotates, edges crop (only under Contain with position / scale /
   rotation unkeyed) (`where the export puts it`).
 - A stretched picture (`Layer.stretched` = `isStretched`, held or moving) gets no box but a note: `layer_geometry.rs` has no
-  stretch, so the box would be the unstretched picture; clicks pass over it, it is no snap target (`otherBoxes`), no motion path;
-  the port's `isIdentity` counts the stretch (`Transform::is_identity`); no gesture writes the stretch or folds it into `scale`
-  (`A stretched picture has none either`).
+  stretch, so the box would be the unstretched picture; it is no snap target (`otherBoxes`), no motion path; the port's
+  `isIdentity` counts the stretch (`Transform::is_identity`); no gesture writes the stretch or folds it into `scale`
+  (`A stretched picture has none either`). A click on it STOPS there: `topLayerAt` returns it (`hitBox`: the box grown by the
+  stretch, never shrunk) and `onHitDown` selects it and starts no gesture, never the clip under it (`A click on it`). The note
+  and its tooltip say position / scale / rotation / opacity are the Inspector's, the stretch the Keyframes panel's or *Reset
+  stretch*'s (`TRANSFORM_REFUSED_STRETCHED`).
 - Handles: snapping 6 px, Alt inverts; scale stops at 100 %; rotation lands on right angles within 5 deg;
   Shift = 15 deg steps / one axis; one `setTransformAt` (`set_transform_at`) on release at `keyTime`, the
   unrounded clip-local playhead, which the Inspector's keyed writes use too, so both hit one key; only numbers
@@ -661,7 +670,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
   Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
   handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a stretched clip, held (cut after the
-  stretch) or moving (cut before it), first, its note above the transform handles'; a letterboxed clip whose transform is
+  stretch) or moving (cut before it), first, its note above the transform handles', its tooltip naming the Keyframes panel and
+  *Reset stretch* for the stretch (`MASK_REFUSED_STRETCHED`); a letterboxed clip whose transform is
   animated (the export never pads it, the still does: an engine discrepancy; `transformAnimated` pinned to `Clip::is_animated`) and a
   same-shape Fill & crop picture held zoomed in (`coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).

@@ -651,7 +651,18 @@ thing the row lost). Row labels are the Inspector's (`property-labels.ts`: `PROP
 would not: *Mask · Width*, *Crop · Pan X*, *Volume*); `property-labels.test.ts` reads `Inspector.svelte` and fails when a row there is
 called something else (the Inspector still spells its labels inline: it can import the table). The stretch's *Scale X* / *Scale Y*
 (`scale_x` / `scale_y`, GAP-2) are in the table and the Keyframes panel lists them (the engine keys and draws them), but the Inspector
-has no rows for them yet: the test skips `STRETCH_PROPERTIES` until it does (take the skip out with the rows). The panels list a clip's
+has no rows for them yet: the test skips `STRETCH_PROPERTIES` until it does (take the skip out with the rows). Until then the Inspector **admits the stretch** without controls: `transformKeyRows` counts the stretch's keys with the five's (a
+moment held by a stretch key alone is a transform key, as `set_keyframe_easing` / `clear_keyframes` have it), so a clip keyed only
+there reads its keyframes, its rows carry the stretch (`stretch`, drawn `· stretch 1.5 × 1`) and *Clear keyframes* is offered; the
+Transform summary says it (`transformSummary`: `100% · 0° · stretched 1.5 × 1`, `· stretched` for one that moves); and a static or
+keyed stretch gets ONE read-only line at the top of the Transform section (`stretchNote`: `Stretch 1.5 × 1`, `Stretch 1 × 1.3 ·
+keyed`, `Stretch keyed, changing over the clip`; `data-stretch-note`) with a More (how to change it) and **Reset stretch**
+(`editor.resetStretch` → `stretchResetEdits`: `set_transform` with both at 1 plus `set_property_tracks` emptying whichever axis is
+keyed, ONE `apply_edits` named *Reset stretch*). No slider and no ◇ for it: those are the next package. *Reset transform* (the
+Inspector's context menu) is one `set_transform` of `DEFAULT_TRANSFORM`, which is `Transform::default()` with `scale_x` /
+`scale_y` at 1, so it clears a static stretch; like the other numbers it leaves keys alone. The harness's `setTransform` /
+`setTransformAt` check a patch as `TransformPatch::check_values` does (the stretch's `(0, 10]` included, and the crop) and leave a
+stretch of 1 out of the stored transform as the backend's JSON does (`storedTransform`). The panels list a clip's
 numbers in `PANEL_ORDER` (`property-labels.ts`: kerf-core's order with the stretch right after *Scale*, which it multiplies; the dope
 sheet's rows, selections, paste and focus walk it, `clipProperties` returns it). It is display only: `PROPERTIES` stays the mirror of
 `Property::ALL`, which the core sorts a clip's tracks by on write and lists the diff in, and the harness's `pruneChannels` with it. The
@@ -1044,8 +1055,13 @@ clip's picture at the playhead (`transformAt`, live behaviours included; a drag 
 resolves it; whether the GPU draws its pixels is the render's, `GpuCaps::translucent_odd`): opacity moves nothing; only a picture nothing draws (an empty
 crop) has no box. **A stretched picture has none either** (`Layer.stretched` = `isStretched`, `Clip::is_stretched`: Scale X / Scale Y
 held off 1, or keyed to move): `layer_geometry.rs` has no stretch, so the port's box is the picture unstretched, where the export does
-not draw it. Rather than a box in the wrong place the handles show a note (*Transform: set it in the Inspector*), a click passes over it
-as over a locked track (`topLayerAt`), it is no snap target (`otherBoxes`) and it gets no motion path. The port's identity counts the
+not draw it. Rather than a box in the wrong place the handles show a note (*Stretched: transform in the Inspector, stretch in Keyframes*; its
+tooltip, `TRANSFORM_REFUSED_STRETCHED`: position / scale / rotation / opacity are set in the Inspector, the stretch is keyed in the
+Keyframes panel or cleared with *Reset stretch*), it is no snap target (`otherBoxes`) and it gets no motion path. **A click on it
+stops there**: `topLayerAt` returns the stretched layer (found by `hitBox`, its unstretched box grown by the stretch at the moment
+along each axis it widens, never shrunk, so a click a little beside a squashed picture finds it too) and `onHitDown` selects it and
+starts no gesture. It used to pass over it as over a locked track, so the click selected the clip hidden under it and a 3 px drag
+wrote `set_transform_at` on that one; a locked layer still passes the click through. The port's identity counts the
 stretch as `Transform::is_identity` does (a bun test reads the struct's fields from `look.rs`), and no gesture writes the stretch or
 folds it into `scale` (`toBase`, `scalePose`, `readout` know `scale` only). (A zoom in under Contain, and a Cover clip that zooms or pans, are one `scale` from the source in the file now
 (`engine-cli.md`, "A zoom is part of the fit"): the port still places fit-then-zoom, within a pixel or two for Contain and, for
@@ -1176,7 +1192,8 @@ guessed** — no handles, only a note to set the mask in the Inspector (`maskRef
 (`isStretched`): a stretch that holds still is drawn before the mask is cut, so the frame is the stretched picture, one that moves
 after it, stretching the mask with the picture (`video_chain.rs`, `still_graph.rs`; a bun test pins the order) — either way a box the
 port does not place (see the transform handles). It is checked first, so the zoom rule below never meets `fit_order`'s two stretch
-rules; its note sits above the transform handles' own; (1) a **letterboxed layer whose transform
+rules; its note sits above the transform handles' own, and its tooltip (`MASK_REFUSED_STRETCHED`) says the stretch itself is keyed in the Keyframes panel and *Reset stretch* clears it,
+which brings the handles back; (1) a **letterboxed layer whose transform
 is animated** (a transform number keyed, the stretch's included, or moved by a behaviour, `Clip::is_animated` = `transformAnimated`,
 pinned by a bun test reading `clip.rs` / `channels.rs`) whose pose at the
 playhead is the identity: the export never pads such a clip (`geom_identity = t.is_identity() && !anim`) and cuts its mask on the

@@ -247,8 +247,11 @@ outside 1..240), `remove_clip`, `remove_clips { clipIds, ripple? }`
 (one revision; `ripple: true` is the multi-select ripple delete, via
 `with_ripple`; omitted follows the project's mode), `set_volume`, `set_fade`,
 `set_speed`, `set_speed_ramp { clipId, keys, link? }` (a `SpeedKey[]` in clip-local timeline seconds, empty clears; the core op ripples
-and carries linked partners like `set_speed`, which replaces a ramp), `set_transform`, `set_transform_at { clipId, time, …transform fields }` (one revision: a keyed number keyed at
-`time`, the rest and the crop static — what a Preview handle drag writes), `set_color`, `set_transition`, `set_mask`,
+and carries linked partners like `set_speed`, which replaces a ramp), `set_transform { clipId, …transform fields }` (`Project::set_transform_patch`, one revision; the fields include the stretch's
+`scaleX` / `scaleY`, factors on `scale` in (0, 10], 1 clearing it, refused by the core's `TransformPatch::check_values` before
+anything changes — the Inspector's *Reset transform* sends them at 1), `set_transform_at { clipId, time, …transform fields }`
+(one revision: a keyed number keyed at `time`, the rest and the crop static, a stretch axis keyed if it has keys else set —
+what a Preview handle drag writes), `set_color`, `set_transition`, `set_mask`,
 `set_blend_mode { clipId, mode }` (a `BlendMode`, snake_case; a clip on an audio track is refused),
 `set_grade { clipId, grade }` (curves / wheels / LUT; a LUT path the clip did not have is checked off the lock,
 `blocking`, so a curve edit on a clip whose LUT went missing still applies),
