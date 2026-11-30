@@ -100,7 +100,7 @@ async function runPlan(plan: LookPlan, label: string, said: Said = {}): Promise<
 		await editor.applyEdits(plan.edits, lookLabel(label, plan.changed.length));
 	} catch (e) {
 		const without = await withoutLut(plan, said);
-		if (without) return runPlan(without.plan, label, { ...said, lutProblem: without.problem });
+		if (without) return runPlan(without.plan, label, { ...said, targets: without.targets, lutProblem: without.problem });
 		report(e);
 		return false;
 	}
@@ -120,15 +120,17 @@ async function runPlan(plan: LookPlan, label: string, said: Said = {}): Promise<
 /** When a batch that put its look's LUT file on clips was refused, whether that file is why: asked of the file itself
  *  (`inspectLut`, the one read past the batch's own, and only after a refusal — the batch refuses a file that cannot be
  *  used before anything is written, and its words name an op, not the look). If it is, the look without its LUT, which
- *  the clips that lack it go without (an honest part of the look, said, rather than none of it), and what is wrong with
- *  the file; else null, and the refusal is the batch's to say. */
-async function withoutLut(plan: LookPlan, said: Said): Promise<{ plan: LookPlan; problem: LutProblem } | null> {
+ *  the clips that lack it go without (an honest part of the look, said, rather than none of it), planned on the clips
+ *  as the cut has them now (an edit may have landed during the two round trips; a clip that is gone is dropped), and
+ *  what is wrong with the file; else null, and the refusal is the batch's to say. */
+async function withoutLut(plan: LookPlan, said: Said): Promise<{ plan: LookPlan; targets: Clip[]; problem: LutProblem } | null> {
 	if (!plan.lutFile || !said.look || said.lutProblem) return null;
 	try {
 		await inspectLut(plan.lutFile);
 		return null;
 	} catch (e) {
-		return { plan: planLook(said.look, said.targets ?? [], { lut: false }), problem: lutProblem(errorMessage(e)) };
+		const targets = (said.targets ?? []).map((c) => clipById(c.id)).filter((c): c is Clip => !!c);
+		return { plan: planLook(said.look, targets, { lut: false }), targets, problem: lutProblem(errorMessage(e)) };
 	}
 }
 

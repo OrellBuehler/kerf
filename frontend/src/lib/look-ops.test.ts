@@ -54,16 +54,21 @@ afterAll(async () => {
 
 const selectAll = () => editor.selectClips(['c1', 'c2', 'c3', c4], 'c2');
 
-/** Stand in for the backend's batch, which reads a LUT file before it takes the project and refuses the whole batch when
- *  it cannot be used: a batch that names `path` is refused (in the backend's words, or `why`) and nothing is written;
- *  any other runs in the harness. Answers the edits of every batch asked for; `restoreBatch` puts the real one back. */
-function refuseLut(path: string, why?: string): EditOp[][] {
+/** Refuse every batch with `why`, writing nothing, as the backend does a batch it cannot run. Answers the edits of every
+ *  batch asked for; `restoreBatch` puts the real one back. */
+function refuseBatch(why: string): EditOp[][] {
+	const asked: EditOp[][] = [];
+	editor.applyEdits = async (edits: EditOp[]) => {
+		asked.push(edits);
+		throw new Error(why);
+	};
+	return asked;
+}
+/** Watch the batches the page asks the harness for; `restoreBatch` stops watching. */
+function watchBatches(): EditOp[][] {
 	const asked: EditOp[][] = [];
 	editor.applyEdits = async (edits: EditOp[], label?: string) => {
 		asked.push(edits);
-		const k = edits.findIndex((e) => e.args?.lut_path === path);
-		if (why) throw new Error(why);
-		if (k >= 0) throw new Error(`op ${k} (set_grade): invalid argument: cannot open LUT ${path}: No such file or directory (os error 2)`);
 		return realApplyEdits.call(editor, edits, label);
 	};
 	return asked;
@@ -202,7 +207,7 @@ describe('Copy look / Paste look', () => {
 	});
 
 	test('a paste refused for something other than its LUT file is said as the batch says it, and the file is asked about once', async () => {
-		const batches = refuseLut('/looks/film.cube', 'op 0 (set_color): clip not found');
+		const batches = refuseBatch('op 0 (set_color): clip not found');
 		try {
 			ui.lookClipboard = { color: cool, grade: { lut: { path: '/looks/film.cube', intensity: 1 } }, effects: [] };
 			editor.selectClips(['c2'], 'c2');
@@ -298,10 +303,9 @@ describe('the user’s own looks', () => {
 	});
 
 	test('a saved look whose LUT file is gone goes on without it, and says which file, why, and that a clip with its own keeps it', async () => {
-		// The backend reads the file before the batch takes the project and refuses the whole batch over it; the harness has no
-		// files, so its batch stands in for that one here.
+		// The harness's batch refuses a file its `inspectLut` cannot read, before any op runs, as the backend's does.
 		const gone = '/harness/gone/film.cube';
-		const batches = refuseLut(gone);
+		const batches = watchBatches();
 		try {
 			settings.looks = [{ id: 'l-00000001', name: 'Film', look: { color: cool, grade: { lut: { path: gone, intensity: 1 } }, effects: [] } }];
 			await editor.setGrade(c4, { lut: { path: '/looks/other.cube', intensity: 1 } });
@@ -321,6 +325,38 @@ describe('the user’s own looks', () => {
 					undo: true
 				}
 			]);
+		} finally {
+			restoreBatch();
+		}
+	});
+
+	test('the look without its LUT is planned on the clips as they are after the refusal, not as they were', async () => {
+		const gone = '/harness/gone/film.cube';
+		ui.lookClipboard = { color: cool, grade: { lut: { path: gone, intensity: 1 } }, effects: [{ type: 'vignette' }] };
+		editor.selectClips(['c2', c4], 'c2');
+		const asked: EditOp[][] = [];
+		// While the first batch is on its way, an edit lands: c2 takes the look's colour, c4 is removed.
+		editor.applyEdits = async (edits: EditOp[], label?: string) => {
+			asked.push(edits);
+			if (asked.length === 1) {
+				await realApplyEdits.call(
+					editor,
+					[
+						{ tool: 'set_color', args: { clip_id: 'c2', ...cool } },
+						{ tool: 'remove', args: { clip_id: c4, ripple: false } }
+					],
+					'Meanwhile'
+				);
+			}
+			return realApplyEdits.call(editor, edits, label);
+		};
+		try {
+			await ops.pasteLook();
+			expect(asked).toHaveLength(2);
+			expect(asked[1]).toEqual([{ tool: 'set_video_effects', args: { clip_id: 'c2', effects: [{ type: 'vignette' }] } }]);
+			expect(clip('c2').effects).toEqual([{ type: 'vignette' }]);
+			expect(shown.at(-1)).toMatchObject({ kind: 'warning', text: 'Pasted the look onto 1 clip — film.cube was left off 1 clip', undo: true });
+			expect(shown.some((s) => s.kind === 'error')).toBe(false);
 		} finally {
 			restoreBatch();
 		}
