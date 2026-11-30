@@ -50,6 +50,7 @@
 		holdForPreview,
 		linkSelection,
 		keyEdit,
+		parkPlayheadOn,
 		liftMarked,
 		pasteClips,
 		reattachSelection,
@@ -139,6 +140,15 @@
 	$effect(() => {
 		void tagsSignature(editor.assets);
 		untrack(() => void editor.refreshTagVocabulary());
+	});
+
+	// Entering Color or Motion with a clip selected that the playhead is not on puts the playhead on it, as selecting it there
+	// would (`parkPlayheadOn`: not while playing, not with the setting off).
+	$effect(() => {
+		void workspace.shown;
+		untrack(() => {
+			if (editor.selectedClipId) parkPlayheadOn(editor.selectedClipId);
+		});
 	});
 
 	// A tag filter that hides some of the selected assets takes them out of the selection, so "Tag 5 assets" never

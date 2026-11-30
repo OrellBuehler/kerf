@@ -632,11 +632,14 @@ function selectTo(id: string, step: Step | 'at', extend: boolean): void {
 	ui.revealClip(id);
 }
 
-/** A plain selection of a clip — a click that never became a drag, a right-click that selects it, the select keys — in a
- *  workspace that parks the playhead (Color, Motion; `playhead-park.ts`): with the playhead off the clip, it goes to the
- *  clip's first frame, so what the Preview and the scopes show is the clip being graded or animated. Anywhere else, and
- *  with Settings › Editing's switch off, a click selects and nothing more. */
+/** A plain selection of a clip — a click that never became a drag (Alt's, which selects the clip without its partners,
+ *  included), a right-click that selects it, the select keys — in a workspace that parks the playhead (Color, Motion;
+ *  `playhead-park.ts`), and entering one of those with a clip selected: with the playhead off the clip, it goes to the
+ *  clip's first frame, so what the Preview and the scopes show is the clip being graded or animated. Never while playing
+ *  (a selection must not jump the play), anywhere else, or with Settings › Editing's switch off: a click selects and nothing
+ *  more. */
 export function parkPlayheadOn(clipId: string): void {
+	if (ui.playing) return;
 	const clip = editor.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
 	if (!clip) return;
 	if (parkTime(clip, ui.time, settings.workspaces.active, settings.editing.park_playhead) !== null) ui.goToClip(clipId);
