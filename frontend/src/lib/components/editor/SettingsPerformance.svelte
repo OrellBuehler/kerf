@@ -3,22 +3,29 @@
 	import SliderRow from './SliderRow.svelte';
 	import { settings, CPU_PRESETS } from '#lib/settings.svelte';
 	import type { RowSpec } from '#lib/slider-row';
+	import { CPU_STEP, snapPercent, threadsFor } from '#lib/cpu-budget';
 	import { chip } from '#lib/settings-ui';
 	import { tip } from '#lib/tip';
 
 	const cores = $derived(settings.cpuCores);
-	const threads = $derived(settings.cpuThreads);
 	const percent = $derived(settings.cpuPercent);
-	const preset = $derived(settings.cpuPreset);
+
+	// While the slider is dragged (or stepped with the keys) the chips, the cores and the words follow it, as the engine will
+	// count them (`threadsFor`); the backend's own answer takes over once the write lands.
+	let live = $state<number | null>(null);
+	const shown = $derived(live ?? percent);
+	const threads = $derived(live === null ? settings.cpuThreads : threadsFor(cores, live, settings.cpuMinPercent));
+	const preset = $derived(CPU_PRESETS.find((p) => p.percent === shown) ?? null);
 
 	// What the number actually buys, in the terms the complaint arrives in:
 	// how much of the machine is left for everything that is not Kerf.
 	const spare = $derived(Math.max(0, cores - threads));
 
 	// The kit's slider row, like the other numbers in the app: a field to type in, one write on release, a double-click back to
-	// Balanced (the engine's default). Steps of 5 %, from the least the engine allows; a typed entry is held to the same.
+	// Balanced (the engine's default). Steps of 5 %, from the least the engine allows; a typed entry is snapped to the same
+	// steps when it is written (`snapPercent`: 33 is 35), as the presets are on them.
 	const BALANCED = CPU_PRESETS.find((p) => p.id === 'balanced')?.percent ?? 75;
-	const spec = $derived<RowSpec>({ min: settings.cpuMinPercent, max: 100, step: 5, neutral: BALANCED, digits: 0, unit: '%' });
+	const spec = $derived<RowSpec>({ min: settings.cpuMinPercent, max: 100, step: CPU_STEP, neutral: BALANCED, digits: 0, unit: '%' });
 </script>
 
 <SettingRow id="cpu-limit" label="CPU limit" stacked>
@@ -27,7 +34,7 @@
 		the machine that job may take. Left alone, FFmpeg takes all of it.
 	{/snippet}
 	{#snippet detail()}
-		{#if percent < 100}
+		{#if shown < 100}
 			Below 100%, background work also runs at lower scheduling priority, so the window you are looking at always wins a
 			core when it wants one.
 		{/if}
@@ -39,9 +46,9 @@
 			<button
 				type="button"
 				use:tip={p.hint}
-				aria-pressed={percent === p.percent}
+				aria-pressed={shown === p.percent}
 				onclick={() => settings.setCpuPercent(p.percent)}
-				style={chip(percent === p.percent)}
+				style={chip(shown === p.percent)}
 			>
 				{p.label}
 			</button>
@@ -49,7 +56,14 @@
 	</div>
 
 	<div style="margin-top:12px">
-		<SliderRow label="Share" value={percent} {spec} reserve={false} onCommit={(v) => settings.setCpuPercent(v)} />
+		<SliderRow
+			label="Share"
+			value={percent}
+			{spec}
+			reserve={false}
+			onLive={(v) => (live = v)}
+			onCommit={(v) => settings.setCpuPercent(snapPercent(v, settings.cpuMinPercent))}
+		/>
 	</div>
 
 	<div

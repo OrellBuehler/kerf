@@ -55,7 +55,14 @@
 				<div data-setting-hint style="margin-top:3px;font-size:12px;line-height:1.55;color:var(--text-secondary)">
 					{#if typeof hint === 'string'}{hint}{:else if hint}{@render hint()}{/if}
 					{#if detail}
-						<button type="button" class="more" aria-expanded={more} aria-controls={detailId} onclick={() => (more = !more)}>{more ? 'Less' : 'More'}</button>
+						<button
+							type="button"
+							class="more"
+							aria-expanded={more}
+							aria-controls={detailId}
+							aria-label="{more ? 'Less' : 'More'} about {label}"
+							onclick={() => (more = !more)}>{more ? 'Less' : 'More'}</button
+						>
 					{/if}
 				</div>
 				{#if detail && more}

@@ -208,6 +208,8 @@ describe('a row says what it does in two lines', () => {
 		const row = readFileSync(join(EDITOR, 'SettingRow.svelte'), 'utf8');
 		expect(row).toContain('aria-expanded={more}');
 		expect(row).toContain("{more ? 'Less' : 'More'}");
+		// Every row has one: its name says which row it is about, and begins with the word on it.
+		expect(row).toContain('aria-label="{more ? \'Less\' : \'More\'} about {label}"');
 		expect(row).toContain('{#if detail && more}');
 	});
 
@@ -222,5 +224,9 @@ describe('a row says what it does in two lines', () => {
 		const performance = readFileSync(join(EDITOR, FILES.performance), 'utf8');
 		expect(performance).toContain('<SliderRow');
 		expect(performance).not.toContain('type="range"');
+		// A drag moves the chips, the cores and the words with it; what is written is on the presets' 5 % steps.
+		expect(performance).toContain('onLive={(v) => (live = v)}');
+		expect(performance).toContain('threadsFor(cores, live, settings.cpuMinPercent)');
+		expect(performance).toContain('settings.setCpuPercent(snapPercent(v, settings.cpuMinPercent))');
 	});
 });
