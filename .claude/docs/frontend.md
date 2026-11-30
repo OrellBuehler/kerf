@@ -989,10 +989,16 @@ included. It writes **ONE** edit when it is left — Enter, or focus going elsew
 timeline, another panel: the edit lands before the click's own action) — and **none on Escape**; Enter and Escape give the
 keyboard back to the box. **It opens on the text as it is drawn and writes nothing when that is left as it was** (`from` is
 that text): a plain title stored with a break (an agent's `Name\nRole` through `add_text_overlay`) opens with the break as the
-space drawtext draws, `drawnTitleText`, so no word gap is lost; a preset's text and subtitle are each flattened as
-`clean_text` draws them (`drawnPresetLine`), so a break inside the text stays in the text and no word moves to the subtitle.
+space drawtext draws and its other control characters but the tab dropped, as `clean_drawtext`'s arms do (`drawnTitleText`),
+so no word gap is lost and no box is shown for a character never drawn; a preset's text and subtitle are each flattened as
+`clean_text` draws them (`drawnPresetLine`: a control is a space, then a split on Rust's `char::is_whitespace` set — the
+`White_Space` property, not JS `\s`, which also takes U+FEFF), so a break inside the text stays in the text, no word moves to the
+subtitle, and an edit of the subtitle writes no space into the text. The Inspector's Text fields (a plain title's, a preset's
+Text and Subtitle) show and compare against the same drawn text: an `<input>` given the stored text deleted the break.
 **What the engine would refuse keeps the field open** with what was typed and the reason under it (a preset with no text, a
-text or subtitle over 200 characters, `check_params`'s words, worked out before the field closes); Escape puts the title back. A window that loses focus keeps the field open (`document.hasFocus()` at the blur). It opens only while
+text or subtitle over 200 characters, `check_params`'s words, worked out before the field closes); Escape puts the title back.
+A refusal that came from a blur gives the keyboard back to the field, so that note is true, unless focus went to another text
+field. A window that loses focus keeps the field open (`document.hasFocus()` at the blur). It opens only while
 the box is on screen (paused, no proposal previewed: `holdForPreview` says why otherwise) and goes, unwritten, with its box (a play
 started without leaving it, the title gone under an undo or an agent's edit). **What the field may hold is what can be drawn:** a
 plain title is drawtext's, which draws one line (kerf-core's `clean_drawtext` turns LF, CR, CRLF and U+2028 / U+2029 into a space,
@@ -1127,7 +1133,8 @@ fully kept, `1 - feather` of the way out, as the `geq` measures it: `max` of the
 `shapeDistance`). **The centre puck moves it**, **an edge handle sizes it** (the opposite edge stays; **Shift** sizes about the
 centre and keeps a move to one axis), **the feather knob** softens it: it is measured on the mask's vertical axis, at the
 feather's inner edge (`1 - feather` of the half-height up, that edge for both shapes), and drawn `FEATHER_KNOB_OFFSET` (16 px)
-right of that point so it stays clear of the top edge handle at no feather and of the puck at full feather; dragged along its
+right of that point so it stays clear of the top edge handle at no feather and of the puck at full feather — on a mask under
+`KNOB_CLEAR_HALF_WIDTH` (28 px) a side on screen, past its right edge instead, clear of that edge handle (`featherKnobOffset`); dragged along its
 axis (down softer, up harder, across nothing), measured from where the press began so a press beside it does not jump; snapping (the timeline's toggle, **Alt** inverts, 6 px) brings the
 centre or an edge onto the picture's edges and centre lines and the feather onto a hard edge; a side is held to the engine's
 `0.01..=2`, the centre to the picture. While held the outline is a ghost of the numbers, the part the mask cuts away shaded
@@ -1188,7 +1195,9 @@ letterboxed as the handles' is), read from what the export is handed (`formatsFo
 window of that shape a shot filling the frame keeps — smart crop moves it per shot and titles are laid out again for the shape,
 so it is a guide to keep a face or a caption inside the file, not each shot's crop. A **Fit** shape (`contain`: 16:9, or a blurred
 fill) keeps the whole picture with bars, so it has no window, only a label at the top right (`16:9 · whole frame, with bars`). The
-labels sit under the HUD's top row, a step each (`shape-guides.ts`). The guides are drawn **only while paused** (not playing, not
+labels are one column at the top right, placed under the HUD's measured height (its chips wrap to more rows in a narrow pane:
+the off-playhead chip, the analysis and proxy pills), never offset from a window's own top; a window's label carries a sample of
+the line it is drawn in (dashed, dotted, solid, in order) (`shape-guides.ts`). The guides are drawn **only while paused** (not playing, not
 streaming) and count as page overlays for `routePreview` only then, so ticking a shape never sends the GPU preview or GPU playback
 to the JPEG during a play. The export dialog's "Source" resolution relabels to
 **Project frame (WxH)** so the two surfaces cannot silently disagree. The dialog

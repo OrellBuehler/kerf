@@ -589,9 +589,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - A title is typed where it is drawn (`title-editor.ts`): double-click its box or Enter on the selected box (`role="button"`, a
   click that does not drag focuses it); ONE edit when the field is left (Enter, focus elsewhere in the window), none on Escape; a
   window losing focus keeps it open; keys are the field's (Space, Delete, J/K/L, undo; a composing key is the IME's); it goes
-  unwritten with its box. It opens on the text as drawn and writes nothing if that is unchanged (a stored break opens as the space
-  drawtext draws, `drawnTitleText`; each preset part flattened as `clean_text` draws it); what the engine would refuse (no preset
-  text, a line over 200 characters) keeps the field open with the reason. A plain title's field is one line because drawtext
+  unwritten with its box. It opens on the text as drawn and writes nothing if that is unchanged (`drawnTitleText`: a break the
+  space drawtext draws, other controls but the tab dropped; each preset part flattened as `clean_text` draws it, split on Rust's
+  whitespace set, not JS `\s`); the Inspector's title Text fields show and compare the same; what the engine would refuse (no
+  preset text, a line over 200 characters) keeps the field open with the reason, and a refusal from a blur takes focus back
+  unless it went to another text field. A plain title's field is one line because drawtext
   draws one (`clean_drawtext` turns a break into a space, the GPU text path too), so the Inspector's Text stays an `<input>`; a
   preset with a subtitle (not Word pop) gets two lines, text then subtitle, placed where the preset draws its text
   (`presetTextAnchor`), one `update_svg_overlay` with every parameter; custom / template titles have no field
@@ -642,7 +644,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - Mask handles (`MaskHandles.svelte`, `mask-handles.ts`): for the selected unlocked picture under the playhead with a mask; the
   mask's frame is the picture the `geq` gets (after crop, fit and zoom, before rotation: the transform box, or the whole canvas for
   a letterboxed layer with an unanimated identity transform, `maskFrame`); puck moves, edges size (opposite edge stays, Shift about
-  the centre), the feather knob (on the vertical axis, drawn 16 px right of it) softens along its axis; snapping as the handles';
+  the centre), the feather knob (on the vertical axis, drawn 16 px right of it, past the right edge on a mask under 28 px a
+  side on screen) softens along its axis; snapping as the handles';
   one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
   Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
   handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a letterboxed clip whose transform is
@@ -667,8 +670,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   select is off while the project follows the footage (`rateOptions`) (`so the two surfaces cannot silently disagree`).
 - Each ticked Shapes to write shape that is not the frame's own draws a guide over the rendered picture, by the fit the export is
   handed (`formatsFor`): a Fill & crop shape its centred window (a guide to keep a subject inside, not each shot's crop), a Fit
-  shape only a label that it keeps the whole frame with bars (`shape-guides.ts`); drawn only while paused, so they count as a page
-  overlay for `routePreview` only then and never send GPU playback to the JPEG (`shape guide`).
+  shape only a label that it keeps the whole frame with bars (`shape-guides.ts`); labels are one column under the measured HUD;
+  drawn only while paused, so they count as a page overlay for `routePreview` only then and never send GPU playback to the JPEG
+  (`shape guide`).
 - Loudness is a select of targets (`LOUDNESS_TARGETS`, all -1 dBTP) writing `ExportOptions.loudness`; the old
   `loudnorm` flag is the YouTube target and `loudness` wins as in the engine; `withLoudness` clears the flag
   so Off cannot become YouTube; Keep the dynamics writes `loudness_static`; the Mixer True peak toggle is
