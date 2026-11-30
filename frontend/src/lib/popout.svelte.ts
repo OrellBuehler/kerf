@@ -191,13 +191,12 @@ class PopoutState {
 	/** Raise the window a panel is in. */
 	reveal(id: PanelId): void {
 		const entry = this.#entryOf(id);
-		if (!entry) return;
-		try {
-			entry.win.focus();
-		} catch {
-			// the system raises it below
-		}
-		if (entry.label) void popoutFocus(entry.label).catch(() => {});
+		if (entry) this.#raise(entry);
+	}
+
+	/** Raise every detached window (the status bar's note, which names them). */
+	revealAll(): void {
+		for (const entry of this.#entries.values()) this.#raise(entry);
 	}
 
 	/** A modal is on screen over the editor window (or gone): what is in a detached window
@@ -288,6 +287,15 @@ class PopoutState {
 		const location = panel?.group.api.location;
 		if (location?.type !== 'popout') return undefined;
 		return this.#entries.get(location.getWindow());
+	}
+
+	#raise(entry: Entry): void {
+		try {
+			entry.win.focus();
+		} catch {
+			// the system raises it below
+		}
+		if (entry.label) void popoutFocus(entry.label).catch(() => {});
 	}
 
 	#close(entry: Entry): void {

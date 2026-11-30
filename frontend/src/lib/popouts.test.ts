@@ -7,11 +7,14 @@ import {
 	describeFailure,
 	detachBlocked,
 	detachSize,
+	detachedNote,
 	mirrorRoot,
 	positionCorrection,
 	windowTitle
 } from './popouts';
 import { PANEL_IDS, PANELS } from './layout';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 describe('the size of a detached window', () => {
 	test('is what the panel had, floored at what it needs', () => {
@@ -162,5 +165,36 @@ describe('a window that opened a little off from where it was asked to', () => {
 	test('is left alone for numbers that are not', () => {
 		expect(positionCorrection([NaN, 0], [1, 1])).toBeNull();
 		expect(positionCorrection([0, 0], [Infinity, 1])).toBeNull();
+	});
+});
+
+describe('what the status bar says about panels in windows of their own', () => {
+	test('nothing with none detached', () => {
+		expect(detachedNote([])).toBeNull();
+	});
+
+	test('one is named, with a way to raise it and a way back', () => {
+		expect(detachedNote(['inspector'])).toEqual({
+			text: 'Inspector in its own window',
+			tip: 'The Inspector panel is in a window of its own. Click to bring that window to the front.',
+			back: 'Return',
+			backTip: 'Put the Inspector panel back in this window'
+		});
+	});
+
+	test('two are named, more are counted, and the tip names them all', () => {
+		expect(detachedNote(['inspector', 'mixer'])!.text).toBe('Inspector and Mixer in their own windows');
+		const three = detachedNote(['inspector', 'mixer', 'scopes'])!;
+		expect(three.text).toBe('3 panels in their own windows');
+		expect(three.tip).toBe('Inspector, Mixer and Scopes are in windows of their own. Click to bring them to the front.');
+		expect(three.back).toBe('Return all');
+	});
+
+	test('the status bar draws it from the panels that are detached, raises their windows and gives them back', () => {
+		const bar = readFileSync(join(import.meta.dir, 'components/editor/StatusBar.svelte'), 'utf8');
+		expect(bar).toContain('detachedNote(popout.detached)');
+		expect(bar).toContain('popout.revealAll()');
+		expect(bar).toContain('popout.dockBack(only)');
+		expect(bar).toContain('popout.dockAll()');
 	});
 });

@@ -30,6 +30,36 @@ export function windowTitle(panels: readonly PanelId[]): string {
 	return `${panels.map((p) => PANELS[p].title).join(' + ')} — Kerf`;
 }
 
+/** What the editor window's status bar says about the panels in windows of their own, so a panel that left is not
+ *  simply missing from the dock: the line (`Inspector in its own window`), what pressing it does (raise them), and the
+ *  button that gives them back. `null` with none detached. */
+export interface DetachedNote {
+	text: string;
+	tip: string;
+	back: string;
+	backTip: string;
+}
+
+export function detachedNote(panels: readonly PanelId[]): DetachedNote | null {
+	if (panels.length === 0) return null;
+	const names = panels.map((p) => PANELS[p].title);
+	if (names.length === 1) {
+		return {
+			text: `${names[0]} in its own window`,
+			tip: `The ${names[0]} panel is in a window of its own. Click to bring that window to the front.`,
+			back: 'Return',
+			backTip: `Put the ${names[0]} panel back in this window`
+		};
+	}
+	const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+	return {
+		text: names.length === 2 ? `${list} in their own windows` : `${names.length} panels in their own windows`,
+		tip: `${list} are in windows of their own. Click to bring them to the front.`,
+		back: 'Return all',
+		backTip: 'Put every panel back in this window'
+	};
+}
+
 export type PanelLocation = 'grid' | 'popout' | 'floating' | 'edge';
 
 /** Why `panel` cannot be moved into a window of its own, or `null` when it can (or is
