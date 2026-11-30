@@ -678,7 +678,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a stretched clip, held (cut after the
   stretch) or moving (cut before it), first, its note above the transform handles', its tooltip naming the Keyframes panel and
   *Reset stretch* for the stretch (`MASK_REFUSED_STRETCHED`); a letterboxed clip whose transform is
-  animated (the export never pads it, the still does: an engine discrepancy; `transformAnimated` pinned to `Clip::is_animated`) and a
+  animated (no renderer pads it, the still included since it followed the export; only the page's `resolveLayer(.., STILL)`
+  still does, until `Keyed::SAMPLED` is ported; `transformAnimated` pinned to `Clip::is_animated`) and a
   same-shape Fill & crop picture held zoomed in (`coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).
 

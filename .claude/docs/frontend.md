@@ -1210,10 +1210,12 @@ rules; its note sits above the transform handles' own, and its tooltip (`MASK_RE
 which brings the handles back; (1) a **letterboxed layer whose transform
 is animated** (a transform number keyed, the stretch's included, or moved by a behaviour, `Clip::is_animated` = `transformAnimated`,
 pinned by a bun test reading `clip.rs` / `channels.rs`) whose pose at the
-playhead is the identity: the export never pads such a clip (`geom_identity = t.is_identity() && !anim`) and cuts its mask on the
-fitted picture, while the scrubbed still and the plan's still mode pad a pose they sample to the identity and cut it on the whole
-frame (`still_graph.rs`' `letterboxed` reads the sampled `tf` alone) — an engine discrepancy, so the paused picture and the file
-put the mask in different places and no handle can be right for both; (2) a Fill & crop picture of the frame's own shape held
+playhead is the identity: no renderer pads such a clip (the export's `geom_identity = t.is_identity() && !anim`, and since the
+still followed it, the scrubbed still and the plan's still mode too, `Keyed::SAMPLED`; `engine-cli.md`, "The still pads a clip as
+the export does"), so its mask is cut on the fitted picture; the refusal stands only because the **page's** geometry still pads it
+(`layersAt` resolves every layer with `resolveLayer(.., STILL)`, which pads a letterboxed identity pose), until a `Keyed::SAMPLED`
+placement is ported there (the transform handles box such a layer as the whole canvas meanwhile; its note, `MASK_REFUSED_ANIMATED`,
+says the Preview does not place that mask yet); (2) a Fill & crop picture of the frame's own shape held
 zoomed in (`FitOrder::Uncropped`: the cover is cut to a window around the overlay's reach, `bound_crop`, before the mask is laid
 over it; `coverOverflows` and `heldScale` ported, `coverOverflows` reading the crop alone as `cover_overflows` does, the stretch
 neutral). The handles count as page overlays for `routePreview`. Besides the geometry

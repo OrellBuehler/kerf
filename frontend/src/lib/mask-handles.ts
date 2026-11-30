@@ -79,7 +79,7 @@ export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Ca
 }
 
 export const MASK_REFUSED_ANIMATED =
-	'This clip does not fill the frame and its transform is animated: the export cuts its mask on the picture, the paused preview on the whole frame, so no handle can sit where both put it. Set the mask in the Inspector.';
+	'This clip does not fill the frame and its transform is animated, so its mask is cut on the picture alone, which the Preview does not place for it yet: set the mask in the Inspector.';
 export const MASK_REFUSED_STRETCHED =
 	"This clip is stretched (Scale X / Scale Y), and its mask is cut on a stretched picture the Preview does not place yet: set the mask in the Inspector. The stretch itself is keyed in the Keyframes panel; Reset stretch in the Inspector's Transform section clears it, and the handles come back.";
 export const MASK_REFUSED_ZOOMED =
