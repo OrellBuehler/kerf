@@ -1,0 +1,558 @@
+//! A clip's stretch — its width and height scaled apart — pinned against rendered pixels (`#[ignore]`d:
+//! they drive the real `ffmpeg`).
+//!
+//! A white picture over the black canvas: the box it is drawn in is measured on the export's frames
+//! and on the scrubbed still of the same moments, against the size the transform says (the fit times
+//! the zoom times each axis's stretch). A stretch that holds still (a `scale` after the fit, after a
+//! zoom in taken in the fit's own resample, and squashing a `Cover` picture that hangs over the frame),
+//! one that moves (its frame of its own and the `perspective`), the same under a quarter turn (the
+//! stretch is the picture's own, ahead of the turn) and a moving zoom on top of a held stretch.
+//!
+//! A picture of four coloured quadrants then shows the stretch is the picture's own axes, turned the
+//! way the rotation goes and never mirrored (each quadrant's centroid where the transform puts it,
+//! held and moving, a quarter turn and 30 degrees), and that a moving stretch's frame, bounded by what
+//! the canvas shows, draws what the unbounded frame would.
+//!
+//! `cargo test -p kerf-core --no-default-features -- --ignored stretch_rendered`
+//! (`KERF_FFMPEG` / `KERF_FFPROBE` pick the build).
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use super::*;
+use crate::engine::test_support::{image_stream, make_clip, single, test_asset, video_stream, StatusBounded};
+use crate::model::{Delivery, PropertyKey};
+
+const FPS: f64 = 10.0;
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kerf-stretch-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+/// A lossless 2 s white 320x180 picture.
+fn white(dir: &Path) -> Asset {
+    let path = dir.join("white.mp4");
+    if !path.exists() {
+        let made = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("color=c=white:s=320x180:r=10:d=2")
+            .args(["-c:v", "libx264", "-crf", "0", "-g", "1", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status_bounded()
+            .expect("run ffmpeg");
+        assert!(made.success());
+    }
+    let mut asset = test_asset(vec![video_stream(320, 180, FPS)]);
+    asset.path = path.to_string_lossy().into_owned();
+    asset.duration = 2.0;
+    asset
+}
+
+/// The same picture as a still image (a PNG, decoded once and held by `loop`).
+fn white_still(dir: &Path) -> Asset {
+    let path = dir.join("white.png");
+    if !path.exists() {
+        let made = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("color=c=white:s=320x180:r=1:d=1")
+            .args(["-frames:v", "1"])
+            .arg(&path)
+            .status_bounded()
+            .expect("run ffmpeg");
+        assert!(made.success());
+    }
+    let mut asset = test_asset(vec![image_stream(320, 180)]);
+    asset.path = path.to_string_lossy().into_owned();
+    asset
+}
+
+fn options(frame: (u32, u32), fit: Fit) -> ExportOptions {
+    ExportOptions {
+        resolution: Some(frame),
+        fps: Some(FPS),
+        fit,
+        ..ExportOptions::default()
+    }
+}
+
+/// The export of `tl` as raw rgb24 frames of `frame`'s size.
+fn export_frames(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, dir: &Path, tag: &str) -> Vec<Vec<u8>> {
+    export_frames_with(tl, assets, opts, dir, tag, str::to_string)
+}
+
+/// [`export_frames`] with the graph passed through `edit` first.
+fn export_frames_with(
+    tl: &Timeline,
+    assets: &[Asset],
+    opts: &ExportOptions,
+    dir: &Path,
+    tag: &str,
+    edit: impl Fn(&str) -> String,
+) -> Vec<Vec<u8>> {
+    let (w, h) = opts.resolution.unwrap();
+    let out = dir.join(format!("{tag}.rgb"));
+    let mut args = build_export_args(tl, assets, "unused.mkv", opts).unwrap();
+    let graph = args.iter().position(|a| a == "-filter_complex").unwrap() + 1;
+    args[graph] = edit(&args[graph]);
+    args.truncate(graph + 1);
+    args.extend(
+        [
+            "-map",
+            "[outv]",
+            fps_mode_flag(),
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-y",
+        ]
+        .map(String::from),
+    );
+    args.push(out.to_string_lossy().into_owned());
+    let _script = externalize_filter_complex(&mut args, tag).unwrap();
+    let run = command(&ffmpeg_bin()).args(&args).stdin(Stdio::null()).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let raw = std::fs::read(&out).unwrap();
+    let _ = std::fs::remove_file(&out);
+    raw.chunks((w * h * 3) as usize).map(<[u8]>::to_vec).collect()
+}
+
+/// The scrubbed still of `tl` at `t`, at the delivery's size.
+fn still_frame(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, t: f64) -> Vec<u8> {
+    let (w, h) = opts.resolution.unwrap();
+    let args = build_still_args(tl, assets, opts, t, w, None, &StillOutput::RgbPipe).unwrap();
+    let run = command(&ffmpeg_bin()).args(&args).stdin(Stdio::null()).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout.len(), (w * h * 3) as usize, "a still is one frame");
+    run.stdout
+}
+
+/// The box the white picture is drawn in: `(x0, y0, x1, y1)`, edges (`x1`, `y1` exclusive), of the
+/// pixels brighter than mid-grey.
+fn drawn(frame: &[u8], (w, h): (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let lit = |x: u32, y: u32| {
+        let i = ((y * w + x) * 3) as usize;
+        frame[i..i + 3].iter().map(|v| u32::from(*v)).sum::<u32>() > 3 * 128
+    };
+    let (mut x0, mut y0, mut x1, mut y1, mut any) = (u32::MAX, u32::MAX, 0, 0, false);
+    for y in 0..h {
+        for x in 0..w {
+            if lit(x, y) {
+                any = true;
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+            }
+        }
+    }
+    any.then_some((x0, y0, x1, y1))
+}
+
+/// How alike two frames are (PSNR over every sample, dB; 99 for identical ones).
+fn psnr(a: &[u8], b: &[u8]) -> f64 {
+    let mse = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (f64::from(*x) - f64::from(*y)).powi(2))
+        .sum::<f64>()
+        / a.len() as f64;
+    if mse == 0.0 {
+        99.0
+    } else {
+        10.0 * (255.0 * 255.0 / mse).log10()
+    }
+}
+
+/// A box of `size` centred in `frame`, as edges.
+fn centred((w, h): (f64, f64), frame: (u32, u32)) -> (f64, f64, f64, f64) {
+    let (cx, cy) = (f64::from(frame.0) / 2.0, f64::from(frame.1) / 2.0);
+    (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0)
+}
+
+/// The largest disagreement between a measured box's edges and the expected ones (clipped to the frame).
+fn off_by(got: (u32, u32, u32, u32), want: (f64, f64, f64, f64), frame: (u32, u32)) -> f64 {
+    let (fw, fh) = (f64::from(frame.0), f64::from(frame.1));
+    let want = [want.0.max(0.0), want.1.max(0.0), want.2.min(fw), want.3.min(fh)];
+    let got = [got.0, got.1, got.2, got.3].map(f64::from);
+    got.iter().zip(want).fold(0.0, |m: f64, (g, w)| m.max((g - w).abs()))
+}
+
+fn one_clip(asset: &Asset, frame: (u32, u32), fit: Fit, edit: &dyn Fn(&mut Clip)) -> Timeline {
+    let mut c = make_clip(asset.id, 0.0, 2.0, 0.0);
+    edit(&mut c);
+    let mut tl = single(vec![c]);
+    tl.format = Some(Delivery::new(frame.0, frame.1, fit));
+    tl
+}
+
+/// Each case: its name, the frame, the fit, the clip's edit, and the size its picture is drawn at
+/// (`width, height`) at clip-local time `t`.
+type Case = (
+    &'static str,
+    (u32, u32),
+    Fit,
+    Box<dyn Fn(&mut Clip)>,
+    Box<dyn Fn(f64) -> (f64, f64)>,
+);
+
+fn cases() -> Vec<Case> {
+    let key = |t: f64, v: f64| PropertyKey::new(t, v);
+    vec![
+        (
+            // The fit is the frame (16:9 in 16:9), zoomed out to half, the width 1.5 and the height 0.8 of that.
+            "static",
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.transform.scale_x = 1.5;
+                c.transform.scale_y = 0.8;
+            }),
+            Box::new(|_| (240.0, 72.0)),
+        ),
+        (
+            // A zoom in under Contain is the fit's own resample; the stretch follows it.
+            "folded",
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.25;
+                c.transform.scale_x = 0.4;
+                c.transform.scale_y = 0.5;
+            }),
+            Box::new(|_| (160.0, 112.5)),
+        ),
+        (
+            // A 16:9 picture covering a 9:16 frame hangs 569 px wide over it: squashed to a quarter it is 142
+            // px of the picture, where cropping to the frame first would have left 45 (and black bars).
+            "cover-squash",
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| c.transform.scale_x = 0.25),
+            Box::new(|_| (568.9 * 0.25, 320.0)),
+        ),
+        (
+            // Keyed and held: the keys' value, a keyed zoom held beside it.
+            "keyed-held",
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.set_property_keys(Property::Scale, vec![key(0.0, 0.6), key(2.0, 0.6)]);
+                c.set_property_keys(Property::ScaleY, vec![key(0.0, 0.5), key(2.0, 0.5)]);
+            }),
+            Box::new(|_| (192.0, 54.0)),
+        ),
+        (
+            // The width moves from 0.5 to 1.5 of a half-size picture over the clip.
+            "moving",
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.5), key(2.0, 1.5)]);
+            }),
+            Box::new(|t| (160.0 * (0.5 + 0.5 * t), 90.0)),
+        ),
+        (
+            // The same, turned a quarter: the picture's own width is stretched, which on the frame is its height.
+            "moving-turned",
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.transform.rotation = 90.0;
+                c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.5), key(2.0, 1.5)]);
+            }),
+            Box::new(|t| (90.0, 160.0 * (0.5 + 0.5 * t))),
+        ),
+        (
+            // A zoom that moves (the placement, last) over a stretch that holds still (with the fit).
+            "moving-zoom-held-stretch",
+            (320, 180),
+            Fit::Contain,
+            Box::new(move |c: &mut Clip| {
+                c.transform.scale_y = 0.5;
+                c.set_property_keys(Property::Scale, vec![key(0.0, 0.4), key(2.0, 0.8)]);
+            }),
+            Box::new(|t| {
+                let z = 0.4 + 0.2 * t;
+                (320.0 * z, 180.0 * z * 0.5)
+            }),
+        ),
+    ]
+}
+
+/// Every case's picture, on every output frame of the export and on the scrubbed still of a few of
+/// them, is drawn at the size the transform says, centred, to two pixels (whole-pixel sizes, the
+/// overlay's even offsets in 4:2:0, the bilinear edge); the still is the export's frame to a pixel.
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+#[allow(clippy::print_stderr)]
+fn a_stretched_picture_is_drawn_at_its_width_and_height_in_the_export_and_the_still() {
+    let dir = scratch("box");
+    let asset = white(&dir);
+    let assets = vec![asset.clone()];
+    for (name, frame, fit, edit, size) in cases() {
+        let tl = one_clip(&asset, frame, fit, &*edit);
+        let opts = options(frame, fit);
+        let frames = export_frames(&tl, &assets, &opts, &dir, name);
+        assert_eq!(frames.len(), 20, "{name}: two seconds at 10 fps");
+        let mut worst = 0.0_f64;
+        for (k, f) in frames.iter().enumerate() {
+            let t = k as f64 / FPS;
+            let got = drawn(f, frame).unwrap_or_else(|| panic!("{name}: frame {k} is black"));
+            let want = centred(size(t), frame);
+            let off = off_by(got, want, frame);
+            worst = worst.max(off);
+            assert!(off <= 2.0, "{name}: frame {k} drew {got:?}, want {want:?} ({off} px off)");
+        }
+        let (mut apart, mut alike) = (0.0_f64, 99.0_f64);
+        for k in [0, 7, 13, 19] {
+            let t = k as f64 / FPS;
+            let still = still_frame(&tl, &assets, &opts, t);
+            let (s, e) = (drawn(&still, frame).unwrap(), drawn(&frames[k], frame).unwrap());
+            let off = off_by(s, (f64::from(e.0), f64::from(e.1), f64::from(e.2), f64::from(e.3)), frame);
+            apart = apart.max(off);
+            alike = alike.min(psnr(&still, &frames[k]));
+            assert!(off <= 1.0, "{name}: the still at frame {k} drew {s:?}, the export {e:?}");
+        }
+        assert!(alike > 35.0, "{name}: the still is not the export's frame ({alike:.1} dB)");
+        eprintln!(
+            "{name}: every frame within {worst} px of the transform's box; the stills within {apart} px of the export, {alike:.1} dB"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The width of a moving stretch is the curve's at every output frame, not a few frames late or a
+/// frame size pinned at the first: measured frame by frame, it grows by the 8 px a frame the keys say.
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_moving_stretch_grows_on_every_frame_as_its_keys_say() {
+    let dir = scratch("grows");
+    let asset = white(&dir);
+    let assets = vec![asset.clone()];
+    let (name, frame, fit, edit, _) = cases().into_iter().find(|c| c.0 == "moving").unwrap();
+    let tl = one_clip(&asset, frame, fit, &*edit);
+    let frames = export_frames(&tl, &assets, &options(frame, fit), &dir, name);
+    let widths: Vec<u32> = frames.iter().map(|f| drawn(f, frame).map_or(0, |b| b.2 - b.0)).collect();
+    for (k, pair) in widths.windows(2).enumerate() {
+        let step = i64::from(pair[1]) - i64::from(pair[0]);
+        assert!((6..=10).contains(&step), "frame {k} to {}: {widths:?}", k + 1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A still image whose stretch moves is not the moving-still route's (`StillStatic::of_clip`): the general chain draws it,
+/// its one picture held by `loop`, on the frame of its own the footage gets, and the scrubbed still is the export's frame.
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_still_image_whose_stretch_moves_is_drawn_by_the_general_chain() {
+    let dir = scratch("image");
+    let asset = white_still(&dir);
+    let assets = vec![asset.clone()];
+    let (name, frame, fit, edit, size) = cases().into_iter().find(|c| c.0 == "moving").unwrap();
+    let mut tl = one_clip(&asset, frame, fit, &*edit);
+    // (A moving zoom too: the route would have taken it without the stretch.)
+    tl.tracks[0].clips[0].set_property_keys(
+        Property::Scale,
+        vec![PropertyKey::new(0.0, 0.5), PropertyKey::new(2.0, 0.5001)],
+    );
+    assert!(still_motion_for(
+        &tl.tracks[0].clips[0],
+        &assets,
+        &export_format(&tl, &assets, &options(frame, fit)),
+        &ClipFx::default()
+    )
+    .is_none());
+    let opts = options(frame, fit);
+    let frames = export_frames(&tl, &assets, &opts, &dir, name);
+    assert_eq!(frames.len(), 20);
+    for (k, f) in frames.iter().enumerate() {
+        let want = centred(size(k as f64 / FPS), frame);
+        let got = drawn(f, frame).unwrap();
+        assert!(off_by(got, want, frame) <= 2.0, "frame {k}: {got:?} vs {want:?}");
+    }
+    for k in [3, 16] {
+        let still = still_frame(&tl, &assets, &opts, k as f64 / FPS);
+        assert!(psnr(&still, &frames[k]) > 35.0, "frame {k}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A lossless 2 s 320x180 picture of four quadrants: red top left, green top right, blue bottom left, yellow
+/// bottom right.
+fn quadrants(dir: &Path) -> Asset {
+    let path = dir.join("quadrants.mp4");
+    if !path.exists() {
+        let made = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(
+                "color=c=red:s=320x180:r=10:d=2,\
+                 drawbox=x=160:y=0:w=160:h=90:color=lime:t=fill,\
+                 drawbox=x=0:y=90:w=160:h=90:color=blue:t=fill,\
+                 drawbox=x=160:y=90:w=160:h=90:color=yellow:t=fill",
+            )
+            .args(["-c:v", "libx264", "-crf", "0", "-g", "1", "-pix_fmt", "yuv444p"])
+            .arg(&path)
+            .status_bounded()
+            .expect("run ffmpeg");
+        assert!(made.success());
+    }
+    let mut asset = test_asset(vec![video_stream(320, 180, FPS)]);
+    asset.path = path.to_string_lossy().into_owned();
+    asset.duration = 2.0;
+    asset
+}
+
+/// The quadrants' colours, as `(name, the picture's quadrant: -1 / 1 for left / right and top / bottom, test)`.
+type Quadrant = (&'static str, (f64, f64), fn([i32; 3]) -> bool);
+
+const QUADRANTS: [Quadrant; 4] = [
+    ("red", (-1.0, -1.0), |p| p[0] > 150 && p[1] < 90 && p[2] < 90),
+    ("green", (1.0, -1.0), |p| p[1] > 150 && p[0] < 90 && p[2] < 90),
+    ("blue", (-1.0, 1.0), |p| p[2] > 150 && p[0] < 90 && p[1] < 90),
+    ("yellow", (1.0, 1.0), |p| p[0] > 150 && p[1] > 150 && p[2] < 90),
+];
+
+/// The centroid of the pixels `hit` says yes to, in a frame of `size` (pixel centres).
+fn centroid(frame: &[u8], (w, h): (u32, u32), hit: fn([i32; 3]) -> bool) -> Option<(f64, f64)> {
+    let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            if hit([i32::from(frame[i]), i32::from(frame[i + 1]), i32::from(frame[i + 2])]) {
+                sx += f64::from(x) + 0.5;
+                sy += f64::from(y) + 0.5;
+                n += 1.0;
+            }
+        }
+    }
+    (n > 0.0).then(|| (sx / n, sy / n))
+}
+
+/// The stretch is the picture's own: each quadrant's centroid is where the transform puts it — the picture's
+/// quadrant centre `(±w/4, ±h/4)` stretched by `(scale * scale_x, scale * scale_y)`, turned clockwise by the
+/// rotation, about the canvas' centre — on the export's frames and the scrubbed still's, a stretch that holds
+/// still and one that moves, under a quarter turn and 30 degrees. A mirrored picture or a turn the wrong way
+/// round puts every quadrant on the far side.
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+#[allow(clippy::print_stderr)]
+fn a_stretch_is_the_pictures_own_turned_the_way_the_rotation_goes_and_never_mirrored() {
+    let dir = scratch("quadrants");
+    let asset = quadrants(&dir);
+    let assets = vec![asset.clone()];
+    let frame = (320, 180);
+    let key = |t: f64, v: f64| PropertyKey::new(t, v);
+    for degrees in [90.0, 30.0] {
+        for moving in [false, true] {
+            let name = format!("{}-{degrees}", if moving { "moving" } else { "held" });
+            let tl = one_clip(&asset, frame, Fit::Contain, &|c: &mut Clip| {
+                c.transform.scale = 0.3;
+                c.transform.rotation = degrees;
+                c.transform.scale_y = 0.8;
+                if moving {
+                    c.set_property_keys(Property::ScaleX, vec![key(0.0, 0.6), key(2.0, 1.6)]);
+                } else {
+                    c.transform.scale_x = 1.6;
+                }
+            });
+            let clip = tl.tracks[0].clips[0].clone();
+            let opts = options(frame, Fit::Contain);
+            let frames = export_frames(&tl, &assets, &opts, &dir, &name);
+            let mut worst = 0.0_f64;
+            for k in [0, 10, 19] {
+                let t = k as f64 / FPS;
+                let tf = clip.transform_at(t);
+                let (sx, sy) = tf.stretch();
+                let (a_sin, a_cos) = degrees.to_radians().sin_cos();
+                let still = still_frame(&tl, &assets, &opts, t);
+                for (colour, (qx, qy), hit) in QUADRANTS {
+                    let (x, y) = (qx * 80.0 * tf.scale * sx, qy * 45.0 * tf.scale * sy);
+                    let want = (160.0 + x * a_cos - y * a_sin, 90.0 + x * a_sin + y * a_cos);
+                    for (what, f) in [("export", &frames[k]), ("still", &still)] {
+                        let got = centroid(f, frame, hit).unwrap_or_else(|| panic!("{name} {what} frame {k}: no {colour}"));
+                        let off = (got.0 - want.0).hypot(got.1 - want.1);
+                        worst = worst.max(off);
+                        // (Whole-pixel sizes and the overlay's even offsets: two pixels at most. The nearest wrong
+                        // answer, a mirror or a turn the other way, is 21 px off in the smallest of these poses.)
+                        assert!(off < 3.0, "{name} {what} frame {k}: {colour} at {got:?}, want {want:?}");
+                    }
+                }
+                assert!(
+                    psnr(&still, &frames[k]) > 35.0,
+                    "{name}: the still is not the export's frame {k}"
+                );
+            }
+            eprintln!("{name}: every quadrant within {worst:.2} px of where the transform puts it");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `graph` with every moving stretch's frame unbounded: `min(iw*most,cap)` read as `iw*most`, the frame the
+/// whole magnification gives.
+fn unbounded(graph: &str) -> String {
+    let mut out = graph.to_string();
+    for dim in ["iw", "ih"] {
+        let open = format!("min({dim}*");
+        while let Some(at) = out.find(&open) {
+            let comma = at + out[at..].find(',').unwrap();
+            let close = comma + out[comma..].find(')').unwrap();
+            out = format!("{}({}){}", &out[..at], &out[at + 4..comma], &out[close + 1..]);
+        }
+    }
+    out
+}
+
+/// The frame a moving stretch is drawn on is cut to what the canvas can show, and that changes nothing drawn: a
+/// stretch to ten times the width draws the same frames as the same graph with the frame unbounded — exactly
+/// without a turn, and under a keyed one to the half pixel the turned box's size moves its centre by (the
+/// bounded Cover picture's own tolerance).
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+#[allow(clippy::print_stderr)]
+fn the_bounded_frame_draws_what_the_whole_frame_would() {
+    let dir = scratch("bounded");
+    let asset = quadrants(&dir);
+    let assets = vec![asset.clone()];
+    let frame = (320, 180);
+    let key = |t: f64, v: f64| PropertyKey::new(t, v);
+    for turned in [false, true] {
+        let name = if turned { "turned" } else { "upright" };
+        let tl = one_clip(&asset, frame, Fit::Contain, &|c: &mut Clip| {
+            c.set_property_keys(Property::ScaleX, vec![key(0.0, 1.0), key(2.0, 10.0)]);
+            c.transform.pos_x = 0.1;
+            if turned {
+                c.set_property_keys(Property::Rotation, vec![key(0.0, 0.0), key(2.0, 40.0)]);
+            }
+        });
+        let opts = options(frame, Fit::Contain);
+        let bounded = export_frames(&tl, &assets, &opts, &dir, name);
+        let whole = export_frames_with(&tl, &assets, &opts, &dir, &format!("{name}-whole"), |g| {
+            let u = unbounded(g);
+            assert_ne!(&u, g, "{name}: the graph has a bounded frame");
+            u
+        });
+        let alike = bounded.iter().zip(&whole).map(|(a, b)| psnr(a, b)).fold(99.0_f64, f64::min);
+        eprintln!("{name}: bounded against whole, worst frame {alike:.1} dB");
+        if turned {
+            assert!(alike > 40.0, "{name}: {alike}");
+        } else {
+            assert_eq!(bounded, whole, "{name}: the bound changed a pixel");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -170,6 +170,9 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
   `slip_clip` delta is in *source* seconds; `split_remove`'s `side` is an enum so a typo fails at the schema (`Edit modes over MCP`).
 - `set_transform_at` gives a keyed number a key at `time`; the rest and the crop stay static (`Clip::pose_transform`)
   (`poses a clip at a moment`).
+- `set_transform` / `set_transform_at` take optional `scale_x` / `scale_y` (the stretch: factors on `scale`, (0, 10], 1 clears)
+  through `Project::set_transform_patch` / `set_transform_at`: a bad factor (NaN included) is `invalid_params` and sets nothing the
+  call names; `apply_edits` inherits them; `clear_keyframes`' description says it takes the stretch's keys (`The stretch over MCP`).
 
 ## Look and animation tools
 

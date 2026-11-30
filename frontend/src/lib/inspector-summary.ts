@@ -3,10 +3,25 @@
 
 import type { AnalysisMeter } from './analysis-steps';
 import { clock } from './clock';
-import { COLOR_PROPERTIES, TRANSFORM_PROPERTIES, baseAt, channelOf, isCropProperty, isKeyed, isTransformProperty, keyTime, propertyKeys, propertyLabel, type Animatable } from './channels';
+import {
+	COLOR_PROPERTIES,
+	STRETCH_PROPERTIES,
+	TRANSFORM_PROPERTIES,
+	baseAt,
+	channelOf,
+	heldStretch,
+	isCropProperty,
+	isKeyed,
+	isStretched,
+	isTransformProperty,
+	keyTime,
+	propertyKeys,
+	propertyLabel,
+	type Animatable
+} from './channels';
 import { activeLook } from './style-presets';
 import { isFullFrame, svgPresetLabel } from './svg-titles';
-import { DEFAULT_COLOR, clipDuration, type Clip, type Color, type Easing, type Keyframe, type Property, type PropertyKey, type SvgOverlay } from './types';
+import { DEFAULT_COLOR, clipDuration, type Clip, type Color, type Easing, type EditOp, type Keyframe, type Property, type PropertyKey, type SvgOverlay } from './types';
 
 const close = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
@@ -50,22 +65,29 @@ export interface TransformKeyRow {
 	pos_y: number;
 	rotation: number;
 	opacity: number;
+	/** The stretch here, `[width, height]` factors, when the clip's stretch is keyed (Scale X / Scale Y). */
+	stretch?: [number, number];
 	/** How the pose leaves this moment, when a key says (absent is linear). */
 	easing?: Easing;
 	/** A key of the whole-transform bundle (`clip.keyframes`, what *Keyframe at playhead* writes) sits here. */
 	bundle: boolean;
-	/** The numbers that have a key of their own here (`clip.channels`, what a ◇ writes). */
+	/** The numbers that have a key of their own here (`clip.channels`, what a ◇ or the Keyframes panel writes), the
+	 *  stretch's among them. */
 	tracks: Property[];
 }
+
+/** The numbers whose keys are the pose's moments: the five and the stretch, which `set_keyframe_easing` and
+ *  `clear_keyframes` count as the transform's too (`Project::set_keyframe_easing`, `Clip::clear_transform_animation`). */
+const POSE_PROPERTIES: readonly Property[] = [...TRANSFORM_PROPERTIES, ...STRETCH_PROPERTIES];
 
 /** The moment a key is at, as whole milliseconds: keys that agree to the millisecond are one moment. */
 export const momentOf = (time: number): number => Math.round(time * 1000);
 
 /** Every moment the pose is keyed at, whichever way it was keyed: the keys of the bundle and of the numbers' own tracks
- *  merged by moment, earliest first. It is the union of what the two stores hold, whatever tracks exist (a number may
- *  have a track of its own, even an empty one, and the bundle's keys are still there to be seen and cleared). The
- *  Transform summary, the Animation section and its Clear all read this, so the two ways of keying are one thing to the
- *  panel. */
+ *  (the stretch's included: a clip keyed only in Scale X / Scale Y has its moments too) merged by moment, earliest
+ *  first. It is the union of what the two stores hold, whatever tracks exist (a number may have a track of its own,
+ *  even an empty one, and the bundle's keys are still there to be seen and cleared). The Transform summary, the
+ *  Animation section and its Clear all read this, so the two ways of keying are one thing to the panel. */
 export function transformKeyRows(clip: Animatable): TransformKeyRow[] {
 	const moments = new Map<number, number>();
 	const note = (time: number) => {
@@ -73,12 +95,13 @@ export function transformKeyRows(clip: Animatable): TransformKeyRow[] {
 		moments.set(m, Math.min(moments.get(m) ?? time, time));
 	};
 	for (const k of clip.keyframes ?? []) note(k.time);
-	for (const p of TRANSFORM_PROPERTIES) for (const k of channelOf(clip, p)?.keys ?? []) note(k.time);
+	for (const p of POSE_PROPERTIES) for (const k of channelOf(clip, p)?.keys ?? []) note(k.time);
+	const stretchKeyed = STRETCH_PROPERTIES.some((p) => isKeyed(clip, p));
 	return [...moments.entries()]
 		.sort((a, b) => a[0] - b[0])
 		.map(([moment, time]) => {
 			const at = (key: { time: number }) => momentOf(key.time) === moment;
-			const tracks = TRANSFORM_PROPERTIES.filter((p) => channelOf(clip, p)?.keys.some(at));
+			const tracks = POSE_PROPERTIES.filter((p) => channelOf(clip, p)?.keys.some(at));
 			const own = tracks.map((p) => channelOf(clip, p)!.keys.find(at)!);
 			const bundle = clip.keyframes?.find(at);
 			const easing = bundle?.easing ?? own.find((k) => k.easing)?.easing;
@@ -93,16 +116,49 @@ export function transformKeyRows(clip: Animatable): TransformKeyRow[] {
 				bundle: !!bundle,
 				tracks
 			};
+			if (stretchKeyed) row.stretch = [baseAt(clip, 'scale_x', time), baseAt(clip, 'scale_y', time)];
 			if (easing) row.easing = easing;
 			return row;
 		});
 }
 
-/** The Transform section's one line: `Animated · 3 keys` when any of the five numbers is keyed (a ◇ or the bundle), else
- *  its pose (`100% · 0°`). */
+/** A stretch factor as the panel writes it: three significant digits, no trailing zeros (`1.5`, `0.333`, `10`). */
+export const stretchFactor = (v: number): string => String(+v.toPrecision(3));
+
+/** `1.5 × 1`: a stretch, width then height. */
+export const stretchWords = ([w, h]: readonly [number, number]): string => `${stretchFactor(w)} × ${stretchFactor(h)}`;
+
+/** The Transform section's one line: `Animated · 3 keys` when the pose is keyed (a ◇, the bundle or the stretch's keys),
+ *  else its pose (`100% · 0°`); a stretched clip says so after it (`100% · 0° · stretched 1.5 × 1`, or `· stretched`
+ *  for a stretch that moves), since the section has no rows for the stretch. */
 export function transformSummary(clip: Animatable, pose: { scale: number; rotation: number }): string {
 	const n = transformKeyRows(clip).length;
-	return n > 0 ? `Animated · ${n} ${n === 1 ? 'key' : 'keys'}` : `${Math.round(pose.scale * 100)}% · ${Math.round(pose.rotation)}°`;
+	const line = n > 0 ? `Animated · ${n} ${n === 1 ? 'key' : 'keys'}` : `${Math.round(pose.scale * 100)}% · ${Math.round(pose.rotation)}°`;
+	if (!isStretched(clip)) return line;
+	const held = heldStretch(clip);
+	return `${line} · stretched${held ? ` ${stretchWords(held)}` : ''}`;
+}
+
+/** The Transform section's one line about the stretch (Scale X / Scale Y), which it has no rows for: `Stretch 1.5 × 1`,
+ *  `Stretch 1.3 × 1 · keyed`, `Stretch keyed, changing over the clip`; null when there is no stretch and nothing keys
+ *  one. */
+export function stretchNote(clip: Animatable): string | null {
+	const keyed = STRETCH_PROPERTIES.some((p) => isKeyed(clip, p));
+	if (!keyed && !isStretched(clip)) return null;
+	const held = heldStretch(clip);
+	if (!held) return 'Stretch keyed, changing over the clip';
+	return `Stretch ${stretchWords(held)}${keyed ? ' · keyed' : ''}`;
+}
+
+/** What *Reset stretch* writes, as ONE `apply_edits`: Scale X and Scale Y back to 1 (`set_transform`) and both axes'
+ *  keys taken out (`set_property_tracks`), so the stretch is gone whatever held it. Both tracks are always sent empty
+ *  (an empty one is pruned, `prune_channels`), not just the ones the page saw keyed: an edit landing in between (an
+ *  agent's key) cannot leave a key behind. */
+export function stretchResetEdits(clipId: string): EditOp[] {
+	return [
+		{ tool: 'set_transform', args: { clip_id: clipId, scale_x: 1, scale_y: 1 } },
+		{ tool: 'set_property_tracks', args: { clip_id: clipId, tracks: STRETCH_PROPERTIES.map((prop) => ({ prop, keys: [] })) } }
+	];
 }
 
 /** Whether the playhead is on the clip, where a key can be put: a key before the clip's start or past its end would be a

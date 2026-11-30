@@ -540,10 +540,16 @@ impl Clip {
     /// [`Clip::transform_at`] without behaviours: the pose the keys (or the static transform) give.
     pub fn base_transform_at(&self, local: f64) -> Transform {
         let mut t = self.transform;
-        if !Property::TRANSFORM.iter().any(|p| self.is_keyed(*p)) {
+        if !Property::TRANSFORM
+            .iter()
+            .chain(&Property::STRETCH)
+            .any(|p| self.is_keyed(*p))
+        {
             return t;
         }
         t.scale = self.base_at(Property::Scale, local);
+        t.scale_x = self.base_at(Property::ScaleX, local);
+        t.scale_y = self.base_at(Property::ScaleY, local);
         t.pos_x = self.base_at(Property::PosX, local);
         t.pos_y = self.base_at(Property::PosY, local);
         t.rotation = self.base_at(Property::Rotation, local);

@@ -362,7 +362,20 @@ function patchOf<T>(a: Args, keys: readonly (keyof T & string)[]): Partial<T> {
 	return patch as Partial<T>;
 }
 
-const TRANSFORM_KEYS = ['scale', 'pos_x', 'pos_y', 'rotation', 'opacity', 'crop_left', 'crop_right', 'crop_top', 'crop_bottom'] as const;
+/** `set_transform`'s numbers (`TransformParams`), the stretch's `scale_x` / `scale_y` among them. */
+const TRANSFORM_KEYS = [
+	'scale',
+	'scale_x',
+	'scale_y',
+	'pos_x',
+	'pos_y',
+	'rotation',
+	'opacity',
+	'crop_left',
+	'crop_right',
+	'crop_top',
+	'crop_bottom'
+] as const;
 const COLOR_KEYS = ['brightness', 'contrast', 'saturation', 'gamma', 'temperature'] as const;
 const KEYFRAME_KEYS = ['scale', 'pos_x', 'pos_y', 'rotation', 'opacity'] as const;
 

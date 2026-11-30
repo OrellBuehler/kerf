@@ -374,7 +374,7 @@ describe('wired into the panel', () => {
 			const source = read(name);
 			for (const m of source.matchAll(/<Btn\b[^>]*?variant="ghost"[\s\S]*?<\/Btn\s*>/g)) lacks(m[0], />\s*(Reset|Clear)\b/, `${name}: a ghost ${m[0].slice(0, 60)}`);
 		}
-		for (const label of ['Reset color', 'Reset crop', 'Clear keys', 'Clear keyframes']) has(inspector, `>${label}</Btn`, label);
+		for (const label of ['Reset color', 'Reset crop', 'Reset stretch', 'Clear keys', 'Clear keyframes']) has(inspector, `>${label}</Btn`, label);
 		has(read('SpeedRamp'), 'Clear ramp', 'Clear ramp');
 	});
 });

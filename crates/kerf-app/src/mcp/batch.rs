@@ -1147,4 +1147,39 @@ mod tests {
         }
         assert!(!std::path::Path::new(&nowhere).exists());
     }
+
+    /// The stretch rides in a batch as the tool's own arguments: the batch is one staged step, and a factor out of range
+    /// in any op refuses the whole batch, naming the op.
+    #[test]
+    fn the_stretch_batches_and_a_factor_out_of_range_refuses_the_batch_whole() {
+        let (project, ids) = sample();
+        let err = apply(
+            &project,
+            json!({"ops": [
+                {"tool": "set_transform", "args": {"clip_id": ids[0], "pos_x": 0.25}},
+                {"tool": "set_transform", "args": {"clip_id": ids[0], "scale_y": 11.0}},
+            ]}),
+        )
+        .unwrap_err();
+        assert!(err.message.starts_with("op 1 (set_transform): "), "{}", err.message);
+        assert!(err.message.contains("scale_x and scale_y must be"), "{}", err.message);
+        assert_eq!(proposal_steps(&project), None);
+        apply(
+            &project,
+            json!({"ops": [
+                {"tool": "set_transform", "args": {"clip_id": ids[0], "scale_x": 0.5}},
+                {"tool": "set_transform_at", "args": {"clip_id": ids[0], "time": 1.0, "scale_y": 2.0}},
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(proposal_steps(&project), Some(1));
+        let staged = project.lock().unwrap().staged_timeline().unwrap().unwrap();
+        assert_eq!(staged.tracks[0].clips[0].transform.stretch(), (0.5, 2.0));
+        assert_eq!(
+            project.lock().unwrap().timeline().unwrap().tracks[0].clips[0]
+                .transform
+                .stretch(),
+            (1.0, 1.0)
+        );
+    }
 }

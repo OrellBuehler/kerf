@@ -343,6 +343,82 @@ pub fn needs_crop(source_w: u32, source_h: u32, target_aspect: f64) -> bool {
     ((source_aspect - target_aspect) / target_aspect).abs() > ASPECT_TOLERANCE
 }
 
+/// What framing a clip for a delivery frame has to know of its stretch ([`Transform::scale_x`] / `scale_y`).
+///
+/// The chain fits the cropped picture to the frame (`Cover`: covering it; `Contain`: inside it) and only then
+/// multiplies its width by `scale_x` and its height by `scale_y` (`engine::cli::stretch`), so a crop of the
+/// frame's own shape is drawn stretched off it: 33 % too wide at `scale_x` 1.33, barred under a squash.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FramingStretch {
+    /// The stretch the clip holds still at, `(width, height)` ([`Clip::held_stretch`]); 1, 1 for none and for
+    /// one that moves, which has no one shape to frame for and is framed as if there were none.
+    pub stretch: (f64, f64),
+    /// Whether the clip's chain cuts a `Cover` fit to the frame **before** stretching it (a mask, a vignette or a
+    /// moving zoom: [`Clip::fit_order`] `Fitted` for a picture that hangs over the frame), so no crop changes
+    /// what the stretch does to it.
+    pub cover_cut_first: bool,
+}
+
+impl FramingStretch {
+    /// No stretch: every framing is the one made before the stretch existed.
+    pub const NONE: Self = Self {
+        stretch: (1.0, 1.0),
+        cover_cut_first: false,
+    };
+
+    /// The stretch `clip` is framed for.
+    pub fn of(clip: &Clip) -> Self {
+        match clip.held_stretch() {
+            Some(stretch) if stretch != (1.0, 1.0) => Self {
+                stretch,
+                cover_cut_first: clip.fit_order(Fit::Cover, true) == FitOrder::Fitted,
+            },
+            _ => Self::NONE,
+        }
+    }
+
+    /// The crop to frame the clip with for a frame of `aspect` delivered with `fit`, and the middle part of
+    /// that crop the frame shows, `(width, height)` fractions ([`SalienceMap::crop_seen`]).
+    ///
+    /// The stretched crop lands on the frame's shape when its aspect is `aspect * scale_y / scale_x`, but the
+    /// fit sizes the crop first, and a crop takes back only what the fit leaves room for. A `Cover` fit already
+    /// reaches the frame's edge on both axes: a squash is framed for (a crop that much longer on that axis, which
+    /// the cover hangs over the edge and the squash brings back to it), while a factor over 1 hangs over the edge
+    /// whatever the crop, the frame's own shape showing the most of the scene (the middle `1 / factor`). A
+    /// `Contain` fit leaves one axis short of the edge: a factor over 1 is framed for (a crop that much shorter
+    /// on that axis), while a squash leaves bars whatever the crop. The part of the stretch both axes share (the
+    /// factor nearer 1, both on one side of it) is a zoom, left to the user as `scale` is: an even stretch frames
+    /// as none. With no stretch the answer is `aspect` and all of it, bit for bit.
+    pub fn frame(&self, aspect: f64, fit: Fit) -> (f64, (f64, f64)) {
+        let (sx, sy) = self.stretch;
+        let sane = |v: f64| v.is_finite() && v > 0.0;
+        if (sx, sy) == (1.0, 1.0) || !sane(sx) || !sane(sy) || !sane(aspect) {
+            return (aspect, (1.0, 1.0));
+        }
+        let crop = match fit {
+            Fit::Cover if self.cover_cut_first => aspect,
+            Fit::Cover => aspect * sy.min(1.0) / sx.min(1.0),
+            Fit::Contain | Fit::Blur => aspect * sy.max(1.0) / sx.max(1.0),
+        };
+        // The fitted crop over the frame, per axis, as the chain fits it (a cut-first cover is the frame) ...
+        let (wide, tall) = (crop / aspect, aspect / crop);
+        let fitted = match fit {
+            Fit::Cover => (wide.max(1.0), tall.max(1.0)),
+            Fit::Contain | Fit::Blur => (wide.min(1.0), tall.min(1.0)),
+        };
+        // ... then stretched: what hangs over the frame's edge is not seen.
+        let seen = |fitted: f64, s: f64| {
+            let drawn = fitted * s;
+            if drawn > 1.0 + 1e-9 {
+                1.0 / drawn
+            } else {
+                1.0
+            }
+        };
+        (crop, (seen(fitted.0, sx), seen(fitted.1, sy)))
+    }
+}
+
 impl SalienceMap {
     pub fn new(cols: usize, rows: usize, cells: Vec<f32>) -> Self {
         Self { cols, rows, cells }
@@ -364,6 +440,27 @@ impl SalienceMap {
         out
     }
 
+    /// [`SalienceMap::axis`] counting only the middle `across` (0..=1) of the other axis, the buckets it
+    /// cuts by the share of them inside.
+    fn axis_within(&self, horizontal: bool, across: f64) -> Vec<f64> {
+        if across >= 1.0 {
+            return self.axis(horizontal);
+        }
+        let span = if horizontal { self.rows } else { self.cols } as f64;
+        let (from, to) = (0.5 * (1.0 - across) * span, 0.5 * (1.0 + across) * span);
+        let inside = |j: usize| (to.min(j as f64 + 1.0) - from.max(j as f64)).max(0.0);
+        let mut out = vec![0.0; if horizontal { self.cols } else { self.rows }];
+        for (i, cell) in self.cells.iter().enumerate() {
+            let (bucket, other) = if horizontal {
+                (i % self.cols, i / self.cols)
+            } else {
+                (i / self.cols, i % self.cols)
+            };
+            out[bucket] += (*cell as f64).max(0.0) * inside(other);
+        }
+        out
+    }
+
     /// The crop that frames this shot's content for `target_aspect`.
     ///
     /// `None` when the source is already that shape — there is nothing to
@@ -373,33 +470,51 @@ impl SalienceMap {
     /// 16:9 interview with the subject on the left third loses their head to a
     /// centre crop, and that is the default every other path here would take.
     pub fn crop_for(&self, source_w: u32, source_h: u32, target_aspect: f64) -> Option<CropFrame> {
-        if !needs_crop(source_w, source_h, target_aspect) {
+        self.crop_seen(source_w, source_h, target_aspect, (1.0, 1.0))
+    }
+
+    /// [`SalienceMap::crop_for`] a crop of `crop_aspect` of which the frame shows only the middle `seen`,
+    /// `(width, height)` fractions in (0, 1]: a stretch the fit does not take back hangs the rest over the
+    /// frame's edges ([`FramingStretch::frame`]). The window is placed by the content of the part shown; at
+    /// 1, 1 it is `crop_for`'s to the bit.
+    pub fn crop_seen(&self, source_w: u32, source_h: u32, crop_aspect: f64, seen: (f64, f64)) -> Option<CropFrame> {
+        if !needs_crop(source_w, source_h, crop_aspect) {
             return None;
         }
         let source_aspect = source_w as f64 / source_h.max(1) as f64;
         // Wider than the frame → crop the width; taller → crop the height.
-        let horizontal = source_aspect > target_aspect;
+        let horizontal = source_aspect > crop_aspect;
         let keep = if horizontal {
-            target_aspect / source_aspect
+            crop_aspect / source_aspect
         } else {
-            source_aspect / target_aspect
+            source_aspect / crop_aspect
         }
         .clamp(0.01, 1.0);
 
         if !self.is_valid() {
             return Some(CropFrame::centered(keep, horizontal));
         }
-        let weights = self.axis(horizontal);
+        // What the frame shows: the middle `along` of the window on the axis it slides along, and the middle
+        // `across` of the picture's whole other axis (which the window spans).
+        let part = |s: f64| if s.is_finite() { s.clamp(0.01, 1.0) } else { 1.0 };
+        let (along, across) = if horizontal {
+            (part(seen.0), part(seen.1))
+        } else {
+            (part(seen.1), part(seen.0))
+        };
+        let weights = self.axis_within(horizontal, across);
         let total: f64 = weights.iter().sum();
         if total <= 0.0 {
             return Some(CropFrame::centered(keep, horizontal));
         }
 
         let travel = 1.0 - keep;
+        // The shown part's edges inside the window (0 and `keep` exactly when all of it is shown).
+        let (near, far) = (0.5 * (1.0 - along) * keep, 0.5 * (1.0 + along) * keep);
         let mut best = (f64::NEG_INFINITY, 0.5 * travel);
         for step in 0..=CROP_SEARCH_STEPS {
             let start = travel * step as f64 / CROP_SEARCH_STEPS as f64;
-            let share = window_sum(&weights, start, start + keep) / total;
+            let share = window_sum(&weights, start + near, start + far) / total;
             let drift = ((start + 0.5 * keep) - 0.5).abs() * 2.0;
             let score = share - CENTER_BIAS * drift;
             if score > best.0 {

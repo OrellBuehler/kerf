@@ -352,6 +352,13 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   are the union of both stores; removing a moment held by both is two undo steps, no single call exists); every key
   button, a number whose edit is a key, and every key writer refuse while the playhead is off the clip; while a speed
   ramp is set Rate is off (`One way to write a time`).
+- The stretch (Scale X / Scale Y) has no Inspector rows yet, but is admitted: `transformKeyRows` counts its keys (rows carry
+  `stretch`), so a clip keyed only there reads its keyframes and offers Clear keyframes; `transformSummary` says `stretched 1.5 × 1`;
+  a static or keyed stretch gets ONE read-only line (`stretchNote`, `data-stretch-note`) with More and *Reset stretch*
+  (`stretchResetEdits`: `set_transform` at 1 + `set_property_tracks` emptying BOTH axes, not just those the page saw keyed, so
+  a key landing meanwhile goes too; ONE `apply_edits`); no slider, no ◇.
+  *Reset transform* is one `set_transform(DEFAULT_TRANSFORM)`, whose `scale_x` / `scale_y` are 1; it leaves keys alone, as for
+  scale (`admits the stretch`).
 - `title-color.ts` is the port of the engine's `valid_color`: ffmpeg's name table (no `grey`), alpha read as the
   engine reads it, nothing written that it refuses; a colour change is built from the title the edit began on
   (`colorEdit`), never from the selected one; swatches note their pick on `input` and a field with nothing to write goes
@@ -419,7 +426,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   way; Copy / Cut / Paste / Delete / Select all go through `settings.actionFor` (`dopeKey`); ripple delete /
   duplicate / split are swallowed (`a key landed on gives way`).
 - Dope sheet words and ways in: the status (*3 selected* / *6 numbers*) is in the corner above the labels, not the bar (it
-  truncated at 300 px); row labels are the Inspector's (`property-labels.ts`, a bun test reads `Inspector.svelte`); an empty clip
+  truncated at 300 px); row labels are the Inspector's (`property-labels.ts`, a bun test reads `Inspector.svelte`; it skips the
+  stretch's *Scale X* / *Scale Y* until the Inspector has their rows: `The stretch's *Scale X*`); an empty clip
   offers *Key the pose here* (`addKeyframe`, the Animation button's op) on the clip, *Go to the clip* off it, *Paste keys* with a
   clipboard; every key writer (button, paste, menu paste) refuses while the playhead is off the clip (`keyRefusal`); Easing is never
   dead, with no segment it says why in the popover (`The panel's words, its way in and its keyboard`).
@@ -616,6 +624,15 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   the export puts it (`layer-geometry.ts` = port of `layer_geometry.rs`, replayed against a Rust-written
   corpus); body moves, corners scale, knob rotates, edges crop (only under Contain with position / scale /
   rotation unkeyed) (`where the export puts it`).
+- A stretched picture (`Layer.stretched` = `isStretched`, held or moving) gets no box but a note: `layer_geometry.rs` has no
+  stretch, so the box would be the unstretched picture; it is no snap target (`otherBoxes`), no motion path; the port's
+  `isIdentity` counts the stretch (`Transform::is_identity`); no gesture writes the stretch or folds it into `scale`
+  (`A stretched picture has none either`). A click on it STOPS there: `topLayerAt` returns it (`hitBox`: the box grown by the
+  stretch, never shrunk) and `onHitDown` selects it and starts no gesture. Limits: a squashed picture's click area is its
+  unsquashed box; with the lower clip already selected its box sits above the hit layer and a drag moves it, as wherever two
+  pictures overlap (`A click on it`). The note
+  and its tooltip say position / scale / rotation / opacity are the Inspector's, the stretch the Keyframes panel's or *Reset
+  stretch*'s (`TRANSFORM_REFUSED_STRETCHED`).
 - Handles: snapping 6 px, Alt inverts; scale stops at 100 %; rotation lands on right angles within 5 deg;
   Shift = 15 deg steps / one axis; one `setTransformAt` (`set_transform_at`) on release at `keyTime`, the
   unrounded clip-local playhead, which the Inspector's keyed writes use too, so both hit one key; only numbers
@@ -658,8 +675,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   side on screen) softens along its axis; snapping as the handles';
   one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
   Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
-  handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a letterboxed clip whose transform is
-  animated (the export never pads it, the still does: an engine discrepancy) and a same-shape Fill & crop picture held zoomed in;
+  handles, only the puck / edges / knob take the pointer; refused with a note (`maskRefusal`): a stretched clip, held (cut after the
+  stretch) or moving (cut before it), first, its note above the transform handles', its tooltip naming the Keyframes panel and
+  *Reset stretch* for the stretch (`MASK_REFUSED_STRETCHED`); a letterboxed clip whose transform is
+  animated (the export never pads it, the still does: an engine discrepancy; `transformAnimated` pinned to `Clip::is_animated`) and a
+  same-shape Fill & crop picture held zoomed in (`coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).
 
 ## Delivery frame, export dialog, platform check
@@ -714,7 +734,11 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - `kerf_core::platform` decides what each platform accepts, `platform-verdict.ts` only which answers to show;
   there are no size rules (a size warning needs an engine estimate first); `platforms.ts` is used only by the
   harness (`There are no size rules`).
-- Harness mirrors: `smart-crop.ts` mirrors only shape arithmetic (centre window); `captions.ts` is faithful
+- `smart-crop.ts` mirrors smart crop's shape arithmetic: `needsCrop`, `frameStretch` (`FramingStretch::frame`),
+  `framingStretchOf` (`FramingStretch::of`, its `fit_order` clauses pinned by a test reading the Rust); the Inspector's Smart crop
+  button gates on `framedAspect` (offered exactly when `smart_crop_inputs` has a window to choose, a held stretch included), the
+  harness frames with it (centre window) (`mirrors smart crop's *shape* arithmetic`).
+- Harness mirrors: `captions.ts` is faithful
   (the mirror caught a Rust collision) and `caption-import.ts` / `placeCues` the same; `importCaptionsText` is
   the harness / file-input variant, `importCaptions(path)` needs the desktop app
   (`so the harness produces exactly the captions the`).
@@ -1491,8 +1515,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 ## Open ends the full file states
 
-- Transform handles: separate X / Y scale is not done (needs model, export-graph and GPU change); a live GPU
-  picture during the handle drag (A3) is not done (`Not done: separate X / Y scale`).
+- Transform handles: the stretch in the Preview is not done (its box needs the stretch in `layer_geometry.rs` and its port, then
+  stretch handles); a live GPU picture during the handle drag (A3) is not done (`Not done: the stretch in the Preview`).
 - No size warnings on the platform check until an engine estimate exists (`There are no size rules`).
 - WebKit and WebView2 are unmeasured for the playback transport; `CANVAS_PAINTER` stays off
   (`WebKit and WebView2`).

@@ -89,6 +89,21 @@ describe('property keyframes (browser harness)', () => {
 		expect(c.channels?.map((x) => x.prop)).toEqual(['gamma']);
 	});
 
+	// `Project::set_keyframe_easing` without a property shapes the stretch's keys at that moment too, and a moment held by a
+	// stretch key alone is a transform key (`each_axis_is_keyed_eased_copied_and_cleared_through_the_channel_ops`).
+	test('the transform key at a moment held only by a stretch key is eased, and clearing takes the stretch', async () => {
+		let t = await setPropertyKeyframes('c1', 'scale_x', [k(0, 1), k(2, 0.5), k(4, 3)]);
+		await setPropertyKeyframes('c1', 'scale_y', [k(2, 1.5)]);
+		t = await setKeyframeEasing('c1', 2, 'hold');
+		const c = clipOf(t, 'c1');
+		expect(propertyKeys(c, 'scale_x')[1].easing).toBe('hold');
+		expect(propertyKeys(c, 'scale_y')[0].easing).toBe('hold');
+		expect(transformAt(c, 3).scale_x).toBe(0.5);
+		await expect(setPropertyKeyframes('c1', 'scale_y', [k(0, 11)])).rejects.toThrow('> 0 and <= 10');
+		t = await clearKeyframes('c1');
+		expect(clipOf(t, 'c1').channels).toBeUndefined();
+	});
+
 	test('copying moves an animation to another clip, shifted', async () => {
 		await setPropertyKeyframes('c1', 'volume', [k(1, 0), k(3, 2)]);
 		await setPropertyKeyframes('c3', 'volume', [k(0, 1), k(5, 1)]);

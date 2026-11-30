@@ -262,8 +262,10 @@ preview leaves its frames to FFmpeg); the server `instructions` name it beside `
 **Per-property animation over MCP**: `set_property_keyframes` (`clip_id`, `prop`, `keys:
 [{time, value, easing?}]`; `[]` makes the number static again; the clip comes back) animates one number —
 a transform number, a colour number, the clip's volume, a number of its mask (`mask_x` ... `mask_feather`; refused on a
-clip with no mask, and `set_mask` with no shape clears them) or the animated crop (`crop_zoom`, `crop_x`, `crop_y`) —
-independently of the rest,
+clip with no mask, and `set_mask` with no shape clears them), the animated crop (`crop_zoom`, `crop_x`, `crop_y`) or the
+stretch (`scale_x`, `scale_y`: the width or height alone, a factor that **multiplies** `scale`, (0, 10], 1 = none; keyed in
+tracks of their own only, never by `set_keyframes`; the static value is `set_transform`'s `scale_x` / `scale_y`, see
+`set_transform_at` below; `clear_keyframes` takes their keys with the transform's and says so) — independently of the rest,
 `set_property_tracks` (`clip_id`, `tracks: [{prop, keys}]`) re-keys several numbers in one edit (the dope
 sheet's gestures; a number twice or none at all is refused; each track is `PropertyTrackArg` with `keys` required and
 `deny_unknown_fields`, since the model's `PropertyTrack` reads a misspelt `keys` as none and would make the number static), `copy_keyframes` (`from_clip_id`, `to_clip_id`,
@@ -298,9 +300,18 @@ serde of the clip). `bake_behaviors { clip_ids, fps? }` samples the combined mot
 clip with none, or one a bake would put past 1000 keys a number on (about 33 s at 30 fps), refuses the call with the core's "split the clip" message.
 Both are in the `keyframes` set (`hints.rs`: `set_behaviors` is `Set`, a list replaced by itself is the same cut; `bake_behaviors` is `Edit`, which claims
 no idempotence), both batch in `apply_edits` (so `set_behaviors` then `bake_behaviors` is one step), and the `instructions` (one clause) and the guide name them.
-`set_transform_at` (`clip_id`, `time`, any transform field) poses a clip at a moment of it in one edit without the
-agent first working out what is animated: a keyed number gets a key at `time` (bundle or own track, whichever drives
-it), the rest and the crop are static (`Clip::pose_transform`); it is what the Preview's handles write.
+**The stretch over MCP**: `set_transform` and `set_transform_at` take optional `scale_x` / `scale_y` (the width / height alone,
+factors that **multiply** `scale`, greater than 0 and at most 10, 1 = none, so 1 clears a stretch) and call
+`Project::set_transform_patch` / `set_transform_at`, whose `TransformPatch::check_values` (`Transform::check_stretch`) refuses
+0, a negative, past 10 and NaN as `invalid_params` before anything changes (the other numbers the call names are not set
+either); both descriptions say what the stretch is, its range and that 1 clears it, and `apply_edits` takes the two fields as
+the tools do (the same parameter structs; the GUI's *Reset stretch* is one `apply_edits` of `set_transform` at 1 and
+`set_property_tracks` emptying both axes' tracks). Pinned by `set_transform_stretches_stages_clears_with_one_and_refuses_a_factor_out_of_range`
+(`mcp/tests.rs`), `a_stretch_that_is_not_a_number_is_refused` (`clip_look.rs`) and
+`the_stretch_batches_and_a_factor_out_of_range_refuses_the_batch_whole` (`batch.rs`). `set_transform_at` (`clip_id`, `time`,
+any transform field, the stretch's included) poses a clip at a moment of it in one edit without the agent first working out
+what is animated: a keyed number gets a key at `time` (bundle or own track, whichever drives it; a stretch axis in its own
+track), the rest and the crop are static (`Clip::pose_transform`); it is what the Preview's handles write.
 **Edit modes over MCP**: `roll_edit` (`clip_a`
 the earlier clip, `clip_b`, `delta` seconds), `slip_clip` (`delta` in *source*
 seconds, positive = later in its own footage) and `slide_clip` answer the

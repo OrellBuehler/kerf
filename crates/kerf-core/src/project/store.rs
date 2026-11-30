@@ -162,6 +162,12 @@ const MIGRATIONS: &[Migration] = &[
         destructive: false,
         needed_to_read: false,
     },
+    Migration {
+        run: v21_to_v22,
+        needed: v21_to_v22_needed,
+        destructive: false,
+        needed_to_read: false,
+    },
 ];
 
 /// The schema this build writes and the newest it opens.
@@ -473,6 +479,19 @@ fn v20_to_v21(_: &Connection) -> rusqlite::Result<()> {
 }
 
 fn v20_to_v21_needed(_: &Connection) -> bool {
+    true
+}
+
+/// v22: a clip's transform may carry a stretch (`Transform.scale_x` / `scale_y`, `"scale_x"` / `"scale_y"` in the timeline JSON:
+/// its width and height scaled apart) and a clip's channels may key it (`"prop":"scale_x"` / `"scale_y"`). An older build drops the
+/// fields at its next write of the clip (the picture is drawn unstretched) and fails on the property it does not know. A transform
+/// without a stretch is written as it was (both are omitted at 1), so a stored one is unchanged. Nothing in the file's tables
+/// changes; the step is the version that keeps an older build out, after the file is copied aside.
+fn v21_to_v22(_: &Connection) -> rusqlite::Result<()> {
+    Ok(())
+}
+
+fn v21_to_v22_needed(_: &Connection) -> bool {
     true
 }
 

@@ -1519,6 +1519,47 @@ so the feature is **only** activated through these forwards — which is what ma
   the overlay's `x` / `y` are each the curve or the static offset (`curve_or_static`). Any keyed number
   makes the clip "animated" for the pad / centre decision exactly as the bundle did, so a bundle clip
   (all five keyed) is byte-identical.
+  **The stretch in the graph** (`engine/cli/stretch.rs`; model in `core-model.md`): width and height scaled apart, in
+  the picture's own axes, **ahead of the rotation** (an editor's non-uniform scale is turned whole), on top of the zoom;
+  nothing is written at 1, 1, so no graph without one moved (golden: 16 lines appended, 0 deleted). **Held still** it is
+  the zoom's own `scale` with a factor per side (`stretch_scale`: `scale=iw*S*ax:ih*S*ay`; a keyed held zoom's
+  `w='iw*(expr)*ax'`; `max(1,..)` where a side can fall under `TINY_SCALE`, even sizes ahead of a tone-map), or, where the
+  zoom is the fit's own resample (`Folded`, `Uncropped`), a stage of its own right after that `scale` (before Cover's
+  bounding `crop`, whose window is in frame pixels, which the stretched picture's are); under a moving zoom it is a stage
+  at the zoom's place and the placement zooms after. **Moving**, it cannot be a `scale` (nothing after a size that changes
+  per frame follows it, and the `rotate` after it reads its size once), so it is drawn on a **frame of its own**
+  (`stretch_box`): `format=yuva420p` (once: not when the chain already ends in it), `pad` with transparency, then one
+  bilinear `perspective` per frame stretching about the frame's centre (pixel `X` reads `(X + 0.5 - W/2)/s + W/2 - 0.5`;
+  an odd picture's centre is half a pixel off it, as the placement's), over the `in`-time of a pinned `fps`
+  (`keyed_crop_fps`, as the placement), after the mask / opacity, before the turn. **The whole zoom is drawn in that frame**
+  (static, keyed and held, or moving: `driven_expr`, a breath included; factor per axis `(zoom)*(stretch)`): no `scale`
+  zooms the picture before it and the placement after it only moves it, so the picture entering the frame is the fit
+  (never more than the canvas) and nothing magnifies the frame afterwards. **The frame is bounded by what the canvas can
+  show** (`StretchBound`, `stretch_bound`): the whole picture and 2 px of transparency past it at the least (a squash reads
+  transparency past the picture, never a clamped edge), growing with the greatest magnification (the zoom's greatest key or
+  static value, a breath's `1+amount`, the stretch's reach: printed as those factors, `iw*10*1.5`, no float noise) only up to
+  `window_need` of the canvas: half of it plus the position's reach (`pan_reach`: the curve's extremes, behaviours, a slide
+  or push's travel) on each side, turned with the picture (`turned`: the rotated window's box for a static angle, the circle
+  for a keyed or behaviour turn), plus 4 px (`pad=w='iw+4*ceil(max(0,min(iw*M,CAP)-iw)/4)+4'`; `iw+4` where the axis never
+  grows). Every pixel the canvas shows is inside it, so the bound cuts no picture. Upright it changes nothing drawn
+  (rendered: the same frames as the unbounded graph, 4.4.2 and 9.0.2); under any rotation, static or keyed, the bounded
+  frame's size parity shifts the turned picture's edge by a constant 0.5 px against the unbounded graph (measured), and
+  nothing else. Before the bound a 1080p width keyed 1 to 10 under a
+  keyed rotation was a 19204x1084 frame and a 19234 square turn (3 frames: 5.98 s, 2.18 GB on 9.0.2); it is 2216x1084 and
+  a 2467 square (0.52 s, 165 MB). 4K both axes 1 to 10 was 38404x21604 and ENOMEM under a 4.5 GB cap; it is 3852x2172
+  (0.45 s, 411 MB); the worst, both axes 1 to 10 on a static zoom of 10 under a keyed turn at 4K, is 4420 a side and a 6251
+  turn (`a_moving_stretch_frame_is_never_more_than_the_canvas_shows`). An extreme position (the picture several frames off
+  the canvas) widens the window with it. Its chain is on an alpha plane (`needs_alpha`), so the planner counts it an
+  unmeasured route. A moving stretch, like a moving zoom, is `Fitted`: an overflowing **Cover** clip is cropped to the frame
+  before it is stretched, so a squash that moves shows bars where the cover had picture. **Keys held at 1 count as animation**
+  (`is_animated`, so the clip is centred by the overlay rather than padded, as scale keys held at 1 already are) but draw no
+  stretch (`is_stretched` is false; no stage, no frame). The scrubbed still draws the same frame with the moment's numbers
+  (`still_clip_chain_graded(.., stretch)`, the bound judged on its own canvas with the clip's timing in the cut), and the
+  identity check is off for it whatever it samples to; a moving still with a stretch keeps the general chain
+  (`StillStatic::of_clip`). Rendered: `stretch_rendered.rs` (static, folded, Cover squash, keyed held, moving, moving under a
+  quarter turn, moving zoom on a held stretch, a still image: every frame within 1.2 px of the transform's box, the still the
+  export's frame at 99 dB; a four-quadrant picture held and moving under 90 and 30 degrees, each quadrant's centroid within
+  2 px of where the transform puts it, so neither a mirror nor a turn the wrong way passes; 4.4.2 and 9.0.2).
   **Live behaviours in the graph** (`engine/cli/behavior.rs`; `core-model.md`). Every place a transform number becomes an expression of
   time goes through **`driven_expr(clip, prop, tvar)`**: the number's curve (or its static value, `curve_or_static`) and then each live
   behaviour that moves it, `(curve)+(term)` for position and rotation and `(curve)*(1+term)` for the zoom, where `term` is

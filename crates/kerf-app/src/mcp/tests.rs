@@ -828,6 +828,127 @@ fn the_static_setters_and_set_keyframes_say_what_an_animated_number_does_to_them
     );
     let d = text("clear_keyframes");
     assert!(d.contains("of their own") && d.contains("Colour and volume keys stay"), "{d}");
+    assert!(
+        d.contains("scale_x / scale_y"),
+        "`clear_keyframes` takes the stretch's keys too: {d}"
+    );
+    for name in ["set_transform", "set_transform_at"] {
+        let d = text(name);
+        assert!(
+            d.contains("scale_x / scale_y") && d.contains("10") && d.contains("1 = none"),
+            "`{name}` should say what the stretch is, its range and what clears it: {d}"
+        );
+    }
+}
+
+/// The stretch through `set_transform` / `set_transform_at`: the agent's edit is staged (the user's cut untouched), 1
+/// clears it, and a factor the core refuses (0, negative, past 10) is the caller's mistake that stages nothing (NaN,
+/// which JSON cannot carry, is `clip_look.rs`'s test). `set_transform_at` keys an axis that is keyed and sets one that
+/// is not.
+#[test]
+fn set_transform_stretches_stages_clears_with_one_and_refuses_a_factor_out_of_range() {
+    use kerf_core::Property;
+    use rmcp::model::ErrorCode;
+    let (server, shared) = headless_server();
+    let clip = {
+        let project = shared.lock().unwrap();
+        let a = footage(&project, "a.mp4", 30.0, "2026-01-01T00:00:00Z");
+        project.cut_clip(a.id, 0.0, 10.0).unwrap();
+        project.timeline().unwrap().tracks[0].clips[0].id
+    };
+    fn p<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Parameters<T> {
+        Parameters(serde_json::from_value(v).unwrap())
+    }
+    let staged = |shared: &std::sync::Mutex<kerf_core::Project>| -> Option<kerf_core::Clip> {
+        crate::lock_user(shared)
+            .staged_timeline()
+            .unwrap()
+            .map(|t| t.tracks[0].clips[0].clone())
+    };
+
+    for (axis, bad) in [("scale_x", 0.0), ("scale_y", -1.5), ("scale_x", 10.5), ("scale_y", 1e300)] {
+        let e = server
+            .set_transform(p(serde_json::json!({ "clip_id": clip, axis: bad })))
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::INVALID_PARAMS, "{axis} = {bad}");
+        assert!(e.message.contains("scale_x and scale_y must be"), "{}", e.message);
+        let e = server
+            .set_transform_at(p(serde_json::json!({ "clip_id": clip, "time": 1.0, axis: bad })))
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::INVALID_PARAMS, "{axis} = {bad}");
+    }
+    assert!(staged(&shared).is_none(), "a refusal opens no proposal");
+
+    let out = answer(
+        server
+            .set_transform(p(serde_json::json!({ "clip_id": clip, "scale_x": 1.5, "scale_y": 0.5 })))
+            .unwrap(),
+    );
+    assert_eq!(
+        (out["transform"]["scale_x"].as_f64(), out["transform"]["scale_y"].as_f64()),
+        (Some(1.5), Some(0.5)),
+        "{out}"
+    );
+    let c = staged(&shared).expect("the agent's stretch is staged");
+    assert_eq!(c.transform.stretch(), (1.5, 0.5));
+    assert!(c.is_stretched());
+    {
+        let user = crate::lock_user(&shared);
+        assert_eq!(
+            user.timeline().unwrap().tracks[0].clips[0].transform.stretch(),
+            (1.0, 1.0),
+            "the user's cut is not touched"
+        );
+        assert_eq!(user.staged().unwrap().unwrap().edits, ["Set transform"]);
+    }
+    // The other numbers are left as they are; the most is 10.
+    server
+        .set_transform(p(serde_json::json!({ "clip_id": clip, "scale": 0.5, "scale_y": 10.0 })))
+        .unwrap();
+    let c = staged(&shared).unwrap();
+    assert_eq!((c.transform.scale, c.transform.stretch()), (0.5, (1.5, 10.0)));
+
+    // A bad factor refuses the call whole: the other numbers it names are not set either.
+    let e = server
+        .set_transform(p(serde_json::json!({ "clip_id": clip, "scale_x": 0.0, "pos_x": 0.25 })))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::INVALID_PARAMS);
+    assert_eq!(
+        staged(&shared).unwrap().transform.pos_x,
+        0.0,
+        "a refused call changes nothing it names"
+    );
+
+    // 1 clears it.
+    server
+        .set_transform(p(serde_json::json!({ "clip_id": clip, "scale_x": 1.0, "scale_y": 1.0 })))
+        .unwrap();
+    let c = staged(&shared).unwrap();
+    assert_eq!(c.transform.stretch(), (1.0, 1.0));
+    assert!(!c.is_stretched());
+
+    // set_transform_at: an axis with keys gets a key at `time`, one without is set.
+    server
+        .set_property_keyframes(p(serde_json::json!({
+            "clip_id": clip, "prop": "scale_y", "keys": [{ "time": 0.0, "value": 1.0 }, { "time": 2.0, "value": 2.0 }]
+        })))
+        .unwrap();
+    server
+        .set_transform_at(p(
+            serde_json::json!({ "clip_id": clip, "time": 1.0, "scale_x": 2.0, "scale_y": 3.0 }),
+        ))
+        .unwrap();
+    let c = staged(&shared).unwrap();
+    assert_eq!(c.transform.stretch(), (2.0, 1.0));
+    assert_eq!(
+        c.property_keys(Property::ScaleY)
+            .iter()
+            .map(|k| (k.time, k.value))
+            .collect::<Vec<_>>(),
+        [(0.0, 1.0), (1.0, 3.0), (2.0, 2.0)]
+    );
+    assert!(c.property_keys(Property::ScaleX).is_empty());
+    assert_eq!(crate::lock_user(&shared).staged().unwrap().unwrap().edits.len(), 5);
 }
 
 /// The per-call `ripple` override belongs on the edits that follow the

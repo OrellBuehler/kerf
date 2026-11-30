@@ -2697,6 +2697,7 @@ fn every_variant() -> Vec<Unsupported> {
         Unsupported::FullRangeStill(layer()),
         Unsupported::DeliveryWith(layer(), String::new()),
         Unsupported::DeliveryFrame(String::new()),
+        Unsupported::Stretch(layer()),
     ]
 }
 
@@ -2766,6 +2767,7 @@ fn ordinal(u: &Unsupported) -> usize {
         Unsupported::SvgOverlay(..) => 60,
         Unsupported::DeliveryWith(..) => 61,
         Unsupported::DeliveryFrame(_) => 62,
+        Unsupported::Stretch(_) => 63,
     }
 }
 

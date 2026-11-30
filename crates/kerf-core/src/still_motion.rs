@@ -101,7 +101,8 @@ impl StillStatic {
     /// The static part of the move for `clip` (a still image of `picture` pixels) delivered at `judge`
     /// (the delivery's own frame, which decides the fit order as it does for a still drawn smaller) with
     /// `fit`; `None` where the clip does not take this route whatever its times: a still that does not
-    /// move, or has a rotation, mask, reframe or spatial effect.
+    /// move, or has a rotation, mask, reframe, spatial effect or stretch (its width and height scaled
+    /// apart: the general chain draws that).
     pub fn of_clip(clip: &Clip, picture: Option<(u32, u32)>, judge: (u32, u32), fit: Fit) -> Option<Self> {
         let t = &clip.transform;
         let still_angle = !clip.is_driven(Property::Rotation) && t.rotation != 0.0;
@@ -112,7 +113,14 @@ impl StillStatic {
                 VideoEffect::Blur { .. } | VideoEffect::Sharpen { .. } | VideoEffect::Vignette
             )
         });
-        if !clip.picture_moves() || still_angle || turns || spatial || clip.mask.is_some() || clip.reframe.is_some() {
+        if !clip.picture_moves()
+            || still_angle
+            || turns
+            || spatial
+            || clip.mask.is_some()
+            || clip.reframe.is_some()
+            || clip.is_stretched()
+        {
             return None;
         }
         let (sw, sh) = picture.filter(|&(w, h)| w > 0 && h > 0)?;

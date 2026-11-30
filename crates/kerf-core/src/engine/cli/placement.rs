@@ -180,7 +180,7 @@ pub(super) fn crop_remap_filter(clip: &Clip, rate: Rational, first: i64) -> Stri
 
 /// The time a `perspective` evaluates output frame `first + in - 1` at (it has no clock, only
 /// `in`, its count of frames from 1; see [`keyed_crop_fps`]).
-fn perspective_time(rate: Rational, first: i64) -> String {
+pub(super) fn perspective_time(rate: Rational, first: i64) -> String {
     let frame = match first - 1 {
         0 => "in".to_string(),
         a if a > 0 => format!("in+{a}"),
@@ -210,7 +210,8 @@ pub(super) fn placement_filters(
     let t = perspective_time(rate, first);
     let start = clip.timeline_start;
     let curve = |pts: &[(f64, f64)]| keyframe_expr(pts, &t, start);
-    let scale = clip.zoom_animated().then(|| driven_expr(clip, Property::Scale, &t));
+    // (A clip whose stretch moves is zoomed on the stretch's own frame, ahead of the turn: the placement only moves it.)
+    let scale = (clip.zoom_animated() && !clip.stretch_moves()).then(|| driven_expr(clip, Property::Scale, &t));
     let (mut px, mut py) = (driven_expr(clip, Property::PosX, &t), driven_expr(clip, Property::PosY, &t));
     if let Some(keys) = ClipTiming::new(clip, fx).motion_keys() {
         px = format!("({px})+({})", curve(&keys.x));
@@ -437,6 +438,14 @@ pub(super) fn fit_scale(w: u32, h: u32, factor: f64, aspect: &str, tone_mapped: 
 /// rotation is keyed) and given `margin` pixels for what reads past the edge of the window (a
 /// blur). Where the picture is smaller than that, it is not cut at all.
 pub(super) fn bound_crop(frame: (u32, u32), pan: (f64, f64), rotation: Rotated, margin: f64) -> String {
+    let (nw, nh) = window_need(frame, pan, rotation, margin);
+    format!("crop=w='iw-4*floor(max(0,iw-{nw})/4)':h='ih-4*floor(max(0,ih-{nh})/4)'")
+}
+
+/// The width and height of the window, centred on the picture, that holds everything a `frame`-sized canvas can show of
+/// it ([`bound_crop`]'s, and a moving stretch's frame's cap): half the frame plus the furthest the picture is moved
+/// (`pan`, frame fractions), turned with the picture (`rotation`), and `margin` pixels on every side.
+pub(super) fn window_need(frame: (u32, u32), pan: (f64, f64), rotation: Rotated, margin: f64) -> (u64, u64) {
     let ax = f64::from(frame.0) * (0.5 + pan.0);
     let ay = f64::from(frame.1) * (0.5 + pan.1);
     let (wx, wy) = match rotation {
@@ -457,11 +466,31 @@ pub(super) fn bound_crop(frame: (u32, u32), pan: (f64, f64), rotation: Rotated, 
             1_000_000_000
         }
     };
-    format!(
-        "crop=w='iw-4*floor(max(0,iw-{nw})/4)':h='ih-4*floor(max(0,ih-{nh})/4)'",
-        nw = need(wx),
-        nh = need(wy)
-    )
+    (need(wx), need(wy))
+}
+
+/// How a clip's chain turns its picture, for the window any frame can show of it ([`window_need`]): a static angle
+/// (`rotate` by a number), any angle (a rotation keys or a behaviour turn), or not at all.
+pub(super) fn turned(clip: &Clip) -> Rotated {
+    if clip.rotation_turns() {
+        Rotated::Keyed
+    } else if !clip.is_driven(Property::Rotation) && clip.transform.rotation != 0.0 {
+        Rotated::By(clip.transform.rotation.to_radians())
+    } else {
+        Rotated::No
+    }
+}
+
+/// The furthest a clip's picture is ever moved from the canvas' centre, in frame fractions: its position's reach over the
+/// whole window it is drawn in (a drift keeps moving while the clip plays on under a transition) and a slide or push's travel.
+pub(super) fn pan_reach(clip: &Clip, timing: &ClipTiming) -> (f64, f64) {
+    let (mut px, mut py) = clip.pan_extent_over(timing.window().1 - clip.timeline_start);
+    if let Some(travel) = timing.motion_keys() {
+        let reach = |pts: &[(f64, f64)]| pts.iter().fold(0.0_f64, |m, p| m.max(p.1.abs()));
+        px += reach(&travel.x);
+        py += reach(&travel.y);
+    }
+    (px, py)
 }
 
 /// How an [`FitOrder::Uncropped`] clip turns its picture, for [`bound_crop`].
