@@ -232,7 +232,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   hidden; its width is measured with the panel's window (`the panel is in a window of its own`).
 - The status bar names what is detached (`detachedNote(panels, popout.count)` in `popouts.ts`, counting windows): a press raises the
   windows (`popout.revealAll`), Return / Return all gives them back, a keyboard Return puts focus on the returned panel's tab
-  (`popout.focusWhenBack`) (`The editor window says where they went`).
+  (`popout.focusWhenBack`, only while focus is still on the body or the button) (`The editor window says where they went`).
 
 ## Title bar and menus
 

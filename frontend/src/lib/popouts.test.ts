@@ -211,7 +211,11 @@ describe('what the status bar says about panels in windows of their own', () => 
 		expect(bar).toContain('popout.dockAll()');
 		// A pointer click lets go of the button; a key press follows the panel back to its tab.
 		const back = bar.slice(bar.indexOf('function returnDetached'), bar.indexOf('/** A note about a proxy'));
-		expect(back).toContain('if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();');
-		expect(back).toContain('if (e.detail === 0 && only) void popout.focusWhenBack(only);');
+		expect(back).toContain('if (e.detail > 0) button?.blur();');
+		expect(back).toContain('if (e.detail === 0 && only) void popout.focusWhenBack(only, button);');
+		// …and only while focus is still nowhere or on that button: a field the user went to meanwhile keeps it.
+		const state = readFileSync(join(import.meta.dir, 'popout.svelte.ts'), 'utf8');
+		const focus = state.slice(state.indexOf('async focusWhenBack('), state.indexOf('tab.focus();'));
+		expect(focus).toContain('if (!tab || (active && active !== document.body && active !== from)) return false;');
 	});
 });

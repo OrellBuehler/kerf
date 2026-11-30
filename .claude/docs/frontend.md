@@ -390,7 +390,8 @@ editor window*, dockview's `getTabContextMenuItems`). **The editor window says w
 simply missing from it — the status bar names it (`detachedNote`, pure in `popouts.ts`: `Inspector in its own window`, two by name,
 more counted; `popout.count` says how many windows, so two panels tabbed in one are *in a window of their own*), a press raises its
 window (`popout.revealAll`) and **Return** / **Return all** gives it back (`dockBack` / `dockAll`): a pointer click lets go of the button,
-and from the keyboard focus follows the panel back to its tab once it is in the dock (`popout.focusWhenBack`), not to the page.
+and from the keyboard focus follows the panel back to its tab once it is in the dock (`popout.focusWhenBack`), not to the page — only while
+focus is still on the page's body or that button, so a field the user went to meanwhile keeps it.
 The editor window keeps at least one panel
 (`detachBlocked`, pure; the menu entry is greyed out with its reason). A window that failed to open
 gives its label up (`#failed`), unless dockview refused the URL before the backend saw it. Every open goes through `PopoutState.#open`, which **announces** the window

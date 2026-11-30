@@ -99,10 +99,11 @@
 	function returnDetached(e: MouseEvent) {
 		const ids = [...popout.detached];
 		const [only, ...rest] = ids;
-		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
+		const button = e.currentTarget as HTMLElement | null;
+		if (e.detail > 0) button?.blur();
 		if (only && rest.length === 0) popout.dockBack(only);
 		else popout.dockAll();
-		if (e.detail === 0 && only) void popout.focusWhenBack(only);
+		if (e.detail === 0 && only) void popout.focusWhenBack(only, button);
 	}
 
 	/** A note about a proxy that is building or waiting is a way into the queue of them. */
