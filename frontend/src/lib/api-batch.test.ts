@@ -240,7 +240,9 @@ describe('all or nothing', () => {
 		await expect(run([{ tool: 'set_volume', args: { clip_id: 'c1', volume: 1 } }, { tool: 'trim', args: { clip_id: 'c1', rippel: true } }])).rejects.toThrow(
 			'op 1 (trim): unknown argument "rippel" for trim'
 		);
-		await expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/a.cube' } }])).rejects.toThrow('lut_path');
+		await expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '$0.grade.lut.path' } }])).rejects.toThrow(
+			'op 0 (set_grade): a lut_path is a file read before the edits run'
+		);
 		await expect(run([{ tool: 'add_marker', args: { time: 1, name: 'x' } }])).rejects.toThrow('not available in the browser harness');
 		expect(await getTimeline()).toEqual(before);
 		expect(await revisions()).toBe(revs);
@@ -338,6 +340,27 @@ describe('the look and the keyframes', () => {
 		await setVideoEffects('c2', [{ type: 'grayscale' }]);
 		await setColor('c2', { brightness: 0.1, saturation: 1.2 });
 		expect(clipOf(await getTimeline(), 'c2').color).toEqual(c2.color);
+	});
+
+	test('a LUT file goes on several clips in one step, at the intensity given, else all of it', async () => {
+		const seq = await head();
+		const done = await applyEdits([
+			{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/looks/film.cube', lut_intensity: 0.4 } },
+			{ tool: 'set_grade', args: { clip_id: 'c2', lut_path: '/looks/film.cube' } }
+		]);
+		expect(clipOf(done.timeline, 'c1').grade?.lut).toEqual({ path: '/looks/film.cube', intensity: 0.4 });
+		expect(clipOf(done.timeline, 'c2').grade?.lut).toEqual({ path: '/looks/film.cube', intensity: 1 });
+		expect(await head()).toBe(seq + 1);
+		// The same file named again keeps the clip's intensity; another file starts at all of it.
+		const again = await applyEdits([
+			{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/looks/film.cube' } },
+			{ tool: 'set_grade', args: { clip_id: 'c2', lut_path: '/looks/other.cube' } }
+		]);
+		expect(clipOf(again.timeline, 'c1').grade?.lut).toEqual({ path: '/looks/film.cube', intensity: 0.4 });
+		expect(clipOf(again.timeline, 'c2').grade?.lut).toEqual({ path: '/looks/other.cube', intensity: 1 });
+		await undo();
+		await undo();
+		expect(clipOf(await getTimeline(), 'c1').grade?.lut ?? null).toBeNull();
 	});
 
 	test('a grade that names no LUT keeps the clip’s, and an intensity alone needs one', async () => {

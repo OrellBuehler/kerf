@@ -113,9 +113,17 @@ describe('checkEdits', () => {
 		expect(run([{ tool: 'set_volume' }, { tool: 'set_volume', args: {} }])).not.toThrow();
 	});
 
-	test('a LUT file is read on its own; removing one is fine', () => {
-		expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '/a.cube' } }])).toThrow('lut_path');
-		expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path: '' } }])).not.toThrow();
+	test('a LUT file is a path written out: a reference to an earlier answer is refused, `$$…` and removing one are fine', () => {
+		for (const lut_path of ['/a.cube', '$$/a.cube', '', '$abc', '$0. x']) {
+			expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path } }])).not.toThrow();
+		}
+		for (const lut_path of ['$0.grade.lut.path', '$1', '$0.nothing']) {
+			expect(run([{ tool: 'set_grade', args: { clip_id: 'c1', lut_path } }])).toThrow(
+				'op 0 (set_grade): a lut_path is a file read before the edits run: write the path out, not an earlier op\'s answer ("$K…")'
+			);
+		}
+		// The backend says it in the same words.
+		expect(BATCH_RS).toContain('a lut_path is a file read before the edits run: write the path out, not an earlier op\'s answer (\\"$K…\\")');
 	});
 });
 

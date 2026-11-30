@@ -3444,7 +3444,9 @@ export interface ApplyEditsOptions {
  * typed that goes into `args` (a marker's name, a title's words) must go through `literal()`** (`batch-edits.ts`), or a
  * `$100` is read as a reference. The arguments are those of the MCP **tool**, which differ from the same-named GUI
  * function in places: `set_delivery_format` without `fps` keeps the project's rate (the GUI's clears it, `0` clears it
- * here), `set_grade` patches the parts it names (the GUI's replaces the whole grade) and takes no LUT file, `set_mask`
+ * here), `set_grade` patches the parts it names (the GUI's replaces the whole grade) and its `lut_path` is a file the
+ * backend reads once, before the batch takes the project, as the GUI's checks a new one: a file that cannot be used
+ * refuses the whole batch (the harness has no files and takes the path, as its `setGrade` does), `set_mask`
  * keeps the fields it leaves out, `set_transition` takes a `kind` and a `duration`. At most `MAX_EDITS` edits, and the
  * answers a batch copies into later edits through references add up to at most `MAX_REFERENCE_BYTES`. `label` names the
  * revision (at most `MAX_LABEL_CHARS` characters; longer is cut short); omitted, it is the edit's own label for one op,
