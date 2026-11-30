@@ -57,9 +57,10 @@
 	const saveWhy = $derived(saveLookBlocked());
 
 	/** An effect added here puts its numbers in view: the Inspector is brought to the front of its group (when it is
-	 *  open — a closed one is not opened), and it opens and scrolls to the section once the effect is on the clip. */
+	 *  open — a closed one is not opened — and not a tab beside the library), and it opens and scrolls to the effect once
+	 *  it is on the clip. */
 	function addEffect(p: (typeof VIDEO_EFFECT_PRESETS)[number]) {
-		if (workspace.isOpen('inspector')) workspace.show('inspector');
+		workspace.surface('inspector', 'library');
 		void addVideoEffect(freshEffect(p), p.label);
 	}
 
