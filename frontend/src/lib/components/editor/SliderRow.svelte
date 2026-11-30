@@ -208,12 +208,14 @@
 		grid-template-columns: var(--label-w) minmax(0, 1fr) var(--num-w);
 		grid-template-areas: 'label slider num';
 	}
-	/* The visible track starts and ends where the column does: the slider keeps room for its thumb at each end of
-	   the travel (`--pad`, `MixSlider`), and that room is taken back into the gaps beside it, so a track shares its
-	   left edge with the field or select above and below it in the same column. */
+	/* The visible track starts and ends where the column does: the slider keeps half a thumb of room at each end of the
+	   travel (`--pad`, `MixSlider`), and that room is taken back into the gaps beside it — but never more than the gap
+	   (`ROW_GAP`), so neither the slider nor a thumb at an end crosses into the label or the number column, whatever the
+	   theme's thumb (`trackFit` in `slider-row.ts`, which has the arithmetic and the tests). */
 	.row > :global(.slider) {
 		grid-area: slider;
-		margin-inline: calc(var(--pad) * -1);
+		--pad: calc(var(--slider-thumb-w) / 2);
+		margin-inline: calc(min(var(--slider-thumb-w) / 2, 8px) * -1);
 	}
 	.label {
 		grid-area: label;
