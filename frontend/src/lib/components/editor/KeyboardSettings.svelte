@@ -8,6 +8,7 @@
 	import { tick, type Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import { settings } from '#lib/settings.svelte';
 	import {
 		FIXED_KEYS,
@@ -349,15 +350,9 @@
 		{/if}
 	</div>
 
-	<div style="flex:1;min-height:0;overflow-y:auto;padding:4px 18px 16px">
+	<div style="flex:1;min-height:0;overflow-y:auto;padding:14px 18px 16px">
 		{#each groups as g (g.id)}
-			<div
-				role="heading"
-				aria-level="3"
-				style="margin-top:14px;font:var(--type-label);color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em"
-			>
-				{g.label}
-			</div>
+			<SectionHead label={g.label} level={3} />
 			<ul style="list-style:none;margin:4px 0 0;padding:0">
 				{#each g.actions as a (a.id)}
 					{@const chords = settings.bindings[a.id] ?? []}
@@ -492,13 +487,7 @@
 				No action or key matches “{query}”.
 			</p>
 		{:else if !query}
-			<div
-				role="heading"
-				aria-level="3"
-				style="margin-top:22px;font:var(--type-label);color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em"
-			>
-				Always the same
-			</div>
+			<SectionHead label="Always the same" level={3} />
 			<p style="margin:4px 0 6px;font-size:12px;line-height:1.5;color:var(--text-muted)">
 				These work the same everywhere and cannot be changed.
 			</p>

@@ -78,6 +78,8 @@
 	let writing = 0;
 	const shown = $derived(preview ? preview.v : value);
 	const off = $derived(pending || disabled);
+	/** The unit is beside a number; an empty box showing its placeholder ("default") has none. */
+	const withUnit = $derived(!!unit && (editing || shown !== null));
 
 	async function write(v: number | null, at: S) {
 		preview = { v };
@@ -143,7 +145,7 @@
 	data-size={size}
 	data-number-field
 	data-pending={pending ? '' : undefined}
-	style={unit ? `--k-unit:${unit.length + 0.5}ch` : undefined}
+	style={withUnit ? `--k-unit:${unit!.length + 0.5}ch` : undefined}
 >
 	<input
 		{id}
@@ -170,5 +172,5 @@
 		oncompositionend={typed}
 		{onkeydown}
 	/>
-	{#if unit}<span class="k-num-unit" aria-hidden="true">{unit}</span>{/if}
+	{#if withUnit}<span class="k-num-unit" aria-hidden="true">{unit}</span>{/if}
 </span>

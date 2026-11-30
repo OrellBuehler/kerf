@@ -53,7 +53,7 @@
 </script>
 
 <div style="flex:1;min-height:0;background:var(--surface-panel);display:flex;flex-direction:column;overflow:hidden">
-	<ScrollArea padding="4px 14px 12px">
+	<ScrollArea padding="4px var(--panel-pad) var(--panel-pad)">
 		<SectionHead label="This cut" />
 		<div style="display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--text-secondary)">
 			<span style="color:var(--text-muted)">Length</span>
@@ -100,7 +100,7 @@
 	</ScrollArea>
 
 	<div
-		style="flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:var(--line-width) solid var(--border-default)"
+		style="flex:none;display:flex;align-items:center;gap:10px;padding:10px var(--panel-pad);border-top:var(--line-width) solid var(--border-default)"
 	>
 		{#if rendering}
 			<div style="flex:1;display:flex;align-items:center;gap:10px;min-width:0">

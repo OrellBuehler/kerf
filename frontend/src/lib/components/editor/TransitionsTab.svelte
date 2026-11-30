@@ -9,6 +9,7 @@
 	import { attempt } from '#lib/ops';
 	import type { TransitionKind } from '#lib/types';
 	import NumberField from './NumberField.svelte';
+	import SectionHead from './SectionHead.svelte';
 
 	const clip = $derived(editor.selectedClip);
 	const current = $derived(clip?.transition_in ?? null);
@@ -27,7 +28,7 @@
 	}
 </script>
 
-<div style="flex:1;min-height:0;overflow-y:auto;padding:12px">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:var(--panel-pad)">
 	{#if reason}
 		<div style="margin-bottom:14px"><Hint>{reason}</Hint></div>
 	{:else}
@@ -74,7 +75,7 @@
 	</div>
 
 	{#each TRANSITION_GROUPS as g (g.label)}
-		<div class="k-overline" style="margin:14px 0 4px">{g.label}</div>
+		<SectionHead label={g.label} />
 		<div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">{g.hint}</div>
 		<div style="display:flex;gap:5px;flex-wrap:wrap">
 			{#each g.options as o (o.id)}

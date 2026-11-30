@@ -356,7 +356,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
-		padding: 9px 10px 8px;
+		padding: 9px var(--panel-pad) 8px;
 		background: var(--surface-panel);
 		border-bottom: var(--line-width) solid var(--border-subtle);
 		container-type: inline-size;
@@ -417,7 +417,7 @@
 		display: inline-flex;
 	}
 	.library {
-		padding: 10px 10px 4px;
+		padding: 10px var(--panel-pad) 4px;
 	}
 	.grid {
 		display: grid;
@@ -432,7 +432,7 @@
 		color: var(--text-muted);
 	}
 	.side {
-		padding: 0 10px 14px;
+		padding: 0 var(--panel-pad) 14px;
 	}
 	.env {
 		padding: 5px 7px;
@@ -459,7 +459,7 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		padding: 8px 10px;
+		padding: 8px var(--panel-pad);
 		background: var(--surface-raised);
 		border-top: var(--line-width) solid var(--border-default);
 	}
@@ -493,7 +493,7 @@
 	.quiet {
 		flex: none;
 		margin: 0;
-		padding: 0 10px 8px;
+		padding: 0 var(--panel-pad) 8px;
 		background: var(--surface-raised);
 		font-size: var(--text-xs);
 		line-height: 1.45;

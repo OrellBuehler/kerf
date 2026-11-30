@@ -430,7 +430,7 @@
 		<!-- Find and order, as a file manager does: part of a name, what kind of media, a property, a range of dates. -->
 		<div
 			data-testid="bin-toolbar"
-			style="flex:none;display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:var(--line-width) solid var(--border-subtle)"
+			style="flex:none;display:flex;align-items:center;gap:6px;padding:6px var(--panel-pad);border-bottom:var(--line-width) solid var(--border-subtle)"
 		>
 			<div class="k-field" style="{FIELD};flex:1;min-width:0">
 				<Icon n="search" s={12} color="var(--text-muted)" />
@@ -472,7 +472,7 @@
 		{#if dateOpen || dated}
 			<div
 				data-testid="bin-date-range"
-				style="flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px;border-bottom:var(--line-width) solid var(--border-subtle);font-size:12px;color:var(--text-muted)"
+				style="flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px var(--panel-pad);border-bottom:var(--line-width) solid var(--border-subtle);font-size:12px;color:var(--text-muted)"
 			>
 				<span>From</span>
 				<div class="k-field" style="{FIELD};flex:1 1 104px;min-width:0">
@@ -512,7 +512,7 @@
 		<!-- The filters in force: every one must hold. The tag button and the filter button add them; each is taken off here. -->
 		<div
 			data-testid="tag-filter-bar"
-			style="flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px;border-bottom:var(--line-width) solid var(--border-subtle)"
+			style="flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px var(--panel-pad);border-bottom:var(--line-width) solid var(--border-subtle)"
 		>
 			{#each ui.tagFilter as term (termKey(term))}
 				<span
@@ -560,7 +560,7 @@
 				}}>Clear</Btn>
 		</div>
 	{/if}
-	<div style="flex:1;overflow-y:auto;padding:12px">
+	<div style="flex:1;overflow-y:auto;padding:var(--panel-pad)">
 		{#if !loaded}
 			{#if editor.importing}
 				<!-- import in flight -->

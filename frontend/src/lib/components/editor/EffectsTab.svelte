@@ -8,6 +8,7 @@
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Chip from './Chip.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import Tile from './Tile.svelte';
 	import Hint from './Hint.svelte';
 	import { editor } from '#lib/state.svelte';
@@ -127,17 +128,12 @@
 	}
 </script>
 
-{#snippet head(label: string)}
-	<div class="k-overline" style="margin:14px 0 7px">{label}</div>
-{/snippet}
-
-<div style="flex:1;min-height:0;overflow-y:auto;padding:12px">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:var(--panel-pad)">
 	{#if reason}
 		<div style="margin-bottom:14px"><Hint>{reason}</Hint></div>
 	{/if}
 
-	<div style="display:flex;align-items:center;gap:8px;margin:0 0 7px">
-		<span class="k-overline" style="flex:1">Color looks</span>
+	<SectionHead label="Color looks">
 		<Btn
 			variant="ghost"
 			size="sm"
@@ -149,7 +145,7 @@
 					: 'The color is neutral already (Reset leaves curves, wheels, the LUT and the effects as they are)')}
 			onclick={() => void resetLooks()}>Reset</Btn
 		>
-	</div>
+	</SectionHead>
 	{#if scopeLine}
 		<div data-look-scope style="font:var(--type-caption);color:var(--text-muted);margin:-3px 0 8px">{scopeLine}</div>
 	{/if}
@@ -212,7 +208,7 @@
 		>
 	</div>
 
-	{@render head('Video effects')}
+	<SectionHead label="Video effects" />
 	<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px">
 		{#each VIDEO_EFFECT_PRESETS as p (p.key)}
 			<Tile disabled={off} pending={hold} title={reason ?? (many ? `${p.hint} — on each of the ${targets.length} clips` : p.hint)} onclick={() => addEffect(p)}>
@@ -222,7 +218,7 @@
 	</div>
 
 	{#if primary}
-		{@render head(`${many ? `On ${editor.assetName(primary.asset_id)}` : 'On this clip'} · ${effects.length}`)}
+		<SectionHead label={`${many ? `On ${editor.assetName(primary.asset_id)}` : 'On this clip'} · ${effects.length}`} />
 		{#if effects.length === 0}
 			<div style="font-size:12px;color:var(--text-muted);line-height:1.4">No effects yet.</div>
 		{/if}

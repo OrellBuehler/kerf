@@ -165,7 +165,7 @@ describe('the kind picker', () => {
 		expect(kindOptions(WORDS_FROM).map((o) => o.label)).toEqual(['Wave', 'Parade', 'Vector', 'Histogram']);
 		expect(kindLook(427)).toBe('full');
 		expect(kindLook(FULL_LABELS_FROM)).toBe('full');
-		expect(kindLook(300)).toBe('words');
+		expect(kindLook(320)).toBe('words');
 		expect(kindLook(WORDS_FROM)).toBe('words');
 		expect(kindLook(WORDS_FROM - 1)).toBe('icons');
 		expect(kindLook(240)).toBe('icons');

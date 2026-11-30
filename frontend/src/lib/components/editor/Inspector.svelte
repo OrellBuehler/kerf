@@ -10,6 +10,7 @@
 	import CheckRow from './CheckRow.svelte';
 	import SliderRow from './SliderRow.svelte';
 	import NumberField from './NumberField.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import GradeSections from './GradeSections.svelte';
 	import SpeedRamp from './SpeedRamp.svelte';
 	import StabilizeSection from './StabilizeSection.svelte';
@@ -871,7 +872,7 @@
 {#snippet readRow(label: string, value: string)}
 	<div style={ROW_GRID}>
 		<span style="font-size:12px;color:var(--text-secondary);white-space:nowrap">{label}</span>
-		<span data-selectable style="grid-column:2 / 4;justify-self:end;white-space:nowrap;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary)">{value}</span>
+		<span data-selectable style="grid-column:2 / 5;justify-self:end;padding-right:8px;white-space:nowrap;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary)">{value}</span>
 	</div>
 {/snippet}
 
@@ -1497,7 +1498,7 @@
 			{@render readRow('Start', timeDisplay.fmt(clip.timeline_start))}
 			{@render readRow('Duration', timeDisplay.fmt(clipDuration(clip)))}
 
-			<div class="k-overline" style="margin:12px 0 4px">Trim source</div>
+			<SectionHead label="Trim source" />
 			{@render timeRow('In', clip.source_in, sourceFps, (v, at) => {
 				const c = clipOf(at);
 				if (c) void run(() => trimChecked(c.id, v, undefined));
@@ -1755,8 +1756,7 @@
 				{@render rangeRow('Right', tf.crop_right, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_right }, (v, at) => setTf({ crop_right: v }, at), undefined, liveTf((v) => ({ crop_right: v })))}
 				{@render rangeRow('Top', tf.crop_top, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_top }, (v, at) => setTf({ crop_top: v }, at), undefined, liveTf((v) => ({ crop_top: v })))}
 				{@render rangeRow('Bottom', tf.crop_bottom, { min: 0, max: 0.9, step: 0.01, neutral: DEFAULT_TRANSFORM.crop_bottom }, (v, at) => setTf({ crop_bottom: v }, at), undefined, liveTf((v) => ({ crop_bottom: v })))}
-				<div style="display:flex;align-items:center;gap:8px;margin:8px 0 2px">
-					<span class="k-overline" style="flex:1">Crop motion</span>
+				<SectionHead label="Crop motion">
 					<Btn
 						size="sm"
 						pending={editor.locked}
@@ -1766,7 +1766,7 @@
 							run(() => editor.setPropertyTracks(clip.id, CROP_PROPERTIES.filter((p) => isKeyed(clip, p)).map((prop) => ({ prop, keys: [] }))))}
 						>Clear keys</Btn
 					>
-				</div>
+				</SectionHead>
 				<div style="font:var(--type-caption);color:var(--text-muted);margin:0 0 4px">
 					A push-in or a pan inside the picture (and inside the crop above). It is always keyed: a change keys it at the playhead.
 				</div>
@@ -1776,8 +1776,7 @@
 				</InspectorSection>
 	{:else if id === 'color'}
 				<InspectorSection title="Color" summary={colorSummary(clip, col)}>
-				<div data-look-actions style="display:flex;align-items:center;gap:6px;margin:2px 0 6px">
-					<span class="k-overline" style="flex:1">Look</span>
+				<SectionHead label="Look" data-look-actions>
 					<Btn size="sm" icon="palette" title={settings.tip('Copy look', 'edit.copyLook', 'This clip’s color, grade and video effects, to paste onto other clips')} onclick={() => copyLook(clip.id)}
 						>Copy look</Btn
 					>
@@ -1789,7 +1788,7 @@
 						title={lookPaste.reason ?? settings.tip(lookPaste.label, 'edit.pasteLook', 'The copied color, grade and video effects, as one change')}
 						onclick={() => void pasteLook()}>{lookPaste.label}</Btn
 					>
-				</div>
+				</SectionHead>
 				{@render rangeRow('Brightness', col.brightness, { min: -1, max: 1, step: 0.05, neutral: DEFAULT_COLOR.brightness }, (v, at) => setCol({ brightness: v }, at), 'brightness', liveCol((v) => ({ brightness: v })))}
 				{@render rangeRow('Contrast', col.contrast, { min: 0, max: 4, step: 0.05, neutral: DEFAULT_COLOR.contrast }, (v, at) => setCol({ contrast: v }, at), 'contrast', liveCol((v) => ({ contrast: v })))}
 				{@render rangeRow('Saturation', col.saturation, { min: 0, max: 3, step: 0.05, neutral: DEFAULT_COLOR.saturation }, (v, at) => setCol({ saturation: v }, at), 'saturation', liveCol((v) => ({ saturation: v })))}
@@ -2027,7 +2026,7 @@
 		bind:this={scroller}
 		onscroll={() => scroller && inspectorMemory.setScroll(workspace.shown, subject, scroller.scrollTop)}
 		inert={editor.previewingStaged}
-		style="flex:1;overflow-y:auto;padding:12px"
+		style="flex:1;overflow-y:auto;padding:var(--panel-pad)"
 	>
 		<!-- A wide Inspector (a window of its own, a workspace that gives it room) keeps its form at a readable width
 		     instead of drawing a label at one edge and its value at the other. -->

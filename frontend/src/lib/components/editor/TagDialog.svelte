@@ -7,6 +7,7 @@
 	import { untrack } from 'svelte';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import CheckRow from './CheckRow.svelte';
 	import TagChip from './TagChip.svelte';
 	import TagInput from './TagInput.svelte';
@@ -126,7 +127,7 @@
 
 		{#if tally.length > 0}
 			<section aria-label="Tags already on {targets.length === 1 ? 'the asset' : 'the assets'}" data-testid="tag-existing">
-				<div class="k-overline" style="margin-bottom:6px">On {targets.length === 1 ? 'this asset' : `these ${targets.length} assets`}</div>
+				<SectionHead label="On {targets.length === 1 ? 'this asset' : `these ${targets.length} assets`}" />
 				<div style="display:flex;flex-wrap:wrap;gap:6px">
 					{#each tally as t (JSON.stringify(t.tag))}
 						<TagChip
@@ -142,7 +143,7 @@
 		{/if}
 
 		<section aria-label="Add tags">
-			<div class="k-overline" style="margin-bottom:6px">Add</div>
+			<SectionHead label="Add" />
 			{#if added.length > 0}
 				<div data-testid="tag-pending" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
 					{#each added as tag (JSON.stringify(tag))}

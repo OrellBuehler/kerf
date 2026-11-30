@@ -12,6 +12,7 @@
 	import ChoiceChips from './ChoiceChips.svelte';
 	import SliderRow from './SliderRow.svelte';
 	import NumberField from './NumberField.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { listMotionPresets } from '#lib/api';
@@ -49,7 +50,7 @@
 	const what = $derived(targets.length === 1 ? 'the selected clip' : `the ${targets.length} selected clips`);
 </script>
 
-<div style="flex:1;min-height:0;overflow-y:auto;padding:12px">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:var(--panel-pad)">
 	{#if reason}
 		<div style="margin-bottom:14px"><Hint>{reason}</Hint></div>
 	{:else}
@@ -58,7 +59,7 @@
 		</div>
 	{/if}
 
-	<div class="k-overline" style="margin:0 0 7px">How</div>
+	<SectionHead label="How" />
 	<!-- One field under another, its label above it: the tab is a 240-300 px column beside a 40 px rail, and a label
 	     column beside the controls left the Strength slider 36-96 px of track (and wrapped Replace at the narrowest). -->
 	<div class="field">
@@ -99,7 +100,7 @@
 	</div>
 
 	{#each MOTION_GROUPS as g (g.kind)}
-		<div class="k-overline" style="margin:16px 0 3px">{g.label}</div>
+		<SectionHead label={g.label} />
 		<div style="font-size:12px;color:var(--text-muted);margin-bottom:7px">{g.hint}</div>
 		<div
 			role="group"
@@ -121,7 +122,7 @@
 		</div>
 	{/each}
 
-	<div class="k-overline" style="margin:16px 0 3px">Behaviours</div>
+	<SectionHead label="Behaviours" />
 	<div style="font-size:12px;color:var(--text-muted);margin-bottom:7px">
 		Motion that goes on all clip long, on top of its pose and keys
 	</div>

@@ -398,8 +398,8 @@
 	const options = $derived(kindOptions(panelWidth));
 	const look = $derived(kindLook(panelWidth));
 	const stop = $derived(tabStop(SCOPE_KINDS.map((k) => ({ checked: k.id === kind, enabled: true }))));
-	/** The legend's pieces that fit its line (the plot's width less the panel's padding). */
-	const legendLine = $derived(fitLegend(legend, panelWidth - 16));
+	/** The legend's pieces that fit its line (the plot's width: the panel's inside its inset). */
+	const legendLine = $derived(fitLegend(legend, box.w));
 	const full = $derived(SCOPE_KINDS.find((k) => k.id === kind)?.label ?? '');
 </script>
 
@@ -460,7 +460,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-		padding: 8px;
+		padding: var(--panel-pad);
 		box-sizing: border-box;
 		overflow: hidden;
 		background: var(--surface-panel);

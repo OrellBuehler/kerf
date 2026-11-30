@@ -7,6 +7,7 @@
 	// `.k-head` in `styles/controls.css`. `data-section-head` marks the label, for code that looks a section up by its
 	// heading (`history-ui.ts`).
 	import type { Snippet } from 'svelte';
+	import Icon from './Icon.svelte';
 	import { tip, type TipInput } from '#lib/tip';
 
 	let {
@@ -16,7 +17,9 @@
 		as = 'div',
 		id = undefined,
 		title = undefined,
-		children = undefined
+		icon = undefined,
+		children = undefined,
+		...rest
 	}: {
 		label: string;
 		rule?: boolean;
@@ -28,12 +31,17 @@
 		id?: string;
 		/** A tooltip on the label. */
 		title?: TipInput;
+		/** An icon before the label, in its ink (a search result names the Settings section it is from with the rail's icon). */
+		icon?: string;
 		/** What the heading carries at its end. */
 		children?: Snippet;
+		/** `data-*` hooks for the heading's row. */
+		[key: `data-${string}`]: unknown;
 	} = $props();
 </script>
 
-<svelte:element this={as} class="k-head" data-rule={rule ? '' : undefined}>
+<svelte:element this={as} class="k-head" data-rule={rule ? '' : undefined} {...rest}>
+	{#if icon}<Icon n={icon} s={12} color="var(--text-muted)" />{/if}
 	<svelte:element this={level ? `h${level}` : 'span'} class="k-head-label" {id} data-section-head use:tip={title}
 		>{label}</svelte:element
 	>

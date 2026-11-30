@@ -7,6 +7,7 @@
 	import { untrack } from 'svelte';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Chip from './Chip.svelte';
 	import CheckRow from './CheckRow.svelte';
@@ -301,12 +302,11 @@
 			{/each}
 
 			<div role="group" aria-label="Sections" style="display:flex;flex-direction:column;gap:6px">
-				<div style="display:flex;align-items:baseline;gap:8px">
-					<span class="k-overline" style="flex:1">Sections</span>
+				<SectionHead label="Sections">
 					<span data-testid="compose-length" style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)">
 						{length.bars} {length.bars === 1 ? 'bar' : 'bars'}{#if length.seconds !== null}&nbsp;·&nbsp;{fmtLength(length.seconds)}{/if}
 					</span>
-				</div>
+				</SectionHead>
 				<div style="{GRID};{labelCss}">
 					<span>Start</span>
 					<span>Kind</span>

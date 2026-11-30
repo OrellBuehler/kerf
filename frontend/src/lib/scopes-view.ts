@@ -27,9 +27,11 @@ export const SCOPE_KINDS: readonly ScopeKindInfo[] = [
 ];
 
 /** The panel width from which the four chips fit one row with their full names, px; from `WORDS_FROM` with the short
- *  ones (still words); below it the picker is four icon buttons and the name of the one that is on. */
-export const FULL_LABELS_FROM = 376;
-export const WORDS_FROM = 288;
+ *  ones (still words); below it the picker is four icon buttons and the name of the one that is on. Measured with the
+ *  kit's 28 px chips inside the panel's inset (`--panel-pad`, 12) in the widest of the theme typefaces (Inter: 389 and
+ *  299; Geist 383 and 296). */
+export const FULL_LABELS_FROM = 390;
+export const WORDS_FROM = 300;
 
 export type KindLook = 'full' | 'words' | 'icons';
 

@@ -3,12 +3,12 @@
 	// how tall controls and bars are, and the typefaces. Every change goes to the editor's session and is on the page at once.
 	import ChoiceChips from './ChoiceChips.svelte';
 	import Icon from './Icon.svelte';
+	import SectionHead from './SectionHead.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import { settings } from '#lib/settings.svelte';
 	import { DENSITIES, SHAPE_GROUPS, SHAPE_TOKENS, THUMB_STYLES, shapeText } from '#lib/theme';
 	import { MONO_FONTS, UI_FONTS } from '#lib/theme-fonts';
 	import { shapeChanged, shapeDefault } from '#lib/theme-session';
-	import { OVERLINE } from '#lib/settings-ui';
 	import { tip } from '#lib/tip';
 
 	const themes = settings.themes;
@@ -22,7 +22,7 @@
 {#if draft}
 	{#each SHAPE_GROUPS as group (group.id)}
 		<div data-shape-group={group.id} style="padding:12px 0 6px">
-			<div style={OVERLINE}>{group.label}</div>
+			<SectionHead label={group.label} />
 			<div style="margin-top:6px;display:flex;flex-direction:column;gap:2px">
 				{#each SHAPE_TOKENS.filter((t) => t.group === group.id) as t (t.name)}
 					<div style="display:grid;grid-template-columns:132px minmax(0,1fr) 48px 24px;align-items:center;gap:8px;min-height:28px;font-size:12px;color:var(--text-secondary)">
@@ -77,7 +77,7 @@
 	{/each}
 
 	<div data-shape-group="density" style="padding:12px 0 6px">
-		<div style={OVERLINE}>Spacing</div>
+		<SectionHead label="Spacing" />
 		<div style="margin-top:6px;display:grid;grid-template-columns:132px minmax(0,1fr) 24px;align-items:center;gap:8px;min-height:30px;font-size:12px;color:var(--text-secondary)">
 			<span>Density</span>
 			<ChoiceChips
@@ -101,7 +101,7 @@
 	</div>
 
 	<div data-shape-group="type" style="padding:12px 0 6px">
-		<div style={OVERLINE}>Typefaces</div>
+		<SectionHead label="Typefaces" />
 		<div style="margin-top:6px;display:flex;flex-direction:column;gap:6px">
 			{#each [{ field: 'font-ui' as const, label: 'Interface', list: UI_FONTS }, { field: 'font-mono' as const, label: 'Numbers and timecode', list: MONO_FONTS }] as row (row.field)}
 				<div style="display:grid;grid-template-columns:132px minmax(0,1fr) 24px;align-items:center;gap:8px;min-height:30px;font-size:12px;color:var(--text-secondary)">
