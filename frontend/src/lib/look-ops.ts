@@ -3,13 +3,16 @@
 // through `editor.applyEdits`, onto every clip of the selection it fits (pictures for a look, clips with sound for audio
 // effects), refused in words before anything is asked when it is more than one change can carry (`planTooBig`). Every way
 // in that writes says first when the proposal is on screen (`holdForPreview`) and reports a refusal through `report`, as
-// every edit does; a copy only reads, and works on the proposal's clips too.
+// every edit does; a copy only reads, and works on the proposal's clips too. A look's LUT file goes on in the same
+// revision; when the batch refuses the file, the look goes on without it and says which file and why (`withoutLut`).
 
 import { editor } from './state.svelte';
 import { ui } from './editor-ui.svelte';
 import { settings } from './settings.svelte';
 import { toast } from './notifications.svelte';
-import { holdForPreview, report } from './ops';
+import { inspectLut } from './api';
+import { lutProblem, type LutProblem } from './lut-problem';
+import { errorMessage, holdForPreview, report } from './ops';
 import { undoAction } from './undo-guard';
 import { playheadInside } from './playhead-park';
 import { colorAnimated } from './channels';
@@ -63,27 +66,32 @@ function lookSource(clipId?: string): Clip | undefined {
 const name = (clip: Clip) => editor.assetName(clip.asset_id);
 const clipsWord = (n: number) => (n === 1 ? '1 clip' : `${n} clips`);
 
-/** What a run says when it is over: the sentence for what went on (`wrote`, with an Undo; none for a library chip, which
- *  says nothing when it simply works), and the look it put on, whose LUT may have been left. */
+/** What a run says when it is over: the sentence for what went on (`wrote`, given how many clips changed, with an Undo;
+ *  none for a library chip, which says nothing when it simply works), and the look it puts on with the clips it was
+ *  planned for, whose LUT file may turn out to be one that cannot be used (`withoutLut`). */
 interface Said {
-	wrote?: string;
+	wrote?: (changed: number) => string;
 	/** Say nothing when all went on (a chip, which shows what it did by being lit); `wrote` is then only for the LUT. */
 	quiet?: boolean;
 	look?: Look;
 	targets?: readonly Clip[];
+	/** Why the look's LUT file cannot be used, once the plan is the look without it. */
+	lutProblem?: LutProblem;
 }
 
 /** Write a plan as one revision named `label`, and say what it did: what went on (with an Undo), or — instead of that, not
- *  on top of it — that a LUT was left off, naming the file; and that a clip's colour keys outrank the look's numbers.
- *  More than one change can carry is refused in words first; nothing to write writes nothing. Resolves whether anything
- *  was written. */
+ *  on top of it — that the look's LUT was left off, naming the file and why; and that a clip's colour keys outrank the
+ *  look's numbers. More than one change can carry is refused in words first; nothing to write writes nothing. A batch
+ *  refused because of the look's LUT file is run again without it (`withoutLut`). Resolves whether anything was
+ *  written. */
 async function runPlan(plan: LookPlan, label: string, said: Said = {}): Promise<boolean> {
 	const tooBig = planTooBig(plan);
 	if (tooBig) {
 		toast.info(tooBig);
 		return false;
 	}
-	const lut = said.look ? lutNotice(plan, said.look, said.targets ?? [], said.wrote ?? 'The look went on') : null;
+	const wrote = said.wrote?.(plan.changed.length);
+	const lut = said.look && said.lutProblem ? lutNotice(plan, said.look, said.targets ?? [], wrote ?? 'The look went on', said.lutProblem) : null;
 	if (plan.edits.length === 0) {
 		if (lut) toast.warning(lut.text, { description: lut.description });
 		return false;
@@ -91,6 +99,8 @@ async function runPlan(plan: LookPlan, label: string, said: Said = {}): Promise<
 	try {
 		await editor.applyEdits(plan.edits, lookLabel(label, plan.changed.length));
 	} catch (e) {
+		const without = await withoutLut(plan, said);
+		if (without) return runPlan(without.plan, label, { ...said, targets: without.targets, lutProblem: without.problem });
 		report(e);
 		return false;
 	}
@@ -98,13 +108,30 @@ async function runPlan(plan: LookPlan, label: string, said: Said = {}): Promise<
 	const changed = plan.changed.map(clipById).filter((c): c is Clip => !!c);
 	ui.noteLookOffPlayhead(changed.some((c) => playheadInside(c, ui.time)) ? [] : changed.map((c) => c.id));
 	if (lut) toast.warning(lut.text, { description: lut.description, action: undoAction() });
-	else if (said.wrote && !said.quiet) toast(said.wrote, { action: undoAction() });
+	else if (wrote && !said.quiet) toast(wrote, { action: undoAction() });
 	if (plan.keyed.length) {
 		toast.info(`${plan.keyed.length === 1 ? 'One clip keeps its' : `${clipsWord(plan.keyed.length)} keep their`} color keyframes`, {
 			description: 'A keyed number follows its keys, not the look: clear them in the Inspector’s Color section to use the look’s.'
 		});
 	}
 	return true;
+}
+
+/** When a batch that put its look's LUT file on clips was refused, whether that file is why: asked of the file itself
+ *  (`inspectLut`, the one read past the batch's own, and only after a refusal — the batch refuses a file that cannot be
+ *  used before anything is written, and its words name an op, not the look). If it is, the look without its LUT, which
+ *  the clips that lack it go without (an honest part of the look, said, rather than none of it), planned on the clips
+ *  as the cut has them now (an edit may have landed during the two round trips; a clip that is gone is dropped), and
+ *  what is wrong with the file; else null, and the refusal is the batch's to say. */
+async function withoutLut(plan: LookPlan, said: Said): Promise<{ plan: LookPlan; targets: Clip[]; problem: LutProblem } | null> {
+	if (!plan.lutFile || !said.look || said.lutProblem) return null;
+	try {
+		await inspectLut(plan.lutFile);
+		return null;
+	} catch (e) {
+		const targets = (said.targets ?? []).map((c) => clipById(c.id)).filter((c): c is Clip => !!c);
+		return { plan: planLook(said.look, targets, { lut: false }), targets, problem: lutProblem(errorMessage(e)) };
+	}
 }
 
 /** A copied or saved look keeps the clip's static colour numbers: its colour keys are animation, which Copy keyframes
@@ -155,7 +182,7 @@ export function copyLook(clipId?: string): void {
 	else toast(text);
 }
 
-/** **Paste look**: the copied look onto every picture selected, as one revision. */
+/** **Paste look**: the copied look onto every picture selected — its LUT file too — as one revision. */
 export async function pasteLook(): Promise<void> {
 	if (holdForPreview()) return;
 	const look = ui.lookClipboard;
@@ -169,11 +196,11 @@ export async function pasteLook(): Promise<void> {
 		return;
 	}
 	const plan = planLook(look, targets);
-	if (plan.edits.length === 0 && plan.lutLeft.length === 0) {
+	if (plan.edits.length === 0) {
 		toast.info(targets.length > 1 ? 'They have this look already' : 'This clip has this look already');
 		return;
 	}
-	await runPlan(plan, 'Paste look', { wrote: `Pasted the look onto ${clipsWord(plan.changed.length)}`, look, targets });
+	await runPlan(plan, 'Paste look', { wrote: (n) => `Pasted the look onto ${clipsWord(n)}`, look, targets });
 }
 
 /** **Copy audio effects** of a clip (the one named, else the selected one that plays sound). */
@@ -201,7 +228,7 @@ export async function pasteAudioEffects(): Promise<void> {
 		toast.info(soundSelection().length === 0 ? 'Select the clips to paste the effects onto' : 'They have these effects already');
 		return;
 	}
-	await runPlan(plan, 'Paste audio effects', { wrote: `Pasted the audio effects onto ${clipsWord(plan.changed.length)}` });
+	await runPlan(plan, 'Paste audio effects', { wrote: (n) => `Pasted the audio effects onto ${clipsWord(n)}` });
 }
 
 /** The clip menu's look rows for the clip right-clicked (`look-menu.ts`): the menu acts on the selection, which the
@@ -281,17 +308,17 @@ export function deleteLook(id: string): void {
 	});
 }
 
-/** A saved look onto every picture selected: its colour, grade and effects, as one revision. */
+/** A saved look onto every picture selected: its colour, grade (its LUT file too, kept by path: when the file is gone
+ *  the look goes on without it and names it) and effects, as one revision. */
 export async function applyUserLook(id: string): Promise<void> {
 	if (holdForPreview()) return;
 	const saved = settings.looks.find((l) => l.id === id);
 	if (!saved) return;
 	const targets = lookSelection();
-	const plan = planLook(saved.look, targets);
-	await runPlan(plan, `Look ${saved.name}`, {
+	await runPlan(planLook(saved.look, targets), `Look ${saved.name}`, {
 		look: saved.look,
 		targets,
-		wrote: `${saved.name} went on ${clipsWord(plan.changed.length)}`,
+		wrote: (n) => `${saved.name} went on ${clipsWord(n)}`,
 		quiet: true
 	});
 }

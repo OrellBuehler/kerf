@@ -138,6 +138,9 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   time, checked between ops, past it the batch is refused whole; the arguments are the MCP tool's, which differ from the
   same-named GUI command's (`set_delivery_format` without `fps` keeps the rate); text a user typed that starts with `$` goes in
   as `$$…` (`literal()`); answers `{timeline, results, applied, label?}`; nothing is emitted (`apply_edits { ops, label?, dryRun? }`).
+  A `set_grade` op's LUT file is read before `lock_user` (`batch::read_luts` with `read_lut` = `inspect_lut`, the GUI `set_grade`'s check),
+  once a file, **every** path named (the GUI `set_grade` skips an unchanged one; a batch caller leaves such a path out); a failing one refuses the batch before anything is written; under the lock the path is only stored; not lock time
+  (`A `set_grade` op's LUT file is read before the`).
 - `compose_music` checks and aligns under the lock (rehearsing placement so a refused start fails before the
   render), renders lock-free, lands via `place_music` with the request's own `track_id` / `at` /
   `replace_clip_id`; a refused placement stores nothing (`rehearsing the placement too`).

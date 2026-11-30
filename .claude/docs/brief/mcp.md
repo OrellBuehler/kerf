@@ -176,7 +176,8 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
 
 ## Look and animation tools
 
-- `set_grade`: omitted parts kept; a new LUT is read and checked (absolute, local, regular file, no URL) before the lock;
+- `set_grade`: omitted parts kept; a new LUT is read and checked (absolute, local, regular file, no URL) before the lock by
+  `KerfMcp::lut_file`, the one check of a client's LUT (`apply_edits` makes it too);
   nested args are MCP-only mirrors with `deny_unknown_fields` while the persisted model stays lenient (`Grading over MCP`).
 - `set_blend_mode`: audio-track clip refused; unknown mode is `invalid_params` listing the modes; description must keep the
   opacity / mask / key / fades, letterbox and cost notes (`Blend modes over MCP`).
@@ -332,13 +333,19 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
 ## Batches (`mcp/batch.rs`)
 
 - `apply_edits` is **one** revision via `Project::batch`, all or nothing; a tool must be in `BATCHABLE` (quick cut-only
-  edits; `set_grade` without `lut_path`); at most 200 ops; each op checked before the lock; `EditOp` denies unknown fields
-  (`at most 200 ops`).
+  edits); at most 200 ops; each op checked before the lock; `EditOp` denies unknown fields (`at most 200 ops`).
+- A `set_grade` op's LUT file is read **before the lock** (`read_luts`, in the `blocking` step before `lock_agent_edit`), each distinct
+  path once, with `KerfMcp::lut_file` — no file an agent's `set_grade` could not read; the op's path is rewritten to the checked one; a
+  failing file refuses the batch as `op K (set_grade): ` + set_grade's words; a `"$K…"` reference as `lut_path` is refused by `check`;
+  under the lock the op only stores the path and `run_ops` refuses one `read_luts` did not answer. Not lock time, not reference bytes
+  (`A `set_grade` op's LUT file is read before the lock`).
 - Every batchable tool is `edit(|p| Self::<tool>_op(p, params))`: a new one must follow that shape so `ripple` / `link` and
   refusals are the tool's own (`every batchable tool is`).
 - A dry run keeps nothing and emits no `project-changed` (`is replaced by that value of op K's`).
-- The GUI's `apply_edits` Tauri command calls the same `check` / `run_ops` as the user (live, never staged, up to `MAX_USER_OPS`
-  and `USER_DEADLINE`); keep them free of agent-only logic (`runs the same ops through`).
+- The GUI's `apply_edits` Tauri command calls the same `check` / `read_luts` / `run_ops` as the user (live, never staged, up to
+  `MAX_USER_OPS` and `USER_DEADLINE`; its LUT check is the GUI `set_grade`'s, `inspect_lut`, made of every path named); keep them
+  free of agent-only logic
+  (`runs the same ops through`).
 - `run_ops` takes a deadline, checked between ops (the agent's `AGENT_DEADLINE` 10 s, the GUI's 4 s): past it the batch is refused
   whole and rolled back. The tool is `async` over `blocking()`. References copy at most `MAX_REFERENCE_BYTES` per batch, digits
   only after `$`; a `label` is cut at `MAX_LABEL_CHARS`; a user's text starting with `$` is sent as `$$…` (`MAX_REFERENCE_BYTES`).

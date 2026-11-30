@@ -5,9 +5,15 @@
 //! (`*_op`), so `ripple` and `link` mean what they mean on the tool. The ops run in order inside
 //! [`Project::batch`]; a string `"$2.right.id"` in an op's arguments is op 2's answer at that path.
 //!
-//! The GUI's `apply_edits` command (`commands::editing`) runs the same ops through [`check`] and
-//! [`run_ops`], as the user: they land live as one revision, never staged.
+//! The GUI's `apply_edits` command (`commands::editing`) runs the same ops through [`check`],
+//! [`read_luts`] and [`run_ops`], as the user: they land live as one revision, never staged.
+//!
+//! A `set_grade` op may name a LUT file: [`read_luts`] reads and checks each file once, before the
+//! project is locked, with the check the caller's own `set_grade` makes; under the lock the op stores
+//! the checked path and reads nothing, and [`run_ops`] sets no LUT path that was not read that way.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use kerf_core::{Batch, Project};
@@ -34,7 +40,8 @@ pub(crate) const USER_DEADLINE: Duration = Duration::from_secs(4);
 /// 200 edits of a cut of thousands of clips can take as long as that; past it the batch is refused whole.
 const AGENT_DEADLINE: Duration = Duration::from_secs(10);
 
-/// The most bytes of earlier answers one batch may copy into later ops through `"$K.path"`.
+/// The most bytes of earlier answers one batch may copy into later ops through `"$K.path"`. A LUT file's bytes are not
+/// among them: [`read_luts`] reads the file before the lock and only its path goes into an op or an answer.
 const MAX_REFERENCE_BYTES: usize = 1 << 20;
 
 /// The longest name a batch's revision keeps, in characters; longer is cut short with `…`.
@@ -47,7 +54,8 @@ pub struct ApplyEditsParams {
     /// A string of the form `"$K.path"` anywhere in `args` is replaced by the value at `path` in op
     /// K's answer (K counts from 0 and must be an earlier op; path segments are object keys or array
     /// indices): `"$0.right.id"` is the right half of a split_at at op 0, `"$1.0.id"` the first clip a
-    /// move_clips at op 1 returned. Write `"$$…"` for a literal string starting with `$`.
+    /// move_clips at op 1 returned. Write `"$$…"` for a literal string starting with `$`. A set_grade
+    /// lut_path is read before the ops run, so it is written out, never a reference.
     pub ops: Vec<EditOp>,
     /// Run the edits and report what they would change (the per-op answers, the timeline after and
     /// a diff against the cut now), keeping nothing. Default false.
@@ -65,7 +73,7 @@ pub struct EditOp {
     /// split_remove_clips, split_all_tracks, lift_range, extract_range, ripple_delete_gap, remove, remove_clips, duplicate_clips, concatenate, remove_silence, snap_to_beats,
     /// add_track, remove_track, extract_audio, add_asset_audio, detach_audio, detach_audio_clips,
     /// reattach_audio, reattach_audio_clips, link_clips, unlink_clips, set_volume, set_fade, set_speed,
-    /// set_speed_ramp, set_transform, set_transform_at, set_color, set_grade (without a lut_path), set_transition,
+    /// set_speed_ramp, set_transform, set_transform_at, set_color, set_grade, set_transition,
     /// set_video_effects, set_audio_effects, set_mask, set_blend_mode, set_clip_enabled, set_keyframes, add_keyframe,
     /// set_keyframe_easing, set_property_keyframes, set_property_tracks, copy_keyframes, apply_motion_preset,
     /// set_behaviors, bake_behaviors, clear_keyframes,
@@ -197,7 +205,8 @@ fn op<P: DeserializeOwned>(
     body(project, params)
 }
 
-/// set_grade without a LUT file: reading one is the tool's own, before its lock (`check`).
+/// set_grade as the tool runs it under its lock. Its LUT file, if it names one, was read and checked before the batch
+/// took the project ([`read_luts`], held to that by [`run_ops`]): this stores the checked path and reads nothing.
 fn set_grade(project: &Project, p: super::GradeParams) -> Result<String, McpError> {
     let clip_id = parse_arg("clip_id", &p.clip_id)?;
     KerfMcp::set_grade_op(project, clip_id, p)
@@ -211,19 +220,22 @@ impl KerfMcp {
                        names op K, its tool and why. Each op is {tool, args}: a quick edit tool (the list is in `ops`) \
                        with exactly the arguments it takes on its own, `ripple` and `link` included. Later ops can use \
                        what earlier ones made (\"$0.right.id\"; see `ops`). `dry_run` reports what the edits would \
-                       change and keeps nothing. Imports, analysis, captions, SVG titles, voiceover, music, smart_crop, \
-                       exports, staging, history and settings are refused: call them on their own. Returns each op's \
-                       answer (a list or pair of clips cut down to their places), the timeline afterwards in brief and, for a dry run, \
-                       the diff."
+                       change and keeps nothing. A set_grade lut_path is checked as set_grade checks it, each file once \
+                       before the edits run: one that fails refuses them all. Imports, analysis, captions, SVG titles, \
+                       voiceover, music, smart_crop, exports, staging, history and settings are refused: call them on \
+                       their own. Returns each op's answer (a list or pair of clips cut down to their places), the \
+                       timeline afterwards in brief and, for a dry run, the diff."
     )]
     async fn apply_edits(&self, Parameters(p): Parameters<ApplyEditsParams>) -> Result<String, McpError> {
         check(&p.ops, MAX_OPS)?;
         let dry_run = p.dry_run.unwrap_or(false);
-        // Seconds under the project lock on a big cut: on the blocking pool, not on a worker the whole app shares.
-        let (shared, owner) = (self.project.clone(), self.owner());
+        // LUT files are read, then seconds go by under the project lock on a big cut: on the blocking pool, not on a
+        // worker the whole app shares.
+        let (shared, owner, workspace) = (self.project.clone(), self.owner(), self.workspace.clone());
         let out = blocking(move || {
-            let project = lock_agent_edit(&shared, owner.as_deref())?;
-            run(&project, p)
+            apply_now(&shared, owner.as_deref(), p, |path| {
+                KerfMcp::lut_file(workspace.as_deref(), path)
+            })
         })
         .await?;
         if !dry_run {
@@ -233,8 +245,22 @@ impl KerfMcp {
     }
 }
 
+/// The tool's body, after [`check`]: the LUT files read with `read` (set_grade's own check, `KerfMcp::lut_file`) while
+/// the project is unlocked, then the ops run as one staged step under the agent's lock. Nothing is emitted here: the
+/// tool says `project-changed` once this has returned, the lock let go.
+fn apply_now(
+    project: &Mutex<Project>,
+    owner: Option<&str>,
+    mut p: ApplyEditsParams,
+    read: impl FnMut(&str) -> Result<String, McpError>,
+) -> Result<String, McpError> {
+    let luts = read_luts(&mut p.ops, read)?;
+    let guard = lock_agent_edit(project, owner)?;
+    run(&guard, p, &luts)
+}
+
 /// Refuse what can be told without the project: no ops, more than `max`, a tool that is not a
-/// batchable edit, an argument the tool does not take, a LUT file.
+/// batchable edit, an argument the tool does not take, a LUT path given as a reference.
 pub(crate) fn check(ops: &[EditOp], max: usize) -> Result<(), McpError> {
     if ops.is_empty() {
         return Err(McpError::invalid_params("`ops` must list at least one edit", None));
@@ -261,13 +287,69 @@ pub(crate) fn check(ops: &[EditOp], max: usize) -> Result<(), McpError> {
         {
             return Err(fail(why));
         }
-        if op.tool == "set_grade" && op.args.get("lut_path").is_some_and(|v| v != "") {
+        if op.tool == "set_grade" && lut_path(&op.args).is_some_and(is_reference) {
             return Err(fail(
-                "a lut_path is a file to read; call set_grade on its own for that (\"\" to remove a LUT is fine)".to_string(),
+                "a lut_path is a file read before the edits run: write the path out, not an earlier op's answer (\"$K…\")"
+                    .to_string(),
             ));
         }
     }
     Ok(())
+}
+
+/// A `set_grade` op's `lut_path` when it is text that names a file (`""` removes a LUT and names none).
+fn lut_path(args: &JsonObject) -> Option<&str> {
+    args.get("lut_path").and_then(Value::as_str).filter(|path| !path.is_empty())
+}
+
+/// Whether `s` is a `"$K.path"` reference [`resolve`] replaces with an earlier answer (`"$$…"` is text).
+fn is_reference(s: &str) -> bool {
+    !s.starts_with("$$") && !matches!(reference(s, &[]), Ok(None))
+}
+
+/// The LUT files a batch's `set_grade` ops name, each read and checked before the project was locked ([`read_luts`]):
+/// the paths as the ops hold them now. Under the lock [`run_ops`] sets no other.
+pub(crate) struct Luts(HashSet<String>);
+
+/// Read and check every LUT file the `set_grade` ops of a [`check`]ed batch name, **once a file and before the project
+/// is locked**, with `read`: the caller's own set_grade check (the agent's `KerfMcp::lut_file`, with its workspace and
+/// local-file rules; the GUI's `inspect_lut`), which answers the path as set_grade stores it. Each op's `lut_path` is
+/// rewritten to that path, so the ops under the lock only store it. A file that fails refuses the whole batch before
+/// anything runs, in the check's own words after `op K (set_grade): `, K the first op that names it. A 300-clip paste
+/// of one LUT reads it once. The time this takes is not lock time: the batch's deadline starts in [`run_ops`].
+pub(crate) fn read_luts(ops: &mut [EditOp], mut read: impl FnMut(&str) -> Result<String, McpError>) -> Result<Luts, McpError> {
+    let mut stored: HashMap<String, String> = HashMap::new();
+    for (i, op) in ops.iter_mut().enumerate() {
+        if op.tool != "set_grade" {
+            continue;
+        }
+        let Some(Value::String(written)) = op.args.get_mut("lut_path") else {
+            continue;
+        };
+        if written.is_empty() {
+            continue;
+        }
+        // The text `resolve` will read: `"$$…"` is a literal `$…` (a reference was refused by `check`).
+        let path = match written.strip_prefix("$$") {
+            Some(rest) => format!("${rest}"),
+            None => written.clone(),
+        };
+        let checked = match stored.get(&path) {
+            Some(checked) => checked.clone(),
+            None => {
+                let checked =
+                    read(&path).map_err(|e| McpError::new(e.code, format!("op {i} ({}): {}", op.tool, e.message), e.data))?;
+                stored.insert(path, checked.clone());
+                checked
+            }
+        };
+        *written = if checked.starts_with('$') {
+            format!("${checked}")
+        } else {
+            checked
+        };
+    }
+    Ok(Luts(stored.into_values().collect()))
 }
 
 struct Failed(McpError);
@@ -289,10 +371,12 @@ fn cap_label(label: &str) -> String {
     cut
 }
 
-/// Run `ops` (already [`check`]ed) as one batch on the locked project, whoever's lock it is — the
-/// MCP tool's agent or the GUI's user: all or nothing, one revision (or staged step), named `label`.
-/// The batch's `result` is each op's answer, every clip in a larger one cut down to its place
-/// ([`compact`]); a failing op is the tool's own error with `op K (tool): ` in front.
+/// Run `ops` (already [`check`]ed, their LUT files read by [`read_luts`] into `luts`) as one batch on
+/// the locked project, whoever's lock it is — the MCP tool's agent or the GUI's user: all or nothing,
+/// one revision (or staged step), named `label`. The batch's `result` is each op's answer, every clip
+/// in a larger one cut down to its place ([`compact`]); a failing op is the tool's own error with
+/// `op K (tool): ` in front. A set_grade whose LUT path is not in `luts` is refused: no file is read
+/// under the lock.
 ///
 /// `deadline` bounds the time the batch holds the lock, checked between ops: when the ops so far
 /// have taken longer, the next one refuses the batch (and everything is rolled back). `None` is no bound.
@@ -302,6 +386,7 @@ pub(crate) fn run_ops(
     label: Option<&str>,
     dry_run: bool,
     deadline: Option<Duration>,
+    luts: &Luts,
 ) -> Result<Batch<Vec<Value>>, McpError> {
     let label = label.map(cap_label);
     let started = Instant::now();
@@ -324,6 +409,12 @@ pub(crate) fn run_ops(
                 for value in args.values_mut() {
                     resolve(value, &answers, &mut spent).map_err(|why| fail(McpError::invalid_params(why, None)))?;
                 }
+                if tool == "set_grade" && lut_path(&args).is_some_and(|path| !luts.0.contains(path)) {
+                    return Err(fail(McpError::internal_error(
+                        "its LUT file was not read before the batch took the project; nothing was applied",
+                        None,
+                    )));
+                }
                 let answer = dispatch(project, &tool, args)
                     .unwrap_or_else(|| Err(McpError::invalid_params("not an edit apply_edits runs", None)))
                     .map_err(fail)?;
@@ -341,9 +432,9 @@ pub(crate) fn run_ops(
 }
 
 /// Run the ops as one batch on the locked project and answer.
-fn run(project: &Project, p: ApplyEditsParams) -> Result<String, McpError> {
+fn run(project: &Project, p: ApplyEditsParams, luts: &Luts) -> Result<String, McpError> {
     let dry_run = p.dry_run.unwrap_or(false);
-    let done = run_ops(project, p.ops, p.label.as_deref(), dry_run, Some(AGENT_DEADLINE))?;
+    let done = run_ops(project, p.ops, p.label.as_deref(), dry_run, Some(AGENT_DEADLINE), luts)?;
     let results = &done.result;
     let mut out = serde_json::json!({
         "applied": !dry_run,
@@ -470,8 +561,10 @@ fn compact(value: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{cap_label, check, resolve, run, ApplyEditsParams, BATCHABLE, MAX_LABEL_CHARS, MAX_OPS};
-    use crate::mcp::{lock_agent_edit, router};
+    use super::{
+        apply_now, cap_label, check, read_luts, resolve, run_ops, ApplyEditsParams, Luts, BATCHABLE, MAX_LABEL_CHARS, MAX_OPS,
+    };
+    use crate::mcp::{router, KerfMcp, Workspace};
     use kerf_core::Project;
     use serde_json::{json, Value};
     use std::sync::Mutex;
@@ -480,13 +573,21 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
-    /// Check and run as the tool does, as the agent.
-    fn apply(project: &Mutex<Project>, v: Value) -> Result<Value, rmcp::ErrorData> {
+    /// Check and run as the tool does, as the agent, with its edits held for review and its LUT files read by `read`.
+    fn apply_reading(
+        project: &Mutex<Project>,
+        v: Value,
+        read: impl FnMut(&str) -> Result<String, rmcp::ErrorData>,
+    ) -> Result<Value, rmcp::ErrorData> {
         let p = params(v);
         check(&p.ops, MAX_OPS)?;
-        let guard = lock_agent_edit(project, Some("s1"))?;
-        guard.set_agent_review(true);
-        run(&guard, p).map(|s| serde_json::from_str(&s).unwrap())
+        project.lock().unwrap().set_agent_review(true);
+        apply_now(project, Some("s1"), p, read).map(|s| serde_json::from_str(&s).unwrap())
+    }
+
+    /// Check and run as the tool does on a server without a workspace.
+    fn apply(project: &Mutex<Project>, v: Value) -> Result<Value, rmcp::ErrorData> {
+        apply_reading(project, v, |path| KerfMcp::lut_file(None, path))
     }
 
     fn sample() -> (Mutex<Project>, Vec<String>) {
@@ -529,14 +630,19 @@ mod tests {
                 "unknown argument \"rippel\" for trim",
             ),
             (
-                json!({"tool": "set_grade", "args": {"clip_id": "x", "lut_path": "/a.cube"}}),
-                "lut_path",
+                json!({"tool": "set_grade", "args": {"clip_id": "x", "lut_path": "$0.grade.lut.path"}}),
+                "op 0 (set_grade): a lut_path is a file read before the edits run",
             ),
         ] {
             let err = check(&params(json!({ "ops": [op] })).ops, MAX_OPS).unwrap_err();
             assert!(err.message.contains(said), "{}", err.message);
         }
         assert!(check(&params(json!({"ops": []})).ops, MAX_OPS).is_err());
+        // A path is text: one that starts with `$` is written `$$…`, and `""` removes a LUT.
+        for path in ["/a.cube", "$$/a.cube", ""] {
+            let op = json!({"tool": "set_grade", "args": {"clip_id": "x", "lut_path": path}});
+            check(&params(json!({ "ops": [op] })).ops, MAX_OPS).unwrap();
+        }
         assert!(serde_json::from_value::<ApplyEditsParams>(json!({"ops": [{"tool": "trim", "arg": {}}]})).is_err());
     }
 
@@ -842,6 +948,204 @@ mod tests {
         assert!(out.get("label").is_none());
         assert!(out["diff"]["entries"]["total"].as_u64().unwrap() >= 1, "{out}");
         assert_eq!(proposal_steps(&project), None);
+    }
+
+    /// A directory of its own holding `film.cube`, a usable LUT.
+    fn lut_dir() -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("kerf-batch-lut-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let film = dir.join("film.cube");
+        std::fs::write(&film, kerf_core::color_lut::Lut3d::identity(2).to_cube(0.5)).unwrap();
+        (dir, film.to_string_lossy().into_owned())
+    }
+
+    /// The live cut, as text to compare.
+    fn live(project: &Mutex<Project>) -> String {
+        serde_json::to_string(&project.lock().unwrap().timeline().unwrap()).unwrap()
+    }
+
+    fn lut_of(timeline: &kerf_core::Timeline, id: &str) -> Option<kerf_core::ClipLut> {
+        timeline.clip(id.parse().unwrap()).unwrap().grade.lut.clone()
+    }
+
+    #[test]
+    fn each_lut_file_is_read_once_and_the_ops_hold_the_path_as_it_was_checked() {
+        let mut ops = params(json!({"ops": [
+            {"tool": "set_grade", "args": {"clip_id": "a", "lut_path": "film.cube"}},
+            {"tool": "set_grade", "args": {"clip_id": "b", "lut_path": "film.cube", "lut_intensity": 0.5}},
+            {"tool": "set_grade", "args": {"clip_id": "c", "lut_path": ""}},
+            {"tool": "set_grade", "args": {"clip_id": "d", "curves": {}}},
+            {"tool": "set_grade", "args": {"clip_id": "e", "lut_path": "$$odd.cube"}},
+            {"tool": "set_grade", "args": {"clip_id": "f", "lut_path": "other.cube"}},
+        ]}))
+        .ops;
+        let mut asked = Vec::new();
+        let luts = read_luts(&mut ops, |path| {
+            asked.push(path.to_string());
+            Ok(format!("/ws/{path}"))
+        })
+        .unwrap();
+        assert_eq!(
+            asked,
+            ["film.cube", "$odd.cube", "other.cube"],
+            "once a file, `$$` read as text"
+        );
+        let path = |i: usize| ops[i].args.get("lut_path").cloned();
+        assert_eq!(path(0), Some(json!("/ws/film.cube")));
+        assert_eq!(path(1), Some(json!("/ws/film.cube")));
+        assert_eq!(path(2), Some(json!("")), "a removal names no file");
+        assert_eq!(path(3), None);
+        assert_eq!(path(4), Some(json!("/ws/$odd.cube")));
+        let mut held: Vec<&String> = luts.0.iter().collect();
+        held.sort();
+        assert_eq!(held, ["/ws/$odd.cube", "/ws/film.cube", "/ws/other.cube"]);
+
+        // A checked path that starts with `$` is written so `resolve` hands it back as it is.
+        let mut ops = params(json!({"ops": [{"tool": "set_grade", "args": {"clip_id": "a", "lut_path": "$$odd.cube"}}]})).ops;
+        let luts = read_luts(&mut ops, |path| Ok(path.to_string())).unwrap();
+        let mut value = ops[0].args["lut_path"].clone();
+        assert_eq!(value, json!("$$odd.cube"));
+        resolve(&mut value, &[], &mut 0).unwrap();
+        assert!(luts.0.contains(value.as_str().unwrap()));
+    }
+
+    #[test]
+    fn a_lut_goes_on_every_clip_named_read_once_with_the_project_unlocked_as_one_staged_step() {
+        let (project, ids) = sample();
+        let (dir, film) = lut_dir();
+        let ops: Vec<Value> = (0..MAX_OPS)
+            .map(|i| json!({"tool": "set_grade", "args": {"clip_id": ids[i % 2], "lut_path": film, "lut_intensity": 0.5}}))
+            .collect();
+        let mut reads = 0;
+        let out = apply_reading(&project, json!({"ops": ops, "label": "Paste look"}), |path| {
+            assert!(project.try_lock().is_ok(), "a LUT file was read with the project locked");
+            reads += 1;
+            KerfMcp::lut_file(None, path)
+        })
+        .unwrap();
+        assert_eq!(reads, 1, "one file, read once for {MAX_OPS} ops");
+        assert_eq!(out["staged"], true);
+        assert_eq!(proposal_steps(&project), Some(1), "one staged step");
+        let staged = project.lock().unwrap().staged_timeline().unwrap().unwrap();
+        let live = project.lock().unwrap().timeline().unwrap();
+        for id in &ids {
+            let lut = lut_of(&staged, id).unwrap();
+            assert_eq!((lut.path.as_str(), lut.intensity), (film.as_str(), 0.5));
+            assert_eq!(lut_of(&live, id), None, "held for review, not live");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_lut_that_fails_set_grades_check_refuses_the_batch_before_anything_is_staged() {
+        let (project, ids) = sample();
+        let (dir, film) = lut_dir();
+        let gone = dir.join("gone.cube").to_string_lossy().into_owned();
+        let before = live(&project);
+        for bad in [
+            gone.as_str(),
+            "\\\\host\\share\\film.cube",
+            "http://host/film.cube",
+            "film.cube",
+        ] {
+            let err = apply(
+                &project,
+                json!({"ops": [
+                    {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": film}},
+                    {"tool": "set_grade", "args": {"clip_id": ids[1], "lut_path": bad}},
+                    {"tool": "set_volume", "args": {"clip_id": ids[0], "volume": 0.5}},
+                ]}),
+            )
+            .unwrap_err();
+            // set_grade on its own says exactly this.
+            let alone = KerfMcp::lut_file(None, bad).unwrap_err();
+            assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{bad}");
+            assert_eq!(err.message, format!("op 1 (set_grade): {}", alone.message));
+            assert_eq!(proposal_steps(&project), None, "nothing staged, not even the proposal");
+            assert_eq!(live(&project), before);
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_agents_lut_is_held_to_its_workspace_in_a_batch_as_on_its_own() {
+        let (project, ids) = sample();
+        let (root, _) = lut_dir();
+        std::fs::create_dir_all(root.join("luts")).unwrap();
+        std::fs::rename(root.join("film.cube"), root.join("luts").join("film.cube")).unwrap();
+        let (elsewhere, outside) = lut_dir();
+        let ws = Workspace::open(&root).unwrap();
+        let read = |path: &str| KerfMcp::lut_file(Some(&ws), path);
+        let set = |path: &str| json!({"ops": [{"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": path}}]});
+
+        let err = apply_reading(&project, set(&outside), read).unwrap_err();
+        assert!(err.message.contains("outside the workspace"), "{}", err.message);
+        assert_eq!(
+            err.message,
+            format!("op 0 (set_grade): {}", read(&outside).unwrap_err().message)
+        );
+        assert_eq!(proposal_steps(&project), None);
+
+        apply_reading(&project, set("luts/film.cube"), read).unwrap();
+        let staged = project.lock().unwrap().staged_timeline().unwrap().unwrap();
+        let inside = std::path::Path::new(ws.root()).join("luts").join("film.cube");
+        assert_eq!(
+            lut_of(&staged, &ids[0]).map(|l| l.path),
+            Some(inside.to_string_lossy().into_owned()),
+            "stored as the workspace's absolute path"
+        );
+        std::fs::remove_dir_all(root).ok();
+        std::fs::remove_dir_all(elsewhere).ok();
+    }
+
+    #[test]
+    fn the_batch_sets_no_lut_that_was_not_read_before_the_lock() {
+        let (project, ids) = sample();
+        let before = live(&project);
+        let ops = params(json!({"ops": [
+            {"tool": "set_volume", "args": {"clip_id": ids[0], "volume": 0.5}},
+            {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": "/never/read.cube"}},
+        ]}))
+        .ops;
+        let guard = project.lock().unwrap();
+        let err = run_ops(&guard, ops, None, false, None, &Luts(Default::default())).unwrap_err();
+        drop(guard);
+        assert_eq!(err.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
+        assert!(
+            err.message
+                .starts_with("op 1 (set_grade): its LUT file was not read before the batch"),
+            "{}",
+            err.message
+        );
+        assert_eq!(live(&project), before, "the edit before it is undone");
+    }
+
+    #[test]
+    fn nothing_under_the_lock_looks_at_the_lut_file_again() {
+        let (project, ids) = sample();
+        // The reader vouches for a file that is not there: were anything under the lock to open, parse or even stat it,
+        // the batch would fail.
+        let nowhere = std::env::temp_dir()
+            .join(format!("kerf-nowhere-{}", uuid::Uuid::new_v4().simple()))
+            .join("x.cube")
+            .to_string_lossy()
+            .into_owned();
+        let out = apply_reading(
+            &project,
+            json!({"ops": [
+                {"tool": "set_grade", "args": {"clip_id": ids[0], "lut_path": "luts/film.cube"}},
+                {"tool": "set_grade", "args": {"clip_id": ids[1], "lut_path": "luts/film.cube", "lut_intensity": 0.3}},
+            ]}),
+            |_| Ok(nowhere.clone()),
+        )
+        .unwrap();
+        assert_eq!(out["staged"], true);
+        let staged = project.lock().unwrap().staged_timeline().unwrap().unwrap();
+        for (id, intensity) in [(&ids[0], 1.0), (&ids[1], 0.3)] {
+            let lut = lut_of(&staged, id).unwrap();
+            assert_eq!((lut.path.as_str(), lut.intensity), (nowhere.as_str(), intensity));
+        }
+        assert!(!std::path::Path::new(&nowhere).exists());
     }
 
     /// The stretch rides in a batch as the tool's own arguments: the batch is one staged step, and a factor out of range
