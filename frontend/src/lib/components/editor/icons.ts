@@ -82,6 +82,9 @@ import {
 	ChevronLeft,
 	ChevronRight,
 	PackageCheck,
+	MessageSquare,
+	ArrowUpToLine,
+	AppWindow,
 	FoldHorizontal,
 	BetweenHorizontalStart,
 	BetweenHorizontalEnd,
@@ -219,6 +222,11 @@ export const icons: Record<string, LucideIcon> = {
 	'chevron-left': ChevronLeft,
 	'chevron-right': ChevronRight,
 	'package-check': PackageCheck,
+	// A plain notice in the log (the bell is the button that opens it), building a proxy before the rest, a panel in a
+	// window of its own.
+	'message-square': MessageSquare,
+	'arrow-up-to-line': ArrowUpToLine,
+	'app-window': AppWindow,
 	'fold-horizontal': FoldHorizontal,
 	'between-horizontal-start': BetweenHorizontalStart,
 	// The range edits: a cut through every track, a range lifted out and left as a gap (the one that closes it is the ripple glyph).

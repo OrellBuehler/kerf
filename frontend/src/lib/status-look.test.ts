@@ -28,6 +28,16 @@ describe('status look', () => {
 		expect(new Set(KINDS.map((k) => STATUS_LOOK[k].icon)).size).toBe(4);
 	});
 
+	test('no kind is drawn in the agent’s cyan, and a note is not the bell that opens the log', () => {
+		// Cyan says "the agent": a notice from Kerf itself (a refusal, a hint) is neutral, and the token it is drawn in says so.
+		for (const [kind, look] of Object.entries(STATUS_LOOK)) expect(look.color, kind).not.toContain('--agent-');
+		expect(STATUS_LOOK.info.color).toBe('var(--info)');
+		expect(read('lib/styles/kerf-tokens.css')).toMatch(/--info: var\(--text-secondary\);/);
+		expect(read('lib/components/editor/TitleBar.svelte')).toContain('<Icon n="bell"');
+		expect(STATUS_LOOK.note.icon).not.toBe('bell');
+		expect(new Set(Object.values(STATUS_LOOK).map((l) => l.icon)).size).toBe(Object.keys(STATUS_LOOK).length);
+	});
+
 	test('a toast draws its glyph and its edge in the hue the log uses', () => {
 		for (const kind of KINDS) {
 			const hue = STATUS_LOOK[kind].color;
