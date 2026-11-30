@@ -183,18 +183,35 @@ describe('what the status bar says about panels in windows of their own', () => 
 	});
 
 	test('two are named, more are counted, and the tip names them all', () => {
-		expect(detachedNote(['inspector', 'mixer'])!.text).toBe('Inspector and Mixer in their own windows');
-		const three = detachedNote(['inspector', 'mixer', 'scopes'])!;
+		expect(detachedNote(['inspector', 'mixer'], 2)!.text).toBe('Inspector and Mixer in their own windows');
+		const three = detachedNote(['inspector', 'mixer', 'scopes'], 3)!;
 		expect(three.text).toBe('3 panels in their own windows');
 		expect(three.tip).toBe('Inspector, Mixer and Scopes are in windows of their own. Click to bring them to the front.');
 		expect(three.back).toBe('Return all');
 	});
 
+	test('panels tabbed in one window are in a window, and three in two windows say two', () => {
+		const one = detachedNote(['inspector', 'mixer'], 1)!;
+		expect(one.text).toBe('Inspector and Mixer in a window of their own');
+		expect(one.tip).toBe('Inspector and Mixer are in a window of their own. Click to bring it to the front.');
+		expect(one.backTip).toBe('Put them back in this window');
+		const two = detachedNote(['inspector', 'mixer', 'scopes'], 2)!;
+		expect(two.text).toBe('3 panels in 2 windows of their own');
+		expect(two.tip).toBe('Inspector, Mixer and Scopes are in 2 windows of their own. Click to bring them to the front.');
+		// A count that cannot be (no window, more windows than panels) is held to what can.
+		expect(detachedNote(['inspector', 'mixer'], 0)!.text).toBe('Inspector and Mixer in a window of their own');
+		expect(detachedNote(['inspector', 'mixer'], 5)!.text).toBe('Inspector and Mixer in their own windows');
+	});
+
 	test('the status bar draws it from the panels that are detached, raises their windows and gives them back', () => {
 		const bar = readFileSync(join(import.meta.dir, 'components/editor/StatusBar.svelte'), 'utf8');
-		expect(bar).toContain('detachedNote(popout.detached)');
+		expect(bar).toContain('detachedNote(popout.detached, popout.count)');
 		expect(bar).toContain('popout.revealAll()');
 		expect(bar).toContain('popout.dockBack(only)');
 		expect(bar).toContain('popout.dockAll()');
+		// A pointer click lets go of the button; a key press follows the panel back to its tab.
+		const back = bar.slice(bar.indexOf('function returnDetached'), bar.indexOf('/** A note about a proxy'));
+		expect(back).toContain('if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();');
+		expect(back).toContain('if (e.detail === 0 && only) void popout.focusWhenBack(only);');
 	});
 });

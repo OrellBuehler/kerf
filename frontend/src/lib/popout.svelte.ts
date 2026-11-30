@@ -199,6 +199,24 @@ class PopoutState {
 		for (const entry of this.#entries.values()) this.#raise(entry);
 	}
 
+	/** Once `id` is back in the editor window (dockview re-docks a closed window's panels within a quarter second), make it
+	 *  its group's tab and put keyboard focus on that tab: the button that gave it back went with the note it was in, and
+	 *  focus left on `body` makes the next key a shortcut. Gives up after `ms`; whether it found the tab. */
+	async focusWhenBack(id: PanelId, ms = 1500): Promise<boolean> {
+		const until = performance.now() + ms;
+		while (this.isDetached(id)) {
+			if (performance.now() > until) return false;
+			await new Promise((done) => setTimeout(done, 50));
+		}
+		const panel = this.#api?.getPanel(id);
+		if (!panel) return false;
+		panel.api.setActive();
+		await new Promise((done) => requestAnimationFrame(() => done(null)));
+		const tab = panel.group.element.querySelector<HTMLElement>('.dv-tab.dv-active-tab');
+		tab?.focus();
+		return !!tab;
+	}
+
 	/** A modal is on screen over the editor window (or gone): what is in a detached window
 	 *  is as out of reach as what is under it. */
 	setInert(on: boolean): void {

@@ -88,15 +88,21 @@
 
 	/** The panels in windows of their own: named here, so a panel that left the dock is not simply missing from it, with a
 	 *  way to raise their windows and one to give them back. */
-	const detached = $derived(detachedNote(popout.detached));
+	const detached = $derived(detachedNote(popout.detached, popout.count));
 	function raiseDetached(e: MouseEvent) {
 		popout.revealAll();
 		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 	}
-	function returnDetached() {
-		const [only, ...rest] = popout.detached;
+	/** Give them back. A pointer click does not leave focus on the button (a focused button swallows Space, the transport's
+	 *  key); from the keyboard, focus goes to the tab of the first panel given back once it is in the dock, since the button
+	 *  goes with the note. */
+	function returnDetached(e: MouseEvent) {
+		const ids = [...popout.detached];
+		const [only, ...rest] = ids;
+		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 		if (only && rest.length === 0) popout.dockBack(only);
 		else popout.dockAll();
+		if (e.detail === 0 && only) void popout.focusWhenBack(only);
 	}
 
 	/** A note about a proxy that is building or waiting is a way into the queue of them. */
