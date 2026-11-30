@@ -894,16 +894,21 @@ pub(crate) fn scale_jump(a: &Clip, b: &Clip) -> f64 {
     (a.transform.scale - b.transform.scale).abs() / a.transform.scale.abs().max(1e-6)
 }
 
+/// How far the picture's stretch changes across a cut, on the axis it changes most, as a fraction of the outgoing
+/// clip's: judged as the zoom is ([`scale_jump`]), so a stretch is a punch-in at the same [`PUNCH_IN_SCALE`].
+pub(crate) fn stretch_jump(a: &Clip, b: &Clip) -> f64 {
+    let ((ax, ay), (bx, by)) = (a.transform.stretch(), b.transform.stretch());
+    ((ax - bx).abs() / ax).max((ay - by).abs() / ay)
+}
+
 /// Whether the framing changes across a cut — a punch-in, a move, a stretch, a keyed zoom or a new 360
 /// view — which is how a jump cut is made deliberate. A live behaviour (a shake, a breath) is a
 /// look laid over the same framing, not a new one, so only the clips' keys count.
 fn reframed(a: &Clip, b: &Clip) -> bool {
     let keyed = |c: &Clip| Property::TRANSFORM.iter().chain(&Property::STRETCH).any(|p| c.is_keyed(*p));
     let (ta, tb) = (&a.transform, &b.transform);
-    let scale = scale_jump(a, b);
+    let scale = scale_jump(a, b).max(stretch_jump(a, b));
     let moved = [
-        (ta.stretch().0, tb.stretch().0),
-        (ta.stretch().1, tb.stretch().1),
         (ta.pos_x, tb.pos_x),
         (ta.pos_y, tb.pos_y),
         (ta.crop_left, tb.crop_left),
@@ -1270,10 +1275,28 @@ mod tests {
         for t in [jump(0.0, 1.0), jump(20.0, 1.0), jump(1.0, 1.15)] {
             assert!(found(&inputs(t, vec![a.clone()], vec![]), Check::JumpCut).is_empty());
         }
-        // Stretched on one side of the cut, statically or by keys: the framing changed.
-        let mut stretched = jump(1.0, 1.0);
-        stretched.tracks[0].clips[1].transform.scale_x = 1.3;
-        assert!(found(&inputs(stretched, vec![a.clone()], vec![]), Check::JumpCut).is_empty());
+        // Stretched across the cut as far as a punch-in zooms, statically or by keys: the framing changed. A stretch
+        // smaller than that is the same shot resuming, as a zoom of that much is.
+        let stretched = |x: f64, y: f64| {
+            let mut t = jump(1.0, 1.0);
+            t.tracks[0].clips[1].transform.scale_x = x;
+            t.tracks[0].clips[1].transform.scale_y = y;
+            t
+        };
+        for (x, y) in [(1.09, 1.0), (1.0, 0.91), (1.3, 1.0)] {
+            assert!(
+                found(&inputs(stretched(x, y), vec![a.clone()], vec![]), Check::JumpCut).is_empty(),
+                "{x} {y}"
+            );
+        }
+        for (x, y) in [(1.05, 1.0), (1.0, 0.96), (1.011, 0.99)] {
+            assert_eq!(
+                found(&inputs(stretched(x, y), vec![a.clone()], vec![]), Check::JumpCut).len(),
+                1,
+                "{x} {y}"
+            );
+        }
+        assert!((stretch_jump(&Clip::new(a.id, 0.0, 1.0, 0.0), &stretched(1.0, 0.5).tracks[0].clips[1]) - 0.5).abs() < 1e-12);
         let mut keyed = jump(1.0, 1.0);
         keyed.tracks[0].clips[1].set_property_keys(
             Property::ScaleY,
