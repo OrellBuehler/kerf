@@ -1,8 +1,12 @@
 <script lang="ts">
-	// The transcript as an editing surface: lines resolve to the clip carrying
-	// them, click seeks, the playhead line highlights, and × cuts the sentence
-	// (its words, when they are timed) from the timeline. Speakers label the
-	// lines and can filter them. Empty, it says which of the five reasons applies.
+	// The transcript as text you edit. Click a word to move the playhead to it; drag, or Shift-click, to select a run of
+	// words (a line without word times is one piece); Delete or × cuts the selection from the timeline as one revision,
+	// and a stretch that is gone reads struck through (the cut's toast and Undo bring it back).
+	// The list is one tab stop: the arrows move through it (Shift extends), Enter moves the playhead to the selection,
+	// Escape lets go. A filter narrows the lines, speakers label and filter
+	// them, and the selection is drawn on the timeline (`ui.transcriptSpans`). Empty, it says which of five reasons
+	// applies. The rules are `transcript-select.ts`; this draws them.
+	import { tick } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import EmptyState from './EmptyState.svelte';
@@ -10,25 +14,97 @@
 	import IconBtn from './IconBtn.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { settings } from '#lib/settings.svelte';
-	import { editor } from '#lib/state.svelte';
+	import { editor, PreviewReadOnly } from '#lib/state.svelte';
 	import { mediaStatus } from '#lib/media-status.svelte';
 	import { toast } from '#lib/notifications.svelte';
-	import { exportTranscriptSrt, report } from '#lib/ops';
-	import { activeLineIndex, speakersOf, srcToTimeline, transcriptLines, type TxLine } from '#lib/transcript';
+	import { exportTranscriptSrt, holdForPreview, report } from '#lib/ops';
+	import { failure } from '#lib/failure-copy';
+	import { copyText } from '#lib/clipboard';
+	import { undoAction } from '#lib/undo-guard';
+	import { beginDrag } from '#lib/drag';
+	import { documentOf } from '#lib/realm';
+	import { MAX_EDITS } from '#lib/batch-edits';
+	import { activeLineIndex, fmtClock, speakersOf, transcriptLines } from '#lib/transcript';
+	import {
+		batchReason,
+		filterTranscript,
+		goneTokens,
+		indexClips,
+		layoutTranscript,
+		listIntent,
+		moveSelection,
+		onTimeline,
+		planCut,
+		quoted,
+		selectedTokens,
+		tokenText,
+		wholeLine,
+		type TxCursor,
+		type TxSelection
+	} from '#lib/transcript-select';
 	import { tip } from '#lib/tip';
 
-	const txLines = $derived(
-		transcriptLines(editor.selectedMetadata?.analysis?.transcript ?? [], editor.selectedAssetId, editor.timeline.tracks)
-	);
+	const segments = $derived(editor.selectedMetadata?.analysis?.transcript ?? []);
+	const assetId = $derived(editor.selectedAssetId);
+	const tracks = $derived(editor.timeline.tracks);
+	const txLines = $derived(transcriptLines(segments, assetId, tracks));
+	const layout = $derived(layoutTranscript(segments));
+	/** The asset's clips, read once per timeline for everything below that looks them up. */
+	const clipIndex = $derived(indexClips(assetId, tracks));
+	const gone = $derived(goneTokens(layout, clipIndex));
 	const activeTx = $derived(activeLineIndex(txLines, ui.time));
-	const speakers = $derived(speakersOf(editor.selectedMetadata?.analysis?.transcript ?? []));
+	const speakers = $derived(speakersOf(segments));
 	let speakerFilter = $state<string | null>(null);
 	$effect(() => {
 		if (speakerFilter && !speakers.includes(speakerFilter)) speakerFilter = null;
 	});
+	let query = $state('');
+	const filter = $derived(filterTranscript(segments, query));
+	/** The lines on screen, in order. */
 	const shown = $derived(
-		txLines.map((l, i) => ({ l, i })).filter(({ l }) => !speakerFilter || l.speaker === speakerFilter)
+		txLines.flatMap((l, i) => ((!speakerFilter || l.speaker === speakerFilter) && (!filter || filter.lines.has(i)) ? [i] : []))
 	);
+	const shownSet = $derived(new Set(shown));
+
+	let sel = $state<TxSelection | null>(null);
+	/** The line the keyboard is on: the list's one tab stop. */
+	let cursor = $state<number | null>(null);
+	const picked = $derived(selectedTokens(sel, layout, shownSet));
+	/** The selection's ends: a token on a line shown is selected when it lies between them. */
+	const selLo = $derived(sel ? Math.min(sel.anchor, sel.focus) : -1);
+	const selHi = $derived(sel ? Math.max(sel.anchor, sel.focus) : -2);
+	const plan = $derived(picked.length ? planCut(layout, picked, gone, clipIndex) : null);
+	const lineGone = $derived(layout.lines.map(([a, b]) => gone.slice(a, b + 1).every(Boolean)));
+	const tabLine = $derived(
+		cursor !== null && shownSet.has(cursor) ? cursor : activeTx >= 0 && shownSet.has(activeTx) ? activeTx : (shown[0] ?? null)
+	);
+
+	// A new transcript (another asset, or its words re-timed) is new text: what was selected in the old one goes.
+	$effect(() => {
+		void layout;
+		void assetId;
+		sel = null;
+		cursor = null;
+	});
+	// The timeline draws the selection; when it goes, or this panel does, so does the drawing.
+	$effect(() => {
+		ui.transcriptSpans = plan?.spans ?? [];
+	});
+	$effect(() => () => {
+		ui.transcriptSpans = [];
+	});
+
+	const uid = $props.id();
+	const cutSelectionTip = $derived(settings.tip('Cut the selection', 'edit.delete'));
+	/** A struck line: what was cut comes back with Undo (the cut's toast has one too) — the panel has no way of its own to
+	 *  put a cut back, since a trim is not the cut undone (`.claude/docs/frontend.md`). */
+	const struckTip = $derived.by(() => {
+		const keys = settings.shortcut('edit.undo');
+		return { text: 'Not on the timeline', detail: `What was cut comes back with Undo${keys ? ` (${keys})` : ''}` };
+	});
+
+	let list = $state<HTMLElement | null>(null);
+	let scroller = $state<HTMLElement | null>(null);
 	let refining = $state(false);
 
 	async function labelSpeakers() {
@@ -45,24 +121,216 @@
 		}
 	}
 
-	function seekLine(l: TxLine) {
-		if (!l.clip) return;
-		// The start of a line: the first frame inside it, so it is the line the playhead is on.
-		const from = srcToTimeline(l.clip, l.start);
-		ui.seek(from, { snap: 'up', end: Math.max(from, srcToTimeline(l.clip, l.end)) });
+	// ---- playing and cutting -----------------------------------------------------------------------------------
+
+	/** Move the playhead to a token: the start of the part of it the timeline shows. */
+	function seekToken(t: number) {
+		const at = onTimeline(layout.tokens[t], assetId, tracks);
+		if (at) ui.seek(at.at, { snap: 'up', end: Math.max(at.at, at.end) });
 	}
 
-	async function cutLine(l: TxLine) {
-		if (!l.clip) return;
+	/** The line element the keyboard is on (or `line`). */
+	const lineEl = (line: number | null) => (line === null ? null : (list?.querySelector<HTMLElement>(`[data-line="${line}"]`) ?? null));
+
+	/** The panel's buttons never take the focus from a press: the list keeps it, so Space still plays and Delete still cuts
+	 *  what is selected — a button that kept it would be pressed again by Space, also after a press slid off it (no click),
+	 *  and one that gave it up would hand the next Delete or arrow to the timeline. */
+	function keepFocusInList(e: MouseEvent) {
+		e.preventDefault();
+		((e.currentTarget as Element).closest<HTMLElement>('[role="option"]') ?? lineEl(tabLine))?.focus({ preventScroll: true });
+	}
+
+	/** After the bar's button was pressed from the keys (the bar goes with the selection, and the focus with it), the list
+	 *  has the focus again — unless the user went elsewhere while the edit ran (the filter, say). */
+	async function backToList(e: MouseEvent) {
+		if (e.detail !== 0) return;
+		await tick();
+		const at = list ? documentOf(list).activeElement : null;
+		if (at && at !== documentOf(list).body) return;
+		lineEl(tabLine)?.focus({ preventScroll: true });
+	}
+
+	/** Enter: the playhead to the start of the selection that is still on the timeline, or of the keyboard's line. */
+	function seekSelection() {
+		const from = picked.length ? picked : tabLine !== null ? range(layout.lines[tabLine]) : [];
+		const t = from.find((t) => !gone[t]);
+		if (t !== undefined) seekToken(t);
+	}
+
+	const range = ([a, b]: [number, number]) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+	const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+	/** Cut `tokens` from the timeline: one revision, whatever it touches. */
+	async function cut(tokens: readonly number[]) {
+		if (holdForPreview() || editor.busy) return;
+		const p = planCut(layout, tokens, gone, clipIndex);
+		if (p.ops.length === 0) {
+			toast.info(tokens.length ? 'That is already cut from the timeline' : 'Select words to cut them', { id: 'transcript-cut', duration: 1800 });
+			return;
+		}
+		if (p.locked.length) {
+			report(new Error(`Cutting the selection failed — ${p.locked.join(', ')} ${p.locked.length === 1 ? 'is' : 'are'} locked`));
+			return;
+		}
+		if (p.tooMany) {
+			report(
+				new Error(`Cutting the selection failed — it runs over ${p.ops.length} pieces of the cut and one edit cuts at most ${MAX_EDITS}: select less`)
+			);
+			return;
+		}
 		try {
-			await editor.cutRange(l.clip.id, l.cut.start, l.cut.end);
-			toast('Line cut from timeline', {
-				action: { label: 'Undo', onClick: () => void editor.undo() }
-			});
+			await editor.applyEdits(p.ops, p.label);
+			sel = null;
+			toast(`Cut ${plural(p.words, 'word')} from the timeline`, { action: undoAction() });
 		} catch (e) {
-			report(e);
+			report(e instanceof PreviewReadOnly ? e : new Error(failure('Cutting the selection failed', batchReason(e))));
 		}
 	}
+
+	// ---- the keyboard ------------------------------------------------------------------------------------------
+
+	async function moveTo(next: TxCursor) {
+		sel = next.sel;
+		cursor = next.line;
+		await tick();
+		if (next.line === null || !list) return;
+		list.querySelector<HTMLElement>(`[data-line="${next.line}"]`)?.focus({ preventScroll: true });
+		const end = next.sel ? list.querySelector<HTMLElement>(`[data-tok="${next.sel.focus}"]`) : null;
+		(end ?? list.querySelector<HTMLElement>(`[data-line="${next.line}"]`))?.scrollIntoView({ block: 'nearest' });
+	}
+
+	function onListKey(e: KeyboardEvent) {
+		if (e.defaultPrevented) return;
+		const intent = listIntent(e, settings.actionFor(e));
+		if (!intent) return;
+		switch (intent.kind) {
+			case 'clear':
+				if (!sel) return;
+				sel = null;
+				break;
+			case 'cut':
+				if (!e.repeat) void cut(picked);
+				break;
+			case 'copy': {
+				// With nothing selected there is nothing to copy — and the key is still the list's, not the timeline's.
+				const text = tokenText(layout, picked);
+				if (text) copyText(text, 'Transcript text');
+				break;
+			}
+			case 'seek':
+				seekSelection();
+				break;
+			default:
+				void moveTo(moveSelection({ sel, line: tabLine }, intent, layout, shown));
+		}
+		e.preventDefault();
+		e.stopPropagation();
+	}
+
+	function onFilterKey(e: KeyboardEvent) {
+		if (e.key === 'Escape' && query) {
+			e.preventDefault();
+			e.stopPropagation();
+			setQuery('');
+		} else if (e.key === 'ArrowDown' && tabLine !== null) {
+			// Down from the filter goes to the lines it left.
+			e.preventDefault();
+			void moveTo({ sel, line: tabLine });
+		}
+	}
+
+	function setQuery(q: string) {
+		query = q;
+		sel = null;
+	}
+
+	// ---- the pointer -------------------------------------------------------------------------------------------
+
+	type Hit = { tok: number } | { line: number };
+
+	function hitOf(el: Element | null): Hit | null {
+		if (!list || !el || !list.contains(el)) return null;
+		const tok = el.closest<HTMLElement>('[data-tok]');
+		if (tok) return { tok: Number(tok.dataset.tok) };
+		const line = el.closest<HTMLElement>('[data-line]');
+		return line ? { line: Number(line.dataset.line) } : null;
+	}
+
+	const hitAt = (x: number, y: number) => (list ? hitOf(documentOf(list).elementFromPoint(x, y)) : null);
+
+	/** A drag near the top or bottom of the list scrolls it. */
+	function edgeScroll(y: number) {
+		if (!scroller) return;
+		const r = scroller.getBoundingClientRect();
+		if (y < r.top + 24) scroller.scrollTop -= 16;
+		else if (y > r.bottom - 24) scroller.scrollTop += 16;
+	}
+
+	/** Press a word to select it (and move the playhead to it, if the press is a click), a line's time to select the line; drag to
+	 *  run the selection to where the pointer goes, Shift to extend it. Escape, a cancelled pointer or the window losing
+	 *  focus put back the selection there was (`beginDrag`); nothing is edited until Delete. */
+	function onPointerDown(e: PointerEvent) {
+		if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest('button')) return;
+		const hit = hitOf(e.target);
+		if (!hit) return;
+		const before = sel;
+		const byLine = 'line' in hit;
+		const line = byLine ? hit.line : layout.tokens[hit.tok].line;
+		const [first, last] = layout.lines[line];
+		const extending = e.shiftKey && sel !== null;
+		let anchor = extending ? sel!.anchor : byLine ? first : hit.tok;
+		const pressed = byLine ? (extending && first < anchor ? first : last) : hit.tok;
+		sel = { anchor, focus: pressed };
+		cursor = line;
+		let moved = false;
+		beginDrag(e, {
+			move(ev) {
+				edgeScroll(ev.clientY);
+				const h = hitAt(ev.clientX, ev.clientY);
+				if (!h) return;
+				const l = 'tok' in h ? layout.tokens[h.tok].line : h.line;
+				if (!shownSet.has(l)) return;
+				const t = 'tok' in h ? h.tok : l >= line ? layout.lines[l][1] : layout.lines[l][0];
+				// A line pressed by its time stays whole whichever way the drag goes.
+				if (byLine && !extending) anchor = t < first ? last : first;
+				if (sel && t === sel.focus && anchor === sel.anchor) return;
+				moved = true;
+				sel = { anchor, focus: t };
+				cursor = l;
+			},
+			commit() {
+				if (!moved && !extending) seekToken(byLine ? (range([first, last]).find((t) => !gone[t]) ?? first) : pressed);
+			},
+			abandon() {
+				sel = before;
+			}
+		});
+	}
+
+	function onDoubleClick(e: MouseEvent) {
+		const hit = hitAt(e.clientX, e.clientY);
+		if (!hit) return;
+		const line = 'tok' in hit ? layout.tokens[hit.tok].line : hit.line;
+		sel = wholeLine(layout, line);
+		cursor = line;
+	}
+
+	function onFocusIn(e: FocusEvent) {
+		const line = (e.target as Element | null)?.closest<HTMLElement>('[data-line]');
+		if (line) cursor = Number(line.dataset.line);
+	}
+
+	// ---- what the panel says -----------------------------------------------------------------------------------
+
+	const countLabel = $derived(
+		shown.length === txLines.length ? plural(txLines.length, 'line') : `${shown.length} of ${plural(txLines.length, 'line')}`
+	);
+	const selectionLabel = $derived.by(() => {
+		if (!picked.length) return '';
+		const words = picked.reduce((n, t) => n + layout.tokens[t].to - layout.tokens[t].from, 0);
+		if (!plan || plan.words === 0) return `${plural(words, 'word')}, cut`;
+		return `${plural(plan.words, 'word')} · ${plan.seconds.toFixed(1)} s`;
+	});
 
 	/** What the empty transcript panel should say and offer. An empty transcript
 	 * has several quite different causes — nothing selected, no speech-to-text
@@ -101,63 +369,98 @@
 		}
 		return { title: 'No speech found', body: 'This media was analyzed but no speech was detected in it.' };
 	});
+
+	const FIELD =
+		'display:flex;align-items:center;gap:6px;height:26px;padding:0 6px 0 8px;background:var(--surface-inset);border:var(--line-width) solid var(--input);border-radius:var(--radius-sm)';
+	const BARE = 'min-width:0;background:none;border:none;outline:none;color:var(--text-primary);font-size:12px';
 </script>
 
 <div style="flex:1;min-height:0;background:var(--surface-panel);display:flex;flex-direction:column;overflow:hidden">
-	<div style="flex:1;overflow-y:auto;padding:12px">
 	{#if txLines.length === 0}
-		<EmptyState icon="captions" title={tx.title} hint={tx.body}>
-			{#if ui.analyzing}
-				<div style="width:200px">
-					<ProgressBar value={ui.analysisStage?.fraction ?? null} label="Transcribing" height={3} />
-				</div>
-			{:else if tx.action === 'download'}
-				<div style="display:flex;flex-direction:column;gap:8px;align-items:center">
-					<select
-						value={ui.transcription?.model ?? ''}
-						onchange={(e) => void ui.chooseSpeechModel((e.currentTarget as HTMLSelectElement).value)}
-						disabled={!!ui.downloadingModel}
-						aria-label="Speech model"
-						class="k-select"
-						style="color:var(--text-secondary)"
-					>
-						{#each ui.transcription?.models ?? [] as m (m.name)}
-							<option value={m.name}
-								>{m.name} · {Math.round(m.approx_bytes / 1024 / 1024)} MB{m.multilingual
-									? ''
-									: ' · English'}</option
-							>
-						{/each}
-					</select>
-					{#if ui.downloadingModel}
-						<div style="width:200px">
-							<ProgressBar value={ui.modelFraction} label="Downloading the speech model" height={3} />
-						</div>
-					{:else}
-						<Btn size="sm" onclick={() => void ui.fetchSpeechModel(ui.transcription?.model ?? 'base')}
-							>Download model</Btn
+		<div style="flex:1;overflow-y:auto;padding:12px">
+			<EmptyState icon="captions" title={tx.title} hint={tx.body}>
+				{#if ui.analyzing}
+					<div style="width:200px">
+						<ProgressBar value={ui.analysisStage?.fraction ?? null} label="Transcribing" height={3} />
+					</div>
+				{:else if tx.action === 'download'}
+					<div style="display:flex;flex-direction:column;gap:8px;align-items:center">
+						<select
+							value={ui.transcription?.model ?? ''}
+							onchange={(e) => void ui.chooseSpeechModel((e.currentTarget as HTMLSelectElement).value)}
+							disabled={!!ui.downloadingModel}
+							aria-label="Speech model"
+							class="k-select"
+							style="color:var(--text-secondary)"
 						>
-					{/if}
-				</div>
-			{:else if tx.action === 'settings'}
-				<Btn size="sm" onclick={() => settings.toggle()}>Open Settings</Btn>
-			{:else if tx.action === 'analyze' && editor.selectedAssetId}
-				<Btn
-					size="sm"
-					onclick={() =>
-						void ui
-							.runAnalysis(editor.selectedAssetId!, ['transcript'])
-							.catch((err) => toast.error(err instanceof Error ? err.message : String(err)))}>Transcribe</Btn
-				>
-			{/if}
-		</EmptyState>
+							{#each ui.transcription?.models ?? [] as m (m.name)}
+								<option value={m.name}
+									>{m.name} · {Math.round(m.approx_bytes / 1024 / 1024)} MB{m.multilingual
+										? ''
+										: ' · English'}</option
+								>
+							{/each}
+						</select>
+						{#if ui.downloadingModel}
+							<div style="width:200px">
+								<ProgressBar value={ui.modelFraction} label="Downloading the speech model" height={3} />
+							</div>
+						{:else}
+							<Btn size="sm" onclick={() => void ui.fetchSpeechModel(ui.transcription?.model ?? 'base')}
+								>Download model</Btn
+							>
+						{/if}
+					</div>
+				{:else if tx.action === 'settings'}
+					<Btn size="sm" onclick={() => settings.toggle()}>Open Settings</Btn>
+				{:else if tx.action === 'analyze' && editor.selectedAssetId}
+					<Btn
+						size="sm"
+						onclick={() =>
+							void ui
+								.runAnalysis(editor.selectedAssetId!, ['transcript'])
+								.catch((err) => toast.error(err instanceof Error ? err.message : String(err)))}>Transcribe</Btn
+					>
+				{/if}
+			</EmptyState>
+		</div>
 	{:else}
-		<div style="display:flex;align-items:center;gap:8px;padding:0 6px 8px">
-			<span class="k-overline" style="flex:1">{txLines.length} line{txLines.length === 1 ? '' : 's'}</span>
+		<!-- Find, as the media bin does: part of what was said narrows the lines and marks where it is said. -->
+		<div
+			data-testid="transcript-toolbar"
+			style="flex:none;display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:var(--line-width) solid var(--border-subtle)"
+		>
+			<div class="k-field" style="{FIELD};flex:1;min-width:0">
+				<Icon n="search" s={12} color="var(--text-muted)" />
+				<input
+					type="search"
+					value={query}
+					oninput={(e) => setQuery(e.currentTarget.value)}
+					onkeydown={onFilterKey}
+					placeholder="Filter lines"
+					aria-label="Filter the transcript by what is said"
+					data-testid="transcript-filter"
+					spellcheck="false"
+					autocomplete="off"
+					style="{BARE};flex:1"
+				/>
+			</div>
+			<IconBtn
+				size={24}
+				title={{ text: 'Export .srt', detail: 'Write the transcript as a subtitle file, in this media’s own time' }}
+				onclick={() => editor.selectedAssetId && void exportTranscriptSrt(editor.selectedAssetId)}
+				><Icon n="download" s={14} /></IconBtn
+			>
+		</div>
+		<div style="flex:none;display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 12px 2px 18px">
+			<span class="k-overline" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{countLabel}</span>
 			{#if speakers.length > 1}
 				<select
 					value={speakerFilter ?? ''}
-					onchange={(e) => (speakerFilter = (e.currentTarget as HTMLSelectElement).value || null)}
+					onchange={(e) => {
+						speakerFilter = (e.currentTarget as HTMLSelectElement).value || null;
+						sel = null;
+					}}
 					aria-label="Show speaker"
 					class="k-select"
 					style="color:var(--text-secondary)"
@@ -172,52 +475,107 @@
 					>{refining ? 'Labelling speakers…' : 'Label speakers'}</Btn
 				>
 			{/if}
-			<Btn
-				size="sm"
-				icon="file-text"
-				iconSize={12}
-				title="Write the transcript as a subtitle file, in this media's own time"
-				onclick={() => editor.selectedAssetId && void exportTranscriptSrt(editor.selectedAssetId)}>Export .srt</Btn
-			>
 		</div>
-		<div data-selectable style="display:flex;flex-direction:column;gap:2px">
-			{#each shown as { l, i }, k (i)}
-				{#if speakers.length > 1 && l.speaker && (k === 0 || shown[k - 1].l.speaker !== l.speaker)}
-					<div class="speaker">{l.speaker}</div>
-				{/if}
-				<div class="line" data-active={i === activeTx ? '' : undefined}>
-					<button
-						onclick={() => seekLine(l)}
-						disabled={!l.clip}
-						use:tip={l.clip ? 'Jump to this line on the timeline' : 'Not on the timeline (cut)'}
-						style="display:flex;gap:8px;flex:1;background:none;border:none;padding:0;text-align:left;opacity:1;cursor:{l.clip
-							? 'pointer'
-							: 'default'}"
-					>
-						<span
-							style="font-family:var(--font-mono);font-size:var(--text-2xs);color:var(--text-muted);flex:none;padding-top:1px"
-							>{l.t}</span
-						>
-						<span
-							class="words"
-							style="text-decoration:{l.clip ? 'none' : 'line-through'};color:{l.clip ? '' : 'var(--text-muted)'}">{l.s}</span
-						>
-					</button>
-					{#if l.clip}
-						<IconBtn
-							size={24}
-							data-tone="quiet"
-							title="Cut this line out of the timeline"
-							aria-label="Cut line"
-							onclick={() => void cutLine(l)}
-							style="margin:-4px 0"><Icon n="x" s={12} /></IconBtn
-						>
-					{/if}
+		<div bind:this={scroller} style="flex:1;min-height:0;overflow-y:auto;padding:4px 12px 12px">
+			{#if shown.length === 0}
+				<div style="display:flex;align-items:center;gap:8px;padding:8px 6px;font-size:var(--text-sm);color:var(--text-muted)">
+					<span style="flex:1;min-width:0">{filter ? `No line says ${quoted(query, 32)}` : 'No line by this speaker'}</span>
+					<Btn size="sm" variant="ghost" onclick={() => (filter ? setQuery('') : (speakerFilter = null))}>Show all</Btn>
 				</div>
-			{/each}
+			{/if}
+			<div
+				bind:this={list}
+				class="list"
+				role="listbox"
+				aria-multiselectable="true"
+				aria-label="Transcript"
+				tabindex="-1"
+				onkeydown={onListKey}
+				onpointerdown={onPointerDown}
+				ondblclick={onDoubleClick}
+				onfocusin={onFocusIn}
+			>
+				{#each shown as i, k (i)}
+					{@const l = txLines[i]}
+					{@const [t0, t1] = layout.lines[i]}
+					{@const struck = lineGone[i]}
+					{@const lit = filter?.words.get(i)}
+					{@const inSel = sel !== null && t0 <= selHi && t1 >= selLo}
+					{#if speakers.length > 1 && l.speaker && (k === 0 || txLines[shown[k - 1]].speaker !== l.speaker)}
+						<div class="speaker" role="presentation">{l.speaker}</div>
+					{/if}
+					<!-- The option is named by its time and words only: the pointer's × inside it is not part of it. -->
+					<div
+						class="line"
+						role="option"
+						aria-selected={inSel}
+						aria-labelledby="{uid}-t{i} {uid}-w{i}"
+						tabindex={i === tabLine ? 0 : -1}
+						data-line={i}
+						data-active={i === activeTx ? '' : undefined}
+						data-gone={struck ? '' : undefined}
+						use:tip={struck ? struckTip : undefined}
+					>
+						<span class="time" id="{uid}-t{i}">{fmtClock(l.start)}</span>
+						<span class="words" id="{uid}-w{i}">
+							{#each range([t0, t1]) as t (t)}
+								{@const tok = layout.tokens[t]}
+								{@const on = inSel && t >= selLo && t <= selHi}
+								<!-- The space after a word is the word's (a drag over it stays on it), and lit with it only when the
+								     next word is selected too, so a selection reads as one run. -->
+								<span class="tok" data-tok={t} data-sel={on ? '' : undefined} data-gone={gone[t] ? '' : undefined}
+									>{#each layout.words[i].slice(tok.from, tok.to) as word, j (j)}{#if j > 0}<span class="sp" data-join=""
+												>{' '}</span
+											>{/if}<span class="w" data-hit={lit?.has(tok.from + j) ? '' : undefined}>{word}</span
+										>{/each}{#if t < t1}<span class="sp" data-join={on && t + 1 <= selHi ? '' : undefined}>{' '}</span
+										>{/if}</span
+								>
+							{/each}
+						</span>
+						{#if !struck}
+							<IconBtn
+								size={24}
+								class="act"
+								data-tone="quiet"
+								tabindex={-1}
+								title={inSel ? cutSelectionTip : 'Cut this line'}
+								onmousedown={keepFocusInList}
+								onclick={() => void cut(inSel ? picked : range([t0, t1]))}
+								style="margin:-4px 0"><Icon n="x" s={12} /></IconBtn
+							>
+						{/if}
+					</div>
+				{/each}
+			</div>
 		</div>
+		<!-- Said as the selection changes: mounted all along, so its first words are announced too. -->
+		<span class="vh" aria-live="polite" data-testid="transcript-selection-live">{selectionLabel}</span>
+		{#if picked.length}
+			<!-- What Delete would cut, and the ways to act on it without the keys. -->
+			<div class="selbar" data-testid="transcript-selection" role="group" aria-label="Selection">
+				<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{selectionLabel}</span>
+				{#if plan && plan.words > 0}
+					<Btn
+						size="sm"
+						pending={editor.busy}
+						title={settings.tip('Cut the selection from the timeline', 'edit.delete', 'One edit, however many clips it runs over')}
+						onmousedown={keepFocusInList}
+						onclick={(e: MouseEvent) => void cut(picked).then(() => backToList(e))}>Cut</Btn
+					>
+				{/if}
+				<IconBtn
+					size={24}
+					data-tone="quiet"
+					title={settings.tip('Clear the selection', 'edit.clearSelection')}
+					onmousedown={keepFocusInList}
+					onclick={(e: MouseEvent) => {
+						sel = null;
+						void backToList(e);
+					}}><Icon n="x" s={12} /></IconBtn
+				>
+			</div>
+		{/if}
 	{/if}
-	</div>
 </div>
 
 <style>
@@ -229,6 +587,17 @@
 		color: var(--text-muted);
 		padding: 8px 8px 2px;
 	}
+	.list {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		/* The selection is the panel's own, drawn per word: the page's text selection would fight it. */
+		user-select: none;
+		-webkit-user-select: none;
+	}
+	.list:focus-visible {
+		outline: none;
+	}
 	.line {
 		display: flex;
 		gap: 8px;
@@ -236,6 +605,7 @@
 		padding: 7px 8px 7px 6px;
 		border-left: 2px solid transparent;
 		border-radius: var(--radius-sm);
+		cursor: pointer;
 	}
 	.line:hover {
 		background: color-mix(in srgb, var(--surface-hover) 60%, transparent);
@@ -244,12 +614,84 @@
 		background: var(--surface-hover);
 		border-left-color: var(--kerf-500);
 	}
+	.line:focus-visible {
+		outline: var(--focus-outline);
+		outline-offset: -2px;
+	}
+	.time {
+		font-family: var(--font-mono);
+		font-size: var(--text-2xs);
+		color: var(--text-muted);
+		flex: none;
+		padding-top: 1px;
+	}
 	.words {
+		flex: 1;
+		min-width: 0;
 		font-size: var(--text-sm);
 		line-height: 1.45;
 		color: var(--text-secondary);
 	}
 	.line[data-active] .words {
 		color: var(--text-primary);
+	}
+	.tok[data-sel] {
+		color: var(--text-primary);
+	}
+	/* A text selection's wash (`--transcript-selection`, 28 %), stronger than the timeline's `--selection-fill` (16 %), which on
+	   the playhead's line — on `surface-hover` — all but vanished in Kerf Light; the contrast guard holds it as a pair of its own. */
+	.tok[data-sel] .w,
+	.tok[data-sel] .sp[data-join] {
+		background: var(--transcript-selection);
+		box-shadow:
+			0 1px 0 0 var(--transcript-selection),
+			0 -1px 0 0 var(--transcript-selection);
+	}
+	/* What is no longer on the timeline is struck through, word by word (muted unless selected: the
+	   selection's wash is held to 4.5:1 for primary text only). */
+	.tok[data-gone] {
+		text-decoration: line-through;
+	}
+	.tok[data-gone]:not([data-sel]) {
+		color: var(--text-muted);
+	}
+	/* Where the filter's words are said. */
+	.w[data-hit] {
+		text-decoration-line: underline;
+		text-decoration-color: var(--kerf-400);
+		text-decoration-thickness: 2px;
+		text-underline-offset: 3px;
+	}
+	.tok[data-gone] .w[data-hit] {
+		text-decoration-line: underline line-through;
+	}
+	/* The pointer's way to cut one line; the keys and the selection bar are the way without it. */
+	.line :global(.act) {
+		visibility: hidden;
+	}
+	.line:hover :global(.act),
+	.line[aria-selected='true'] :global(.act),
+	.line:focus-visible :global(.act) {
+		visibility: visible;
+	}
+	/* Said to a screen reader, not shown. */
+	.vh {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.selbar {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 38px;
+		padding: 5px 8px 5px 18px;
+		border-top: var(--line-width) solid var(--border-subtle);
+		font-size: var(--text-sm);
+		color: var(--text-secondary);
 	}
 </style>

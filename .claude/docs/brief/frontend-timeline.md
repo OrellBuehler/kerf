@@ -251,8 +251,8 @@ playhead), with waveforms, filmstrips, minimap, clip overlays, mixer and Web Aud
   1.4 s with nothing else edited between them one line that counts up (`nextBurst` compares revisions); steps run one at a time
   (`stepHistory`: the latest press waits, no queue); the end of the history is its own quiet toast, a backend "nothing to undo" the
   same, not red; a toast shown again under its id rewrites its log entry (`*Undo and redo*`).
-- `ui.transcriptSpans` (`{clip_id, track_id, start, end, cut}`; the transcript panel is to publish it, nothing writes it on this
-  branch yet) is drawn only for the part in view: removal tint solid where `cut`, quieter dashed where the same footage plays
+- `ui.transcriptSpans` (`{clip_id, track_id, start, end, cut}`; the transcript panel publishes its selection's cut plan) is drawn
+  only for the part in view: removal tint solid where `cut`, quieter dashed where the same footage plays
   again (`transcript's selection* is drawn`).
 - A step from a focused clip starts at that clip (`runNav(action, clipId)`); `ui.reveal` is one shot (cleared by the handler, lapses
   after 300 ms); Split / trim / playhead steps / cut-all / Lift / Extract count frames on one grid, the rendered rate (`editGrid`); the marks are cleared when a project is

@@ -107,6 +107,8 @@
 	--selection: var(--kerf-500);
 	--selection-border: var(--kerf-400);
 	--selection-fill: color-mix(in srgb, var(--kerf-500) 16%, transparent);
+	/* Selected words in the transcript: a text selection, stronger than the timeline's wash (held to 4.5:1 for primary text). */
+	--transcript-selection: color-mix(in srgb, var(--kerf-500) 28%, transparent);
 
 	/* ---------- Status ---------- */
 	--success: var(--green-500);

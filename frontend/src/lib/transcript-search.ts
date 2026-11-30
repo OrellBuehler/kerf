@@ -37,7 +37,9 @@ export function terms(text: string): string[] {
 	return out;
 }
 
-function wordsOf(seg: TranscriptSegment): Word[] {
+/** A line's words: its own, else its text spread over its span (`estimate_words`). The Transcript panel draws these, so a
+ *  match's `[line, word]` is a word on screen. */
+export function wordsOf(seg: TranscriptSegment): Word[] {
 	if (seg.words?.length) return seg.words;
 	const texts = seg.text.split(/\s+/).filter(Boolean);
 	const span = seg.end - seg.start;
@@ -52,9 +54,18 @@ function wordsOf(seg: TranscriptSegment): Word[] {
 	});
 }
 
-type At = [number, number];
+/** `[line, word]`: a word of `wordsOf(segments[line])`. */
+export type At = [number, number];
 
-function matches(segments: TranscriptSegment[], query: string[], mode: TranscriptQuery['mode']): [At, At][] {
+/** Where `query` (its `terms`) is said: each match as its first and last word. `prefixLast` lets the last term of a
+ *  phrase match the start of a word, for a filter that narrows while the word is still being typed; the search
+ *  (`search_transcripts`) matches whole terms. */
+export function matches(
+	segments: readonly TranscriptSegment[],
+	query: string[],
+	mode: TranscriptQuery['mode'],
+	prefixLast = false
+): [At, At][] {
 	const toks: { term: string; at: At }[] = [];
 	const lineEnd: number[] = [];
 	segments.forEach((seg, s) => {
@@ -87,8 +98,10 @@ function matches(segments: TranscriptSegment[], query: string[], mode: Transcrip
 			if (best) spans.push([hits[best[0]].at, hits[best[1]].at]);
 		}
 	} else {
+		const last = query.length - 1;
+		const same = (term: string, q: string, j: number) => term === q || (prefixLast && j === last && term.startsWith(q));
 		for (let i = 0; i + query.length <= toks.length; ) {
-			if (query.every((q, j) => toks[i + j].term === q)) {
+			if (query.every((q, j) => same(toks[i + j].term, q, j))) {
 				spans.push([toks[i].at, toks[i + query.length - 1].at]);
 				i += query.length;
 			} else i++;
