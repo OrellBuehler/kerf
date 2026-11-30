@@ -216,7 +216,9 @@ import {
 	propertyLabel,
 	setPropertyEasing,
 	setPropertyKeys,
-	baseTransformAt
+	baseTransformAt,
+	STRETCH_PROPERTIES,
+	TRANSFORM_PROPERTIES
 } from './channels';
 import { applyMotionPreset as applyMotionPresetLocal, motionPresets } from './motion-presets';
 import { bakeBehaviorsOn, setBehaviors as setBehaviorsLocal } from './behavior-ops';
@@ -4092,7 +4094,7 @@ export async function addKeyframe(
 
 /** Set the easing of the segment leaving the keyframe at `time` (within a millisecond). With
  *  `prop`, that one number's key; without, the transform key there — the bundle's and every
- *  transform number's own track's. */
+ *  transform number's own track's, the stretch's included (`Project::set_keyframe_easing`). */
 export async function setKeyframeEasing(clipId: string, time: number, easing: Easing, prop?: Property): Promise<Timeline> {
 	if (!inTauri()) {
 		const problem = easingProblem(easing);
@@ -4110,7 +4112,7 @@ export async function setKeyframeEasing(clipId: string, time: number, easing: Ea
 		const near = (clip.keyframes ?? [])
 			.filter((k) => Math.abs(k.time - time) <= 1e-3)
 			.sort((a, b) => Math.abs(a.time - time) - Math.abs(b.time - time))[0];
-		const tracked = (['scale', 'pos_x', 'pos_y', 'rotation', 'opacity'] as const).filter((p) =>
+		const tracked = [...TRANSFORM_PROPERTIES, ...STRETCH_PROPERTIES].filter((p) =>
 			channelOf(clip, p)?.keys.some((k) => Math.abs(k.time - time) <= 1e-3)
 		);
 		if (!near && tracked.length === 0) throw new Error(`the clip has no keyframe at ${time.toFixed(3)} s`);
