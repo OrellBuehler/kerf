@@ -214,6 +214,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `settle` forgets unclaimed announcements; each workspace has its own windows (`announces them first`).
 - Preview in a popout routes to the JPEG (`routePreview` `detached`), bounds observers stand down, surface
   hidden; its width is measured with the panel's window (`the panel is in a window of its own`).
+- The status bar names what is detached (`detachedNote` in `popouts.ts`): a press raises the windows (`popout.revealAll`), Return /
+  Return all gives them back (`The editor window says where they went`).
 
 ## Title bar and menus
 
@@ -552,7 +554,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   inset in dense strips; `.k-field` wrapper carries it via `:has(input:focus-visible)`
   (`One keyboard focus indicator`).
 - Toasts are themed (`ui/sonner`) on Kerf's scheme; one status list shared with the notification log
-  (`status-look.ts`); text on the washes is held to 4.5:1 (`one list shared with the notification log`).
+  (`status-look.ts`); text on the washes is held to 4.5:1 (`one list shared with the notification log`). No kind is cyan: an info
+  notice is Kerf's own, drawn in the neutral `--info` (`--text-secondary`); a plain note is a speech bubble in the log, never the bell
+  that opens it (`An info notice is neutral`).
 
 ## Titles lane, Preview title boxes, transform handles, motion
 
@@ -1075,6 +1079,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `addressNotice` says what happened, never what was hoped for (`a `token_problem``).
 - `settings-changed` carries the `SettingsView` (`settings.noteChanged(view)`); with `null` re-read; every on
   / off setting is a `Switch` and its `SettingRow` takes `for` (`settings.noteChanged(view)`).
+- A row says what it does in two lines: `hint` at most 190 characters (`settings-index.test.ts`), the rest is `detail` behind a More
+  button (`aria-expanded`), a live check is the `now` snippet under them; a lone side button takes a 128 px column; Keyboard opens under
+  the section heading; the CPU limit is a `SliderRow` (`A row says what it does in two lines`).
 - Advanced: `reset_settings` keeps the old file and the agent door (address, token); `settings.resetAll()`
   re-reads what is read once and `workspace.rebuild()`; the engine clamps the CPU percentage so the returned
   view is what renders; the harness answers from `localStorage` (keys `kerf.settings.*`)
@@ -1126,6 +1133,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - A failed check is titled "Couldn't check for updates", never "up to date"; the AppImage note only for a
   failed Linux install; the dialog auto-opens once per version (`kerf.update.seen`); the plugin's `Update`
   handle stays module-local in `api.ts` (`never "up to date"`).
+- The card does not move between available, downloading and installed: the body keeps the tallest height it had (floor at
+  `BODY_MIN_PX`), the footer keeps the buttons' height; nothing repeats the title (`downloadingNote` is the Windows note, in the body,
+  else null); warnings are `Icon`s (`The card does not move`).
 
 ## api.ts bridge, harness mirrors, bridges
 
@@ -1234,8 +1244,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `mediaStatus` (`media-status.svelte.ts`) is updated by `proxy-progress` / `analysis-status` events and
   re-read when assets change; `stepCounter` counts only for a run asked for explicit steps; the status bar
   says which file the frame is decoded from (`previewSourceNote`, from statuses already held, nothing asked
-  per frame), and is a button to the proxy queue while that proxy is building or waiting (`queue`)
-  (`the Inspector and the menu cannot drift apart`; `the note is a`).
+  per frame), and is a button to the proxy queue while that proxy is building or waiting (`queue`), underlined dotted; the status
+  bar is one typeface (`the Inspector and the menu cannot drift apart`; `the note is a`; `one typeface`).
 - Stem separation (`StemsDialog`, `ui.openStems(assetId, clipId?)`): `stemsOffer` gates the clip menu; the
   dialog asks `stemsStatus` first; cannot be dismissed mid-run; `editor.separateStems` refreshes the asset
   list on failure because the core stores stems before placing them; `placeStems` mirrors
@@ -1328,6 +1338,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   starting inside a clip is red; `sfx-panel.test.ts` holds the ghost to `planSoundEffects` in both modes; a
   panel in a window of its own does not drag (`popout.isDetached('sfx')`)
   (`so an effect that only runs into the front of a clip`).
+- The head is sticky and a container of its own (`sfxhead`); under `SFX_CHIPS_PX` of it the category chips give way to a select beside
+  the search; content buttons are `Btn sm`; a row's unit follows its number with no space (`3st`) (`The head stays in sight`).
 - Panel changes go to a draft only; nothing is written until Add; the audition context is made and run
   synchronously from the press (`Auditioner.prime`), because a webview lets audio start only from a gesture; a
   `resume()` unanswered for 750 ms is given up on with a toast
@@ -1359,6 +1371,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `the answer of Pause / Resume is itself a queue`).
 - A job's `eta_secs` counts from the read: the clock time is anchored at `readAt`; a job with no estimate makes none
   up; with `waiting_on` the time is "then about …" with no clock time (`does not drift while the answer ages`).
+- Every wait on a proxy says `about 5 min left` (`etaText`), rows, header, chip, badge and strip alike; the header is three short lines
+  at most (`N proxies · built on the CPU` with Pause / Cancel all, the time, the note) and the buttons go with nothing to steer
+  (`One way to say how long`).
 - "N× real time" is `rate / (width × height)`, said only for a build on the pipeline the rate was measured on
   (`pipeline that rate was measured on`).
 - Build next is not offered to the first job waiting nor to a build; Cancel all asks first (`cancelProxyQueueCopy`,

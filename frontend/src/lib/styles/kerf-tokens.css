@@ -3,7 +3,8 @@
    Dark-first, editor-grade. Color is rationed: mostly neutral slate,
    two saturated accents carry meaning — KERF AMBER (you / the cut /
    primary action, and Kerf's own background work) and AGENT CYAN (the
-   agent: its proposals and what it does). Nothing else is cyan.
+   agent: its proposals and what it does). A state or a notice of Kerf's
+   own is never cyan.
    Source of truth: claude.ai/design "Kerf Design System".
 
    These are the defaults — a theme (`lib/theme.ts`) overrides the opaque

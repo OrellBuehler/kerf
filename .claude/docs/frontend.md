@@ -383,7 +383,10 @@ fold — it has no width of its own to give back.
 `popout.rs`, see kerf-app). Any panel can go into a window of its own for a second screen:
 **Window › Panel windows** (a tick per panel, in a window while ticked; *Return all panels to the
 editor window*, `window.dockAll`) or the tab's right-click menu (*Move to new window* / *Return to the
-editor window*, dockview's `getTabContextMenuItems`). The editor window keeps at least one panel
+editor window*, dockview's `getTabContextMenuItems`). **The editor window says where they went**: a panel that left the dock is not
+simply missing from it — the status bar names it (`detachedNote`, pure in `popouts.ts`: `Inspector in its own window`, two by name,
+more counted), a press raises its window (`popout.revealAll`) and **Return** / **Return all** gives it back (`dockBack` / `dockAll`).
+The editor window keeps at least one panel
 (`detachBlocked`, pure; the menu entry is greyed out with its reason). A window that failed to open
 gives its label up (`#failed`), unless dockview refused the URL before the backend saw it. Every open goes through `PopoutState.#open`, which **announces** the window
 (`popoutExpect`) and hands the label it gets to the window that opens (`LabelBook`, a FIFO: `window.open`
@@ -883,7 +886,7 @@ tabs — dockview's own was a 1 px outline in the divider colour, invisible), an
 same colour and width as a ring (`--focus-ring`); `outline-ring/50` is gone from the base layer. **Toasts
 are in the theme** (`ui/sonner`): Kerf's scheme (not the OS's, since `ModeWatcher` is not mounted), an
 offset above the status bar, the menu's surface / shadow / radius, a ghost accent action instead of
-sonner's inverse pill, and — one list shared with the notification log, `status-look.ts`: a circle-check, circle-x, triangle, info — a glyph and a 3 px edge in the kind's `-400` hue, with a 12 % wash of it over the toast for success / error / warning (`layout.css`; `status-look.test.ts` holds the stylesheet and both components to the list, and the contrast guard holds the text on those washes to 4.5:1). **Titles are their own items, not part of a clip.** `Timeline.overlays` has always
+sonner's inverse pill, and — one list shared with the notification log, `status-look.ts`: a circle-check, circle-x, triangle, info — a glyph and a 3 px edge in the kind's `-400` hue, with a 12 % wash of it over the toast for success / error / warning (`layout.css`; `status-look.test.ts` holds the stylesheet and both components to the list, and the contrast guard holds the text on those washes to 4.5:1). **An info notice is neutral**: it is Kerf talking (a locked track, a refusal, a hint), and cyan is the agent's, so its glyph and edge are `--info`, which is `--text-secondary` (it was `--agent-300`, so every refusal read as the agent's); no kind is cyan, which the test holds. A plain note is a speech bubble (`message-square`) in the log, not the bell that opens the log. **Titles are their own items, not part of a clip.** `Timeline.overlays` has always
 been timeline-level, and the UI now says so: the Timeline has a **titles lane**
 (`T`, above V1; `data-title-lane`) where every title / lower-third / caption is a
 block from `start` to `end` (generated captions dashed and dimmer; overlapping
@@ -1860,7 +1863,14 @@ General — and a **search box** on top of the rail. A section is a component of
 hides every row it does not match (`useFilter()` context, `settings-filter.ts`), the panel then shows each section with a match under its
 heading (counts on the rail; a rail click scrolls to the section), Escape clears the box before it closes the dialog.
 `settings-index.test.ts` scans the section files and holds rows and index to each other, so a row that cannot be found, or an entry
-nothing answers to, fails a test. Where each setting lives (**every control is wired end to end**):
+nothing answers to, fails a test. **A row says what it does in two lines**: its `hint` (an attribute or a snippet) is held to 190 characters by
+the same test, about two lines in the narrowest text column; what else there is to know is the row's `detail`, behind a **More** button at the
+end of the hint (`aria-expanded`, `aria-controls`; *Less* closes it) — the Inspector's notes' button, not a tooltip a keyboard cannot reach — and
+a check of this machine or the server's state is the row's `now` snippet, under the words and their More (descriptions ran to four and five
+lines). A lone button on the right of a row takes a 128 px column (`SettingRow`'s `.ctl.side:has(> .k-btn:only-child)`), so Open logs / Show
+file / Reset layout… / Reset all… line up instead of four ragged left edges. The Keyboard page opens under the same heading and blurb as every
+other section (`SettingsDialog` hands it its `sectionHead` snippet; its own search, for actions and keys, stays, since the dialog's search does
+not index shortcuts). Where each setting lives (**every control is wired end to end**):
 **General** — *Time display* (`time_display`: timecode / seconds; `settings.setTimeMode` sets `timeDisplay.mode`, which every readout
 follows, and is read back on launch), *Reopen the last project* (`reopen_last_project`) and *Recent projects* (the list `recentProjects`
 prunes, with *Clear* behind a confirm; the same list is File › Open Recent). **Appearance** — the theme library (pick one and it is in use at once; per
@@ -1873,7 +1883,8 @@ image* (`placementOut(asset, still_seconds)` is the source end of every single p
 Inspector's, the empty Preview's and a bin drag — *Append all* is the backend's `concatenate` and keeps its default) and *Length of a new
 title* (`addTitleHere` — the titles lane's +, *Edit › Add title at playhead* — and *Add text*). **Preview & playback** — proxy size and preview source (`ChoiceChips`, the one radio-chip
 component: one tab stop, arrows move; proxy size only moves focus because choosing one rebuilds every proxy), safe areas, the GPU preview
-and its status line. **Performance** — the CPU limit as three named budgets over a slider, read back as "9 of 12 cores for Kerf · 3 left".
+and its status line. **Performance** — the CPU limit as three named budgets over the kit's `SliderRow` (a field to type in, one write on release, double-click back
+to Balanced; it was a bare range with a readout), read back as "9 of 12 cores for Kerf · 3 left".
 **Analysis** — a master "analyze on import" and one switch per kind (`auto_analysis`; the same set decides what an agent's `analyze_asset`
 runs when it names no steps), the **speech model** (select, status, *Download now* with a progress bar showing bytes and a **Stop**:
 `ui.fetchSpeechModel` / `ui.stopModelDownload` over `model-progress`, a stopped download is a notice, not an error) and the voiceover
@@ -1935,13 +1946,17 @@ available and opens `UpdateDialog` (release notes, download progress, then
 banner). The download **holds the dialog still** (`busy`, no Hide): on Windows the plugin's `downloadAndInstall` launches the
 installer and exits the app when it is done, past every close guard, so a hidden download could take unsaved work and a running
 export with it, silently. **Install asks first, on Windows only** (`installPrompt(risk, isWindows())`, `confirm-copy.ts`; macOS and Linux do not exit after the
-download — the update waits for *Restart now*, which asks about unsaved work itself — so they keep the plain flow and the neutral footer
-`downloadingNote`): with an unsaved project the three-button *Save… · Install anyway · Cancel*, with only an export, an analysis or an import
+download — the update waits for *Restart now*, which asks about unsaved work itself — so they keep the plain flow; `downloadingNote` is
+then null, and on Windows it is *Kerf may close when the download is done, to install it.* under the progress bar, never a footer line that
+repeats the title): with an unsaved project the three-button *Save… · Install anyway · Cancel*, with only an export, an analysis or an import
 (or 360 stitch) running a two-button one saying it will be stopped, and nothing at stake no question; `install()` itself ignores a second press while one runs. The line over the body reads `Current 0.24.0 → 0.25.0 · 1 Oct 2026`
 (`versionLine`, not "Installed … →"); a failed *check* is titled
 "Couldn't check for updates", never "up to date", says so in a sentence with the raw error under a
 *Details* disclosure, and the AppImage fallback note shows only for a failed install on Linux
-(`isLinux`, `keymap.ts`) — `update-copy.ts`); the
+(`isLinux`, `keymap.ts`) — `update-copy.ts`). **The card does not move between available, downloading and installed**: the Modal
+centres it, so the body keeps the tallest height it has had while the dialog is up (a `ResizeObserver` floor, never less than
+`BODY_MIN_PX` = 120, the tallest of downloading and installed-with-the-unsaved-warning) and the footer keeps the buttons' height
+while the download leaves it empty; its warnings are `Icon`s, not a typed ⚠. The
 dialog auto-opens the first time a given version is seen (remembered under
 `kerf.update.seen` in localStorage) so declining doesn't nag every launch. The
 `Update` handle the plugin returns stays module-local in `api.ts`, which hands the
@@ -2178,7 +2193,9 @@ assets changes and after a setting that moves what a status means. The **status 
 the frame under the playhead is decoded from (`preview from proxy (1280 px)`, `preview from original (proxy 42%)`, in red `(proxy failed)`,
 `preview waiting for proxy (42%)` under Proxy only, which also puts a badge in the Preview pane —
 `previewSourceNote`, judged from the statuses already held, nothing asked per frame; while that proxy is building or waiting (`queue`) the note is a
-button that opens the *Proxy queue* panel, as the bin's proxy badge is for those two states and the Preview's waiting chips are). Its **context menu is the actions only** — the facts moved to the Inspector (`AssetInspector`, `asset-facts.ts`: the
+button that opens the *Proxy queue* panel, as the bin's proxy badge is for those two states and the Preview's waiting chips are, and is
+underlined (dotted) so it reads as a way somewhere before the pointer is over it). **The status bar is one typeface**: the project's path
+was mono beside a sans bar, now everything is the UI face with tabular figures. Its **context menu is the actions only** — the facts moved to the Inspector (`AssetInspector`, `asset-facts.ts`: the
 frame, rate, codec, audio, projection, the stitched lens pair, the use count, the import date, how much of the analysis has run
 and what it found, the proxy's state), which shows the selected asset when no clip or title is selected. The menu: add at the
 playhead / append, the audio action — labelled for what the backend will do (`extract_audio` or, for an asset not
@@ -2465,7 +2482,12 @@ out of the grid, shown with a plain glyph and sketch in a suggestion row, and in
 are `sfx.ts`'s catalogue and spec rules, the bridge is `api.ts`' (see *Sound effects bridge*).
 
 **Library.** A search (every word must be in the name, kind, category or description; Escape clears it) and `ChoiceChips` for All /
-Transitions / Impacts / Builds / UI / Textures over a grid of `SfxTile`s (a `Tile` made taller; the grid is a `role=listbox`, one tab stop,
+Transitions / Impacts / Builds / UI / Textures over a grid of `SfxTile`s. **The head stays in sight and is one line when narrow**: it is
+`position: sticky` at the top of the scroll, so a short panel scrolls the sounds under the search; it is a container of its own (`sfxhead`:
+side by side it is only the sounds' column wide), and under `SFX_CHIPS_PX` (400 px of its content) the chips — which would wrap to a second
+line — give way to a category `select` beside the search (`.k-select`, the same choice; only one of the two is on screen). At the
+registry minimum (300 × 220) that left about 88 px of sounds between the head and the bar where two rows of chips had left 17
+(`sfx-panel.test.ts` holds the container queries to `SFX_SIDE_BY_SIDE_PX` / `SFX_CHIPS_PX`). An `SfxTile` is a `Tile` made taller (the grid is a `role=listbox`, one tab stop,
 arrows / Home / End move focus by what is drawn per row — `gridStep`). A tile is a glyph (`SFX_GLYPHS`, an `icons.ts` key), the name and an
 envelope **sketch** (`sketchOf`: a mirrored path from a small per-kind envelope — nothing is rendered and nothing is random — with a
 dashed tick at the hit point, mirrored by Reverse), drawn in the category's theme token (`CATEGORY_HUES`). Click picks and auditions;
@@ -2483,7 +2505,8 @@ picture can still be refused by the engine, in its words, as a toast). A panel i
 (`popout.isDetached('sfx')`: its pointer is that window's, a drop would be read against the wrong lanes) — there a sound is added at the
 playhead; the click that ends a drag is not a pick (a flag cleared 60 ms later, so a cancelled pointer cannot leave it set).
 
-**Shape.** `SfxShape` (shared with the Inspector): Length (the kind's min..max), Pitch (±12 st), Intensity, Tail, optional Gain (dB),
+**Shape.** `SfxShape` (shared with the Inspector): Length (the kind's min..max), Pitch (±12 semitones, written `3st`: a row's unit follows its
+number with no space, as `0.0dB` and `1.00s` do; the summary line under it is prose and keeps its spaces), Intensity, Tail, optional Gain (dB),
 Reverse, Variation (`nextSeed`) — `SliderRow`s, so a drag is one change on release and Escape drops it. In the panel a change goes to the
 **draft** only; nothing is written to the cut until Add, and a released slider re-auditions. **Audition** (`previewSoundEffect` → the WAV's
 bytes → `Auditioner` in `sfx-audition.ts`: its own `AudioContext`, one sound at a time, a second press or a new sound stops the old, a
@@ -2500,7 +2523,8 @@ and selects the placed clips; the toast offers Undo.
 
 **Auto sound design** (`SfxAuto`): density chips (Subtle / Balanced / Punchy, each saying what it counts) and a category, **Find moments**
 (`suggestSoundEffects`, a read; a newer find overtakes an older; off with nothing on the timeline and while a proposal is previewed,
-since moments are read from the live cut) → working (`ProgressBar`), error
+since moments are read from the live cut; it and **Add N effects** are `Btn sm`, the size of Variation beside them, and only the pinned bar's
+Audition / Add at playhead are the larger footer buttons) → working (`ProgressBar`), error
 (`EmptyState` + Try again + a toast), empty (`nothingFoundLine`) or a list of rows (time as the user's timecode, kind glyph, kind, source,
 gain, the reason, a checkbox, and a jump button that seeks the playhead). Everything is ticked at first; All / None; **Add N effects** is
 one `addSoundEffects` with the ticked placements as the engine suggested them. A list belongs to the cut it was found on (`stampOf` of the
@@ -2527,17 +2551,23 @@ no layout is offered it (`UNSTAMPED_OFFERED`, `insertPanel` have nothing to do) 
 panel the user opened (`layout.test.ts`); it goes to a window of its own like the others (the panel's code runs in the editor window: it uses
 `intersectionObserverFor`, never the global `window`).
 
-**What it says** (`proxy-queue.ts`, pure and bun-tested; `get_proxy_queue`'s `ProxyQueue`). A header: `214 proxies`, then `about 42 min, done ~15:20` (the
-duration rounded as it is sure of — `fmtEta` — and the clock time to the minute in the user's own way of writing one, with the day when it is not
-today: `clockTime`) or `estimating…` while the engine has no rate; the pipeline (`Software` / `Fast (GPU)`); **Pause / Resume**; **Cancel all**; and one line
-that says why nothing moves — paused (the build under way finishes, nothing new starts) or `Waiting on an export or another job you started.`
+**What it says** (`proxy-queue.ts`, pure and bun-tested; `get_proxy_queue`'s `ProxyQueue`). **One way to say how long**: every wait on a proxy — the
+queue's rows and header, the Preview's chip, the bin's badge, the Inspector's strip — says `about 42 min left` (`etaText` over `fmtEta`, which rounds the
+duration as it is sure of); they said `3 s left`, `done in 21 s`, `about 2 min, done ~2:51` and `about 0:43 left`. A header of three short lines at most,
+so a short panel keeps its height for the list (64 px at 280 and 380 wide, where it was 100): `214 proxies · built on the CPU` (`pipelineLine`; it said
+`Encoder [Software]`, whose meaning was only in its tooltip, which `pipelineHint` still is; under 340 px of panel it goes rather than end in an
+ellipsis) with **Pause / Resume** and **Cancel all** beside it, then across the width `about 42 min left, done around 15:20` (the clock time to the
+minute in the user's own way of writing one, with the day when it is not today: `clockTime`) or `estimating…` while the engine has no rate; with
+nothing queued and nothing paused there is nothing to steer, so the two buttons are not drawn (a keyboard Resume that empties the header puts focus on the
+panel); and one line that says why nothing moves — paused (the build under way finishes, nothing new starts) or `Waiting on an export or another job you started.`
 (`waiting_on`; the time is then `then about 42 min`, with no clock time, since the engine counts it from when the machine is free). A job's `eta_secs`
 is seconds from the moment the queue was read, so the clock time is anchored at `readAt` and does not drift while the answer ages; a job with no
 estimate makes none up (a build says `estimating…`, a job waiting says nothing; its tip says why, e.g. the queue is paused). The rows are the jobs in
-run order: position, name, `3840×2160 · 1:30`, `done in 5 min` (a build: `7 s left`, a progress bar and `42% · about 12× real time`). The speed is
+run order: position, name, `3840×2160 · 1:30`, `about 5 min left` (the same words for a build, which adds a progress bar and
+`42% · about 12× real time`; a waiting job's time counts the jobs before it, and its tip says so). The speed is
 `rate / (width × height)`, the rate the estimates themselves use, and is **only said for a build running on the pipeline that rate was measured on** with a
 picture size to weigh it by (`realTimeSpeed`); a job on another pipeline than the queue's says which instead. Row actions: **Build next**
-(`prioritize_proxy`; not on the first job waiting nor on a build — `canPrioritize`) and **Cancel** (`cancel_proxy`, icon buttons whose names carry the
+(`prioritize_proxy`, an arrow up to a line — to the front — not a bare arrow; not on the first job waiting nor on a build — `canPrioritize`) and **Cancel** (`cancel_proxy`, icon buttons whose names carry the
 asset's); **Failed (N)** lists `FailedProxy` with the reason as a sentence and **Rebuild**. Cancel all asks first (`cancelProxyQueueCopy`, buttons *Cancel all* /
 *Keep building*; destructive, `data-quiet`). A queue of hundreds draws `ROW_CAP` (100) rows and `and 114 more` with **Show 100 more**: rows are keyed by asset,
 so a job that moves keeps its element, but a moved element loses focus, so after a keyboard Build next focus is put back on the job and after a keyboard Cancel it goes to the row now in its place. A pointer click blurs the button
