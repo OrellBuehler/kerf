@@ -401,6 +401,24 @@ function keysVary(clip: Animatable, prop: Property): boolean {
 /** Whether the zoom moves: a keyed scale that varies, or a breath (`Clip::zoom_animated`). */
 export const zoomAnimated = (clip: Animatable) => keysVary(clip, 'scale') || behaves(clip, 'scale');
 
+/** Whether the stretch moves: a keyed axis whose values differ from its first key's (`Clip::stretch_moves`). */
+export const stretchMoves = (clip: Animatable) => STRETCH_PROPERTIES.some((p) => keysVary(clip, p));
+
+/** The stretch the clip holds still at, `[width, height]`: each axis's static value as it is drawn (`Transform::stretch`),
+ *  or the one value its keys hold; null for a stretch that moves (`Clip::held_stretch`). */
+export function heldStretch(clip: Animatable): [number, number] | null {
+	if (stretchMoves(clip)) return null;
+	const held = (p: Property, s: number | undefined) => propertyKeys(clip, p)[0]?.value ?? clampProperty(p, s ?? 1);
+	return [held('scale_x', clip.transform?.scale_x), held('scale_y', clip.transform?.scale_y)];
+}
+
+/** Whether the picture's width and height are ever scaled apart: the stretch moves, or holds still off 1, 1; keys at 1
+ *  throughout draw nothing (`Clip::is_stretched`). */
+export function isStretched(clip: Animatable): boolean {
+	const s = heldStretch(clip);
+	return s === null || s[0] !== 1 || s[1] !== 1;
+}
+
 /** Whether the zoom or the position moves, so the picture lands elsewhere from frame to frame
  *  (`Clip::placement_animated`). */
 export const placementAnimated = (clip: Animatable) =>

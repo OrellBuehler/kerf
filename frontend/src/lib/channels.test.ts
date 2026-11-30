@@ -20,7 +20,10 @@ import {
 	poseTransform,
 	propertyProblem,
 	baseTransformAt,
+	heldStretch,
+	isStretched,
 	MAX_STRETCH,
+	stretchMoves,
 	rebaseChannels,
 	rebaseHead,
 	setPropertyEasing,
@@ -553,6 +556,32 @@ describe('the stretch (the same numbers as channels.rs)', () => {
 		expect(c.channels).toBeUndefined();
 		expect(c.keyframes).toEqual([]);
 		expect(transformAt(c, 1).scale_x ?? 1).toBe(1);
+	});
+
+	// `a_stretch_holds_moves_or_draws_nothing_and_reaches_its_greatest_key` (less the reach, which nothing here reads)
+	test('a stretch holds, moves or draws nothing', () => {
+		const c = clip();
+		expect(isStretched(c) || stretchMoves(c)).toBe(false);
+		expect(heldStretch(c)).toEqual([1, 1]);
+		// Static.
+		c.transform = { scale: 1, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1, crop_left: 0, crop_right: 0, crop_top: 0, crop_bottom: 0, scale_y: 0.6 };
+		expect(heldStretch(c)).toEqual([1, 0.6]);
+		expect(isStretched(c) && !transformAnimated(c)).toBe(true);
+		// Keyed and held: the keys' value, not the static one.
+		setPropertyKeys(c, 'scale_y', [key(0, 1.3), key(2, 1.3, 'hold')]);
+		expect(heldStretch(c)).toEqual([1, 1.3]);
+		expect(transformAnimated(c) && !stretchMoves(c)).toBe(true);
+		// Keyed at 1 throughout: nothing to draw.
+		c.transform.scale_y = 2;
+		setPropertyKeys(c, 'scale_y', [key(0, 1), key(1, 1)]);
+		expect(isStretched(c)).toBe(false);
+		// Moving: no held value.
+		setPropertyKeys(c, 'scale_x', [key(0, 0.5, 'ease_in_out'), key(1, 2.5, { bezier: { x1: 0.2, y1: 1, x2: 0.3, y2: 1 } }), key(2, 1.5)]);
+		expect(stretchMoves(c) && isStretched(c) && heldStretch(c) === null).toBe(true);
+		// A hand-edited static stretch is drawn held to the keys' range.
+		const raw = clip();
+		raw.transform = { ...c.transform, scale_y: 1, scale_x: 0 };
+		expect(heldStretch(raw)).toEqual([1e-6, 1]);
 	});
 
 	test('a stretch keyed alone animates the transform and is sampled; one keyed on a clip with no transform reads 1', () => {
