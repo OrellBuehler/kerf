@@ -50,6 +50,24 @@ describe('a plain title is one line, as drawtext draws it', () => {
 		expect(plainTitleEdit({ text: 'Jane Doe\nCEO' }, `${drawnTitleText('Jane Doe\nCEO')}, Acme`)).toBe('Jane Doe CEO, Acme');
 	});
 
+	test('the other control characters are dropped, the tab kept, as clean_drawtext does', () => {
+		const rs = engine('engine/cli/text.rs');
+		// The arms this mirrors: a break is a space; any other `is_control` (Unicode Cc) but a blank is dropped.
+		expect(rs).toContain("'\\r' if chars.peek() == Some(&'\\n') => {}");
+		expect(rs).toContain('c if c.is_control() && !blank(c) => {}');
+		expect(rs).toContain("let blank = |c: char| matches!(c, ' ' | '\\t');");
+		const controls = [...Array.from({ length: 0x20 }, (_, i) => i), ...Array.from({ length: 0x21 }, (_, i) => 0x7f + i)].map((c) => String.fromCharCode(c));
+		for (const c of controls) {
+			const drawn = drawnTitleText(`a${c}b`);
+			if (c === '\t') expect(drawn).toBe('a\tb');
+			else if (c === '\n' || c === '\r') expect(drawn).toBe('a b');
+			else expect(drawn, `U+${c.charCodeAt(0).toString(16).padStart(4, '0')}`).toBe('ab');
+		}
+		expect(drawnTitleText('Jane\u0000 Doe\u0085\r\nCEO\u2028x')).toBe('Jane Doe CEO x');
+		// Not a control: kept.
+		expect(drawnTitleText('a\u00a0b\ufeffc')).toBe('a\u00a0b\ufeffc');
+	});
+
 	test('the engine says so: a line break in a text overlay collapses to a space', () => {
 		// The rule this mirrors, read from the engine so the two cannot drift apart unnoticed.
 		expect(engine('engine/cli/text.rs')).toContain("'\\n' | '\\r' | '\\u{2028}' | '\\u{2029}' => clean.push(' ')");
@@ -83,6 +101,21 @@ describe('an animated preset title takes a second line only as its subtitle', ()
 		});
 		expect(presetText(preset('lower_third', 'A', 'x\ny'), 2)).toBe('A\nx y');
 		expect(presetText(preset('word_pop', 'one\ntwo'), 1)).toBe('one two');
+	});
+
+	test('a preset line splits on Rust`s whitespace, not JS`s: a byte-order mark is a character', () => {
+		const rs = engine('svg/presets.rs');
+		// `clean_text`: a control is a space, then `split_whitespace` (`char::is_whitespace`, the White_Space property).
+		expect(rs).toContain(".map(|c| if c.is_control() { ' ' } else { c })");
+		expect(rs).toContain('.split_whitespace()');
+		const white = [0x9, 0xa, 0xb, 0xc, 0xd, 0x20, 0x85, 0xa0, 0x1680, ...Array.from({ length: 11 }, (_, i) => 0x2000 + i), 0x2028, 0x2029, 0x202f, 0x205f, 0x3000];
+		for (const c of white) expect(drawnPresetLine(`a${String.fromCharCode(c)}b`), `U+${c.toString(16)}`).toBe('a b');
+		// Not White_Space in Rust (JS's \s takes U+FEFF): kept, so a subtitle-only edit writes no space into the text.
+		for (const c of [0xfeff, 0x200b, 0x180e]) expect(drawnPresetLine(`a${String.fromCharCode(c)}b`)).toBe(`a${String.fromCharCode(c)}b`);
+		const o = preset('lower_third', 'Jane\ufeffDoe', 'CEO');
+		expect(presetEdit(o, `${presetText(o, 2)} 2026`, 2)).toMatchObject({ patch: { preset_params: { text: 'Jane\ufeffDoe', subtitle: 'CEO 2026' } } });
+		// Other controls are spaces, as `is_control` says.
+		expect(drawnPresetLine('a\u0001b\u007fc')).toBe('a b c');
 	});
 
 	test('no more lines than it has: a paste folds into the last', () => {
@@ -135,5 +168,30 @@ describe('an animated preset title takes a second line only as its subtitle', ()
 		const p = artworkPoint({ x: 0.5, y: 0, width: 0.5, height: 1 }, frame, frame, { x: 0, y: 0 });
 		expect(p.x).toBeCloseTo(0.5, 12);
 		expect(p.y).toBeCloseTo(0.25, 12);
+	});
+});
+
+describe('the Inspector`s title fields show the text as drawn too', () => {
+	const inspector = readFileSync(join(import.meta.dir, 'components/editor/Inspector.svelte'), 'utf8');
+
+	test('a plain title`s Text and a preset`s Text and Subtitle open on the drawn text, not the stored one', () => {
+		expect(inspector).toContain('value={drawnTitleText(o.text)}');
+		expect(inspector).toContain('value={drawnPresetLine(preset.params.text)}');
+		expect(inspector).toContain("value={drawnPresetLine(preset.params.subtitle ?? '')}");
+		// An `<input>` deletes a line break: the stored text there wrote "Jane DoeCEO" on any edit.
+		expect(inspector).not.toContain('value={o.text}');
+		expect(inspector).not.toContain('value={preset.params.text}');
+	});
+
+	test('and compare against it: a field left drawing what the title draws writes nothing', () => {
+		expect(inspector).toContain('const text = plainTitleEdit(t, typed);');
+		expect(inspector).toContain('(t) => drawnTitleText(t.text)');
+		expect(inspector).toMatch(/drawnPresetLine\(typed\) === drawnPresetLine\(t\.preset\?\.params\.text \?\? ''\) \? null/);
+		// What that field holds for a stored break, and what an edit of it writes.
+		const stored = { text: 'Jane Doe\nCEO' };
+		expect(drawnTitleText(stored.text)).toBe('Jane Doe CEO');
+		expect(plainTitleEdit(stored, 'Jane Doe CEO')).toBeNull();
+		expect(plainTitleEdit(stored, 'Jane Doe CEO!')).toBe('Jane Doe CEO!');
+		expect(drawnPresetLine('Jane Doe\nCEO')).toBe('Jane Doe CEO');
 	});
 });

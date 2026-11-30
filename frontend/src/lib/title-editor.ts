@@ -21,8 +21,14 @@ export const PLAIN_TITLE_NOTE = 'One line. For a name over a role, use the anima
 /** Every line break `clean_drawtext` turns into a space: LF, CR, CRLF (once), U+2028, U+2029. */
 const BREAK = /\r\n|[\r\n\u2028\u2029]/g;
 
-/** A plain title's text as drawtext draws it: each line break one space (`clean_drawtext`). What the field opens on. */
-export const drawnTitleText = (text: string): string => text.replace(BREAK, ' ');
+/** The control characters `clean_drawtext` drops (`c if c.is_control() && !blank(c) => {}`): Rust's `is_control` is the
+ *  Unicode `Cc` category, U+0000–001F and U+007F–009F (U+0085 among them), and `blank` keeps the tab (the space is no
+ *  control). LF and CR are spaces by then. */
+const DRAWTEXT_DROPS = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g;
+
+/** A plain title's text as drawtext draws it (`clean_drawtext`): each line break one space, the other control characters
+ *  but the tab gone. What the field opens on. */
+export const drawnTitleText = (text: string): string => text.replace(BREAK, ' ').replace(DRAWTEXT_DROPS, '');
 
 /** A plain title's typed text as it is written: one line, a break the space the render draws. `null` when it draws
  *  what the title already draws (nothing typed, or only a break turned into the space it was drawn as). */
@@ -43,12 +49,17 @@ export function presetLines(o: Pick<SvgOverlay, 'preset'>, info: SvgPresetInfo |
 	return presetTakesSubtitle(o.preset.kind, info) ? 2 : 1;
 }
 
-/** A preset line as `presets.rs`' `clean_text` draws it: control characters (a break among them) are spaces, runs of
- *  white space one space, none at either end. (It also keeps 200 characters; a longer one is refused before that.) */
+/** Rust's `char::is_whitespace`, what `split_whitespace` splits on: the Unicode `White_Space` property. Not JS `\s`,
+ *  which also takes U+FEFF (a byte-order mark the engine draws as a character, not a gap). */
+const RUST_WHITESPACE = /[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
+
+/** A preset line as `presets.rs`' `clean_text` draws it: control characters (`Cc`, a break among them) are spaces, runs of
+ *  white space (Rust's set) one space, none at either end. (It also keeps 200 characters; a longer one is refused before
+ *  that.) */
 export const drawnPresetLine = (s: string): string =>
 	s
 		.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-		.split(/\s+/u)
+		.split(RUST_WHITESPACE)
 		.filter(Boolean)
 		.join(' ');
 
