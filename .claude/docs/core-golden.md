@@ -290,3 +290,16 @@
   `behavior-drift` (`*PI/180)*`), `behavior-shake` (`0.5*sin(2*PI*`), `behavior-on-keys` (a behaviour on a keyed number),
   `behavior-neutral` (one that moves nothing is in the list and not in the argv), `still-behavior` and `preview-behavior`. The ken-burns
   range now ends at `BEHAVIOR_FIRST` instead of `TOTAL`.
+- **The stretch** (`stretch_for`, GAP-2; `engine-cli.md`, "The stretch in the graph"), **appended, nothing re-blessed**: the 400 cases after
+  the live-behaviour ones (`STRETCH_FIRST`, blocks 104–107, dice on `9 << 40` seeded by the case and the clip) draw from the same generator
+  (with the channel family's channels) and stretch 80 % of the clips on video tracks: static on both axes or the height alone, keyed and
+  held, moving (two or three keys, any easing; a third with the other axis held at 0.9, a third turned 15, 90 or -30 degrees) or keyed at
+  1 throughout (nothing drawn); the first still of each case is in the middle of its first clip whose stretch moves (`stretch_still`, no
+  dice). `git diff` of the four digest files is **16 insertions, 0 deletions**, so the first 10400 per-case digests are the ones the commit
+  before gave, and `KERF_GOLDEN_FAMILIES` puts no stretch family on any of them. Families by needle `stretch-box`, `still-stretch-box`,
+  `preview-stretch-box` (`perspective=x0='(0+0.5-W/2)/(`, the moving stretch's frame: 172 / 214 / 126 cases), `stretch-box-wide`
+  (`pad=w='iw+4*ceil(iw*`: 161), and structural `stretch-held` / `still-stretch-held` / `preview-stretch-held` (a `scale` whose sides
+  differ past the axis: 273 / 178 / 238), `stretch-keyed-held` (with `eval=frame`: 41), `stretch-folded` (after a folded fit: 67),
+  `stretch-cover-uncropped` (between the cover's `scale` and its bounding `crop`: 68), `stretch-box-turned` (the frame ahead of a `rotate`:
+  120) and `stretch-neutral` (keys at 1, no stage: 241). The behaviour family's ranges (`case`, `libm_stills`, the libm test) now end at
+  `STRETCH_FIRST`; `sample_timelines` gains the family's first case with a moving and a static stretch (`persisted/timelines-v22.json`).

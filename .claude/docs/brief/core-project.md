@@ -158,7 +158,9 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   `data-kerf-animate`; v10 `StreamInfo.color_range`; v11 animation `curves`; v12 `Delivery.fps`; v13
   `Timeline.thumbnails`;
   v14 `Clip.speed_ramp`; v15 `assets.tags` + `tag_edit`; v16 `AudioEffect::Denoise`; v17 `Clip.blend_mode`; v18
-  `Clip.stabilize`; v19 `assets.sound_effect`; v20 `Clip.behaviors`; v21 `StreamInfo.time_base`.
+  `Clip.stabilize`; v19 `assets.sound_effect`; v20 `Clip.behaviors`; v21 `StreamInfo.time_base`; v22 the stretch
+  (`Transform.scale_x` / `scale_y`, `Property::ScaleX` / `ScaleY`; set by `Project::set_transform_patch` /
+  `set_transform_at`, keyed by the channel ops).
 - `needed_to_read` is true where reads name the column (v1, v2, v4, v15, v19), false for `fonts` (reads tolerate
   its
   absence) so a write-protected v2 project opens as it is (`needed_to_read` says whether).

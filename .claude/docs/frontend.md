@@ -640,7 +640,9 @@ is in the corner above the row labels (`sheetStatus`: *3 selected*, else *6 numb
 chips, *Easing* and copy / paste / delete, so nothing is truncated at the 300 px minimum (the bar's "5 a…" and "No key…" were the first
 thing the row lost). Row labels are the Inspector's (`property-labels.ts`: `PROPERTY_NAMES`, with the section said where the label alone
 would not: *Mask · Width*, *Crop · Pan X*, *Volume*); `property-labels.test.ts` reads `Inspector.svelte` and fails when a row there is
-called something else (the Inspector still spells its labels inline: it can import the table). A clip with nothing animated offers an
+called something else (the Inspector still spells its labels inline: it can import the table). The stretch's *Scale X* / *Scale Y*
+(`scale_x` / `scale_y`, GAP-2) are in the table and the Keyframes panel lists them (the engine keys and draws them), but the Inspector
+has no rows for them yet: the test skips `STRETCH_PROPERTIES` until it does (take the skip out with the rows). A clip with nothing animated offers an
 action that works from where the playhead is: *Key the pose here* (the Animation section's own `addKeyframe`: scale, position, rotation and
 opacity together) when the playhead is on the clip, *Go to the clip* when it is not, *Paste keys* when the clipboard holds some; nothing is
 keyed while the playhead is off the clip: the button, the toolbar and key-menu pastes and the key press all refuse (`keyRefusal`, the

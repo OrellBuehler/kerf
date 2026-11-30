@@ -477,6 +477,13 @@
   that samples a keyed pose to the identity draws the plain fit (`Fitted`), as the still builder does; a moving zoom, a zoom out under Contain,
   a Cover clip of the frame's own shape that moves or zooms out (`cover_overflows`, judged from the decoded picture and the delivery
   canvas) and a masked or vignetted one stay `Fitted`, so a webcam PiP over a 16:9 cut keeps drawing (the coverage archetypes are 100%).
+  **A stretch is refused whatever the caps** (`Unsupported::Stretch(layer)`, kind `stretch`, a layer's, not frame-wide; GAP-2): FFmpeg
+  draws a held one in the zoom's `scale` with a factor per side and a moving one on a padded frame through a per-frame `perspective`
+  (`engine-cli.md`, "The stretch in the graph"), and no pass draws either. `size_free_reasons` pushes it in a Still and a Motion plan
+  when the **sampled** `PlanLayer.transform.is_stretched()` or `Animated.stretches` (`Clip::stretch_moves`: refused at every frame, a
+  frame where it samples to 1, 1 included, since the export still draws the frame); keys at 1 throughout refuse nothing. The planner
+  counts a moving stretch's chain an unmeasured route (`Ends::Unread`). Lifting it needs the GPU drawing and parity cases (a later
+  package); `kerf-gpu`'s ledger (`tests/coverage.rs`) lists the variant.
   **A still image whose picture moves has two routes in the graph, and the plan says which** (`Animated.still_motion` is the export's own
   eligibility, `engine::cli::StillRoutes` = `still_motion_for` + `StillStatic::of_clip`, asked once per clip by the planner; a move that
   leaves the frame bare at any frame is not eligible and is drawn as footage with a moving zoom, the placement). **The moving still's route**

@@ -256,8 +256,18 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   probed, as no revision; a failed probe leaves it unknown; `a_tick_found_for_an_asset_without_one_is_kept_once_and_is_no_edit`);
   (`run` a no-op, `needed` always, `needed_to_read` false;
   `a_v20_file_is_backed_up_stamped_v21_and_keeps_its_time_bases`). No timeline JSON moves, so there is no `persisted/` file for v21.
-  The schema is at **v21** (`SCHEMA_VERSION`). `persist_tests` pins which steps a file has pending with
-  `store::pending_steps` (a legacy file that has every column: `[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 19, 20]`). A step's `needed_to_read` says whether a build that
+  v21→v22 is a JSON step for **new fields and variants**, the stretch (GAP-2: `Transform.scale_x` / `scale_y`, omitted at 1, and the
+  `Property` variants `scale_x` / `scale_y` a clip's channels key them with, `core-model.md`): an older build drops the fields at its next
+  write (the picture is drawn unstretched) and fails on the variant (`run` a no-op, `needed` always, `needed_to_read` false;
+  `a_v21_file_is_backed_up_stamped_v22_and_keeps_its_stretch`); `persisted/timelines-v22.json` holds a stretched sample clip and the golden
+  stretch family's sample, and the v20 file still writes back byte for byte. The ops: **`Project::set_transform_patch(clip, TransformPatch)`**
+  (the static numbers a patch names, the stretch included, `Transform::check_stretch`: finite, `> 0`, `<= MAX_STRETCH`; one
+  revision, an agent's staged; the positional `set_transform` delegates to it with no stretch) and `set_transform_at` (a keyed axis
+  gets a key, an unkeyed one its static value); per-axis keys go through `set_property_keyframes` / `set_property_tracks` /
+  `copy_keyframes` (`Property::check`), `clear_keyframes` and `set_keyframe_easing` without a property take them with the transform's
+  (`project/stretch_tests.rs`).
+  The schema is at **v22** (`SCHEMA_VERSION`). `persist_tests` pins which steps a file has pending with
+  `store::pending_steps` (a legacy file that has every column: `[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 19, 20, 21]`). A step's `needed_to_read` says whether a build that
   cannot write must still refuse a file lacking what it adds: true for the v1, v2, v4, v15 and v19 columns (the reads
   name them), false for the `fonts` table (reads tolerate its absence), so a write-protected v2 project
   opens as it is. A new file is stamped `SCHEMA_VERSION`; a

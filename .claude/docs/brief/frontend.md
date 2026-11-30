@@ -393,7 +393,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   way; Copy / Cut / Paste / Delete / Select all go through `settings.actionFor` (`dopeKey`); ripple delete /
   duplicate / split are swallowed (`a key landed on gives way`).
 - Dope sheet words and ways in: the status (*3 selected* / *6 numbers*) is in the corner above the labels, not the bar (it
-  truncated at 300 px); row labels are the Inspector's (`property-labels.ts`, a bun test reads `Inspector.svelte`); an empty clip
+  truncated at 300 px); row labels are the Inspector's (`property-labels.ts`, a bun test reads `Inspector.svelte`; it skips the
+  stretch's *Scale X* / *Scale Y* until the Inspector has their rows: `The stretch's *Scale X*`); an empty clip
   offers *Key the pose here* (`addKeyframe`, the Animation button's op) on the clip, *Go to the clip* off it, *Paste keys* with a
   clipboard; every key writer (button, paste, menu paste) refuses while the playhead is off the clip (`keyRefusal`); Easing is never
   dead, with no segment it says why in the popover (`The panel's words, its way in and its keyboard`).

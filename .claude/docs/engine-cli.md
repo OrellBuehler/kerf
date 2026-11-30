@@ -1519,6 +1519,25 @@ so the feature is **only** activated through these forwards — which is what ma
   the overlay's `x` / `y` are each the curve or the static offset (`curve_or_static`). Any keyed number
   makes the clip "animated" for the pad / centre decision exactly as the bundle did, so a bundle clip
   (all five keyed) is byte-identical.
+  **The stretch in the graph** (`engine/cli/stretch.rs`; model in `core-model.md`): width and height scaled apart, in
+  the picture's own axes, **ahead of the rotation** (an editor's non-uniform scale is turned whole), on top of the zoom;
+  nothing is written at 1, 1, so no graph without one moved (golden: 16 lines appended, 0 deleted). **Held still** it is
+  the zoom's own `scale` with a factor per side (`stretch_scale`: `scale=iw*S*ax:ih*S*ay`; a keyed held zoom's
+  `w='iw*(expr)*ax'`; `max(1,..)` where a side can fall under `TINY_SCALE`, even sizes ahead of a tone-map), or, where the
+  zoom is the fit's own resample (`Folded`, `Uncropped`), a stage of its own right after that `scale` (before Cover's
+  bounding `crop`, whose window is in frame pixels, which the stretched picture's are); under a moving zoom it is a stage
+  at the zoom's place and the placement zooms after. **Moving**, it cannot be a `scale` (nothing after a size that changes
+  per frame follows it, and the `rotate` after it reads its size once), so it is drawn on a **frame of its own**
+  (`stretch_box`): `format=yuva420p`, `pad` with transparency to `stretch_reach` times the picture per axis plus 2 px a
+  side (even offsets, `2*ceil(..)+2`), then one bilinear `perspective` per frame stretching about the frame's centre
+  (pixel `X` reads `(X + 0.5 - W/2)/s + W/2 - 0.5`; an odd picture's centre is half a pixel off it, as the placement's),
+  over the `in`-time of a pinned `fps` (`keyed_crop_fps`, as the placement), after the mask / opacity, before the turn. Its
+  chain is on an alpha plane (`needs_alpha`), so the planner counts it an unmeasured route. The scrubbed still draws the
+  same frame with the moment's numbers (`still_clip_chain_graded(.., stretch_reach)`), and the identity check is off for
+  it whatever it samples to; a moving still with a stretch keeps the general chain (`StillStatic::of_clip`). Rendered:
+  `stretch_rendered.rs` (static, folded, Cover squash, keyed held, moving, moving under a quarter turn, moving zoom on a
+  held stretch: every frame within 1.2 px of the transform's box, the still the export's frame at 99 dB, 4.4.2 and 9.0.2).
+  The stretch is the picture's width before a reach of up to 10x: a moving stretch to 10 draws a frame 10x the fit wide.
   **Live behaviours in the graph** (`engine/cli/behavior.rs`; `core-model.md`). Every place a transform number becomes an expression of
   time goes through **`driven_expr(clip, prop, tvar)`**: the number's curve (or its static value, `curve_or_static`) and then each live
   behaviour that moves it, `(curve)+(term)` for position and rotation and `(curve)*(1+term)` for the zoom, where `term` is

@@ -648,6 +648,12 @@ thumbnails.
   unkeyed number comes from the static transform; overlay `x` / `y` are each the curve or static offset
   (`curve_or_static`); any keyed number makes the clip "animated" for the pad / centre decision, so a bundle clip is
   byte-identical (`**Per-property channels in the graph.**`).
+- The stretch (`engine/cli/stretch.rs`): in the picture's own axes, ahead of the rotation, nothing written at 1, 1. Held:
+  a per-side factor on the zoom's `scale` (`stretch_scale`), or its own stage right after a `Folded` / `Uncropped` fit
+  `scale` (before Cover's bounding `crop`); moving: a frame of its own, `format=yuva420p,pad` (transparent, to
+  `stretch_reach` + 2 px) and a per-frame `perspective` on a pinned `fps` (`stretch_box`), after the mask / opacity, before
+  `rotate`; the still draws the same with the moment's numbers; a stretched moving still keeps the general chain
+  (`**The stretch in the graph**`).
 - Live behaviours (`engine/cli/behavior.rs`, `core-model.md`): every transform number that becomes a time expression goes
   through `driven_expr(clip, prop, tvar)`: curve (or static) then each behaviour, `(curve)+(term)` for position /
   rotation, `(curve)*(1+term)` for zoom (`u` = `((tvar-<timeline_start>)+<phase>)`). Call sites: overlay `x`/`y` of an

@@ -151,6 +151,21 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   curve read off the editor's reactive timeline is a proxy the harness's `structuredClone` refuses; both
   suites pin the same samples, head-cut keys and split beziers bit for bit), used by the harness, the
   Inspector's sampled pose and the preview's gain (`gainAutomation`).
+  **The stretch: width and height scaled apart (GAP-2, schema v22)** is two factors **on top of** the uniform `scale`,
+  `Transform.scale_x` / `scale_y` (drawn width = fit × `scale` × `scale_x`), not a second pair of absolute scales: so a
+  `scale` key keeps meaning what it meant, and old JSON (both omitted at 1) reads and renders unchanged. Two numbers rather
+  than one aspect, so either axis is keyed alone (`Property::ScaleX` / `ScaleY`, `Property::STRETCH`). They are a
+  transform's but **never in the bundle** (`Keyframe` predates them): keyed in tracks of their own only, `is_transform()` is
+  false for them, a pose (`pose_transform`) keys a keyed axis and sets an unkeyed one static, never the bundle;
+  `clear_transform_animation` / `clear_keyframes` and `set_keyframe_easing` without a property take them with the transform's.
+  Range `(0, MAX_STRETCH]` (10), refused on write (`Property::check`, `Transform::check_stretch`) and held on read
+  (`Property::clamp`, `Transform::stretch`: a number that is not one is 1, at or under 0 is 1e-6). A stretch keyed counts in
+  `is_animated` (so `transform_at` samples it); `stretch_moves` (an axis's keys vary), `held_stretch`, `is_stretched` (keys
+  at 1 throughout draw nothing, as a crop zoom held at 1) and `stretch_reach` (the greatest key: an eased curve never passes
+  its keys) are what the engine and the plan decide from. `fit_order`: a moving stretch is `Fitted` (as a moving zoom); a
+  held one counts as a zoom for Cover's "reveals" (a squash of a cover cropped first left bars). `channels.ts` mirrors it
+  (`STRETCH_PROPERTIES`, `MAX_STRETCH`, `transformAt` / `poseTransform`); `property-labels.test.ts` skips the stretch's
+  Inspector rows until the Inspector has them.
   **Motion presets (B8a, `model/motion.rs`)** are pure data that expand into the channels above — no render path, no stored
   field, no migration, no golden change, so the export, the still and the GPU plan draw them as they draw typed keys
   (`motion_presets_rendered.rs`, `#[ignore]`d, renders all 23 and holds the export to the still). `MotionPreset` (snake_case:
