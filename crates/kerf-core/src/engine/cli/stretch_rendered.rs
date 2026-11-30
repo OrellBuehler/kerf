@@ -561,13 +561,18 @@ fn the_bounded_frame_draws_what_the_whole_frame_would() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A lossless 2 s white picture of `w`x`h`.
-fn white_of(dir: &Path, w: u32, h: u32) -> Asset {
-    let path = dir.join(format!("white-{w}x{h}.mp4"));
+/// A lossless 2 s white picture of `w`x`h` with its top left quarter yellow: bright all over (the box), and which way
+/// round it is drawn shows (a mirror or a turn the wrong way puts the yellow elsewhere).
+fn marked_of(dir: &Path, w: u32, h: u32) -> Asset {
+    let path = dir.join(format!("marked-{w}x{h}.mp4"));
     if !path.exists() {
         let made = command(&ffmpeg_bin())
             .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
-            .arg(format!("color=c=white:s={w}x{h}:r=10:d=2"))
+            .arg(format!(
+                "color=c=white:s={w}x{h}:r=10:d=2,drawbox=x=0:y=0:w={}:h={}:color=yellow:t=fill",
+                w / 2,
+                h / 2
+            ))
             .args(["-c:v", "libx264", "-crf", "0", "-g", "1", "-pix_fmt", "yuv420p"])
             .arg(&path)
             .status_bounded()
@@ -627,13 +632,80 @@ fn mask_in(frame: crate::layer_geometry::PictureBox, m: &crate::model::Mask) -> 
     }
 }
 
+/// How far the pixels of a frame disagree with a turned box, per side of the box in the picture's own axes (left, top,
+/// right, bottom): a bright pixel whose centre is outside it (`over`, overdraw) and a dark one whose centre is inside it
+/// (`under`), each the distance to the box's edge that side. Measured per pixel, so a box turned the wrong way, or a
+/// size, a position or an angle off, shows where a bounding box would not.
+#[derive(Debug, Default, Clone, Copy)]
+struct Sides {
+    over: [f64; 4],
+    under: [f64; 4],
+}
+
+impl Sides {
+    fn worst(&self) -> f64 {
+        self.over.iter().chain(&self.under).fold(0.0_f64, |m, v| m.max(*v))
+    }
+
+    fn join(&mut self, o: &Sides) {
+        for i in 0..4 {
+            self.over[i] = self.over[i].max(o.over[i]);
+            self.under[i] = self.under[i].max(o.under[i]);
+        }
+    }
+}
+
+fn sides_of(frame: &[u8], (w, h): (u32, u32), b: crate::layer_geometry::PictureBox) -> Sides {
+    let (sin, cos) = b.angle.sin_cos();
+    let mut out = Sides::default();
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            let lit = frame[i..i + 3].iter().map(|v| u32::from(*v)).sum::<u32>() > 3 * 128;
+            let (dx, dy) = (f64::from(x) + 0.5 - b.cx, f64::from(y) + 0.5 - b.cy);
+            // Into the box's own axes: turned back by its angle (clockwise on the screen).
+            let (lx, ly) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+            let d = [-b.w / 2.0 - lx, -b.h / 2.0 - ly, lx - b.w / 2.0, ly - b.h / 2.0];
+            let (side, far) = d
+                .iter()
+                .enumerate()
+                .fold((0, f64::MIN), |m, (k, v)| if *v > m.1 { (k, *v) } else { m });
+            if lit && far > 0.0 {
+                out.over[side] = out.over[side].max(far);
+            } else if !lit && far < 0.0 {
+                out.under[side] = out.under[side].max(-far);
+            }
+        }
+    }
+    out
+}
+
+/// The centroid of the yellow pixels (pixel centres), if any.
+fn yellow_at(frame: &[u8], (w, h): (u32, u32)) -> Option<(f64, f64)> {
+    let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            if frame[i] > 150 && frame[i + 1] > 150 && frame[i + 2] < 100 {
+                sx += f64::from(x) + 0.5;
+                sy += f64::from(y) + 0.5;
+                n += 1.0;
+            }
+        }
+    }
+    (n > 0.0).then(|| (sx / n, sy / n))
+}
+
 /// A stretched picture is drawn in the box the layer geometry works out for it: held (the zoom's `scale`, its own stage
 /// after a fit that takes the zoom, a Cover picture squashed whole, cut to the frame first, a crop, a turn, a keyed
-/// zoom) and moving (its frame, the zoom in it, turned, off the canvas, Cover, an odd picture), on every frame of the
-/// export and on the scrubbed still of a few. A white picture on black: the box of the pixels brighter than mid-grey is
-/// held to the geometry's box (its turned bounds) within the stretch's own two pixels, and the worst is printed. A mask
-/// cut on a stretched picture shows where the geometry's mask box (`mask_box`) puts it, held (cut after the stretch)
-/// and moving (cut before it, stretched with the picture).
+/// zoom) and moving (its frame, the zoom in it, turned, off the canvas, Cover, an odd picture), and a picture with no
+/// stretch in the orders that take the zoom in the fit, on every frame of the export and on the scrubbed still of a few.
+/// A white picture with a yellow top left quarter, on black: every pixel is held to the geometry's turned box, a bright
+/// one outside it and a dark one inside it no further than 1 px from its edge (`Sides`), and under a turn that is not a
+/// quarter `rotate`'s own overdraw on top, outside only: 0.5 px on the picture's left and top, 1.5 on its right and
+/// bottom. The yellow's centroid lands where the box puts the picture's top left quarter (to 2 px: the nearest wrong
+/// way round is a quarter of the picture off). A mask cut on a stretched picture shows where the geometry's mask box
+/// (`mask_box`) puts it, held (cut after the stretch) and moving (cut before it, stretched with the picture).
 #[test]
 #[ignore = "needs the ffmpeg binary"]
 #[allow(clippy::print_stderr)]
@@ -827,6 +899,55 @@ fn the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_dr
             None,
         ),
         (
+            "held-turned-back",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.5;
+                c.transform.scale_x = 1.4;
+                c.transform.scale_y = 0.8;
+                c.transform.rotation = -35.0;
+                c.transform.pos_x = 0.05;
+                c.transform.pos_y = 0.08;
+            }),
+            None,
+        ),
+        // No stretch, in the orders that take the zoom in the fit (the Preview places every clip in its own).
+        (
+            "plain-folded",
+            (320, 180),
+            (320, 180),
+            Fit::Contain,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 1.4;
+                c.transform.pos_x = 0.05;
+            }),
+            None,
+        ),
+        (
+            "plain-uncropped",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.6;
+                c.transform.pos_x = 0.1;
+            }),
+            None,
+        ),
+        (
+            "plain-uncropped-turned",
+            (320, 180),
+            (180, 320),
+            Fit::Cover,
+            Box::new(|c: &mut Clip| {
+                c.transform.scale = 0.8;
+                c.transform.rotation = 25.0;
+            }),
+            None,
+        ),
+        (
             "mask-held",
             (320, 180),
             (320, 180),
@@ -863,7 +984,7 @@ fn the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_dr
     ];
     let mut report = Vec::new();
     for (name, src, frame, fit, edit, cut) in &cases {
-        let asset = white_of(&dir, src.0, src.1);
+        let asset = marked_of(&dir, src.0, src.1);
         let assets = vec![asset.clone()];
         let tl = one_clip(&asset, *frame, *fit, &|c: &mut Clip| {
             edit(c);
@@ -876,42 +997,83 @@ fn the_layer_geometry_puts_a_stretched_picture_where_the_export_and_the_still_dr
         let want_at = |t: f64, export: bool| {
             let g = geometry_at(&clip, *src, *frame, *fit, t, export);
             match (cut, g.stretch) {
-                (Some(m), _) => bounds(mask_in(g.mask_box(), m)),
+                (Some(m), _) => mask_in(g.mask_box(), m),
                 // A plain chain hands the frame's `pad` a picture it copies, odd last row and all (the geometry has the
                 // row covered, as a chain that fills the frame in place leaves it): one row times the factor lower.
                 (None, Some(s)) if name.ends_with("-copied") => {
-                    let (x0, y0, x1, y1) = bounds(g.picture_box());
-                    (x0, y0, x1, y1 + s.factor.1)
+                    let b = g.picture_box();
+                    let (sin, cos) = b.angle.sin_cos();
+                    crate::layer_geometry::PictureBox {
+                        cx: b.cx - s.factor.1 / 2.0 * sin,
+                        cy: b.cy + s.factor.1 / 2.0 * cos,
+                        h: b.h + s.factor.1,
+                        ..b
+                    }
                 }
-                (None, _) => bounds(g.picture_box()),
+                (None, _) => g.picture_box(),
             }
         };
-        let (mut export_worst, mut still_worst) = (0.0_f64, 0.0_f64);
+        // `rotate`'s overdraw, allowed only where it turns the picture by other than a quarter.
+        let allowed = |b: crate::layer_geometry::PictureBox| {
+            let quarter = (b.angle / std::f64::consts::FRAC_PI_2 - (b.angle / std::f64::consts::FRAC_PI_2).round()).abs() < 1e-9;
+            let turn = if quarter { [0.0; 4] } else { [0.5, 0.5, 1.5, 1.5] };
+            (turn.map(|t| 1.0 + t), [1.0; 4])
+        };
+        // Where the box puts the yellow: the source's top left quarter, of the window the crop keeps (fractions of it).
+        let tf = clip.transform;
+        let quarter = (
+            ((0.5 - tf.crop_left) / (1.0 - tf.crop_left - tf.crop_right)).clamp(0.0, 1.0) / 2.0,
+            ((0.5 - tf.crop_top) / (1.0 - tf.crop_top - tf.crop_bottom)).clamp(0.0, 1.0) / 2.0,
+        );
+        let (fw, fh) = (f64::from(frame.0), f64::from(frame.1));
+        let check =
+            |what: &str, k: usize, f: &[u8], b: crate::layer_geometry::PictureBox, sides: &mut Sides, centroid: &mut f64| {
+                let got = sides_of(f, *frame, b);
+                let (over, under) = allowed(b);
+                for i in 0..4 {
+                    assert!(
+                        got.over[i] <= over[i] && got.under[i] <= under[i],
+                        "{name}: {what} frame {k}, side {i}: {got:?} against {b:?}"
+                    );
+                }
+                sides.join(&got);
+                let (x0, y0, x1, y1) = bounds(b);
+                if cut.is_none() && x0 >= 0.0 && y0 >= 0.0 && x1 <= fw && y1 <= fh {
+                    let (sin, cos) = b.angle.sin_cos();
+                    let (lx, ly) = ((quarter.0 - 0.5) * b.w, (quarter.1 - 0.5) * b.h);
+                    let want = (b.cx + lx * cos - ly * sin, b.cy + lx * sin + ly * cos);
+                    let at = yellow_at(f, *frame).unwrap_or_else(|| panic!("{name}: {what} frame {k} has no yellow"));
+                    let off = (at.0 - want.0).hypot(at.1 - want.1);
+                    *centroid = centroid.max(off);
+                    assert!(
+                        off <= 2.0,
+                        "{name}: {what} frame {k}: the yellow at {at:?}, the box puts it at {want:?}"
+                    );
+                }
+            };
+        let (mut export_sides, mut still_sides) = (Sides::default(), Sides::default());
+        let (mut export_centroid, mut still_centroid) = (0.0_f64, 0.0_f64);
         for (k, f) in frames.iter().enumerate() {
             let t = k as f64 / FPS;
-            let got = drawn(f, *frame).unwrap_or_else(|| panic!("{name}: frame {k} is black"));
-            let off = off_by(got, want_at(t, true), *frame);
-            export_worst = export_worst.max(off);
-            assert!(
-                off <= 2.0,
-                "{name}: export frame {k} drew {got:?}, the geometry says {:?} ({off} px off)",
-                want_at(t, true)
-            );
+            check("export", k, f, want_at(t, true), &mut export_sides, &mut export_centroid);
         }
         for k in [0, 7, 13, 19] {
             let t = k as f64 / FPS;
             let still = still_frame(&tl, &assets, &opts, t);
-            let got = drawn(&still, *frame).unwrap_or_else(|| panic!("{name}: still {k} is black"));
-            let off = off_by(got, want_at(t, false), *frame);
-            still_worst = still_worst.max(off);
-            assert!(
-                off <= 2.0,
-                "{name}: still at frame {k} drew {got:?}, the geometry says {:?} ({off} px off)",
-                want_at(t, false)
-            );
+            check("still", k, &still, want_at(t, false), &mut still_sides, &mut still_centroid);
         }
+        let side = |s: &Sides| {
+            format!(
+                "over {:.2}/{:.2}/{:.2}/{:.2} under {:.2}/{:.2}/{:.2}/{:.2}",
+                s.over[0], s.over[1], s.over[2], s.over[3], s.under[0], s.under[1], s.under[2], s.under[3]
+            )
+        };
         report.push(format!(
-            "{name}: export within {export_worst:.2} px, still within {still_worst:.2} px"
+            "{name}: export worst {:.2} px ({}), yellow {export_centroid:.2}; still worst {:.2} px ({}), yellow {still_centroid:.2}",
+            export_sides.worst(),
+            side(&export_sides),
+            still_sides.worst(),
+            side(&still_sides)
         ));
     }
     for line in &report {
