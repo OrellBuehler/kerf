@@ -348,7 +348,7 @@
 	background: color-mix(in srgb, var(--kerf-500) 22%, transparent);
 	color: var(--text-primary);
 }
-.k-chip[aria-pressed='true']:hover:not(:disabled) {
+.k-chip[aria-pressed='true']:hover:not(:disabled):not([aria-disabled='true']) {
 	background: color-mix(in srgb, var(--kerf-500) 32%, transparent);
 }
 .k-chip[aria-pressed='true']:active:not(:disabled) {
