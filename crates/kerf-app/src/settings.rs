@@ -1110,7 +1110,8 @@ mod tests {
 
     #[test]
     fn saved_looks_round_trip_untouched_patch_alone_and_reset() {
-        let looks = serde_json::json!({"version": 1, "looks": [{"id": "l-00000000", "name": "Teal", "color": {"contrast": 1.1}}]});
+        let looks =
+            serde_json::json!({"version": 1, "looks": [{"id": "l-00000000", "name": "Teal", "color": {"contrast": 1.1}}]});
         let s = Settings {
             looks: Some(looks.clone()),
             ..Settings::default()
@@ -1125,7 +1126,10 @@ mod tests {
         assert_eq!(other.looks, merged.looks, "another patch leaves the looks alone");
         let cleared = merge(&merged, &serde_json::json!({"looks": null})).unwrap();
         assert!(cleared.looks.is_none());
-        assert!(reset_keep(&merged).looks.is_none(), "a reset clears them, as it does the theme library");
+        assert!(
+            reset_keep(&merged).looks.is_none(),
+            "a reset clears them, as it does the theme library"
+        );
     }
 
     /// `update_file` and `reset_file` put preferences into force in process-wide statics (the safe areas, the agent-review
