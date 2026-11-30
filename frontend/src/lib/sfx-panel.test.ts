@@ -44,6 +44,8 @@ import {
 	sketchOf,
 	sourceLabel,
 	stampOf,
+	SFX_CHIPS_PX,
+	SFX_SIDE_BY_SIDE_PX,
 	suggestRequest,
 	suggestionRows,
 	togglePick,
@@ -52,6 +54,8 @@ import {
 import { MAX_SEED, SFX_CATALOGUE, SFX_CATEGORIES, SFX_KINDS, defaultSfxSpec, planSoundEffects, resolvedDuration, sfxPreset } from './sfx';
 import { fromPos, readout, toPos } from './slider-row';
 import type { Clip, SfxKind, SfxSuggestion, Timeline } from './types';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const preset = (kind: SfxKind) => sfxPreset(kind);
 
@@ -69,6 +73,33 @@ describe('the glyphs and hues', () => {
 	test('the chips are All, then the categories in the engine’s order and words', () => {
 		expect(CATEGORY_OPTIONS.map((o) => o.label)).toEqual(['All', 'Transitions', 'Impacts', 'Builds', 'UI', 'Textures']);
 		expect(CATEGORY_OPTIONS.map((o) => o.value)).toEqual(['all', 'transition', 'impact', 'build', 'ui', 'texture']);
+	});
+});
+
+describe('how the panel lays out', () => {
+	const panel = readFileSync(join(import.meta.dir, 'components/editor/SoundFx.svelte'), 'utf8');
+
+	test('its container queries are the breakpoints named here', () => {
+		expect(panel).toContain(`@container sfx (min-width: ${SFX_SIDE_BY_SIDE_PX}px)`);
+		expect(panel).toContain(`@container sfxhead (min-width: ${SFX_CHIPS_PX}px)`);
+		expect(SFX_CHIPS_PX).toBeLessThan(SFX_SIDE_BY_SIDE_PX);
+	});
+
+	test('the search and the category stay in sight while the sounds scroll, and the category is one control at any width', () => {
+		const head = panel.slice(panel.indexOf('.head {'), panel.indexOf('}', panel.indexOf('.head {')));
+		expect(head).toContain('position: sticky');
+		expect(head).toContain('top: 0');
+		// Narrow, a menu beside the search; wide, the chips: the same choice, never both on screen.
+		expect(panel).toContain('data-testid="sfx-category-menu"');
+		expect(panel).toMatch(/\.cat-menu \{\s*display: none;/);
+	});
+
+	test('the buttons in the scrolling part are one size', () => {
+		const auto = readFileSync(join(import.meta.dir, 'components/editor/SfxAuto.svelte'), 'utf8');
+		for (const id of ['sfx-find', 'sfx-add-picked']) {
+			const at = auto.indexOf(`data-testid="${id}"`, auto.indexOf('</script>'));
+			expect(auto.slice(auto.lastIndexOf('<Btn', at), at), id).toContain('size="sm"');
+		}
 	});
 });
 
@@ -244,11 +275,16 @@ describe('the Shape sliders', () => {
 
 	test('Pitch is whole semitones either way, Intensity and Tail are percentages that rest at the engine’s defaults', () => {
 		expect([PITCH_SPEC.min, PITCH_SPEC.max, PITCH_SPEC.step]).toEqual([-12, 12, 1]);
-		expect(readout(3, PITCH_SPEC)).toBe('3 st');
+		expect(readout(3, PITCH_SPEC)).toBe('3st');
 		expect(INTENSITY_SPEC.neutral).toBe(defaultSfxSpec('whoosh').intensity);
 		expect(TAIL_SPEC.neutral).toBe(defaultSfxSpec('whoosh').tail);
 		expect(readout(0.7, INTENSITY_SPEC)).toBe('70%');
 		expect(readout(0.3, TAIL_SPEC)).toBe('30%');
+	});
+
+	test('every row writes its unit straight after the number, as the slider rows of the rest of the app do', () => {
+		for (const spec of [PITCH_SPEC, INTENSITY_SPEC, TAIL_SPEC, GAIN_SPEC, lengthSpec(preset('whoosh'))]) expect(spec.unit ?? '').not.toMatch(/^\s/);
+		expect(readout(-12, PITCH_SPEC)).toBe('-12st');
 	});
 
 	test('Gain fits the number column in dB and may be typed as far as a clip’s gain goes', () => {

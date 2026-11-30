@@ -89,6 +89,15 @@ export const CATEGORY_OPTIONS: readonly { value: CategoryFilter; label: string }
 
 export const isCategoryFilter = (v: unknown): v is CategoryFilter => CATEGORY_OPTIONS.some((o) => o.value === v);
 
+// ---- how the panel lays out (the container queries of `SoundFx.svelte`; a test holds the two together) ----------
+
+/** From this width of the panel the sounds keep their column and the shape and the moments get one of their own. */
+export const SFX_SIDE_BY_SIDE_PX = 700;
+/** From this width of the panel's head (its content box: the head is a container of its own, since side by side it is
+ *  only the sounds' column wide) every category chip fits on one line; narrower, the category is a menu beside the search,
+ *  so the head is never more than two lines, and one when narrow, however short the panel is. */
+export const SFX_CHIPS_PX = 400;
+
 // ---- the envelope sketch ---------------------------------------------------------------------
 
 type Env = (t: number) => number;
@@ -255,7 +264,8 @@ export const lengthSpec = (p: Pick<SfxPreset, 'min_duration_s' | 'max_duration_s
 	neutral: p.default_duration_s,
 	...SECONDS
 });
-export const PITCH_SPEC: RowSpec = { min: -MAX_SFX_PITCH, max: MAX_SFX_PITCH, step: 1, neutral: 0, digits: 0, unit: ' st' };
+/** Semitones. A unit follows its number with no space, as every slider row's does (`0.0dB`, `1.00s`, `70%`). */
+export const PITCH_SPEC: RowSpec = { min: -MAX_SFX_PITCH, max: MAX_SFX_PITCH, step: 1, neutral: 0, digits: 0, unit: 'st' };
 export const INTENSITY_SPEC: RowSpec = { min: 0, max: 1, step: 0.01, neutral: 0.7, ...PERCENT };
 export const TAIL_SPEC: RowSpec = { min: 0, max: 1, step: 0.01, neutral: 0.3, ...PERCENT };
 /** A sound effect sits well inside the clip gain's -60..12: the slider covers what is used, a typed entry reaches the rest. */

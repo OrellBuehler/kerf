@@ -25,7 +25,7 @@
 	import { sfxPanel } from '#lib/sfx-panel.svelte';
 	import { popout } from '#lib/popout.svelte';
 	import { beginDrag } from '#lib/drag';
-	import { CATEGORY_OPTIONS, anchorNote, glyphOf, gridStep, hueOf, noMatchLine, shapeLine } from '#lib/sfx-panel';
+	import { CATEGORY_OPTIONS, anchorNote, glyphOf, gridStep, hueOf, isCategoryFilter, noMatchLine, shapeLine } from '#lib/sfx-panel';
 	import { timeDisplay } from '#lib/time-display.svelte';
 	import type { SfxPreset } from '#lib/types';
 
@@ -155,24 +155,44 @@
 <div class="fx" data-testid="sound-fx">
 	<div class="scroll">
 		<div class="layout">
+			<!-- Stays at the top while the sounds scroll under it. Where the chips would not fit on one line the category is a
+			     menu beside the search instead (the same choice; only one of the two is ever on screen). -->
 			<header class="head">
-				<div class="search">
-					<span class="mag"><Icon n="search" s={13} color="var(--text-muted)" /></span>
-					<input
-						type="text"
-						autocomplete="off"
-						spellcheck="false"
-						placeholder="Search sounds"
-						aria-label="Search sound effects"
-						data-testid="sfx-search"
-						bind:value={sfxPanel.query}
-						onkeydown={onSearchKey}
-					/>
-					{#if sfxPanel.query}
-						<span class="clear"><IconBtn size={22} data-tone="quiet" title="Clear the search" onclick={clearSearch}><Icon n="x" s={12} /></IconBtn></span>
-					{/if}
+				<div class="find">
+					<div class="search">
+						<span class="mag"><Icon n="search" s={13} color="var(--text-muted)" /></span>
+						<input
+							type="text"
+							autocomplete="off"
+							spellcheck="false"
+							placeholder="Search sounds"
+							aria-label="Search sound effects"
+							data-testid="sfx-search"
+							bind:value={sfxPanel.query}
+							onkeydown={onSearchKey}
+						/>
+						{#if sfxPanel.query}
+							<span class="clear"><IconBtn size={22} data-tone="quiet" title="Clear the search" onclick={clearSearch}><Icon n="x" s={12} /></IconBtn></span>
+						{/if}
+					</div>
+					<select
+						class="k-select cat-menu"
+						aria-label="Category"
+						data-testid="sfx-category-menu"
+						value={sfxPanel.category}
+						onchange={(e) => {
+							const v = e.currentTarget.value;
+							if (isCategoryFilter(v)) sfxPanel.category = v;
+						}}
+					>
+						{#each CATEGORY_OPTIONS as o (o.value)}
+							<option value={o.value}>{o.label}</option>
+						{/each}
+					</select>
 				</div>
-				<ChoiceChips label="Category" options={CATEGORY_OPTIONS} value={sfxPanel.category} onpick={(v) => (sfxPanel.category = v)} testid="sfx-category" />
+				<div class="cats">
+					<ChoiceChips label="Category" options={CATEGORY_OPTIONS} value={sfxPanel.category} onpick={(v) => (sfxPanel.category = v)} testid="sfx-category" />
+				</div>
 			</header>
 
 			<div class="library">
@@ -293,17 +313,45 @@
 		display: block;
 	}
 	.head {
+		position: sticky;
+		top: 0;
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
 		padding: 9px 10px 8px;
 		background: var(--surface-panel);
 		border-bottom: var(--line-width) solid var(--border-subtle);
+		container-type: inline-size;
+		container-name: sfxhead;
+	}
+	.find {
+		display: flex;
+		align-items: center;
+		gap: 6px;
 	}
 	.search {
 		position: relative;
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		align-items: center;
+	}
+	.cat-menu {
+		flex: none;
+		max-width: 45%;
+	}
+	.cats {
+		display: none;
+	}
+	/* Room for every chip on one line: the chips, and no menu. */
+	@container sfxhead (min-width: 400px) {
+		.cat-menu {
+			display: none;
+		}
+		.cats {
+			display: block;
+		}
 	}
 	.search .mag {
 		position: absolute;

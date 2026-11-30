@@ -59,6 +59,7 @@
 	<div style="margin-top:10px">
 		<Btn
 			variant="secondary"
+			size="sm"
 			icon="wand-sparkles"
 			pending={sfxPanel.finding || findWhy !== null}
 			title={findWhy ?? (sfxPanel.found ? 'Look through the cut again' : 'Look through the cut for moments that want a sound')}
@@ -94,6 +95,7 @@
 			<div class="add">
 				<Btn
 					variant="primary"
+					size="sm"
 					icon="plus"
 					pending={why !== null || editor.locked}
 					title={why ?? 'Add the ticked effects to the timeline as one edit'}
