@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { DockviewPanelApi } from 'dockview';
 	import Icon from './Icon.svelte';
 	import PreviewEmpty from './PreviewEmpty.svelte';
@@ -22,7 +22,7 @@
 	import { contextMenu } from '#lib/context-menu.svelte';
 	import { onWindow } from '#lib/window-events';
 	import { windows } from '#lib/windows.svelte';
-	import { resizeObserverFor, windowOf } from '#lib/realm';
+	import { documentOf, resizeObserverFor, windowOf } from '#lib/realm';
 	import { getPreviewFrame, getTimelineFrame, setPreviewBounds, startPlayback } from '#lib/api';
 	import { saveCoverFrame } from '#lib/file-actions';
 	import { gpuPreview } from '#lib/gpu-preview.svelte';
@@ -52,7 +52,7 @@
 	import { RESIZE_SETTLE_MS, capToSource, dprQuery, requestWidth } from '#lib/preview-size';
 	import type { PlayAhead, PreviewBoundsReport, PreviewFrameResult } from '#lib/types';
 	import { toast } from '#lib/notifications.svelte';
-	import { report } from '#lib/ops';
+	import { holdForPreview, report } from '#lib/ops';
 	import { createFrameGate, createLadder, playbackFps, restartsOnRetime, takeoverAhead } from '#lib/playback-sync';
 	import { GpuPlayback, NO_PLAY, TakeBack, firstFrameCost, mayPlayOnGpu, nextSession, playSession, shownTime, type PlayRun } from '#lib/gpu-playback';
 	import { audio } from '#lib/audio';
@@ -72,6 +72,9 @@
 	import { VARIANT_PRESETS } from '#lib/delivery-formats';
 	import { renderCanvas } from '#lib/transform-handles';
 	import { titleName, titleOf } from '#lib/title-clips';
+	import { svgPresetInfos } from '#lib/title-actions';
+	import { PLAIN_TITLE_NOTE, fitLines, plainTitleEdit, presetEdit, presetLines, presetText } from '#lib/title-editor';
+	import type { SvgPresetInfo } from '#lib/types';
 
 	/** The dockview panel this is mounted in; absent when rendered on its own. */
 	let { panelApi }: { panelApi?: DockviewPanelApi } = $props();
@@ -795,6 +798,119 @@
 		return o && !ui.playing && !empty && !editor.previewingStaged && isVisibleAt(o, ui.time) ? o : null;
 	});
 
+	// ---- titles: typed where they are drawn ----------------------------------------------------------
+	//
+	// A double-click on a title's box (or Enter on the selected box) opens a field over it (`title-editor.ts` says what it
+	// may hold: a plain title is one line, as drawtext draws it; an animated preset title its text and, where it draws
+	// one, a subtitle). Keys typed there are the field's (the page leaves a text field alone: Space types a space, the
+	// undo key undoes typing). It writes ONE edit when it is left — Enter, or focus going elsewhere in the window — and
+	// none on Escape. A window that loses focus keeps the field open. Only while the box is on screen: paused, no proposal
+	// previewed; the field goes, unwritten, with its box.
+	type TextEdit = { kind: 'title' | 'svg'; id: string; lines: 1 | 2; value: string; from: string };
+	let textEdit = $state<TextEdit | null>(null);
+	/** What each preset takes (`list_svg_presets`, read once): whether its field has a second line. */
+	let presetInfos = $state<SvgPresetInfo[] | null>(null);
+	$effect(() => {
+		void svgPresetInfos().then(
+			(list) => (presetInfos = list),
+			() => {}
+		);
+	});
+	const infoOf = (kind: string) => presetInfos?.find((i) => i.kind === kind);
+	/** Lines a field over this animated title has: 0 when its text is not the page's to set (custom, template). */
+	const svgLines = (o: SvgOverlay) => presetLines(o, o.preset ? infoOf(o.preset.kind) : undefined);
+
+	function openTitleEditor(o: TextOverlay) {
+		if (textEdit || tdrag || sdrag || ui.playing || holdForPreview()) return;
+		editor.selectOverlay(o.id);
+		textEdit = { kind: 'title', id: o.id, lines: 1, value: o.text, from: o.text };
+	}
+	function openSvgEditor(o: SvgOverlay) {
+		const lines = svgLines(o);
+		if (lines === 0 || textEdit || tdrag || sdrag || ui.playing || holdForPreview()) return;
+		const value = presetText(o, lines);
+		textEdit = { kind: 'svg', id: o.id, lines, value, from: value };
+	}
+	/** The field takes the keyboard as it opens, everything selected (typing replaces it). */
+	const focusField = (el: HTMLInputElement | HTMLTextAreaElement) => {
+		el.focus({ preventScroll: true });
+		el.select();
+	};
+	/** Give the keyboard back to the box the field was over (after Enter or Escape, so Enter opens it again). */
+	function refocusBox(t: TextEdit) {
+		void tick().then(() => {
+			const box = layerEl?.querySelector<HTMLElement>(`[data-${t.kind === 'title' ? 'title' : 'svg'}-box][data-overlay-id="${CSS.escape(t.id)}"]`);
+			box?.focus({ preventScroll: true });
+		});
+	}
+	/** Leave the field: with `write`, ONE edit if what it holds differs from the title it began on; without, nothing. */
+	async function closeTextEdit(write: boolean, refocus = false) {
+		const t = textEdit;
+		if (!t) return;
+		textEdit = null;
+		if (refocus) refocusBox(t);
+		if (!write || t.value === t.from) return;
+		if (holdForPreview()) return;
+		try {
+			if (t.kind === 'title') {
+				const o = editor.overlays.find((x) => x.id === t.id);
+				const text = o ? plainTitleEdit(o, t.value) : null;
+				if (o && text !== null) await editor.updateOverlay(o.id, { text });
+			} else {
+				const o = editor.svgOverlays.find((x) => x.id === t.id);
+				const got = o ? presetEdit(o, t.value, t.lines) : null;
+				if (got && 'refused' in got) throw new Error(got.refused);
+				if (o && got) await editor.updateSvgOverlay(o.id, got.patch);
+			}
+		} catch (err) {
+			report(err);
+		}
+	}
+	function onFieldInput(e: Event) {
+		const el = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
+		if (!textEdit) return;
+		const value = fitLines(el.value, textEdit.lines);
+		if (value !== el.value) {
+			// A paste of more lines than the field has: folded where it was put, the caret after it.
+			const at = el.selectionStart ?? value.length;
+			el.value = value;
+			el.setSelectionRange(Math.min(at, value.length), Math.min(at, value.length));
+		}
+		textEdit = { ...textEdit, value };
+	}
+	function onFieldKey(e: KeyboardEvent) {
+		const t = textEdit;
+		if (!t || e.isComposing) return;
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			e.stopPropagation();
+			void closeTextEdit(false, true);
+		} else if (e.key === 'Enter') {
+			// A second line is typed with Enter while there is room for one; otherwise Enter keeps what was typed.
+			const room = t.lines === 2 && !t.value.includes('\n') && !(e.ctrlKey || e.metaKey);
+			if (room) return;
+			e.preventDefault();
+			void closeTextEdit(true, true);
+		}
+	}
+	function onFieldBlur(e: FocusEvent) {
+		// The window lost focus (another app, a native dialog): the field stays as it is, and is still focused on return.
+		if (!documentOf(e.currentTarget as Element).hasFocus()) return;
+		void closeTextEdit(true);
+	}
+	// The field goes, unwritten, with its box (playback started, the title left the playhead or was removed).
+	$effect(() => {
+		const t = textEdit;
+		if (!t) return;
+		const here = t.kind === 'title' ? titlesHere.some((o) => o.id === t.id) : svgBox?.id === t.id;
+		if (!here) untrack(() => void closeTextEdit(false));
+	});
+	function onBoxKey(e: KeyboardEvent, open: () => void) {
+		if (e.key !== 'Enter' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+		e.preventDefault();
+		open();
+	}
+
 	// The selected clip's transform handles (`TransformHandles.svelte`): out of the way like the title boxes while
 	// playing, while a proposal is previewed and while the trim monitor stands in for the picture.
 	const handlesActive = $derived(!empty && !ui.playing && !streaming && !editor.previewingStaged && !ui.trimMonitor);
@@ -827,7 +943,7 @@
 			streaming: streaming && !returning,
 			empty,
 			titlesShown: titlesHere.length > 0 || svgBox !== null,
-			handles: handlesShown || pathShown || maskShown,
+			handles: handlesShown || pathShown || maskShown || textEdit !== null,
 			trimMonitor: !!ui.trimMonitor,
 			guides: showGuides || shapes.length > 0,
 			covered
@@ -1198,10 +1314,13 @@
 	async function onSvgUp() {
 		const d = sdrag;
 		if (!d || d.committing) return;
+		const held = capture?.el;
 		releaseTitleCapture();
 		const patch = d.moved ? rectPatch(d.from, roundRect(d.rect)) : {};
 		if (Object.keys(patch).length === 0) {
 			sdrag = null;
+			// A click leaves the keyboard on the box, so Enter types its text.
+			if (!d.moved) held?.closest<HTMLElement>('[data-svg-box]')?.focus({ preventScroll: true });
 			return;
 		}
 		sdrag = { ...d, committing: true };
@@ -1286,9 +1405,12 @@
 	async function onTitleUp() {
 		const d = tdrag;
 		if (!d || d.committing) return;
+		const held = capture?.el;
 		releaseTitleCapture();
 		if (!d.moved) {
 			tdrag = null;
+			// A click leaves the keyboard on the box, so Enter types its text.
+			held?.closest<HTMLElement>('[data-title-box]')?.focus({ preventScroll: true });
 			return;
 		}
 		tdrag = { ...d, committing: true };
@@ -1478,10 +1600,18 @@
 							     Drag it to move, a corner to resize; one edit on release, Escape abandons. -->
 							{@const r = sdrag?.id === svgBox.id ? sdrag.rect : rectOf(svgBox)}
 							{@const live = sdrag?.id === svgBox.id ? sdrag : null}
+							{@const typable = svgLines(svgBox) > 0}
 							<div
-								role="presentation"
+								role="button"
+								tabindex="0"
+								aria-label="Animated title “{svgDisplayName(svgBox)}”{typable ? ': Enter to type its text' : ''}"
 								data-svg-box
-								use:tip={'Drag to move the animated title, a corner to resize it'}
+								data-overlay-id={svgBox.id}
+								use:tip={typable
+									? 'Double-click to type the text; drag to move the animated title, a corner to resize it'
+									: 'Drag to move the animated title, a corner to resize it'}
+								ondblclick={() => openSvgEditor(svgBox)}
+								onkeydown={(e) => onBoxKey(e, () => openSvgEditor(svgBox))}
 								onpointerdown={(e) => onSvgDown(e, svgBox, 'move')}
 								onpointermove={onSvgMove}
 								onpointerup={onSvgUp}
@@ -1501,6 +1631,27 @@
 									></span>
 								{/each}
 							</div>
+							{#if textEdit?.kind === 'svg' && textEdit.id === svgBox.id}
+								<!-- The animated title's words, over its box: the text, and the subtitle on a second line where the preset draws one. -->
+								<div
+									data-svg-editor
+									style="position:absolute;left:{r.x * 100}%;top:{(r.y + r.height / 2) * 100}%;width:{Math.max(r.width, 0.3) * 100}%;transform:translateY(-50%);pointer-events:auto"
+								>
+									<textarea
+										aria-label={textEdit.lines === 2 ? 'Animated title text, then its subtitle' : 'Animated title text'}
+										rows={textEdit.lines}
+										spellcheck="false"
+										placeholder={textEdit.lines === 2 ? 'Text\nSubtitle' : 'Text'}
+										value={textEdit.value}
+										{@attach focusField}
+										oninput={onFieldInput}
+										onkeydown={onFieldKey}
+										onblur={onFieldBlur}
+										style="display:block;width:100%;box-sizing:border-box;resize:none;overflow:hidden;margin:0;padding:0.4em 0.6em;border:1.5px solid var(--kerf-400);border-radius:2px;background:color-mix(in srgb,var(--scrim) 78%,transparent);color:var(--text-on-video);font-family:{titleFamily({ font: svgBox.preset?.params.font })};font-size:max(12px,4cqh);font-weight:600;line-height:1.3;white-space:pre"
+									></textarea>
+									<span class="edit-note">{textEdit.lines === 2 ? 'The second line is the subtitle; each is one line.' : 'One line.'}</span>
+								</div>
+							{/if}
 						{/if}
 						{#each titlesHere as o (o.id)}
 							{@const live = tdrag?.id === o.id ? tdrag : null}
@@ -1508,10 +1659,39 @@
 							{@const selected = editor.selectedOverlayId === o.id}
 							{@const pad = boxPadding(o, delivery?.height) * 100}
 							{@const ink = inkBox(o)}
+							{#if textEdit?.kind === 'title' && textEdit.id === o.id}
+								<!-- The title's words, typed where it is drawn: one line, in its font and size, over its place. -->
+								<div
+									data-title-editor
+									data-overlay-id={o.id}
+									style="position:absolute;left:{pose.x * 100}%;top:{pose.y * 100}%;transform:translate(-50%,-50%);padding:{Math.max(pad, 0.5)}cqh;font-size:{o.size * 100}cqh;line-height:1.25;font-weight:{o.bold ? 700 : 400};font-family:{titleFamily(o)};white-space:pre;pointer-events:auto;outline:1.5px solid var(--kerf-400);outline-offset:0;border-radius:2px;background:color-mix(in srgb,var(--scrim) 72%,transparent)"
+								>
+									<span style="position:relative;display:inline-block;min-width:1ch">
+										<span aria-hidden="true" style="visibility:hidden;padding-right:0.1em">{textEdit.value || ' '}</span>
+										<input
+											type="text"
+											aria-label="Title text"
+											spellcheck="false"
+											value={textEdit.value}
+											{@attach focusField}
+											oninput={onFieldInput}
+											onkeydown={onFieldKey}
+											onblur={onFieldBlur}
+											style="position:absolute;inset:0;width:100%;box-sizing:border-box;margin:0;padding:0;border:0;background:transparent;font:inherit;color:{ghostColor(o.color)}"
+										/>
+									</span>
+									<span class="edit-note">{PLAIN_TITLE_NOTE}</span>
+								</div>
+							{:else}
 							<div
-								role="presentation"
+								role="button"
+								tabindex={selected ? 0 : -1}
+								aria-label="Title “{o.text}”{selected ? ': Enter to type its text' : ''}"
 								data-title-box
-								use:tip={selected ? undefined : `Select “${o.text}”`}
+								data-overlay-id={o.id}
+								use:tip={selected ? 'Double-click to type the text; drag to move the title, a corner to resize it' : `Select “${o.text}”`}
+								ondblclick={() => openTitleEditor(o)}
+								onkeydown={(e) => onBoxKey(e, () => openTitleEditor(o))}
 								onpointerdown={(e) => onTitleDown(e, o, 'move')}
 								onpointermove={onTitleMove}
 								onpointerup={onTitleUp}
@@ -1530,6 +1710,7 @@
 									{/each}
 								{/if}
 							</div>
+							{/if}
 						{/each}
 					</div>
 				{/if}
@@ -1666,6 +1847,22 @@
 		border: 0;
 		font-family: inherit;
 		cursor: pointer;
+	}
+	/* What a title field says under it: on a scrim, in the interface's own small type whatever the title's size. */
+	.edit-note {
+		position: absolute;
+		left: 0;
+		top: calc(100% + 4px);
+		padding: 2px 6px;
+		border-radius: var(--radius-sm);
+		font-family: var(--font-sans);
+		font-size: 10px;
+		font-weight: 600;
+		line-height: 1.3;
+		white-space: nowrap;
+		color: var(--text-on-video);
+		background: color-mix(in srgb, var(--scrim) 70%, transparent);
+		pointer-events: none;
 	}
 	.hud .dot {
 		flex: none;
