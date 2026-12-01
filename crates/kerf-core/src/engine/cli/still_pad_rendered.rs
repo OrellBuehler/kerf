@@ -10,7 +10,8 @@
 //!
 //! A lossless picture of four coloured quadrants (4:3, or the frame's own 16:9) goes through both;
 //! the frames are compared pixel by pixel after the same conversion to rgb24, and a hard-edged
-//! mask's cut is measured along the middle row. `KERF_STILL_VERBOSE=1` prints every case.
+//! mask's cut is measured along the middle row. `KERF_STILL_VERBOSE=1` prints every case, `KERF_STILL_GRAPHS=1` the export's
+//! and the still's filter graphs of each (a failure prints them, with where the frames differ: pixels, box, channels).
 //!
 //! A title on a track is ordered as a picture of the frame's shape in both (its pictures are drawn at
 //! the frame's size; the still read the size of an asset it has none of). And at a preview's size a
@@ -488,6 +489,40 @@ struct Measured {
     still_cut: Option<(u32, u32)>,
     /// The cut of the still at half the delivery's width, the size a preview asks for.
     half_cut: Option<(u32, u32)>,
+    /// Where the still is off the export (`off_where`), and the two filter graphs, for a failure's message.
+    off: String,
+    graphs: (String, String),
+}
+
+/// Where two rgb24 frames of `FRAME` differ by more than `levels`: how many pixels, their bounding box (edges, the last
+/// exclusive), and how many of those differ in each of R, G and B. `None` where none does.
+fn off_where(a: &[u8], b: &[u8], levels: u8) -> Option<String> {
+    let (w, _) = FRAME;
+    let (mut n, mut channels) = (0usize, [0usize; 3]);
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (i, (p, q)) in a.chunks(3).zip(b.chunks(3)).enumerate() {
+        let off: Vec<bool> = p.iter().zip(q).map(|(x, y)| x.abs_diff(*y) > levels).collect();
+        if off.iter().any(|o| *o) {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+            n += 1;
+            for (c, o) in channels.iter_mut().zip(&off) {
+                *c += usize::from(*o);
+            }
+        }
+    }
+    (n > 0).then(|| {
+        format!(
+            "{n} pixels in x {x0}..{x1}, y {y0}..{y1} (R {}, G {}, B {})",
+            channels[0], channels[1], channels[2]
+        )
+    })
+}
+
+/// The `-filter_complex` of an argv.
+fn graph_of(args: &[String]) -> String {
+    let at = args.iter().position(|a| a == "-filter_complex").expect("a graph");
+    args[at + 1].clone()
 }
 
 const HALF: (u32, u32) = (FRAME.0 / 2, FRAME.1 / 2);
@@ -527,12 +562,18 @@ fn run(dir: &Path, case: &Case) -> Measured {
         std::fs::write(out.join(format!("{}-still.rgb", case.name)), &still).unwrap();
     }
     let (worst, mean) = distance(&exported, &still);
+    let graphs = (
+        graph_of(&build_export_args(&tl, &assets, "unused.mkv", &opts).unwrap()),
+        graph_of(&build_still_args(&tl, &assets, &opts, case.t, FRAME.0, None, &StillOutput::RgbPipe).unwrap()),
+    );
     Measured {
         worst,
         mean,
         export_cut: cut(&exported, FRAME),
         still_cut: cut(&still, FRAME),
         half_cut: cut(&half, HALF),
+        off: off_where(&exported, &still, case.tolerance.0).unwrap_or_default(),
+        graphs,
     }
 }
 
@@ -569,9 +610,12 @@ fn check(names: &[&str]) {
         }
         if m.worst > case.tolerance.0 || m.mean > case.tolerance.1 {
             failures.push(format!(
-                "{}: the still is {} levels off the export (mean {:.2})",
-                case.name, m.worst, m.mean
+                "{}: the still is {} levels off the export (mean {:.2}): {}\n  export graph: {}\n  still graph: {}",
+                case.name, m.worst, m.mean, m.off, m.graphs.0, m.graphs.1
             ));
+        }
+        if std::env::var_os("KERF_STILL_GRAPHS").is_some() {
+            eprintln!("{}\n  export graph: {}\n  still graph: {}", case.name, m.graphs.0, m.graphs.1);
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
