@@ -25552,3 +25552,1590 @@ fn checker_sp_stills_a_keyed_clip_at_the_identity_under_a_cover_crop_a_blend_mod
     );
     run.finish("cover crop, blend, key");
 }
+
+// ==== checker/sp/opacity: a keyed opacity in a still is the export's `geq` alpha, with the value the still samples ====
+//
+// A clip whose opacity has a key below 1 is drawn by the export with `format=yuva420p,geq=..:a='(curve)*alpha(X,Y)'` on every frame, the
+// frames where the curve is 1 included; the still runs the same `geq` with the value it samples (one `geq` with a mask's keep), where it took
+// the RGB round trip below 1 and drew nothing at 1. FFmpeg 6.1's `geq` reads a plane's last column and row one in (`geq_edge`), so at 1 too
+// the still's colour planes are not the picture's there. Held with the suite's exact comparator (`check_with`: planes, PNG, display, no
+// bound); the plan's numbers are held to the still's own graph (the value its `geq` writes, bit for bit, `still_graph`) and to the spec
+// (`keyed_opacity`, `keyed_alpha`, a placement keyed in its opacity, no round trip, the alpha plane), and the refusals left are drawn anyway.
+// The cases named `checker_sp_keyed_opacity_*` are in CI's fast set (both FFmpegs); the sweeps, `checker_sp_stills_keyed_opacity_*`, are a
+// local run against both (CI skips `checker_sp_stills`).
+
+/// Pictures of the family: per-sample noise in all three planes (every sample of a last column and row differs from the one before it, so a
+/// `geq` that copies them, 6.1's, shows on nearly every row), at sizes the fit leaves alone with an odd side and at the frame's own size; and
+/// a test card tagged `smpte240m`, a matrix the compositor has no coefficients for (`PlanStream::matrix` is `None`). Ten frames a second
+/// for two seconds: cheap to make in CI's fast set.
+struct KopMedia {
+    /// 481x360: pillarboxed at its size in a 640x360 frame, at the odd half offset 79.5.
+    w481: Asset,
+    /// 360x201: letterboxed at its size in a 360x640 frame, at the odd half offset 219.5.
+    h201: Asset,
+    /// 640x360: the frame's own size.
+    full: Asset,
+    /// 480x360, tagged `smpte240m`.
+    m240: Asset,
+}
+
+fn kop_media() -> &'static KopMedia {
+    static M: OnceLock<KopMedia> = OnceLock::new();
+    M.get_or_init(|| {
+        let dir = common::media_dir("parity-media-kop");
+        std::fs::create_dir_all(&dir).unwrap();
+        let untagged = "setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown";
+        let make = |name: &str, lavfi: &str, out: &[&str]| -> Asset {
+            let p = dir.join(name);
+            let mut args = vec!["-f", "lavfi", "-i", lavfi];
+            args.extend_from_slice(out);
+            args.push(p.to_str().unwrap());
+            ffmpeg(&args);
+            probed(&p)
+        };
+        let ffv1 = ["-c:v", "ffv1", "-pix_fmt", "yuv420p"];
+        // (Made even, then cut to the odd side with `crop ... exact=1`.)
+        let noise = |name: &str, (w, h): (u32, u32)| {
+            make(
+                name,
+                &format!(
+                    "nullsrc=size={}x{}:rate=10:duration=2,format=yuv420p,geq=lum='random(1)*255':cb='random(2)*255':cr='random(3)*255',crop=w={w}:h={h}:x=0:y=0:exact=1,{untagged}",
+                    w + w % 2,
+                    h + h % 2
+                ),
+                &ffv1,
+            )
+        };
+        let w481 = noise("noise-481x360.mkv", (481, 360));
+        let h201 = noise("noise-360x201.mkv", (360, 201));
+        let full = noise("noise-640x360.mkv", (640, 360));
+        for (a, (w, h)) in [(&w481, (481, 360)), (&h201, (360, 201)), (&full, (640, 360))] {
+            assert_eq!((a.streams[0].width, a.streams[0].height), (Some(w), Some(h)), "{}", a.path);
+        }
+        let m240 = make(
+            "card-smpte240m.mkv",
+            "testsrc2=size=480x360:rate=10:duration=2,format=yuv420p,setparams=colorspace=smpte240m:color_primaries=smpte240m:color_trc=smpte240m",
+            &[
+                "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-colorspace", "smpte240m", "-color_primaries", "smpte240m", "-color_trc",
+                "smpte240m",
+            ],
+        );
+        KopMedia { w481, h201, full, m240 }
+    })
+}
+
+/// The value the still's `geq` writes into each layer's alpha (the last parenthesised factor ahead of `*alpha(X,Y)`: `(v)*alpha(X,Y)`, or
+/// `(keep)*(v)*alpha(X,Y)` under a mask), read from FFmpeg's own still graph, by layer; `None` for a layer whose chain writes no such number
+/// (no `geq`, or a mask's alone, whose factor is its keep expression).
+fn kop_graph_values(
+    tl: &Timeline,
+    assets: &[Asset],
+    t: f64,
+    opts: &ExportOptions,
+    layers: usize,
+) -> Result<Vec<Option<f64>>, String> {
+    let graph = kerf_core::still_graph(tl, assets, opts, t)
+        .map_err(|e| format!("the still graph: {e}"))?
+        .ok_or("the still has no filter graph")?;
+    let chains: Vec<&str> = graph.split(';').collect();
+    (0..layers)
+        .map(|n| {
+            let head = format!("[{n}:v]");
+            let chain = chains
+                .iter()
+                .find(|c| c.starts_with(&head))
+                .ok_or_else(|| format!("the still graph has no chain {head}: {graph}"))?;
+            let Some(end) = chain.find(")*alpha(X,Y)'") else {
+                return Ok(None);
+            };
+            let mut depth = 0usize;
+            let mut open = None;
+            for (i, ch) in chain[..=end].char_indices().rev() {
+                match ch {
+                    ')' => depth += 1,
+                    '(' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            open = Some(i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let open = open.ok_or_else(|| format!("an unbalanced `geq` in {chain}"))?;
+            Ok(chain[open + 1..end].parse::<f64>().ok())
+        })
+        .collect()
+}
+
+/// What is wrong with the still plan of `tl` at `t`, held to the spec of a keyed opacity in a still and to the still's own graph: a layer whose
+/// opacity has a key below 1 carries the value the still samples (`keyed_opacity`, the transform's own, bit for bit the number the still's
+/// `geq` writes) and the alpha that `geq` stores (`(v * 255) as u8`, truncated), is placed keyed in its opacity (no RGB round trip in its
+/// geometry), goes through no round trip (`through_rgba`) and is on the alpha plane (`on_alpha_plane`, at 1 too); any other layer carries
+/// none and the still writes none for it.
+fn kop_plan_wrong(tl: &Timeline, assets: &[Asset], t: f64, opts: &ExportOptions) -> Vec<String> {
+    let plan = match RenderPlan::at(tl, assets, opts, t, policy()) {
+        Ok(p) => p,
+        Err(e) => return vec![format!("plan: {e}")],
+    };
+    let written = match kop_graph_values(tl, assets, t, opts, plan.layers.len()) {
+        Ok(v) => v,
+        Err(e) => return vec![e],
+    };
+    let mut wrong = Vec::new();
+    for (n, (l, w)) in plan.layers.iter().zip(&written).enumerate() {
+        if !l.animated.is_some_and(|a| a.opacity) {
+            if l.keyed_alpha.is_some() || l.keyed_opacity.is_some() || w.is_some() {
+                wrong.push(format!(
+                    "layer {n} has no key below 1, yet keyed_alpha {:?}, keyed_opacity {:?}, the still writes {w:?}",
+                    l.keyed_alpha, l.keyed_opacity
+                ));
+            }
+            continue;
+        }
+        let v = l.transform.opacity;
+        if l.keyed_opacity.map(f64::to_bits) != Some(v.to_bits()) {
+            wrong.push(format!(
+                "layer {n}: keyed_opacity {:?}, the sampled opacity {v}",
+                l.keyed_opacity
+            ));
+        }
+        if w.map(f64::to_bits) != Some(v.to_bits()) {
+            wrong.push(format!("layer {n}: the still's geq writes {w:?}, the sampled opacity is {v}"));
+        }
+        if l.keyed_alpha != Some((v * 255.0) as u8) {
+            wrong.push(format!(
+                "layer {n}: keyed_alpha {:?}, the geq stores {}",
+                l.keyed_alpha,
+                (v * 255.0) as u8
+            ));
+        }
+        if !plan.placement(l).keyframed.is_some_and(|k| k.opacity) {
+            wrong.push(format!(
+                "layer {n}: placed {:?}, not keyed in its opacity",
+                plan.placement(l).keyframed
+            ));
+        }
+        if plan.through_rgba(l) {
+            wrong.push(format!("layer {n}: through the RGB round trip"));
+        }
+        if !plan.on_alpha_plane(l) {
+            wrong.push(format!("layer {n}: not on the alpha plane"));
+        }
+    }
+    wrong
+}
+
+impl SpRun {
+    /// [`SpRun::exact_with`] at each of `times`, the plan held first ([`kop_plan_wrong`]: a mismatch is a failure of its own, and the frame
+    /// is judged all the same).
+    fn kop_exact_with(&mut self, case: &str, tl: &Timeline, assets: &[Asset], times: &[f64], opts: &ExportOptions) {
+        if !sp_wants(case) {
+            return;
+        }
+        for &t in times {
+            self.kop_plan(case, tl, assets, t, opts);
+            self.exact_with(case, tl, assets, &[t], opts);
+        }
+    }
+
+    fn kop_exact(&mut self, case: &str, tl: &Timeline, assets: &[Asset], times: &[f64]) {
+        self.kop_exact_with(case, tl, assets, times, &ExportOptions::default());
+    }
+
+    /// [`SpRun::exact_or_refused`] with the plan held first.
+    fn kop_exact_or_refused(&mut self, case: &str, tl: &Timeline, assets: &[Asset], times: &[f64], allowed: &[&str]) {
+        if !sp_wants(case) {
+            return;
+        }
+        for &t in times {
+            self.kop_plan(case, tl, assets, t, &ExportOptions::default());
+            self.exact_or_refused(case, tl, assets, &[t], allowed);
+        }
+    }
+
+    fn kop_plan(&mut self, case: &str, tl: &Timeline, assets: &[Asset], t: f64, opts: &ExportOptions) {
+        let wrong = kop_plan_wrong(tl, assets, t, opts);
+        if !wrong.is_empty() {
+            let msg = format!(
+                "{case} @ {t} [{}]: the plan or the still's graph: {}",
+                kerf_core::ffmpeg_path(),
+                wrong.join("; ")
+            );
+            self.lines.push(format!("FAIL     {msg}"));
+            self.failures.push(msg);
+        }
+    }
+}
+
+/// The opacity keyed by `keys` (seconds into the clip, value).
+fn kop_keys(keys: &'static [(f64, f64)]) -> impl Fn(&mut Clip) {
+    move |c: &mut Clip| sp_prop(c, kerf_core::Property::Opacity, keys)
+}
+
+/// FFmpeg's still of `tl` at `t`, its `yuv444p` planes.
+fn kop_still_planes(tl: &Timeline, assets: &[Asset], t: f64, opts: &ExportOptions) -> Vec<u8> {
+    kerf_core::timeline_frame_yuv_cancellable(tl, assets, opts, t, u32::MAX, &|| false)
+        .expect("FFmpeg's still")
+        .2
+}
+
+/// CI's fast set. A clip whose opacity has a key below 1, in a still at a moment its curve is **exactly 1** (at a ramp's last key, held after
+/// it, before a ramp down's first key), on a noise picture with an odd side that the fit leaves at its size (481x360 pillarboxed in 640x360,
+/// 360x201 letterboxed in 360x640), over a track: the still runs the export's `geq` at 1, which on 6.1 copies the last column and row of
+/// every colour plane from the ones before them (`geq_edge`), and the compositor draws that. FFmpeg's side is held too: the still of the same
+/// clip with its opacity keyed and held at 1 (no key below 1, so no `geq`) differs from it exactly where the build's `geq` is not the identity
+/// on the colour planes (6.1: the last column and row; 9.0: nowhere), and is drawn as well.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_keyed_opacity_at_1_in_a_still_is_the_geq_on_an_odd_picture() {
+    use kerf_core::GeqEdge;
+    let m = media();
+    let k = kop_media();
+    let edge = kerf_core::geq_edge();
+    assert_ne!(edge, GeqEdge::Unknown, "this FFmpeg's geq edge could not be measured");
+    let opts = ExportOptions::default();
+    let mut run = SpRun::default();
+    for (name, top, delivery, under) in [
+        (
+            "noise 481x360 in 640x360",
+            &k.w481,
+            Delivery::new(640, 360, Fit::Contain),
+            &m.bars,
+        ),
+        (
+            "noise 360x201 in 360x640",
+            &k.h201,
+            Delivery::new(360, 640, Fit::Contain),
+            &m.portrait,
+        ),
+    ] {
+        for (curve, keys, t) in [
+            ("a ramp up at its last key", &[(0.0, 0.0), (1.0, 1.0)][..], 1.0),
+            ("a ramp up held after its last key", &[(0.0, 0.0), (1.0, 1.0)][..], 1.5),
+            ("a ramp down before its first key", &[(0.5, 1.0), (1.5, 0.0)][..], 0.25),
+        ] {
+            let (tl, assets) = sp_cut(top, Some(under), delivery, &|c| {
+                sp_prop(c, kerf_core::Property::Opacity, keys);
+            });
+            let plan = RenderPlan::at(&tl, &assets, &opts, t, policy()).expect("plan");
+            let layer = plan.layers.last().expect("the keyed clip");
+            // (Recorded, not asserted: the frame is judged all the same.)
+            if (layer.keyed_alpha, layer.keyed_opacity) != (Some(255), Some(1.0)) {
+                run.failures.push(format!(
+                    "{name} / {curve} @ {t}: the curve is 1 there and the still runs the geq, yet the plan carries {:?} / {:?}",
+                    layer.keyed_alpha, layer.keyed_opacity
+                ));
+            }
+            run.kop_exact(&format!("checker/sp/opacity/at 1/{name}/{curve}"), &tl, &assets, &[t]);
+        }
+        let (keyed, assets) = sp_cut(top, Some(under), delivery, &kop_keys(&[(0.0, 0.0), (1.0, 1.0)]));
+        let (held, _) = sp_cut(top, Some(under), delivery, &kop_keys(&[(0.0, 1.0), (1.9, 1.0)]));
+        let (n, max) = differ(
+            &kop_still_planes(&keyed, &assets, 1.0, &opts),
+            &kop_still_planes(&held, &assets, 1.0, &opts),
+        );
+        eprintln!(
+            "checker/sp/opacity/at 1/{name}: FFmpeg's still with the geq at 1 and without it differ in {n} samples (max {max}), geq edge {edge:?}"
+        );
+        match edge {
+            GeqEdge::Penultimate if n == 0 => run.failures.push(format!(
+                "{name}: on a build whose geq reads a plane's last column and row one in, the still of a keyed opacity at 1 is the still without the geq: the still does not run the export's geq at 1"
+            )),
+            GeqEdge::Exact if n != 0 => run.failures.push(format!(
+                "{name}: on a build whose geq copies the planes, its geq at 1 changed the colour planes ({n} samples, max {max})"
+            )),
+            _ => {}
+        }
+        run.kop_exact(
+            &format!("checker/sp/opacity/at 1/{name}/keyed and held at 1 (control)"),
+            &held,
+            &assets,
+            &[1.0],
+        );
+    }
+    run.finish("opacity at 1 (fast set)");
+}
+
+/// CI's fast set. A keyed opacity below 1 in a still, alone and under a mask: the one `geq` the export writes, `(keep)*(v)*alpha(X,Y)`
+/// multiplied left to right in `f64` and truncated (`mask_alpha_plane_keyed`), with `v` the value the still samples; no RGB round trip. At 0.5
+/// (127, where the round trip a still took before made 129 and rounding would make 128) under a hard, a feathered and an inverted mask, at
+/// 0.25, and held at 14/25 (a fraction whose product with a level is a hair off an integer); on the test card pillarboxed and on odd noise.
+/// And a picture of a matrix the compositor has no coefficients for, which a keyed opacity needs none of (no round trip): drawn where the
+/// composite's colour is the build's fixed BT.601 (6.1), and where it is not, refused for the colour policy alone and drawn anyway.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_keyed_opacity_below_1_under_a_mask_in_a_still_is_the_one_geq_product() {
+    use kerf_core::MaskShape::{Ellipse, Rect};
+    let m = media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let opts = ExportOptions::default();
+    let mut run = SpRun::default();
+    let ramp: &'static [(f64, f64)] = &[(0.0, 0.0), (1.0, 1.0)];
+    for (mask_name, mask) in [
+        ("no mask", None),
+        ("rect hard", Some(a_mask(Rect, 0.0, false))),
+        ("rect feathered", Some(a_mask(Rect, 0.15, false))),
+        ("ellipse inverted", Some(a_mask(Ellipse, 0.1, true))),
+    ] {
+        let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+            sp_prop(c, kerf_core::Property::Opacity, ramp);
+            c.mask = mask;
+        });
+        let plan = RenderPlan::at(&tl, &assets, &opts, 0.5, policy()).expect("plan");
+        let carried = plan.layers.last().map(|l| (l.keyed_alpha, l.keyed_opacity));
+        if carried != Some((Some(127), Some(0.5))) {
+            run.failures.push(format!(
+                "{mask_name}: the curve is 0.5 at its middle and the geq truncates it to 127, yet the plan carries {carried:?}"
+            ));
+        }
+        run.kop_exact(
+            &format!("checker/sp/opacity/below 1/pillarboxed 480x360/{mask_name}/0.5"),
+            &tl,
+            &assets,
+            &[0.5],
+        );
+    }
+    let feathered = Some(a_mask(Rect, 0.15, false));
+    let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+        sp_prop(c, kerf_core::Property::Opacity, ramp);
+        c.mask = feathered;
+    });
+    run.kop_exact(
+        "checker/sp/opacity/below 1/pillarboxed 480x360/rect feathered/0.25",
+        &tl,
+        &assets,
+        &[0.25],
+    );
+    let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+        sp_prop(c, kerf_core::Property::Opacity, &[(0.0, 14.0 / 25.0), (1.9, 14.0 / 25.0)]);
+        c.mask = feathered;
+    });
+    run.kop_exact(
+        "checker/sp/opacity/below 1/pillarboxed 480x360/rect feathered/held at 14 of 25",
+        &tl,
+        &assets,
+        &[1.0],
+    );
+    for (mask_name, mask) in [("no mask", None), ("rect feathered", feathered)] {
+        let (tl, assets) = sp_cut(&k.w481, Some(&m.bars), wide, &|c| {
+            sp_prop(c, kerf_core::Property::Opacity, ramp);
+            c.mask = mask;
+        });
+        run.kop_exact(
+            &format!("checker/sp/opacity/below 1/noise 481x360/{mask_name}/0.5"),
+            &tl,
+            &assets,
+            &[0.5],
+        );
+    }
+    // A matrix the compositor has no coefficients for: a constant opacity would need it (the round trip leaves YUV with it), a keyed one
+    // does not.
+    for (what, t) in [("0.5", 0.5), ("1", 1.0)] {
+        let (tl, assets) = sp_cut(&k.m240, Some(&m.bars), wide, &kop_keys(&[(0.0, 0.0), (1.0, 1.0)]));
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/below 1/smpte240m over untagged/{what}"),
+            &tl,
+            &assets,
+            &[t],
+            // (Where the composite takes its matrix from the layers' tags, an unknown one is the colour policy's refusal.)
+            &[
+                POLICY_REFUSALS[0],
+                POLICY_REFUSALS[1],
+                "its colour matrix is unknown, and FFmpeg's composite takes its matrix from the layers' tags",
+            ],
+        );
+    }
+    run.finish("opacity below 1 (fast set)");
+}
+
+/// CI's fast set. A keyed opacity in a still inside the clip's own fades and in a dissolve: the chain is on the alpha plane whatever the
+/// curve's value (`format=yuva420p` ahead of its `geq`), where `fade` darkens to 0, not to the 16 it darkens a plain `yuv420p` chain to, the
+/// curve at 1 included; and a dissolve's `fade alpha=1` ramp rounds on the `geq`'s truncated alpha.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_keyed_opacity_in_a_still_inside_a_fade_and_a_dissolve() {
+    let m = media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let mut run = SpRun::default();
+    // At 0.8 the fade-in runs and the curve holds 1; at 0.3 both run; at 1.6 the fade-out and the curve's fall.
+    let (tl, assets) = sp_cut(&k.w481, Some(&m.bars), wide, &|c| {
+        sp_prop(
+            c,
+            kerf_core::Property::Opacity,
+            &[(0.0, 0.4), (0.6, 1.0), (1.2, 1.0), (1.9, 0.5)],
+        );
+        c.fade_in = 1.0;
+        c.fade_out = 0.6;
+    });
+    run.kop_exact("checker/sp/opacity/fades/noise 481x360", &tl, &assets, &[0.8, 0.3, 1.6]);
+    let opts = ExportOptions {
+        fps: Some(30.0),
+        ..ExportOptions::default()
+    };
+    let mut incoming = clip(pillar, 0.0, 1.0, 1.0);
+    sp_prop(&mut incoming, kerf_core::Property::Opacity, &[(0.0, 0.3), (0.4, 1.0)]);
+    incoming.transition_in = Some(Transition {
+        kind: TransitionKind::Crossfade,
+        duration: 0.6,
+    });
+    let tl = timeline(vec![vec![clip(&m.bars, 0.0, 1.0, 0.0), incoming]], Some(wide));
+    let assets = [m.bars.clone(), pillar.clone()];
+    run.kop_exact_with(
+        "checker/sp/opacity/dissolve/pillarboxed 480x360",
+        &tl,
+        &assets,
+        &[1.1, 1.25, 1.4],
+        &opts,
+    );
+    run.finish("opacity in a fade and a dissolve (fast set)");
+}
+
+/// A curve of the clip's opacity (every one has a key below 1) and a moment of it: exactly 0, 0.25, 0.5, 0.75 and 1 on a ramp; 1 before a
+/// ramp down's first key, at it and held after a ramp's last; long decimals (mid-ramp, eased, a bezier, a zigzag of many keys); a hold key;
+/// values held where the `geq`'s truncation and the round trip's rounding part (0.999 is 254 where the round trip made 255), where it truncates
+/// to 0 above 0 and to 1; the legacy bundle's opacity.
+type KopValue = (&'static str, fn(&mut Clip), f64);
+
+fn kop_values() -> Vec<KopValue> {
+    use kerf_core::{Easing, Property as P, PropertyKey};
+    fn eased(c: &mut Clip, keys: &[(f64, f64, Easing)]) {
+        c.set_property_keys(
+            P::Opacity,
+            keys.iter()
+                .map(|&(time, value, easing)| PropertyKey { time, value, easing })
+                .collect(),
+        );
+    }
+    fn bundle(time: f64, opacity: f64) -> Keyframe {
+        Keyframe {
+            easing: Default::default(),
+            time,
+            scale: 1.0,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            rotation: 0.0,
+            opacity,
+        }
+    }
+    let ramp = (|c: &mut Clip| sp_prop(c, P::Opacity, &[(0.0, 0.0), (1.0, 1.0)])) as fn(&mut Clip);
+    let down = (|c: &mut Clip| sp_prop(c, P::Opacity, &[(0.5, 1.0), (1.5, 0.0)])) as fn(&mut Clip);
+    let zigzag = (|c: &mut Clip| {
+        sp_prop(
+            c,
+            P::Opacity,
+            &[(0.0, 0.2), (0.3, 0.9), (0.6, 0.1), (0.9, 1.0), (1.2, 0.35), (1.5, 0.8)],
+        );
+    }) as fn(&mut Clip);
+    let legacy = (|c: &mut Clip| c.keyframes = vec![bundle(0.0, 0.6), bundle(1.9, 1.0)]) as fn(&mut Clip);
+    vec![
+        ("0 at a ramp's first key", ramp, 0.0),
+        ("0.25 on a ramp", ramp, 0.25),
+        ("0.5 on a ramp", ramp, 0.5),
+        ("0.75 on a ramp", ramp, 0.75),
+        ("1 at a ramp's last key", ramp, 1.0),
+        ("1 held after a ramp's last key", ramp, 1.5),
+        ("1 before a ramp down's first key", down, 0.25),
+        ("1 at a ramp down's first key", down, 0.5),
+        ("a ramp down at 0.6", down, 0.9),
+        (
+            "a long decimal mid-ramp",
+            |c| sp_prop(c, P::Opacity, &[(0.0, 0.137), (1.9, 0.911)]),
+            0.613,
+        ),
+        (
+            "eased in and out",
+            |c| eased(c, &[(0.0, 0.05, Easing::EaseInOut), (1.3, 0.98, Easing::Linear)]),
+            0.41,
+        ),
+        (
+            "a bezier",
+            |c| {
+                eased(
+                    c,
+                    &[
+                        (
+                            0.0,
+                            0.9,
+                            Easing::Bezier {
+                                x1: 0.2,
+                                y1: 0.9,
+                                x2: 0.4,
+                                y2: 0.1,
+                            },
+                        ),
+                        (1.6, 0.1, Easing::Linear),
+                    ],
+                );
+            },
+            1.07,
+        ),
+        (
+            "a hold key",
+            |c| eased(c, &[(0.0, 0.3, Easing::Hold), (1.2, 1.0, Easing::Linear)]),
+            0.6,
+        ),
+        (
+            "held at 0.999",
+            |c| sp_prop(c, P::Opacity, &[(0.0, 0.999), (1.9, 0.999)]),
+            1.0,
+        ),
+        (
+            "held at 14 of 25",
+            |c| sp_prop(c, P::Opacity, &[(0.0, 14.0 / 25.0), (1.9, 14.0 / 25.0)]),
+            1.0,
+        ),
+        (
+            "held at 0.002 (alpha 0)",
+            |c| sp_prop(c, P::Opacity, &[(0.0, 0.002), (1.9, 0.002)]),
+            1.0,
+        ),
+        (
+            "held at 0.004 (alpha 1)",
+            |c| sp_prop(c, P::Opacity, &[(0.0, 0.004), (1.9, 0.004)]),
+            1.0,
+        ),
+        ("a legacy bundle's opacity at its first key", legacy, 0.0),
+        ("a legacy bundle's opacity mid-way", legacy, 0.95),
+        ("a zigzag of many keys", zigzag, 0.77),
+        ("a zigzag at its key at 1", zigzag, 0.9),
+    ]
+}
+
+/// Every value of [`kop_values`] on the test card pillarboxed, on odd noise pillarboxed and on noise filling the frame (each bare and under a
+/// feathered rectangle), and on odd-height noise letterboxed; every mask shape at 0.5 on three pictures; every shape of picture the fit leaves
+/// (odd sides at odd half offsets, the overlay's chroma tail, the frame's own size, a picture the fit resizes to an odd width) at 0.5 and at 1,
+/// bare and under a feathered ellipse; and over the black base.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_keyed_opacity_at_every_value_on_every_shape_under_every_mask() {
+    use kerf_core::MaskShape::{Ellipse, Rect};
+    let m = media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall = Delivery::new(360, 640, Fit::Contain);
+    let mut run = SpRun::default();
+    let feathered = Some(a_mask(Rect, 0.15, false));
+    for (vname, key, t) in kop_values() {
+        for (sname, top, delivery, under, masks) in [
+            ("pillarboxed 480x360", pillar, wide, &m.bars, &[None, feathered][..]),
+            ("noise 481x360", &k.w481, wide, &m.bars, &[None, feathered][..]),
+            ("noise 640x360", &k.full, wide, &m.bars, &[None, feathered][..]),
+            ("noise 360x201", &k.h201, tall, &m.portrait, &[None][..]),
+        ] {
+            for mask in masks {
+                let (tl, assets) = sp_cut(top, Some(under), delivery, &|c| {
+                    key(c);
+                    c.mask = *mask;
+                });
+                let mname = if mask.is_some() { "rect feathered" } else { "no mask" };
+                run.kop_exact(
+                    &format!("checker/sp/opacity/value/{vname}/{sname}/{mname}"),
+                    &tl,
+                    &assets,
+                    &[t],
+                );
+            }
+        }
+    }
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    for (sname, top, delivery, under) in [
+        ("pillarboxed 480x360", pillar, wide, &m.bars),
+        ("letterboxed 640x360 in 360x640", &m.testsrc, tall, &m.portrait),
+        ("noise 481x360", &k.w481, wide, &m.bars),
+    ] {
+        for (mname, mask) in sp_masks() {
+            let (tl, assets) = sp_cut(top, Some(under), delivery, &|c| {
+                ramp(c);
+                c.mask = mask;
+            });
+            run.kop_exact(&format!("checker/sp/opacity/mask/{sname}/{mname}"), &tl, &assets, &[0.5]);
+        }
+    }
+    let mut every: Vec<(String, Asset, Delivery, Asset)> = sp_shapes()
+        .into_iter()
+        .map(|s| (s.name.to_string(), s.top, s.delivery, s.under))
+        .collect();
+    every.push(("noise 640x360, the frame's size".into(), k.full.clone(), wide, m.bars.clone()));
+    every.push(("641x361 resized into 640x360".into(), m.odd.clone(), wide, m.bars.clone()));
+    for (sname, top, delivery, under) in &every {
+        for (mname, mask) in [("no mask", None), ("ellipse feathered", Some(a_mask(Ellipse, 0.2, false)))] {
+            let (tl, assets) = sp_cut(top, Some(under), *delivery, &|c| {
+                ramp(c);
+                c.mask = mask;
+            });
+            run.kop_exact(
+                &format!("checker/sp/opacity/shape/{sname}/{mname}"),
+                &tl,
+                &assets,
+                &[0.5, 1.0],
+            );
+        }
+    }
+    for (sname, top, delivery) in [
+        ("pillarboxed 480x360", pillar, wide),
+        ("letterboxed 640x360 in 360x640", &m.testsrc, tall),
+        ("noise 481x360", &k.w481, wide),
+    ] {
+        for (mname, mask) in [("no mask", None), ("rect inverted feathered", Some(a_mask(Rect, 0.3, true)))] {
+            let (tl, assets) = sp_cut(top, None, delivery, &|c| {
+                ramp(c);
+                c.mask = mask;
+            });
+            run.kop_exact(
+                &format!("checker/sp/opacity/over black/{sname}/{mname}"),
+                &tl,
+                &assets,
+                &[0.5, 1.0],
+            );
+        }
+    }
+    run.finish("opacity values, shapes, masks");
+}
+
+/// A keyed opacity in a still inside the clip's fades (each instant: the fade alone, both, the curve at 1 and below it), in every transition
+/// into and out of keyed clips (the incoming one rising to 1, the outgoing one falling), in stacks of three with two keyed layers (masked,
+/// odd, at 1 and below it, over a track and over black, under an unkeyed one), under blend modes, a chroma key, colour correction and effects.
+/// Refused frames are drawn anyway.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_keyed_opacity_in_fades_transitions_stacks_blends_keys_and_effects() {
+    use kerf_core::{BlendMode, MaskShape::Ellipse, Property as P, VideoEffect as E};
+    let m = media();
+    let k = kop_media();
+    let (pillar, odd_width) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall = Delivery::new(360, 640, Fit::Contain);
+    let mut run = SpRun::default();
+    let ellipse = Some(a_mask(Ellipse, 0.2, false));
+    for (sname, top, delivery, under) in [
+        ("pillarboxed 480x360", pillar, wide, &m.bars),
+        ("noise 481x360", &k.w481, wide, &m.bars),
+        ("noise 360x201", &k.h201, tall, &m.portrait),
+    ] {
+        for (mname, mask) in [("no mask", None), ("ellipse feathered", ellipse)] {
+            let (tl, assets) = sp_cut(top, Some(under), delivery, &|c| {
+                sp_prop(c, P::Opacity, &[(0.0, 0.4), (0.6, 1.0), (1.2, 1.0), (1.9, 0.5)]);
+                c.fade_in = 1.0;
+                c.fade_out = 0.6;
+                c.mask = mask;
+            });
+            run.kop_exact(
+                &format!("checker/sp/opacity/fades/{sname}/{mname}"),
+                &tl,
+                &assets,
+                &[0.3, 0.8, 1.0, 1.6],
+            );
+        }
+    }
+    let opts = ExportOptions {
+        fps: Some(30.0),
+        ..ExportOptions::default()
+    };
+    for (sname, top, delivery, out) in [
+        ("pillarboxed 480x360", pillar, wide, &m.bars),
+        ("noise 360x201", &k.h201, tall, &m.portrait),
+    ] {
+        for kind in [
+            TransitionKind::Crossfade,
+            TransitionKind::DipToBlack,
+            TransitionKind::DipToWhite,
+            TransitionKind::SlideLeft,
+            TransitionKind::SlideUp,
+            TransitionKind::PushRight,
+            TransitionKind::PushDown,
+        ] {
+            let mut outgoing = clip(out, 0.0, 1.0, 0.0);
+            sp_prop(&mut outgoing, P::Opacity, &[(0.0, 1.0), (1.0, 0.6)]);
+            let mut incoming = clip(top, 0.0, 1.0, 1.0);
+            sp_prop(&mut incoming, P::Opacity, &[(0.0, 0.3), (0.4, 1.0)]);
+            incoming.transition_in = Some(Transition { kind, duration: 0.6 });
+            let tl = timeline(vec![vec![outgoing, incoming]], Some(delivery));
+            let assets = [out.clone(), top.clone()];
+            let case = format!("checker/sp/opacity/transition/{}/{sname}", kind.as_str());
+            for t in [0.8, 1.1, 1.25, 1.4] {
+                run.kop_plan(&case, &tl, &assets, t, &opts);
+                let why = sp_reasons(&tl, &assets, t, &opts);
+                if why.is_empty() {
+                    run.exact_with(&case, &tl, &assets, &[t], &opts);
+                } else {
+                    run.anyway(&case, &tl, &assets, t, &opts, &why);
+                }
+            }
+        }
+    }
+    // Stacks of three: two keyed layers (masked, odd), at 1 and below it, over the bars or the black base; a keyed layer under an unkeyed one.
+    let keyed = |a: &Asset, keys: &'static [(f64, f64)], mask: bool| {
+        let mut c = clip(a, 0.0, a.duration.min(2.0), 0.0);
+        sp_prop(&mut c, P::Opacity, keys);
+        if mask {
+            c.mask = Some(a_mask(Ellipse, 0.25, false));
+        }
+        c
+    };
+    let assets = [m.bars.clone(), pillar.clone(), k.w481.clone(), odd_width.clone()];
+    let up: &'static [(f64, f64)] = &[(0.0, 0.0), (1.0, 1.0)];
+    let down: &'static [(f64, f64)] = &[(0.0, 1.0), (1.9, 0.4)];
+    for (name, tracks) in [
+        (
+            "two keyed over the bars, the lower masked",
+            vec![
+                vec![clip(&m.bars, 0.0, 2.0, 0.0)],
+                vec![keyed(pillar, up, true)],
+                vec![keyed(&k.w481, down, false)],
+            ],
+        ),
+        (
+            "two keyed over the bars, the upper masked and odd",
+            vec![
+                vec![clip(&m.bars, 0.0, 2.0, 0.0)],
+                vec![keyed(&k.w481, down, false)],
+                vec![keyed(odd_width, up, true)],
+            ],
+        ),
+        (
+            "two keyed over black",
+            vec![vec![keyed(pillar, up, false)], vec![keyed(&k.w481, down, true)]],
+        ),
+        (
+            "a keyed layer under an unkeyed one",
+            vec![
+                vec![clip(&m.bars, 0.0, 2.0, 0.0)],
+                vec![keyed(&k.w481, up, true)],
+                vec![clip(odd_width, 0.0, 2.0, 0.0)],
+            ],
+        ),
+    ] {
+        let tl = timeline(tracks, Some(wide));
+        run.kop_exact(&format!("checker/sp/opacity/stack/{name}"), &tl, &assets, &[0.5, 1.0, 1.5]);
+    }
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    for mode in [
+        BlendMode::Screen,
+        BlendMode::Multiply,
+        BlendMode::Overlay,
+        BlendMode::Difference,
+        BlendMode::Add,
+    ] {
+        let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+            ramp(c);
+            c.blend_mode = mode;
+        });
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/blend/{mode:?} pillarboxed 480x360"),
+            &tl,
+            &assets,
+            &[0.5, 1.0],
+            &["blend mode"],
+        );
+    }
+    for (sname, top) in [("pillarboxed 480x360", pillar), ("noise 481x360", &k.w481)] {
+        let (tl, assets) = sp_cut(top, Some(&m.bars), wide, &|c| {
+            ramp(c);
+            c.effects = vec![a_key("green", 0.3, 0.2)];
+        });
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/chroma key/{sname}"),
+            &tl,
+            &assets,
+            &[0.5, 1.0],
+            &["chroma key"],
+        );
+    }
+    for (name, effects, color) in [
+        (
+            "brightness and saturation",
+            vec![],
+            Color {
+                brightness: 0.08,
+                saturation: 1.4,
+                ..Color::default()
+            },
+        ),
+        ("grayscale", vec![E::Grayscale], Color::default()),
+        ("invert", vec![E::Invert], Color::default()),
+        ("blur 3", vec![E::Blur { sigma: 3.0 }], Color::default()),
+        ("sharpen", vec![E::Sharpen { amount: 1.2 }], Color::default()),
+        ("vignette", vec![E::Vignette], Color::default()),
+    ] {
+        let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+            ramp(c);
+            c.effects = effects.clone();
+            c.color = color;
+        });
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/effect/{name}"),
+            &tl,
+            &assets,
+            &[0.5, 1.0],
+            &EFFECT_CAPS,
+        );
+    }
+    run.finish("opacity in fades, transitions, stacks, blends, keys, effects");
+}
+
+/// A keyed-opacity clip zoomed out and moved, turned by a quarter, a half and three quarters, zoomed in (a fit folded into one resample), with
+/// a moving zoom or position (the placement comes last, after the `geq`: drawn while the curve is 1, refused below it and drawn anyway), under
+/// Cover and in a blurred-fill frame.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_keyed_opacity_moved_zoomed_turned_and_fitted() {
+    use kerf_core::{MaskShape::Rect, Property as P};
+    let m = media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let mut run = SpRun::default();
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    for (sname, top) in [("pillarboxed 480x360", pillar), ("noise 481x360", &k.w481)] {
+        for (mname, mask) in [("no mask", None), ("rect feathered", Some(a_mask(Rect, 0.15, false)))] {
+            let (tl, assets) = sp_cut(top, Some(&m.bars), wide, &|c| {
+                ramp(c);
+                c.transform.scale = 0.6;
+                c.transform.pos_x = 0.15;
+                c.transform.pos_y = -0.1;
+                c.mask = mask;
+            });
+            run.kop_exact(
+                &format!("checker/sp/opacity/geometry/{sname}/zoomed out to 0.6 and moved/{mname}"),
+                &tl,
+                &assets,
+                &[0.5, 1.0],
+            );
+        }
+        for turn in [90.0, 180.0, 270.0, -90.0] {
+            let (tl, assets) = sp_cut(top, Some(&m.bars), wide, &|c| {
+                ramp(c);
+                c.transform.rotation = turn;
+            });
+            run.kop_exact_or_refused(
+                &format!("checker/sp/opacity/geometry/{sname}/turned {turn}"),
+                &tl,
+                &assets,
+                &[0.5, 1.0],
+                &["rotation"],
+            );
+        }
+        let (tl, assets) = sp_cut(top, Some(&m.bars), wide, &|c| {
+            ramp(c);
+            c.transform.scale = 1.3;
+        });
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/geometry/{sname}/zoomed in to 1.3"),
+            &tl,
+            &assets,
+            &[0.5, 1.0],
+            &["fit"],
+        );
+        for (what, places) in [
+            (
+                "a moving zoom",
+                (|c: &mut Clip| sp_prop(c, P::Scale, &[(0.0, 0.8), (1.9, 1.3)])) as fn(&mut Clip),
+            ),
+            (
+                "a moving position",
+                (|c: &mut Clip| sp_prop(c, P::PosX, &[(0.0, -0.2), (1.9, 0.2)])) as fn(&mut Clip),
+            ),
+        ] {
+            let (tl, assets) = sp_cut(top, Some(&m.bars), wide, &|c| {
+                ramp(c);
+                places(c);
+            });
+            // (At 0.5 the curve is below 1 ahead of the placement: `ZoomBehind`.)
+            run.kop_exact_or_refused(
+                &format!("checker/sp/opacity/geometry/{sname}/{what}"),
+                &tl,
+                &assets,
+                &[1.0, 1.5, 0.5],
+                &["an opacity below 1"],
+            );
+        }
+    }
+    for (name, top, delivery, under) in [
+        (
+            "pillarboxed 480x360 in a 640x360 cover",
+            pillar,
+            Delivery::new(640, 360, Fit::Cover),
+            &m.bars,
+        ),
+        (
+            "noise 360x201 in a 360x640 cover",
+            &k.h201,
+            Delivery::new(360, 640, Fit::Cover),
+            &m.portrait,
+        ),
+        (
+            "pillarboxed 480x360 in a 640x360 blur fit",
+            pillar,
+            Delivery::new(640, 360, Fit::Blur),
+            &m.bars,
+        ),
+        (
+            "noise 481x360 in a 640x360 blur fit",
+            &k.w481,
+            Delivery::new(640, 360, Fit::Blur),
+            &m.bars,
+        ),
+    ] {
+        let (tl, assets) = sp_cut(top, Some(under), delivery, &ramp);
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/fit/{name}"),
+            &tl,
+            &assets,
+            &[0.5, 1.0],
+            &["fit", "Cover"],
+        );
+    }
+    run.finish("opacity moved, zoomed, turned, fitted");
+}
+
+/// A keyed opacity at 0.5 and at 1 in every colour matrix, range and pixel format the suite tells apart, over a track of the same or another
+/// tag, bare and under a mask, and alone; the BT.709 label; a matrix the compositor has no coefficients for. Drawn and exact where the plan
+/// draws it; a refusal (the colour policy of this FFmpeg, a format) is drawn anyway.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_keyed_opacity_of_every_matrix_range_and_format() {
+    use kerf_core::MaskShape::{Ellipse, Rect};
+    let m = media();
+    let sp = sp_media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let mut run = SpRun::default();
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    // (What the colour policy refuses, and a picture converted into the composite's matrix with an alpha plane: logged, drawn anyway.)
+    let allowed = [
+        POLICY_REFUSALS[0],
+        POLICY_REFUSALS[1],
+        "its colour matrix is unknown",
+        "an opacity below 1 (an alpha plane the conversion also reads)",
+    ];
+    for (name, top, under) in [
+        ("bt709 over bt709", &sp.p709, &m.bars709),
+        ("bt2020 over bt2020", &sp.p2020, &m.bars2020),
+        ("smpte170m over untagged", &sp.p170m, &m.bars),
+        ("untagged over bt709", pillar, &m.bars709),
+        ("bt709 over untagged", &sp.p709, &m.bars),
+        ("bt709 over smpte170m", &sp.p709, &m.testsrc170m),
+        ("yuv420p flagged pc", &sp.pc, &m.bars),
+        ("yuvj420p", &sp.yuvj, &m.bars),
+        ("yuv444p", &sp.p444, &m.bars),
+        ("yuv422p", &sp.p422, &m.bars),
+        ("gray", &sp.gray, &m.bars),
+        ("bgr0", &sp.rgb, &m.bars),
+        ("yuv420p10le", &sp.ten, &m.bars),
+        ("smpte240m over untagged", &k.m240, &m.bars),
+    ] {
+        for (mname, mask) in [("no mask", None), ("ellipse feathered", Some(a_mask(Ellipse, 0.2, false)))] {
+            let (tl, assets) = sp_cut(top, Some(under), wide, &|c| {
+                ramp(c);
+                c.mask = mask;
+            });
+            run.kop_exact_or_refused(
+                &format!("checker/sp/opacity/format/{name}/{mname}"),
+                &tl,
+                &assets,
+                &[0.5, 1.0],
+                &allowed,
+            );
+        }
+        let (tl, assets) = sp_cut(top, None, wide, &ramp);
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/format/{name}/alone"),
+            &tl,
+            &assets,
+            &[0.5, 1.0],
+            &allowed,
+        );
+    }
+    let phone = &sp.hd709;
+    for (canvas, delivery) in [
+        ("1280x720", Delivery::new(1280, 720, Fit::Contain)),
+        ("640x360", Delivery::new(640, 360, Fit::Contain)),
+    ] {
+        for (mname, mask) in [("no mask", None), ("rect feathered", Some(a_mask(Rect, 0.15, false)))] {
+            let mut c = clip(&sp.hd43, 0.0, 1.0, 0.0);
+            sp_prop(&mut c, kerf_core::Property::Opacity, &[(0.0, 0.0), (0.5, 1.0)]);
+            c.mask = mask;
+            let tl = timeline(vec![vec![clip(phone, 0.0, 1.0, 0.0)], vec![c]], Some(delivery));
+            let assets = [phone.clone(), sp.hd43.clone()];
+            assert_eq!(
+                labelled_layers(&tl, &assets, 0.25),
+                [false, true],
+                "the 4:3 HD picture is labelled"
+            );
+            run.kop_exact(
+                &format!("checker/sp/opacity/label/untagged 960x720 over bt709 in {canvas}/{mname}"),
+                &tl,
+                &assets,
+                &[0.25, 0.5],
+            );
+        }
+    }
+    run.finish("opacity of every matrix, range, format");
+}
+
+/// The still the preview asks for (the ledger's 540 px, a third, an odd quarter, the narrowest): a keyed opacity at 0.5 and at 1 on pictures
+/// the preview's chain resizes to odd sides at odd offsets, bare and under a mask.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_keyed_opacity_at_preview_sizes() {
+    use kerf_core::MaskShape::Ellipse;
+    let m = media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall = Delivery::new(360, 640, Fit::Contain);
+    let mut run = SpRun::default();
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    for (sname, top, delivery, under) in [
+        ("pillarboxed 480x360", pillar, wide, &m.bars),
+        ("letterboxed 640x360 in 360x640", &m.testsrc, tall, &m.portrait),
+        ("noise 481x360", &k.w481, wide, &m.bars),
+        ("noise 360x201", &k.h201, tall, &m.portrait),
+    ] {
+        for (mname, mask) in [("no mask", None), ("ellipse feathered", Some(a_mask(Ellipse, 0.2, false)))] {
+            let (tl, assets) = sp_cut(top, Some(under), delivery, &|c| {
+                ramp(c);
+                c.mask = mask;
+            });
+            for t in [0.5, 1.0] {
+                run.kop_plan(
+                    &format!("checker/sp/opacity/preview/{sname}/{mname}"),
+                    &tl,
+                    &assets,
+                    t,
+                    &ExportOptions::default(),
+                );
+                for max_width in [540, 426, 270, 202] {
+                    run.preview(
+                        &format!("checker/sp/opacity/preview/{sname}/{mname}"),
+                        &tl,
+                        &assets,
+                        t,
+                        max_width,
+                    );
+                }
+            }
+        }
+    }
+    run.finish("opacity at preview sizes");
+}
+
+/// `sp_planes` on another compositor than the suite's.
+fn kop_planes_on(
+    comp: &Compositor,
+    tl: &Timeline,
+    assets: &[Asset],
+    t: f64,
+    opts: &ExportOptions,
+) -> Result<[SpPlane; 3], String> {
+    let plan = RenderPlan::at(tl, assets, opts, t, policy()).map_err(|e| format!("plan: {e}"))?;
+    let size = plan.size(u32::MAX);
+    let plan = plan.for_render(size);
+    let plan = plan.for_decode(&comp.caps(), size).into_owned();
+    let (w, h, want) = kerf_core::timeline_frame_yuv_cancellable(tl, assets, opts, t, size.0, &|| false)
+        .map_err(|e| format!("FFmpeg's still: {e}"))?;
+    let frames = kerf_gpu::decode_layers(&plan.layers).map_err(|e| format!("decode: {e}"))?;
+    let drawn = comp
+        .composite_yuv(&plan, &frames, size)
+        .map_err(|e| format!("the compositor: {e}"))?;
+    let (w, h) = (w as usize, h as usize);
+    let got = ffmpeg_over_planes(&drawn, (w, h), "format=yuv444p", "yuv444p");
+    let mut planes = [SpPlane::default(); 3];
+    for (p, plane) in planes.iter_mut().enumerate() {
+        let (a, b) = (&got[p * w * h..(p + 1) * w * h], &want[p * w * h..(p + 1) * w * h]);
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            let d = (i32::from(*x) - i32::from(*y)).abs();
+            if d != 0 {
+                plane.n += 1;
+                plane.max = plane.max.max(d);
+                plane.first.get_or_insert((i % w, i / w));
+            }
+        }
+    }
+    Ok(planes)
+}
+
+/// What is refused of a keyed opacity in a still, each drawn anyway, and why each refusal is needed:
+///
+/// * `KeyedOpacity` where the build's `geq` edge is not known (`A0`, and a compositor's caps until `geq_edge()` has measured): a
+///   compositor told the other build's edge draws the keyed noise at 1 and at 0.5 off FFmpeg's still (the edge is what the knowledge buys);
+/// * a dip to white running on a keyed clip (on the alpha plane: `fade c=white` takes another RGB format there), the curve at 1 and below it:
+///   the compositor refuses it too, and FFmpeg's still of it is not the still of the same clip with its opacity held at 1 (no `geq`, which
+///   the compositor draws: the control), so the only dip the compositor draws is not this one;
+/// * a picture of another matrix than the composite's where the build converts it (9.0), the curve at 1: likewise against the held clip;
+/// * a mask under a blend mode on a keyed opacity below 1 (`BlendedBelowFull`).
+///
+/// Each is printed `NEEDED` (drawn anyway, or held to the control, it differs) or `WIDE` (FFmpeg's still is the drawn control's to the
+/// sample: the refusal keeps an exact frame from the compositor). A `WIDE` refusal is no parity failure and does not fail the case; a
+/// compositor told the other edge that still draws FFmpeg's does (the case would have no teeth).
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_keyed_opacity_refusals_drawn_anyway() {
+    use kerf_core::{BlendMode, GeqEdge, GpuCaps, MaskShape::Rect, Property as P};
+    let m = media();
+    let sp = sp_media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall = Delivery::new(360, 640, Fit::Contain);
+    let mut run = SpRun::default();
+    let mut needed: Vec<String> = Vec::new();
+    let mut wider: Vec<String> = Vec::new();
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    let opts = ExportOptions::default();
+    // The geq edge: A0 refuses a keyed opacity (no edge known), and a compositor told the other edge draws it off FFmpeg's still.
+    let measured = kerf_core::geq_edge();
+    let wrong = match measured {
+        GeqEdge::Exact => GeqEdge::Penultimate,
+        GeqEdge::Penultimate => GeqEdge::Exact,
+        GeqEdge::Unknown => panic!("this FFmpeg's geq edge could not be measured"),
+    };
+    let lie = Compositor::new(gpu()).expect("a compositor").with_geq_edge(wrong);
+    for (sname, top, delivery, under) in [
+        ("noise 481x360", &k.w481, wide, &m.bars),
+        ("noise 360x201", &k.h201, tall, &m.portrait),
+        ("noise 640x360", &k.full, wide, &m.bars),
+    ] {
+        // (A mask that keeps the picture's edges: one that cuts them away hides the last column and row whatever the edge.)
+        for (mname, mask) in [("no mask", None), ("rect inverted feathered", Some(a_mask(Rect, 0.3, true)))] {
+            let (tl, assets) = sp_cut(top, Some(under), delivery, &|c| {
+                ramp(c);
+                c.mask = mask;
+            });
+            for t in [1.0, 0.5] {
+                let case = format!("checker/sp/opacity/refused/{sname}/{mname} @ {t}");
+                let plan = RenderPlan::at(&tl, &assets, &opts, t, policy()).expect("plan");
+                let size = plan.size(u32::MAX);
+                let a0 = plan.reasons(&GpuCaps::A0, size);
+                if !a0.iter().any(|u| matches!(u, Unsupported::KeyedOpacity(_))) {
+                    run.failures
+                        .push(format!("{case}: A0 does not refuse the keyed opacity: {a0:?}"));
+                }
+                match kop_planes_on(&lie, &tl, &assets, t, &opts) {
+                    Ok(planes) if planes.iter().any(|p| p.n > 0) => {
+                        needed.push(format!("{case}: told the {wrong:?} edge: {}", sp_figures(&planes)));
+                    }
+                    Ok(_) => {
+                        let line = format!("{case}: drawn with the {wrong:?} edge, and still FFmpeg's");
+                        run.failures.push(format!("{line} (the case has no teeth)"));
+                        wider.push(line);
+                    }
+                    Err(e) => run.failures.push(format!("{case}: the compositor told the other edge: {e}")),
+                }
+            }
+        }
+    }
+    // A dip to white on a keyed clip, the curve at 1 (1.25) and below it (1.1); the held clip as the control.
+    let opts30 = ExportOptions {
+        fps: Some(30.0),
+        ..ExportOptions::default()
+    };
+    for (sname, top, delivery, out) in [
+        ("pillarboxed 480x360", pillar, wide, &m.bars),
+        ("noise 360x201", &k.h201, tall, &m.portrait),
+    ] {
+        let cut = |keys: &'static [(f64, f64)]| {
+            let mut incoming = clip(top, 0.0, 1.0, 1.0);
+            sp_prop(&mut incoming, P::Opacity, keys);
+            incoming.transition_in = Some(Transition {
+                kind: TransitionKind::DipToWhite,
+                duration: 0.6,
+            });
+            timeline(vec![vec![clip(out, 0.0, 1.0, 0.0), incoming]], Some(delivery))
+        };
+        let assets = [out.clone(), top.clone()];
+        let keyed = cut(&[(0.0, 0.6), (0.2, 1.0)]);
+        let held = cut(&[(0.0, 1.0), (0.9, 1.0)]);
+        for t in [1.25, 1.1] {
+            let case = format!("checker/sp/opacity/refused/dip to white/{sname} @ {t}");
+            let why = sp_reasons(&keyed, &assets, t, &opts30);
+            if why.is_empty() {
+                run.kop_exact_with(&case, &keyed, &assets, &[t], &opts30);
+                continue;
+            }
+            run.kop_plan(&case, &keyed, &assets, t, &opts30);
+            run.anyway(&case, &keyed, &assets, t, &opts30, &why);
+            let control = sp_reasons(&held, &assets, t, &opts30);
+            if control.is_empty() {
+                run.exact_with(&format!("{case}/held at 1 (control)"), &held, &assets, &[t], &opts30);
+            }
+            let (n, max) = differ(
+                &kop_still_planes(&keyed, &assets, t, &opts30),
+                &kop_still_planes(&held, &assets, t, &opts30),
+            );
+            let line = format!(
+                "{case}: refused ({}); FFmpeg's still is {n} samples off the held clip's (max {max}), which is {}",
+                why.join("; "),
+                if control.is_empty() {
+                    "drawn".to_string()
+                } else {
+                    format!("refused too ({})", control.join("; "))
+                }
+            );
+            if n == 0 && control.is_empty() {
+                wider.push(line);
+            } else {
+                needed.push(line);
+            }
+        }
+    }
+    // Another matrix than the composite's (where the build converts it into the bottom layer's), the curve at 1 and below it; the held clip
+    // as the control. Below 1 the refusal is the one a sampled opacity always had (an alpha plane the conversion also reads): not new.
+    for (name, top, under) in [
+        ("bt709 over untagged", &sp.p709, &m.bars),
+        ("untagged over bt709", pillar, &m.bars709),
+        ("bt709 over smpte170m", &sp.p709, &m.testsrc170m),
+        ("bt709 1280x720 resized over untagged", &sp.hd709, &m.bars),
+        ("untagged noise 481x360 over bt709", &k.w481, &m.bars709),
+    ] {
+        for (what, edit) in [
+            ("plain", (|_: &mut Clip| {}) as fn(&mut Clip)),
+            ("zoomed out to 0.6", |c: &mut Clip| c.transform.scale = 0.6),
+            ("under Screen", |c: &mut Clip| c.blend_mode = BlendMode::Screen),
+            ("fading in", |c: &mut Clip| c.fade_in = 0.9),
+            ("a moving zoom", |c: &mut Clip| {
+                sp_prop(c, P::Scale, &[(0.0, 0.8), (0.9, 1.2)]);
+            }),
+        ] {
+            // (The HD picture is a second long: the curve reaches 1 at 0.5.)
+            let (keyed, assets) = sp_cut(top, Some(under), wide, &|c| {
+                sp_prop(c, P::Opacity, &[(0.0, 0.0), (0.5, 1.0)]);
+                edit(c);
+            });
+            let (held, _) = sp_cut(top, Some(under), wide, &|c| {
+                sp_prop(c, P::Opacity, &[(0.0, 1.0), (0.9, 1.0)]);
+                edit(c);
+            });
+            for t in [0.75, 0.25] {
+                let case = format!("checker/sp/opacity/refused/{name}/{what} @ {t}");
+                let why = sp_reasons(&keyed, &assets, t, &opts);
+                if why.is_empty() {
+                    run.kop_exact(&case, &keyed, &assets, &[t]);
+                    continue;
+                }
+                run.kop_plan(&case, &keyed, &assets, t, &opts);
+                run.anyway(&case, &keyed, &assets, t, &opts, &why);
+                if t < 0.5 {
+                    continue;
+                }
+                let control = sp_reasons(&held, &assets, t, &opts);
+                if control.is_empty() {
+                    run.exact(&format!("{case}/held at 1 (control)"), &held, &assets, &[t]);
+                }
+                let (n, max) = differ(
+                    &kop_still_planes(&keyed, &assets, t, &opts),
+                    &kop_still_planes(&held, &assets, t, &opts),
+                );
+                let line = format!(
+                    "{case}: refused ({}); FFmpeg's still is {n} samples off the held clip's (max {max}), which is {}",
+                    why.join("; "),
+                    if control.is_empty() {
+                        "drawn".to_string()
+                    } else {
+                        format!("refused too ({})", control.join("; "))
+                    }
+                );
+                if n == 0 && control.is_empty() {
+                    wider.push(line);
+                } else {
+                    needed.push(line);
+                }
+            }
+        }
+    }
+    // A mask under a blend mode on a keyed opacity below 1.
+    let (tl, assets) = sp_cut(pillar, Some(&m.bars), wide, &|c| {
+        ramp(c);
+        c.mask = Some(a_mask(Rect, 0.15, false));
+        c.blend_mode = BlendMode::Screen;
+    });
+    run.refused(
+        "checker/sp/opacity/refused/a mask under Screen at 0.5",
+        &tl,
+        &assets,
+        0.5,
+        "blended layer below full opacity",
+    );
+    run.kop_exact_or_refused(
+        "checker/sp/opacity/refused/a mask under Screen at 1 (drawn where blends are)",
+        &tl,
+        &assets,
+        &[1.0],
+        &["blend mode"],
+    );
+    for line in &needed {
+        eprintln!("NEEDED   {line}");
+    }
+    for line in &wider {
+        eprintln!("WIDE     {line}");
+    }
+    eprintln!(
+        "checker/sp/opacity/refused: {} refusals shown needed, {} wider than needed",
+        needed.len(),
+        wider.len()
+    );
+    run.finish("opacity refusals drawn anyway");
+}
+
+/// Plan only, CI's fast set: every still plan of a clip whose opacity has a key below 1, over the family's curves, moments, shapes, masks and
+/// fits, holds the spec ([`kop_plan_wrong`]: the sampled value, bit for bit what the still's `geq` writes; the truncated alpha; a placement
+/// keyed in its opacity; no round trip; the alpha plane); `A0` refuses each (`KeyedOpacity`: no edge known), a compositor with this FFmpeg's
+/// caps refuses none for it; and a clip whose opacity is keyed but never below 1 has no `geq`, no keyed alpha, and is drawn as before.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough): the caps are a compositor's"]
+fn checker_sp_keyed_opacity_still_plans_carry_the_value_the_still_writes() {
+    use kerf_core::GpuCaps;
+    let opts = ExportOptions::default();
+    let mut wrong = Vec::new();
+    let mut planned = 0;
+    let caps = compositor().caps();
+    for s in sp_shapes() {
+        for fit in [Fit::Contain, Fit::Blur, Fit::Cover] {
+            let delivery = Delivery::new(s.delivery.width, s.delivery.height, fit);
+            for (vname, key, t) in kop_values() {
+                for mask in [None, Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, true))] {
+                    let (tl, assets) = sp_cut(&s.top, Some(&s.under), delivery, &|c| {
+                        key(c);
+                        c.mask = mask;
+                    });
+                    for at in [t, 0.0, 0.33, 1.0, 1.9] {
+                        let case = format!("{} / {fit:?} / {vname} / mask {} @ {at}", s.name, mask.is_some());
+                        wrong.extend(
+                            kop_plan_wrong(&tl, &assets, at, &opts)
+                                .into_iter()
+                                .map(|w| format!("{case}: {w}")),
+                        );
+                        let plan = RenderPlan::at(&tl, &assets, &opts, at, policy()).expect("plan");
+                        let size = plan.size(u32::MAX);
+                        let keyed = |caps: &GpuCaps| {
+                            plan.reasons(caps, size)
+                                .iter()
+                                .any(|u| matches!(u, Unsupported::KeyedOpacity(_)))
+                        };
+                        if !keyed(&GpuCaps::A0) {
+                            wrong.push(format!("{case}: A0 does not refuse the keyed opacity"));
+                        }
+                        if keyed(&caps) {
+                            wrong.push(format!("{case}: this compositor's caps refuse the keyed opacity"));
+                        }
+                        planned += 1;
+                    }
+                }
+            }
+            let (tl, assets) = sp_cut(&s.top, Some(&s.under), delivery, &kop_keys(&[(0.0, 1.0), (1.9, 1.0)]));
+            for at in [0.0, 1.0] {
+                let plan = RenderPlan::at(&tl, &assets, &opts, at, policy()).expect("plan");
+                let l = plan.layers.last().expect("the clip");
+                if l.keyed_alpha.is_some() || plan.on_alpha_plane(l) || plan.through_rgba(l) {
+                    wrong.push(format!(
+                        "{} / {fit:?} / keyed and held at 1 @ {at}: keyed_alpha {:?}, on the alpha plane {}, through RGB {}",
+                        s.name,
+                        l.keyed_alpha,
+                        plan.on_alpha_plane(l),
+                        plan.through_rgba(l)
+                    ));
+                }
+                wrong.extend(
+                    kop_plan_wrong(&tl, &assets, at, &opts)
+                        .into_iter()
+                        .map(|w| format!("{} / {fit:?} / keyed and held at 1 @ {at}: {w}", s.name)),
+                );
+            }
+        }
+    }
+    eprintln!(
+        "checker/sp/opacity/plans: {planned} still plans of keyed opacities, {} wrong",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// CI's fast set. Where 6.1's `geq` edge lands on a keyed opacity in a still beyond the picture's own last column and row: a quarter and a
+/// half turn (the `geq` runs ahead of `rotate`, so the copied column and row land on the turned box's other edges: the planes are shifted
+/// before the turn), a moving zoom and a moving position at a moment the curve holds 1 (the `geq` runs at the fit size ahead of the
+/// placement: shifted before the scale), and a chroma key under the curve at 1 and below it (the key's alpha plane read one in by the `geq`).
+/// On odd noise, whose every edge sample differs from its neighbour; at 1 and at 0.5 where the plan draws it.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_keyed_opacity_in_a_still_turned_placed_and_keyed_reads_the_geq_edge() {
+    use kerf_core::Property as P;
+    let m = media();
+    let k = kop_media();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let mut run = SpRun::default();
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    for turn in [90.0, 180.0] {
+        let (tl, assets) = sp_cut(&k.w481, Some(&m.bars), wide, &|c| {
+            ramp(c);
+            c.transform.rotation = turn;
+        });
+        run.kop_exact(
+            &format!("checker/sp/opacity/edge/noise 481x360 turned {turn}"),
+            &tl,
+            &assets,
+            &[1.0, 0.5],
+        );
+    }
+    for (what, places) in [
+        (
+            "a moving zoom",
+            (|c: &mut Clip| sp_prop(c, P::Scale, &[(0.0, 0.8), (1.9, 1.3)])) as fn(&mut Clip),
+        ),
+        (
+            "a moving position",
+            (|c: &mut Clip| sp_prop(c, P::PosX, &[(0.0, -0.2), (1.9, 0.2)])) as fn(&mut Clip),
+        ),
+    ] {
+        let (tl, assets) = sp_cut(&k.w481, Some(&m.bars), wide, &|c| {
+            ramp(c);
+            places(c);
+        });
+        run.kop_exact(
+            &format!("checker/sp/opacity/edge/noise 481x360 with {what}, the curve at 1"),
+            &tl,
+            &assets,
+            &[1.5],
+        );
+    }
+    let (tl, assets) = sp_cut(&k.w481, Some(&m.bars), wide, &|c| {
+        ramp(c);
+        c.effects = vec![a_key("green", 0.3, 0.2)];
+    });
+    run.kop_exact_or_refused(
+        "checker/sp/opacity/edge/noise 481x360 under a chroma key",
+        &tl,
+        &assets,
+        &[1.0, 0.5],
+        &["chroma key"],
+    );
+    run.finish("opacity at the geq edge (fast set)");
+}
+
+/// CI's fast set. A keyed opacity at 1 in a still of each format and tag the suite tells apart, alone in the frame (its own tag is the
+/// composite's): the `geq` runs on the `yuva420p` the chain converts a 4:4:4, 4:2:2, 10-bit or RGB picture to, so 6.1's copied column and
+/// row are the converted planes'. Drawn and exact, or refused for the build's colour policy and drawn anyway.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_keyed_opacity_at_1_in_a_still_of_every_format() {
+    let sp = sp_media();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let mut run = SpRun::default();
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    for (name, top) in [
+        ("bt709", &sp.p709),
+        ("bt2020", &sp.p2020),
+        ("yuv444p", &sp.p444),
+        ("yuv422p", &sp.p422),
+        ("yuv420p10le", &sp.ten),
+        ("gray", &sp.gray),
+        ("bgr0", &sp.rgb),
+        ("yuv420p flagged pc", &sp.pc),
+        ("yuvj420p", &sp.yuvj),
+    ] {
+        let (tl, assets) = sp_cut(top, None, wide, &ramp);
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/format at 1/{name} alone"),
+            &tl,
+            &assets,
+            &[1.0, 0.5],
+            &POLICY_REFUSALS,
+        );
+    }
+    run.finish("opacity at 1 of every format (fast set)");
+}
+
+/// A named edit of a clip.
+type KopEdit = (&'static str, fn(&mut Clip));
+
+/// A keyed opacity in a still beside the clip's other keyed or live numbers, each sampled at the still's moment as the opacity is: a keyed
+/// mask (the one `geq` multiplies the sampled keep by the sampled curve), keyed colour, a static and a keyed crop, a breathe at its start
+/// (the placement after the `geq`), a still image, a clip that starts off the second (its local time a sum the still and the plan must
+/// take alike), and the static opacity a keyed one replaces. At 1 and below it; refused frames drawn anyway.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_keyed_opacity_beside_other_keyed_numbers() {
+    use kerf_core::{Behavior as B, Property as P};
+    let m = media();
+    let k = kop_media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let mut run = SpRun::default();
+    let ramp = kop_keys(&[(0.0, 0.0), (1.0, 1.0)]);
+    let edits: Vec<KopEdit> = vec![
+        ("a keyed mask", |c| {
+            c.mask = Some(a_mask(kerf_core::MaskShape::Ellipse, 0.2, false));
+            sp_prop(c, P::MaskX, &[(0.0, 0.3), (1.9, 0.7)]);
+            sp_prop(c, P::MaskFeather, &[(0.0, 0.05), (1.9, 0.4)]);
+        }),
+        ("keyed brightness", |c| sp_prop(c, P::Brightness, &[(0.0, -0.1), (1.9, 0.15)])),
+        ("a static crop", |c| {
+            c.transform.crop_left = 0.1;
+            c.transform.crop_top = 0.05;
+            c.transform.crop_right = 0.07;
+        }),
+        ("a keyed crop", |c| sp_prop(c, P::CropZoom, &[(0.0, 1.0), (1.9, 1.6)])),
+        ("a breathe at its start", |c| {
+            c.behaviors = vec![B::Breathe {
+                amount: 0.12,
+                speed: 0.7,
+                phase: 0.0,
+            }];
+        }),
+        ("a static opacity the keys replace", |c| c.transform.opacity = 0.3),
+    ];
+    for (sname, top) in [("pillarboxed 480x360", pillar), ("noise 481x360", &k.w481)] {
+        for (what, edit) in &edits {
+            let (tl, assets) = sp_cut(top, Some(&m.bars), wide, &|c| {
+                ramp(c);
+                edit(c);
+            });
+            // (A breathe places the picture: at 0 the curve is 0, refused for the opacity ahead of the placement; at 1.5 it is 1, drawn.)
+            let times: &[f64] = if what.starts_with("a breathe") {
+                &[0.0, 1.5]
+            } else {
+                &[0.5, 1.0, 1.5]
+            };
+            run.kop_exact_or_refused(
+                &format!("checker/sp/opacity/beside/{sname}/{what}"),
+                &tl,
+                &assets,
+                times,
+                &["an opacity below 1", "live behaviours", "crop"],
+            );
+        }
+    }
+    // A still image (an RGB PNG of the frame's size, `-loop 1`: not resized, which the plan refuses for a picture that is not 4:2:0),
+    // alone and over a track.
+    for (over, under) in [("over a track", Some(&m.bars)), ("over black", None)] {
+        let (tl, assets) = sp_cut(&m.png640, under, wide, &ramp);
+        run.kop_exact_or_refused(
+            &format!("checker/sp/opacity/beside/a 640x360 png still image {over}"),
+            &tl,
+            &assets,
+            &[0.5, 1.0],
+            &["still image"],
+        );
+    }
+    // A clip that starts off the second: its local time `t - start` is what the still samples and the plan carries.
+    for start in [0.37, 1.0 / 3.0] {
+        let mut c = clip(&k.w481, 0.0, 1.5, start);
+        sp_prop(&mut c, P::Opacity, &[(0.0, 0.0), (0.9, 1.0)]);
+        let tl = timeline(vec![vec![clip(&m.bars, 0.0, 2.0, 0.0)], vec![c]], Some(wide));
+        let assets = [m.bars.clone(), k.w481.clone()];
+        run.kop_exact(
+            &format!("checker/sp/opacity/beside/noise 481x360 starting at {start}"),
+            &tl,
+            &assets,
+            &[start + 0.45, start + 0.9, 0.8, 1.6],
+        );
+    }
+    run.finish("opacity beside other keyed numbers");
+}
