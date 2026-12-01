@@ -334,10 +334,15 @@ thumbnails.
   sampled pose letterboxed a keyed clip at its identity moment to the whole frame: its mask cut on the frame (600..1323 of
   1920 in the file, 480..1443 in the still), the tracks below hidden by bars, a vignette on the padded frame. A `vignette`
   stays a few levels off any still: its dither runs on across frames (`The still pads a clip as the export does`). A keyed
-  opacity (a key below 1) is the export's `geq` alpha in the still too, written with the sampled value, at 1 included (6.1's
-  `geq` copies the last column / row, so a still without it was 2-3 levels off there) (`A keyed opacity is the export's`). Known left:
+  opacity (a key below 1) is the export's `geq` alpha in the still too, written with the sampled value, at 1 included: the old
+  round trip was 4-13 levels off below 1, 33 turned, 10-59 in fades (fades now on the alpha plane in both), and 2-3 at 1 on 6.1
+  (its `geq` copies the last column / row) (`A keyed opacity is the export's`, `The larger reasons`). It costs a `geq` per one-shot
+  still of such a clip (~2-4x at 960-1920; scrub windows unaffected); the still's alpha is the curve at `transform_at`, a step off
+  the export's frame-time value on rare off-grid frames; `convert_refusal` refuses mixed matrices at `keyed_alpha` 255, wider than
+  needed (follow-ups: `What it costs`, `One alpha level off the grid`, `GPU coverage`). Known left:
   a turning clip sampled at 0 degrees (the export's `hypot` box leaves a 2-column fringe, 173 levels worst), and the stream's
-  window margin unscaled at its preview size (a mask edge a few px off the paused still) (`Known differences left`).
+  window margin unscaled at its preview size (a mask edge a few px off the paused still); older, unchanged: a Ken Burns still
+  21-50 levels off the export, a static opacity on a clip whose position moves 9-12 (`Known differences left`).
 - The frame shape is a project property: `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`);
   `export_format` applies it between the footage default and an explicit `opts.resolution` (the dialog's size wins);
   unset, graphs are byte-identical (`The shape itself is a property of the project`).

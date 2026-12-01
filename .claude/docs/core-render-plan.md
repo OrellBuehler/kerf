@@ -576,8 +576,9 @@
   gif are refused. **`PlanLayer::keyed_alpha`** is that `geq`'s alpha in an export frame, `(int)(opacity(T) * 255)`: the opacity
   curve evaluated by `engine::keyframe_value`, which is `keyframe_expr`'s arithmetic in its own order (the same segment by the same
   comparisons, the constants the `f64`s `av_expr` parses back; `sweep.rs` holds it to the evaluated text to the bit), at `T` =
-  `ffmpeg_frame_time(k)` on the clip's `fps` grid, as `geq` reads `pts * av_q2d(tb)`; `None` in a still (which samples the opacity
-  and draws it like a static one) and for a curve that never leaves 1 (no `geq`). That `geq` is the mask's too (`PlanLayer::keyed_opacity` is the curve's `f64` value `keyed_alpha` truncates: under a mask the `geq`
+  `ffmpeg_frame_time(k)` on the clip's `fps` grid, as `geq` reads `pts * av_q2d(tb)`; in a still the same `geq`'s alpha with the
+  value the still samples and writes (`transform_at(local)`: the FFmpeg still runs the export's `geq` too, at 1 included); `None`
+  for a curve that never leaves 1 (no `geq`). That `geq` is the mask's too (`PlanLayer::keyed_opacity` is the curve's `f64` value `keyed_alpha` truncates: under a mask the `geq`
   multiplies it with the mask's keep before it truncates), so the opacity a moving zoom (or a blend mode on a key or a mask) is judged by is the layer's `keyed_alpha < 255` as well as the sampled
   opacity (`alpha_plane_refusal`, `zoom_order_refusal`; a mask is drawn under it), and **a chroma key under a keyed opacity is drawn**: the one `geq` multiplies the curve into the key's alpha
   plane (`alpha(X,Y)`, one in at the edge on 6.1, as the colour planes are), the compositor keeps a table of this frame's `curve * level` truncated (`gpu.md`, "Keyed opacity"). **A keyed opacity on a turned layer is not refused**: that `geq` runs ahead of the `rotate`, so on 6.1 the

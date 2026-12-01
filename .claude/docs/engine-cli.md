@@ -737,13 +737,36 @@ so the feature is **only** activated through these forwards — which is what ma
   is not the identity on the colour planes (it copies a plane's last column and row from their neighbours, `geq_edge`): the
   unmasked opacity-keyed stills at 1 were 2 to 3 levels off the export there (a few pixels of the picture's last row, where its V
   plane differs from the row above by a level after the fit `scale`), exact on 9.0.2 and 4.4.2; a masked one ran a `geq` in both
-  and was exact. The fades of such a clip then run on its alpha plane in both, as they did in the export only. The plan carries the
-  still's `keyed_alpha` and the compositor draws it as an export frame's (`core-render-plan.md`, `gpu.md`). **Known differences left:** a clip whose rotation turns (a key or a sway / spin), sampled
+  and was exact. **The larger reasons are on every build:** below 1 the old still's RGB round trip was 4 to 13 levels off the
+  export's alpha-only `geq` (7 at 0.5), 33 when turned 30 degrees, and 10 to 59 inside the clip's fades (59 in a fade-in, 10 in a
+  fade-out at 1), because its fades ran on `yuv420p` (black 16) where the export's run on the alpha plane (black 0); they run on
+  the alpha plane in both now. Each is exact now on 9.0.2 and 4.4.2 (`still_pad_rendered.rs`, the `keyed-opacity-*` cases). The
+  plan carries the still's `keyed_alpha` and the compositor draws it as an export frame's (`core-render-plan.md`, `gpu.md`).
+  **What it costs:** the one-shot still of an opacity-keyed clip runs a `geq` (measured, 9.0.2, a proxy-shaped input: one keyed
+  clip 25-30 ms became 49 at 960 wide and 34-56 became 127 at 1920; three keyed layers 137 became 323 at 1920; on long-GOP
+  originals the decode dominates). Plain scrubbing does not pay it (a scrub window already runs the export graph and its frames
+  are cached); what pays is a frame a window refuses (inside a fade or a transition, a title's last frame) and the one-shot users:
+  the MCP frame tool, the scopes, `export_still`. Follow-up: an alpha-only filter would be exact only where the build's `geq` edge
+  is `Exact` (9.0.2, 4.4.2), so it needs a graph that depends on the build, or a change to the export (moving its digests).
+  **One alpha level off the grid:** the still writes `fnum(tf.opacity)`, the curve at `transform_at(local)`
+  (`still_graph.rs`, `planner.rs`'s Still `keyed_opacity`), where the export evaluates the curve at the frame's time in FFmpeg's
+  arithmetic; off the frame grid the truncated alphas differ by a step on 5 of 13,376 sampled frames (export 255, still 254 at the
+  end of a ramp starting at 1.3 s, 50 fps). The GPU matches the still. Follow-up: evaluate `keyframe_value(curve,
+  ffmpeg_frame_time(k, pick), start)` as the Motion plan does, for the graph and the still plan alike. **GPU coverage:** on a real
+  adapter unchanged or better (the fades and quarter turns of a keyed-opacity clip are drawn now); refused where the curve is at 1:
+  a dip to white (needed), and mixed matrices where colour is negotiated (FFmpeg 9 style), which is **wider than needed**:
+  `convert_refusal`'s arm `|| layer.keyed_alpha.is_some()` fires at `keyed_alpha` 255, although FFmpeg's keyed still at 1 equals
+  the unkeyed one in 16 of 16 measured cases (it is needed while a fade runs), and its text says "an opacity below 1" at 1. Follow-up,
+  repro `checker/sp/opacity/refused/bt709 over untagged/plain @ 0.75`; not changed here. While the `geq`-edge probe has not answered
+  (and under bare A0 caps) every paused frame of an opacity-keyed clip goes to FFmpeg (`Unsupported::KeyedOpacity`).
+  **Known differences left:** a clip whose rotation turns (a key or a sway / spin), sampled
   where it is at 0 degrees: the export's `rotate` in its `hypot(iw,ih)` box leaves a 2-column fringe at the picture's edge that
-  the still, which writes no `rotate` at 0, does not draw (a sway at its zero: 173 levels worst, mean 0.42). And the playback
+  the still, which writes no `rotate` at 0, does not draw (a sway at its zero: 173 levels worst, mean 0.42). The playback
   stream's window margin is the export's, unscaled at the stream's preview size (`video_chain.rs` `bound_margin` via
   `preview_stream.rs`), so pausing can move a mask edge by a few preview pixels against playback (3 px at 640 wide, 7 with a
-  blur of sigma 4): scaling it would move the preview-stream golden.
+  blur of sigma 4): scaling it would move the preview-stream golden. Two older ones, found in review and not changed here: a
+  moving still image (Ken Burns) is 21 to 50 levels off the export (the still scales its picture's copy for its own moment, the
+  export for the clip's greatest zoom), and a static opacity on a clip whose position moves is 9 to 12 levels off.
   **The shape itself is a property of the project**, not of one render:
   `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`) is the frame the cut
   is being made *for*. `export_format` applies it between the footage-derived

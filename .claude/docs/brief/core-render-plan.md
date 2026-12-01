@@ -471,7 +471,8 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
 - `PlanLayer::keyed_alpha` is the `geq`'s alpha in an export frame, `(int)(opacity(T) * 255)`: curve through
   `engine::keyframe_value` (`keyframe_expr`'s arithmetic in its own order, same segment by the same comparisons, constants
   the `f64`s `av_expr` parses back; `sweep.rs` holds it to the bit) at `T = ffmpeg_frame_time(k)` on the clip's `fps` grid;
-  `None` in a still and for a curve that never leaves 1. (`which samples the opacity`)
+  in a still the same `geq`'s alpha with the sampled value (the still runs the export's `geq`); `None` for a curve that never
+  leaves 1. (`in a still the same`)
 - That `geq` is the mask's too (`PlanLayer::keyed_opacity` is the curve's `f64` that `keyed_alpha` truncates; under a mask the
   `geq` multiplies it with the mask's keep before truncating), so a moving zoom (or a blend on a key/mask) is judged by
   `keyed_alpha < 255` as well as sampled opacity (`alpha_plane_refusal`, `zoom_order_refusal`; a mask is drawn under it).
