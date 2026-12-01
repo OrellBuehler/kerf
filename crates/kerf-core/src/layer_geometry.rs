@@ -416,8 +416,8 @@ impl Keyed {
     }
 
     /// A keyframed clip in a still: every number sampled at the still's moment and drawn as a static one (one
-    /// `scale`, the tight `rotw` box, the RGB round trip), and, as in the export, never padded to the frame,
-    /// whatever the moment samples to.
+    /// `scale`, the tight `rotw` box), and, as in the export, never padded to the frame, whatever the moment samples
+    /// to. (The plan keeps a keyed opacity keyed, `opacity: true`: the still draws it with the export's `geq` alpha.)
     pub const SAMPLED: Self = Self {
         scale: false,
         rotation: false,

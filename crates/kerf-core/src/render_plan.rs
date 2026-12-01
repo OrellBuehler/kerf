@@ -841,9 +841,9 @@ pub struct PlanLayer {
     /// identity keeps the clip's order). Anything but `Fitted` takes the picture from the source in
     /// one resample, which no compositor pass draws: [`Unsupported::FoldedFit`].
     pub fit_order: FitOrder,
-    /// The alpha the export's `geq` writes at this frame for an opacity keyed below 1:
-    /// `(int)(opacity(T) * 255)`, the curve evaluated in the expression's own arithmetic at the
-    /// clip's `fps` time. `None` in a still plan, and for a clip whose opacity has no key below 1.
+    /// The alpha the `geq` of an opacity keyed below 1 writes at this frame: `(int)(opacity(T) * 255)`, the export's
+    /// curve evaluated in the expression's own arithmetic at the clip's `fps` time, or in a still plan the value the still
+    /// samples and writes (it runs the export's `geq` too, at 1 included). `None` for a clip whose opacity has no key below 1.
     pub keyed_alpha: Option<u8>,
     /// The curve's value itself, in `f64`, that [`PlanLayer::keyed_alpha`] truncates (`opacity(T)`): under a mask the one `geq`
     /// multiplies it with the mask's own `f64` keep before it truncates (`(keep)*(opacity(T))*alpha(X,Y)`), which no byte alpha can
@@ -2024,7 +2024,7 @@ impl RenderPlan {
             // that: a clip with some other number keyed (a position, a zoom) and a static opacity
             // below 1 still takes the round trip, so it still needs the matrix.
             let keyed = self.mode == PlanMode::Motion && layer.animated.is_some_and(|a| a.keys.is_some());
-            let alpha_keyed = self.mode == PlanMode::Motion && layer.animated.is_some_and(|a| a.keys.is_some_and(|k| k.opacity));
+            let alpha_keyed = layer.animated.is_some_and(|a| a.keys.is_some_and(|k| k.opacity));
             if layer.transform.opacity < 1.0 && stream.matrix().is_none() && !alpha_keyed {
                 let detail = match (stream.pix_fmt.as_deref(), stream.color_space.as_deref()) {
                     (None, _) => "unknown (probed before the pixel format and tags were recorded)".to_string(),
@@ -2188,7 +2188,7 @@ impl RenderPlan {
             if layer.fx.tail && !caps.transitions {
                 out.push(Unsupported::Tail(at()));
             }
-            if keyed && layer.animated.is_some_and(|a| a.opacity) && !caps.keyed_opacity {
+            if layer.keyed_alpha.is_some() && !caps.keyed_opacity {
                 out.push(Unsupported::KeyedOpacity(at()));
             }
             if self.mode == PlanMode::Motion && layer.animated.is_some_and(|a| a.color) && !caps.keyed_color {
@@ -3314,7 +3314,11 @@ impl RenderPlan {
         Placement {
             keyframed: layer.animated.and_then(|a| a.keys).map(|keys| match self.mode {
                 PlanMode::Motion => keys,
-                PlanMode::Still => Keyed::SAMPLED,
+                // (A keyed opacity is the export's `geq` alpha in the still too.)
+                PlanMode::Still => Keyed {
+                    opacity: keys.opacity,
+                    ..Keyed::SAMPLED
+                },
             }),
             offset: layer.fx.motion,
             placed: layer
@@ -3420,7 +3424,8 @@ impl RenderPlan {
     /// `colorchannelmixer`, which only takes RGB, and what follows it (`rotate`, `fade`) takes RGBA
     /// as it is until the `overlay` asks for `yuva420p`. A keyed opacity is a `geq` alpha instead.
     pub fn through_rgba(&self, layer: &PlanLayer) -> bool {
-        let keyed = self.mode == PlanMode::Motion && layer.animated.is_some_and(|a| a.keys.is_some_and(|k| k.opacity));
+        // (A keyed opacity is a `geq` alpha, in the still as in the export.)
+        let keyed = layer.animated.is_some_and(|a| a.keys.is_some_and(|k| k.opacity));
         !keyed && layer.transform.opacity < 1.0
     }
 
@@ -3429,16 +3434,20 @@ impl RenderPlan {
     /// converts through another RGB format. The export puts a chain on an alpha plane for a rotation,
     /// an opacity below 1 (either one *keyed* too, whatever its value at this frame), a mask, a chroma
     /// key and for the dissolve the clip enters through (the whole clip, not only its ramp); the still
-    /// builds the chain for the pose it samples, so a keyed number counts only by its value.
+    /// builds the chain for the pose it samples, so a keyed number counts only by its value, except a keyed
+    /// opacity, which is the export's `geq` in the still too.
     pub fn on_alpha_plane(&self, layer: &PlanLayer) -> bool {
         let motion = self.mode == PlanMode::Motion;
         let keys = layer.animated.filter(|_| motion).and_then(|a| a.keys);
         let keyed_rotation = keys.is_some_and(|k| k.rotation);
-        let keyed_opacity = keys.is_some_and(|k| k.opacity);
+        // (A keyed opacity is the export's `geq` in the still too, its curve below 1 somewhere: on the alpha plane whatever
+        // this moment's value.)
+        let keyed_opacity = layer.animated.and_then(|a| a.keys).is_some_and(|k| k.opacity);
         let animated = layer.animated.filter(|_| motion);
         (!keyed_rotation && layer.transform.rotation != 0.0)
             || (!keyed_opacity && layer.transform.opacity < 1.0)
-            || animated.is_some_and(|a| a.rotates || a.opacity)
+            || animated.is_some_and(|a| a.rotates)
+            || layer.animated.is_some_and(|a| a.opacity)
             || layer.mask.is_some()
             || layer.effects.iter().any(|e| e.produces_alpha())
             || layer.fx.fades.iter().any(|s| s.tint == FadeTint::Alpha)
@@ -5903,6 +5912,8 @@ mod tests {
             fades: true,
             keyed_zoom: true,
             placement: true,
+            // (A keyed opacity is a `geq` in a still too, drawn where the compositor knows its FFmpeg's `geq`.)
+            keyed_opacity: true,
             ..GpuCaps::A0
         };
         let judge = |stream: StreamInfo, delivery: Option<Delivery>, edit: &dyn Fn(&mut Clip), t: f64| {
@@ -6447,6 +6458,8 @@ mod tests {
         use crate::model::Keyframe;
         let caps = GpuCaps {
             mask: true,
+            // (A compositor that draws a mask knows its FFmpeg's `geq`, so it draws a keyed opacity's too.)
+            keyed_opacity: true,
             keyed_zoom: true,
             // (What is ahead of a moving zoom, judged as if its placement were drawn.)
             placement: true,
@@ -6591,7 +6604,7 @@ mod tests {
             plan.reasons(&caps, plan.size(u32::MAX))
         };
         assert!(faded_by_keys(0.5).is_empty(), "{:?}", faded_by_keys(0.5));
-        // ... and one that has fallen below 1 is a constant opacity of that value in a still (the sampled pose): drawn.
+        // ... and one that has fallen below 1 is the keyed `geq` with that value in a still (the sampled pose): drawn.
         let why = faded_by_keys(3.0);
         assert!(why.is_empty(), "{why:?}");
         // Without the ability: the mask is refused as a mask.

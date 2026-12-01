@@ -25365,7 +25365,18 @@ fn checker_sp_no_still_plan_pads_a_keyed_clip_or_reaches_the_letterbox_under_a_p
                         s.name,
                         k.name
                     );
-                    assert_eq!(plan.placement(top).keyframed, Some(Keyed::SAMPLED), "{} / {}", s.name, k.name);
+                    // (Sampled, never padded; a keyed opacity stays keyed: the still runs the export's `geq` alpha too.)
+                    let opacity = top.animated.and_then(|a| a.keys).is_some_and(|k| k.opacity);
+                    assert_eq!(
+                        plan.placement(top).keyframed,
+                        Some(Keyed {
+                            opacity,
+                            ..Keyed::SAMPLED
+                        }),
+                        "{} / {}",
+                        s.name,
+                        k.name
+                    );
                     if let Ok(g) = plan.layer_geometry(top, size) {
                         assert!(
                             !g.matte,

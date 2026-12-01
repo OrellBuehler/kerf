@@ -238,6 +238,7 @@ pub(super) fn build_still_args_rendered(
                 }),
                 clip.zoom_animated(),
                 clip.is_animated(),
+                clip.property_keys(Property::Opacity).iter().any(|k| k.value < 1.0),
                 order,
                 bound.as_deref(),
                 &layer.fades,
@@ -346,6 +347,9 @@ pub(super) struct StillCanvas {
 /// transform number keyed or moved by a behaviour is never padded there, whatever it samples to, so its
 /// mask, its effects and the tracks below it see the fitted picture; the still draws it the same.
 ///
+/// `opacity_keyed` is a clip whose opacity has a key below 1: the export draws it with a `geq` alpha on every frame,
+/// whatever the curve's value there, and so does the still, with this moment's value (`tf.opacity`).
+///
 /// `order` is [`Clip::fit_order`] (the identity of a clip that is not animated is `Fitted`): a zoom
 /// in under Contain is taken in the fit's own `scale`, as the export's chain takes it. `bound` is the
 /// export's centred `crop` of an [`FitOrder::Uncropped`] picture on this canvas ([`bound_crop`]): a mask
@@ -391,6 +395,7 @@ fn still_clip_chain_graded(
     keyed_crop: Option<(f64, f64, f64)>,
     zoom_last: bool,
     animated: bool,
+    opacity_keyed: bool,
     order: FitOrder,
     bound: Option<&str>,
     fades: &StillFades,
@@ -412,6 +417,7 @@ fn still_clip_chain_graded(
     let clear_bars = letterboxed && keeps_clear_bars(blend.blended, blend.tone_mapped, effects, &grade);
     let chroma = effects.iter().any(|e| e.produces_alpha());
     let needs_alpha = (!tf.is_identity() && tf.needs_alpha())
+        || opacity_keyed
         || chroma
         || mask.is_some()
         || fades.needs_alpha()
@@ -528,10 +534,20 @@ fn still_clip_chain_graded(
             p.push(f);
         }
     }
-    if let Some(mask) = mask {
-        p.push(mask_filter(mask));
+    // A keyed opacity is the export's `geq` alpha, written with this moment's value (sharing the mask's `geq` as the
+    // export's does): never the RGB round trip a static opacity takes, and there at 1 too, where the `geq` still runs
+    // over the colour planes (not the identity at their last column and row on every build, `geq_edge`).
+    let keyed_opacity = opacity_keyed.then(|| fnum(tf.opacity));
+    match (mask, keyed_opacity.as_deref()) {
+        (Some(mask), Some(v)) => p.push(format!(
+            "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='({keep})*({v})*alpha(X,Y)'",
+            keep = mask_keep_expr(mask)
+        )),
+        (Some(mask), None) => p.push(mask_filter(mask)),
+        (None, Some(v)) => p.push(format!("geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='({v})*alpha(X,Y)'")),
+        (None, None) => {}
     }
-    if tf.opacity < 1.0 {
+    if keyed_opacity.is_none() && tf.opacity < 1.0 {
         p.push(opacity_filter(tf.opacity));
     }
     if let Some(bound) = &stretch {
@@ -619,6 +635,7 @@ pub(super) fn still_clip_chain(
         mask,
         None,
         zoom_last,
+        false,
         false,
         order,
         bound.as_deref(),
