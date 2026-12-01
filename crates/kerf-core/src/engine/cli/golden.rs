@@ -162,6 +162,8 @@
 //! dumped before and after, too few such cases for a family of their own). (A window keeping the still's blur reach
 //! unscaled moved 43 more, a structural `still-bound-blur-preview`, and was reverted with its family: it moved a
 //! blurred clip's mask at a preview's size.)
+//! A keyed opacity drawn in the still with the export's `geq` (its value sampled; a `geq` at 1 too) re-blessed `still.txt` alone:
+//! 3000 cases moved, exactly the structural `still-opacity-keyed`; no export, preview or parts digest moved.
 //!
 //! **The export in parts has a file of its own** (`golden/parts.txt`, [`the_parts_argv_builders_produce_the_golden_digests`]):
 //! every case is planned with `segments::plan_export` under [`PARTS_LIMITS`] and the argv of every part and of the last pass is
@@ -2146,7 +2148,7 @@ fn lively<'a, I: Iterator<Item = &'a Clip>>(clips: &dyn Fn() -> I, kind: Behavio
 }
 
 /// The families that come from the case's structure rather than from argv text.
-const STRUCTURAL: [&str; 67] = [
+const STRUCTURAL: [&str; 68] = [
     "speed-ramp-hold",
     "speed-ramp-reversed",
     "speed-ramp-tail",
@@ -2196,6 +2198,7 @@ const STRUCTURAL: [&str; 67] = [
     "preview-cover-uncropped",
     "still-cover-uncropped",
     "still-keyed-identity",
+    "still-opacity-keyed",
     "behavior-sway",
     "behavior-breathe",
     "behavior-spin",
@@ -2513,6 +2516,13 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
                 })
             })
     };
+    // A still layer whose clip has an opacity key below 1: the still writes the export's `geq` alpha with its moment's value
+    // (at 1 too, and sharing a mask's `geq`), where it took the RGB round trip, or nothing at 1.
+    let still_opacity_keyed = c.stills.iter().any(|(t, _)| {
+        layers(*t)
+            .iter()
+            .any(|l| l.active.clip.property_keys(Property::Opacity).iter().any(|k| k.value < 1.0))
+    });
     let moving: Vec<usize> = clips()
         .filter_map(|k| k.reframe.as_ref().filter(|r| r.keyframes.len() > 1))
         .map(channels)
@@ -2617,6 +2627,7 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         (cover_uncropped(&flat[2]), "preview-cover-uncropped"),
         (cover_uncropped(&flat[1]), "still-cover-uncropped"),
         (still_keyed_identity, "still-keyed-identity"),
+        (still_opacity_keyed, "still-opacity-keyed"),
         // Live behaviours: the kind, written onto the number it moves (the text it leaves in the export), on
         // top of keys, one that moves nothing and so leaves nothing, and in a still and in the stream.
         (
