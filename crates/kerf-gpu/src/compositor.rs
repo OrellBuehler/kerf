@@ -1148,7 +1148,8 @@ pub fn prepare_timeline(timeline: &kerf_core::Timeline) {
     if clips().any(|c| !c.blend_mode.is_normal()) {
         let _ = crate::blend::kernels();
     }
-    // A layer below full opacity (a still samples a keyed one too) takes the RGB round trip, which is in the caps only once measured.
+    // A layer below full opacity takes the RGB round trip, which is in the caps only once measured. (A keyed opacity is a `geq` alpha in
+    // a still and an export frame alike, no round trip; its clips are asked for here all the same, which costs the one probe.)
     if clips().any(|c| c.transform.opacity < 1.0 || c.is_keyed(kerf_core::Property::Opacity)) {
         // (... and how its odd sizes go, where it matched: whether a clip's layer is odd depends on the size it is rendered at.)
         if crate::roundtrip_probe::translucency() == crate::roundtrip_probe::Translucency::Match {

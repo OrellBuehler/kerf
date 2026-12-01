@@ -586,8 +586,8 @@ fn marked_of(dir: &Path, w: u32, h: u32) -> Asset {
 }
 
 /// The geometry of `clip` at clip-local `t` on a `frame`, as the still places it (`export: false`: a keyed clip's numbers
-/// sampled, never padded, `Keyed::SAMPLED`) or the export (`true`: the clip's keys make it a keyframed layer): its order,
-/// and the frame of a stretch that moves.
+/// sampled, never padded, `Keyed::SAMPLED` with a keyed opacity kept keyed, its `geq` alpha, as `RenderPlan::placement` gives
+/// it) or the export (`true`: the clip's keys make it a keyframed layer): its order, and the frame of a stretch that moves.
 fn geometry_at(
     clip: &Clip,
     src: (u32, u32),
@@ -609,7 +609,10 @@ fn geometry_at(
                     opacity: clip.is_keyed(Property::Opacity),
                 }
             } else {
-                Keyed::SAMPLED
+                Keyed {
+                    opacity: clip.is_keyed(Property::Opacity),
+                    ..Keyed::SAMPLED
+                }
             }
         }),
         order,

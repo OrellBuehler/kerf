@@ -1294,7 +1294,10 @@ impl fmt::Display for Unsupported {
                 mode.label().to_lowercase()
             ),
             Self::Tail(l) => write!(f, "{l}: playing on past its end under a transition"),
-            Self::KeyedOpacity(l) => write!(f, "{l}: keyframed opacity (a geq alpha written per frame, which no compositor pass draws or has a parity case for yet)"),
+            Self::KeyedOpacity(l) => write!(
+                f,
+                "{l}: keyframed opacity (a geq alpha, in a still and an export frame alike, refused until this FFmpeg's geq edge has been measured)"
+            ),
             Self::KeyedColor(l) => write!(
                 f,
                 "{l}: keyframed colour correction (an eq whose numbers are evaluated per frame, which this compositor does not rebuild its tables for)"
