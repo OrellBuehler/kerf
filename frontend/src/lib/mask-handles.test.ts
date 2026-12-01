@@ -367,11 +367,15 @@ describe('where the handles are refused', () => {
 		expect(cut).toBeLessThan(moving);
 		const still = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/engine/cli/still_graph.rs'), 'utf8');
 		const stillHeld = still.indexOf('p.push(stretch_scale(zoom.as_deref()');
-		const stillCut = still.indexOf('if let Some(mask) = mask {\n        p.push(mask_filter(mask));');
+		// The still cuts the mask alone, or in one `geq` with a keyed opacity's value, as the export does: both arms sit there.
+		const stillCut = still.indexOf('(Some(mask), None) => p.push(mask_filter(mask)),');
+		const stillCutKeyed = still.indexOf("(Some(mask), Some(v)) => p.push(format!(\n            \"geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='({keep})*({v})*alpha(X,Y)'\"");
 		const stillMoving = still.indexOf('p.extend(stretch_box((&fx, &fy), bound, false));');
 		expect(stillHeld).toBeGreaterThan(0);
-		expect(stillHeld).toBeLessThan(stillCut);
-		expect(stillCut).toBeLessThan(stillMoving);
+		for (const cut of [stillCut, stillCutKeyed]) {
+			expect(cut).toBeGreaterThan(stillHeld);
+			expect(cut).toBeLessThan(stillMoving);
+		}
 	});
 
 	test('the zoom rule is `fit_order`s Uncropped for a clip with a mask, a held stretch`s too, never a moving one`s', () => {
