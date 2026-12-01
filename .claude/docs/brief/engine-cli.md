@@ -333,7 +333,9 @@ thumbnails.
   `geom_identity = t.is_identity() && !anim`), not by the pose it samples, and takes the clip's own `fit_order`. Reading the
   sampled pose letterboxed a keyed clip at its identity moment to the whole frame: its mask cut on the frame (600..1323 of
   1920 in the file, 480..1443 in the still), the tracks below hidden by bars, a vignette on the padded frame. A `vignette`
-  stays a few levels off any still: its dither runs on across frames (`The still pads a clip as the export does`). Known left:
+  stays a few levels off any still: its dither runs on across frames (`The still pads a clip as the export does`). A keyed
+  opacity (a key below 1) is the export's `geq` alpha in the still too, written with the sampled value, at 1 included (6.1's
+  `geq` copies the last column / row, so a still without it was 2-3 levels off there) (`A keyed opacity is the export's`). Known left:
   a turning clip sampled at 0 degrees (the export's `hypot` box leaves a 2-column fringe, 173 levels worst), and the stream's
   window margin unscaled at its preview size (a mask edge a few px off the paused still) (`Known differences left`).
 - The frame shape is a project property: `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`);

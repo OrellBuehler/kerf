@@ -677,7 +677,8 @@ real filter on every build, not assumed from a version number.
 
 ## Keyed opacity and keyed colour
 
-- Keyed opacity (export frames): the chain's `geq` alpha is `(int)(opacity(T) * 255)`; the plan carries it
+- Keyed opacity (export frames, and stills: the still runs the export's `geq` with its sampled value): the chain's `geq` alpha
+  is `(int)(opacity(T) * 255)`; the plan carries it
   (`PlanLayer::keyed_alpha`), the compositor blends that one alpha in integers (`LayerFades::alpha`), NO round
   trip; the `geq` copies Y/U/V so 6.1 shifts them one in (`mask_edge`; before a turn: `edge_planes`); turned by
   a quarter drawn. (`**Keyed opacity** (export frames)`)

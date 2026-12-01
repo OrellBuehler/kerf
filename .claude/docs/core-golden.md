@@ -323,3 +323,7 @@
   cases). A window keeping the still's blur reach unscaled was blessed in between (43 more, a structural `still-bound-blur-preview`)
   and reverted with its family, because it moved a blurred clip's mask at a preview's size. `export.txt`, `parts.txt`,
   `preview.txt` are main's.
+- **A keyed opacity in the still is the export's `geq`** (`engine-cli.md`, "A keyed opacity is the export's"): `still.txt` alone re-blessed;
+  3000 of 10800 still cases moved, **exactly** the new structural `still-opacity-keyed` (a still layer whose clip has an opacity key below 1:
+  its `colorchannelmixer` became the `geq`, at 1 a `geq` appeared, under a mask the `geq` gained the value), every member moved, none outside;
+  0 export and 0 preview cases (`KERF_GOLDEN_CASES` on the commit before and after); `export.txt`, `parts.txt`, `preview.txt` are main's.

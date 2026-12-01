@@ -730,7 +730,15 @@ so the feature is **only** activated through these forwards — which is what ma
   bars and a plain clip over black changed nothing visible. Now each is the export's to the level, except a `vignette`'s
   5 levels (mean 0.6): its dither is a generator that runs on across frames, which an unanimated clip shows the same. The
   moving-still route and the stretch's rules are unchanged (a stretch that moves already counted). The plan's still mode
-  follows (`core-render-plan.md`). **Known differences left:** a clip whose rotation turns (a key or a sway / spin), sampled
+  follows (`core-render-plan.md`). **A keyed opacity is the export's `geq` in the still too**: a clip whose opacity has a key below
+  1 is drawn by the export through `format=yuva420p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='(curve)*alpha(X,Y)'` on every
+  frame, at 1 included; the still now writes that `geq` with the value it samples (`(v)*alpha(X,Y)`, `(keep)*(v)*alpha(X,Y)` under a
+  mask), where it took the static opacity's RGB round trip below 1 and ran nothing at 1. Found on the distro FFmpeg 6.1, whose `geq`
+  is not the identity on the colour planes (it copies a plane's last column and row from their neighbours, `geq_edge`): the
+  unmasked opacity-keyed stills at 1 were 2 to 3 levels off the export there (a few pixels of the picture's last row, where its V
+  plane differs from the row above by a level after the fit `scale`), exact on 9.0.2 and 4.4.2; a masked one ran a `geq` in both
+  and was exact. The fades of such a clip then run on its alpha plane in both, as they did in the export only. The plan carries the
+  still's `keyed_alpha` and the compositor draws it as an export frame's (`core-render-plan.md`, `gpu.md`). **Known differences left:** a clip whose rotation turns (a key or a sway / spin), sampled
   where it is at 0 degrees: the export's `rotate` in its `hypot(iw,ih)` box leaves a 2-column fringe at the picture's edge that
   the still, which writes no `rotate` at 0, does not draw (a sway at its zero: 173 levels worst, mean 0.42). And the playback
   stream's window margin is the export's, unscaled at the stream's preview size (`video_chain.rs` `bound_margin` via

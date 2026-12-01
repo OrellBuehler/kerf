@@ -138,7 +138,7 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   `dip_white`), otherwise `reasons` refuses (`Fade`/`Tail`/`Travel`/`DipToWhite`). (`Fades, tails and travel are in both plans`)
 - A fade is its integer factor (`FadeStep::factor_at_frame`: `65535 * i / N` truncated, complement for fade-out;
   `FADE_FULL` = filter does not run). `fade_ops(layer)`, `on_alpha_plane(layer)` (alpha chain: rotation, opacity < 1, mask,
-  key, dissolve entered through, keyed rotation/opacity in an export frame: `fade` black is 0 there, 16 on `yuv420p`),
+  key, dissolve entered through, keyed rotation in an export frame, keyed opacity in either: `fade` black is 0 there, 16 on `yuv420p`),
   `through_rgba(layer)`. Where the still's `fade` runs on the `fps=` timebase and the canvas parses the rate differently,
   a still inside a fade is `PickRate`, as an export frame always is. (`A fade is its **integer factor**`)
 - A Motion plan holds **candidates** at a clip's closing edge (window contains the frame time, end included); `fps_pick`
@@ -337,8 +337,9 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   (`Live behaviours`)
 - A stabilized clip is refused in Still and Motion (`Unsupported::Stabilized`): vid.stab/`deshake` frames no pass draws.
   (`A stabilized clip is refused`)
-- A layer below full opacity (`RenderPlan::through_rgba`: constant opacity < 1, in a still a sampled keyed one too; an export
-  frame's keyed alpha is a `geq`, not this; a mask or key on it is drawn) takes FFmpeg's `yuva420p -> argb -> yuva420p`
+- A layer below full opacity (`RenderPlan::through_rgba`: constant opacity < 1; a keyed opacity is a `geq` alpha, not this, in an
+  export frame and a still alike, `keyed_alpha` carried in both, `KeyedOpacity` without the cap; a mask or key on it is drawn)
+  takes FFmpeg's `yuva420p -> argb -> yuva420p`
   round trip around `colorchannelmixer`; the compositor reproduces it to the sample on x86 (`roundtrip_probe`).
   `GpuCaps::translucent_approximate` (set unless the probe says `Match`; `A0` leaves it off) makes `reasons` refuse every
   such layer, `TranslucentApproximate`. Its turn (see Rotation), unknown matrix (`TranslucentMatrix`) and a fade to

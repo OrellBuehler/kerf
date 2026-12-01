@@ -1240,7 +1240,9 @@ model on both builds but at a height of 7). `-cpuflags 0` is not (the C vertical
   a slide and a push, and the fade to black that stays FFmpeg's). **0 differing samples in every plane of every frame, 6.1.1 and 9.0.2** (the stills: planes, PNG and display; 34 exports, 731 frames). The refusals have cases (`refused/translucent-odd-layer under 16 px`, `blended`, `with an effect`; `key+opacity/odd 19x10`, still and export;
   `what_a_translucent_or_resized_blended_clip_is_still_refused_for_is_refused` keeps its odd, blended case), and the plan's unit test holds each guard (`a_translucent_layer_of_odd_size_is_drawn_with_a_model_of_it_and_refused_beyond_what_it_was_held_to`: dropping the model, the minimum side, the turn, the blend, the grade or the effect guard, or counting an opaque or keyed layer, fails it).
 
-**Keyed opacity** (export frames). FFmpeg's chain has a `geq` whose alpha is `(int)(opacity(T) * 255)` (`T` the frame's time on the
+**Keyed opacity** (export frames, and stills: the FFmpeg still runs the export's `geq` too, with the value it samples, so a Still plan
+carries `keyed_alpha` / `keyed_opacity` as a Motion plan does and the compositor draws both the same way, the `geq`'s edge on 6.1
+included; it took the RGB round trip there, or nothing at 1, while the file had the `geq`). FFmpeg's chain has a `geq` whose alpha is `(int)(opacity(T) * 255)` (`T` the frame's time on the
 clip's `fps` grid) where a constant opacity takes `colorchannelmixer` and the RGB round trip. The plan evaluates it
 (`PlanLayer::keyed_alpha`, `core-render-plan.md`) and the compositor blends with that one alpha in integers (`LayerFades::alpha`),
 no round trip; the clip's fades and a dissolve's ramp act on it as on any alpha plane. The `geq` also copies Y, U and V through

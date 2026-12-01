@@ -162,8 +162,8 @@
   (`FadeStep::factor_at_frame`: `65535 * i / N` truncated, `65535 -` that for a fade-out; `FADE_FULL` is
   "the filter does not run"), `RenderPlan::fade_ops(layer)` lists a layer's steps in chain order with
   their factors, `on_alpha_plane(layer)` says whether the chain is on `yuva420p` (a rotation, an opacity
-  below 1, a mask, a chroma key, the dissolve the clip entered through, a keyed rotation or opacity in an
-  export frame: `fade` takes black 0 there and 16 on `yuv420p`) and `through_rgba(layer)` whether an
+  below 1, a mask, a chroma key, the dissolve the clip entered through, a keyed rotation in an export frame,
+  a keyed opacity in either: `fade` takes black 0 there and 16 on `yuv420p`) and `through_rgba(layer)` whether an
   opacity below 1 left it in RGBA (`colorchannelmixer`, then `rotate` and `fade` on RGBA, alpha plane
   included). Where the still's `fade` runs on the `fps=` timebase and the canvas parses the rate
   differently, a still inside a fade is `PickRate`, as an export frame always is.
@@ -436,7 +436,7 @@
   **A stabilized clip is refused** (`PlanTiming.stabilized` = `Clip::is_stabilized`, `Unsupported::Stabilized(layer)`, kind
   `stabilized`, Still and Motion alike): its frames are moved by vid.stab's transform or `deshake` in the chain, which no pass
   draws, so FFmpeg draws them (`a_stabilized_clip_is_refused_in_a_still_and_an_export_frame`).
-  **A layer below full opacity** (`RenderPlan::through_rgba`: a constant opacity below 1, in a still a sampled keyed one too; an export frame's keyed alpha is a `geq`, not this; a mask or a chroma key on it is drawn: the plane's alpha is what `colorchannelmixer` maps) takes
+  **A layer below full opacity** (`RenderPlan::through_rgba`: a constant opacity below 1; a keyed opacity is a `geq` alpha, not this, in an export frame and, since the still runs the export's `geq` with the value it samples, in a still too: `PlanLayer::keyed_alpha` / `keyed_opacity` are carried in both modes and `Unsupported::KeyedOpacity` refuses either without `GpuCaps::keyed_opacity`; a mask or a chroma key on it is drawn: the plane's alpha is what `colorchannelmixer` maps) takes
   FFmpeg's `yuva420p -> argb -> yuva420p` around `colorchannelmixer`, whose conversions run on this machine's swscale kernels. The compositor reproduces them
   to the sample on x86 (`kerf-gpu`'s `roundtrip_probe`, `gpu.md`, "The translucent round trip"), and `GpuCaps::translucent_approximate` (set by the compositor unless the probe says `Match`;
   `GpuCaps::A0` leaves it off) makes `reasons` refuse every such layer as **`TranslucentApproximate(layer)`** (kind `translucent_approximate`, the last variant but one of the enum: `tests/coverage.rs`' `ordinal` 58).
