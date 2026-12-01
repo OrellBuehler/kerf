@@ -8467,6 +8467,58 @@ fn export_graph_of(tl: &Timeline, assets: &[Asset], opts: &ExportOptions) -> Str
     graph_in(&build_export_args(tl, assets, "out.mp4", opts).unwrap())
 }
 
+/// A keyed opacity is the export's `geq` alpha in the still: the sampled value's own text (`fnum`, read back exactly)
+/// times the alpha, on `yuva420p`, at 1 too; under a mask the one `geq` with the mask's keep, as the export writes it; never
+/// the static opacity's `colorchannelmixer`, which an unkeyed opacity keeps (`still_pad_rendered.rs` holds the pixels).
+#[test]
+fn the_still_writes_a_keyed_opacity_as_the_exports_geq_with_its_sampled_value() {
+    use crate::model::{Mask, PropertyKey};
+    let asset = test_asset(vec![video_stream(1440, 1080, 30.0)]);
+    let mut keyed = make_clip(asset.id, 0.0, 4.0, 0.0);
+    keyed.set_property_keys(
+        Property::Opacity,
+        vec![PropertyKey::new(0.0, 0.0), PropertyKey::new(3.0, 1.0)],
+    );
+    let assets = [asset];
+    let opts = ExportOptions {
+        resolution: Some((1920, 1080)),
+        ..ExportOptions::default()
+    };
+    let colour = "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)'";
+    for t in [0.7, 1.5, 3.5] {
+        let v = keyed.transform_at(t).opacity;
+        let text = fnum(v);
+        assert_eq!(text.parse::<f64>().unwrap(), v, "the text reads back as the value");
+        let plain = still_graph_of(&single(vec![keyed.clone()]), &assets, &opts, t, 1920);
+        assert!(
+            plain.contains(&format!("format=yuva420p,{colour}:a='({text})*alpha(X,Y)'")),
+            "{t}: {plain}"
+        );
+        assert!(!plain.contains("colorchannelmixer"), "{t}: {plain}");
+        let mut masked = keyed.clone();
+        masked.mask = Some(Mask::default());
+        let under = still_graph_of(&single(vec![masked.clone()]), &assets, &opts, t, 1920);
+        let keep = mask_keep_expr(masked.mask.as_ref().unwrap());
+        assert!(
+            under.contains(&format!("format=yuva420p,{colour}:a='({keep})*({text})*alpha(X,Y)'")),
+            "{t}: {under}"
+        );
+        // The export's own, with the curve where the still has its value.
+        let export = export_graph_of(&single(vec![masked]), &assets, &opts);
+        assert!(export.contains(&format!("{colour}:a='({keep})*(if(lt((T-0),0),")), "{export}");
+    }
+    // At 1 (the curve held after its last key) the `geq` is there all the same.
+    assert!(still_graph_of(&single(vec![keyed]), &assets, &opts, 3.5, 1920).contains(":a='(1)*alpha(X,Y)'"));
+    // An unkeyed opacity keeps the static RGB round trip.
+    let mut constant = make_clip(assets[0].id, 0.0, 4.0, 0.0);
+    constant.transform.opacity = 0.5;
+    let graph = still_graph_of(&single(vec![constant]), &assets, &opts, 1.0, 1920);
+    assert!(
+        graph.contains("colorchannelmixer=aa=0.5") && !graph.contains("geq="),
+        "{graph}"
+    );
+}
+
 /// The still pads a clip no more than the export does: one with a transform number keyed is centred bare by the
 /// overlay in both, whatever the still's moment samples it to, so its mask is cut on the fitted picture and the
 /// tracks below show beside it (`still_pad_rendered.rs` holds the pixels). An unkeyed clip is padded in both.

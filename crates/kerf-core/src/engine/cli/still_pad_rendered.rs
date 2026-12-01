@@ -397,6 +397,65 @@ fn cases() -> Vec<Case> {
             1.0,
             false,
         ),
+        // A keyed opacity below 1, and one at 1 under a clip fade: the export's `geq` alpha in the still too (the old still took the
+        // RGB round trip below 1, and ran its fades on `yuv420p` where the export's run on the alpha plane).
+        case(
+            "keyed-opacity-half-over-a-track",
+            Fit::Contain,
+            Source::Wide,
+            true,
+            fades_up,
+            0.5,
+            false,
+        ),
+        case(
+            "keyed-opacity-half-in-a-fade-in",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| {
+                fades_up(c);
+                c.fade_in = 2.0;
+            },
+            0.5,
+            false,
+        ),
+        case(
+            "keyed-opacity-at-1-in-a-fade-out",
+            Fit::Contain,
+            Source::Wide,
+            false,
+            |c| {
+                fades_up(c);
+                c.fade_out = 2.0;
+            },
+            3.0,
+            false,
+        ),
+        case(
+            "keyed-opacity-half-soft-mask",
+            Fit::Contain,
+            Source::Wide,
+            true,
+            |c| {
+                fades_up(c);
+                c.mask = Some(Mask::default());
+            },
+            0.5,
+            false,
+        ),
+        case(
+            "keyed-opacity-half-turned",
+            Fit::Contain,
+            Source::Wide,
+            true,
+            |c| {
+                fades_up(c);
+                c.transform.rotation = 30.0;
+            },
+            0.5,
+            false,
+        ),
         // The same vignette on clips with nothing animated and nothing uncropped: the dither alone.
         case(
             "vignette-control",
@@ -572,7 +631,13 @@ fn run(dir: &Path, case: &Case) -> Measured {
         export_cut: cut(&exported, FRAME),
         still_cut: cut(&still, FRAME),
         half_cut: cut(&half, HALF),
-        off: off_where(&exported, &still, case.tolerance.0).unwrap_or_default(),
+        off: off_where(&exported, &still, case.tolerance.0).unwrap_or_else(|| {
+            let any = off_where(&exported, &still, 0).unwrap_or_else(|| "none".to_string());
+            format!(
+                "no pixel past {} levels, the mean is over; any difference at all: {any}",
+                case.tolerance.0
+            )
+        }),
         graphs,
     }
 }
@@ -639,6 +704,20 @@ fn a_still_of_an_animated_clip_at_the_identity_pose_is_the_exports_frame() {
         "animated-identity-moving-zoom-mask",
         "animated-identity-cover-pan",
         "vignette-control",
+    ]);
+}
+
+/// A keyed opacity is the export's `geq` alpha in the still too, written with the sampled value: below 1 over a track, inside a
+/// fade-in, at 1 inside a fade-out, under a soft mask and turned 30 degrees (before, 4 to 59 levels off on every build).
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_still_of_a_keyed_opacity_is_the_exports_frame() {
+    check(&[
+        "keyed-opacity-half-over-a-track",
+        "keyed-opacity-half-in-a-fade-in",
+        "keyed-opacity-at-1-in-a-fade-out",
+        "keyed-opacity-half-soft-mask",
+        "keyed-opacity-half-turned",
     ]);
 }
 
