@@ -307,3 +307,23 @@
   (review round 1; `engine-cli.md`, "The frame is bounded"): the unblessed run reported the export, still, preview and parts argv moved
   in blocks `["104", "105", "106", "107"]` and no other, and `git diff` of the four files is 16 insertions, 16 deletions, all on those
   lines. The needle of `stretch-box-wide` became `pad=w='iw+4*ceil(max(0,min(iw*` (162 cases); the other counts did not move.
+- **The still draws a keyed clip at the identity pose and an uncropped cover as the export does** (`engine-cli.md`, "The still pads a
+  clip as the export does", "bounds an `Uncropped` picture"): **`still.txt` alone re-blessed**, export / preview / parts byte-identical per
+  case (`KERF_GOLDEN_CASES` on the commit before and after: 0 / 0 export / preview cases moved, the bless rewrote the other three
+  files unchanged). 1068 of 10800 still cases moved (blocks 0..107 but 72), **exactly** the union of three structural families, each
+  case of them moved: `still-keyed-identity` (new: a clip keyed in its transform that a still samples to the identity, under Contain
+  or Blur, not on the moving still's route nor a moving stretch: 126, the pad gone), `still-cover-uncropped` (now read in the
+  export's bounded form, `cover_uncropped` lost its `bounded` flag: 920, the window added; 940 by the old unbounded reading, the 22
+  others being a held stretch between the cover and the window; cases 714 and 3808 are keyed clips under Cover at the identity pose,
+  now in their own uncropped order) and `still-stretch-cover-uncropped` (new, the still form of `stretch-cover-uncropped`: 27).
+  A keyed clip under Cover in the `Fitted` order is byte-identical, as is every unkeyed identity clip. **Then** a title's picture
+  read as the frame's re-blessed `still.txt` alone again: against the digests above only three cases differ, titles zoomed out under
+  Cover (6901, 7093, 7195: no longer uncropped; their argv dumped before and after; a title under Cover with a transform is in only 4
+  cases, too few for a family), the lines of blocks 69, 70 and 71 (`KERF_GOLDEN_CASES` on both: 0 export, 0 preview, those 3 still
+  cases). A window keeping the still's blur reach unscaled was blessed in between (43 more, a structural `still-bound-blur-preview`)
+  and reverted with its family, because it moved a blurred clip's mask at a preview's size. `export.txt`, `parts.txt`,
+  `preview.txt` are main's.
+- **A keyed opacity in the still is the export's `geq`** (`engine-cli.md`, "A keyed opacity is the export's"): `still.txt` alone re-blessed;
+  3000 of 10800 still cases moved, **exactly** the new structural `still-opacity-keyed` (a still layer whose clip has an opacity key below 1:
+  its `colorchannelmixer` became the `geq`, at 1 a `geq` appeared, under a mask the `geq` gained the value), every member moved, none outside;
+  0 export and 0 preview cases (`KERF_GOLDEN_CASES` on the commit before and after); `export.txt`, `parts.txt`, `preview.txt` are main's.

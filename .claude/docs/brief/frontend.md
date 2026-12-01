@@ -681,7 +681,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   handles, only the puck / edges / knob take the pointer; a stretched clip is placed (`maskFrame` = `mask_box`: held, the
   stretched picture; moving, the whole masked picture times the factor; a moving one skips the zoom rule, being `Fitted`); refused
   with a note (`maskRefusal`): a letterboxed clip whose transform is
-  animated (the export never pads it, the still does: an engine discrepancy; `transformAnimated` pinned to `Clip::is_animated`) and a
+  animated (no renderer pads it, the still included since it followed the export; only the page's geometry still does,
+  `placementOf` giving it `STILL`, until `Keyed::SAMPLED` is ported; `transformAnimated` pinned to `Clip::is_animated`) and a
   same-shape Fill & crop picture held zoomed in (`coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).
 

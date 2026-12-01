@@ -320,8 +320,29 @@ thumbnails.
   its chain. Unchanged byte for byte: identity, Cover at scale 1 with no pan, zoom out under Contain, a moving zoom
   (last stage at fit size), Cover with a mask / vignette where the cover overhangs, reframed clips, titles. Folding the
   moving zoom was left (every stage between would run at source size, 4x pixels). The still follows
-  (`still_clip_chain_graded(.., order)`, judged at the delivery frame). Golden `zoom-folded`, `cover-uncropped` and
-  `still-` / `preview-` forms (`A zoom is part of the fit`, `Folding the moving zoom`).
+  (`still_clip_chain_graded(.., order, bound)`, judged at the delivery frame; a title's picture is the frame's, as in the
+  export) and bounds an `Uncropped` picture with the export's window on its own canvas (every length, the blur's margin too,
+  times canvas / frame): a mask or vignette is laid over that window, and unbounded a same-shape cover zoomed to 2 had its mask
+  over the whole frame. At a preview's size a mask edge is within 1 px at half the width, 2.0 px at a third, with or without a
+  blur. Known left: the still's blur is unscaled while the margin is, so a blurred clip shows a band at the canvas edge (up to
+  ~51 px at a third for sigma 10, 12 levels); an unscaled `8 * s + 3 sigma` margin moved the mask 3.5 to 11.4 px and was reverted;
+  the follow-up is a wide crop for the blur then a second, proportional `bound_crop` after the last blur (`The follow-up`).
+  Golden `zoom-folded`,
+  `cover-uncropped` and `still-` / `preview-` forms (`A zoom is part of the fit`, `Folding the moving zoom`, `and bounds an`).
+- The still pads a clip as the export does: by whether the clip is animated (`Clip::is_animated`, the export's
+  `geom_identity = t.is_identity() && !anim`), not by the pose it samples, and takes the clip's own `fit_order`. Reading the
+  sampled pose letterboxed a keyed clip at its identity moment to the whole frame: its mask cut on the frame (600..1323 of
+  1920 in the file, 480..1443 in the still), the tracks below hidden by bars, a vignette on the padded frame. A `vignette`
+  stays a few levels off any still: its dither runs on across frames (`The still pads a clip as the export does`). A keyed
+  opacity (a key below 1) is the export's `geq` alpha in the still too, written with the sampled value, at 1 included: the old
+  round trip was 4-13 levels off below 1, 33 turned, 10-59 in fades (fades now on the alpha plane in both), and 2-3 at 1 on 6.1
+  (its `geq` copies the last column / row) (`A keyed opacity is the export's`, `The larger reasons`). It costs a `geq` per one-shot
+  still of such a clip (~2-4x at 960-1920; scrub windows unaffected); the still's alpha is the curve at `transform_at`, a step off
+  the export's frame-time value on rare off-grid frames; `convert_refusal` refuses mixed matrices at `keyed_alpha` 255, wider than
+  needed (follow-ups: `What it costs`, `One alpha level off the grid`, `GPU coverage`). Known left:
+  a turning clip sampled at 0 degrees (the export's `hypot` box leaves a 2-column fringe, 173 levels worst), and the stream's
+  window margin unscaled at its preview size (a mask edge a few px off the paused still); older, unchanged: a Ken Burns still
+  21-50 levels off the export, a static opacity on a clip whose position moves 9-12 (`Known differences left`).
 - The frame shape is a project property: `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`);
   `export_format` applies it between the footage default and an explicit `opts.resolution` (the dialog's size wins);
   unset, graphs are byte-identical (`The shape itself is a property of the project`).

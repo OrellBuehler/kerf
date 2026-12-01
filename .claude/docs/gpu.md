@@ -683,7 +683,8 @@ What the parity harness forced, all recorded in `kerf-gpu`'s docs and shaders:
   a fade on a translucent layer and a dip to white on a rotated one (an alpha plane) are refused already.
 - **A letterboxed layer is the whole frame.** `pad` emits a full-canvas frame, black
   bars included, so an identity clip that does not fill the frame covers what is below
-  it, and `eq` grades the bars too (`LayerGeometry.matte`). `pad` also drops the last
+  it, and `eq` grades the bars too (`LayerGeometry.matte`). (Only a clip with no transform number keyed: a keyed one is never
+  padded by the export, nor, since the still followed it, by the still or the plan, whatever its pose samples to.) `pad` also drops the last
   odd **column** of the picture, always, and the last odd **row** only when the `scale` ahead of it resampled the
   picture (it wrote into the buffer `pad` was handed, and `pad` fills the bottom bar in place from the chroma
   block's first row): a picture that is already the frame's width and 4:2:0 passes through `scale` untouched, and `pad`
@@ -936,8 +937,9 @@ before the zoom acts at the **fit size** and the zoom magnifies it (a blur grows
   at the fit size. A layer is still refused (`ZoomBehind`) when a rotation, an opacity below 1 or a dip to white is ahead of
   it, for a moving position as for a moving zoom, for an odd-height picture or a pose out of the table's range (`Geometry`), for a layer that is not
   4:2:0 or gray (unless the probe says the graph converts 4:4:4 and 4:2:2 as the decode does: `GpuCaps::placed_chroma`), or may be full range where the
-  composite's range is negotiated (`PlacedFormat`, below), and for a letterboxed picture at the identity pose in a still (`Geometry`: the still pads it to
-  the whole frame first, with opaque bars). **A grade ahead of the placement is drawn** (where the compositor draws the grade at all: `GpuCaps::grade`, which
+  composite's range is negotiated (`PlacedFormat`, below). (A letterboxed picture at the identity pose in a still was refused too, `Geometry`, while the
+  still padded a keyed clip to the whole frame there with opaque bars; the still and the plan now place it as the export does, unpadded, and the frame is
+  drawn exactly: `shape/{pillarboxed 480x360, odd width 203x360}/at the identity pose` in `parity.rs`, refused on the base.) **A grade ahead of the placement is drawn** (where the compositor draws the grade at all: `GpuCaps::grade`, which
   the conversion probe gates): all twelve grades of the harness (wheels, curves, LUTs of 17, 33 and 2 points, all three) are exact behind a moving zoom and a
   moving position on 6.1.1 and 9.0.2, in an export frame and in a still.
 * **Moving stills (Ken Burns)** (`GpuCaps::still_motion`: `StillKinds`, `still_probe`; `core-render-plan.md`, `engine-cli.md` "A moving still"): a still image
@@ -1121,6 +1123,13 @@ reproduced exactly:
 * The blend takes the alpha **per sample** (`fs_compose_exact`): luma with its own, each chroma sample with `overlay`'s average over its 2x2 block (`>> 2`;
   the last chroma column and row average what they have, the last column not reading its second luma column: `blend_plane`, the same on both FFmpegs).
   A dissolve's ramp acts on that plane sample by sample. On a letterbox the mask is the padded frame's (`pad` runs ahead of `geq`): the canvas's size.
+  A clip keyed in its transform is no letterbox, at any moment: the export never pads it, and the still and the plan no longer pad it where its pose samples
+  to the identity (`Keyed::SAMPLED`), so its mask is the fitted picture's and the track below shows beside it. Before, the compositor drew the old still's
+  padded frame to the sample (mask cut from the whole canvas, opaque bars), which was not the file's picture; `mask/letterboxed 9:16, keyed at the identity
+  pose` and `letterboxed 9:16, keyed at the identity pose` (`parity.rs`) hold the unpadded one, exactly, on lavapipe. The independent checker's
+  `checker_sp_*` family holds it wider (every mask shape, keying, fit, effect, transition, format and preview size): its seven sweeps
+  `checker_sp_stills_*` are skipped in CI (`--skip checker_sp_stills`) and run locally against both FFmpegs; the plan-only
+  `checker_sp_no_still_plan_pads_...` and `checker_sp_a_keyed_letterbox_..._two_stills_each_drawn` stay in the fast set (`build-and-ci.md`).
 * **FFmpeg 6.1's `geq` reads a plane's last column and row one in** (its bilinear read clamps to `w - 2` / `h - 2`): the masked picture's right-most
   column and bottom row, on all three planes, are their neighbours'; 9.0 copies them. `kerf_core::geq_edge()` measures which (the filter over a 16x16
   picture of distinct samples, once per process, outside any lock; `Unknown`, not a guess, retried after a backoff). The blend then reads the layer one in
@@ -1128,7 +1137,7 @@ reproduced exactly:
   picture ahead of both, so the row and column it replaces land on whatever edge of the turned box the turn gives them (a quarter turn puts the bottom row on the left column, a half turn the
   last column on the first); shifting the turned box's own last column and row, as the unturned layer's are, was exact only at -90 and 270 where the shifted edges fall off the canvas, and
   Y 65 / UV 128 off at 90 and 180 on 6.1.1, a plain layer's chroma included, which the plan let through), and a mask or a keyed opacity is `Unsupported` while the build is `Unknown`. `kerf_gpu::prepare(&plan)` (or `prepare_timeline`, for every clip of a cut) measures it ahead of the render lock; the render reads `kerf_core::geq_edge_measured()` and never runs the probe, and `Compositor::caps()`, like `caps_for` / `caps_with` / `caps_pinned` / `session_caps_for` (the render bar, which read `geq_edge_measured()`), has no `mask` or `keyed_opacity` while it is `Unknown` (the plan refuses up front); `Compositor::with_geq_edge` pins it.
-* **A mask on a layer below full opacity is drawn** (a constant opacity; a still's sampled keyed one is that too). The graph's order is `format=yuva420p`, the mask's `geq` (alpha only), then `colorchannelmixer=aa=<opacity>` inside the
+* **A mask on a layer below full opacity is drawn** (a constant opacity; a keyed one, in a still as in an export frame, is the `geq`'s product, "Keyed opacity"). The graph's order is `format=yuva420p`, the mask's `geq` (alpha only), then `colorchannelmixer=aa=<opacity>` inside the
   RGB round trip (`mask_filter`, `opacity_filter`), so the mask's plane is the alpha that goes in: `colorchannelmixer` writes `av_clip_uint8(lrint(level * opacity))` for **each level** (its table for the alpha channel, the other three
   terms 0; `lrint` goes to even on a tie, 0.5 makes every odd level one), a dissolve's `fade alpha=1` rounds on that, and the conversion back to `yuva420p` scales it by 256/255 (`kerf_core::layer_geometry::ffmpeg_alpha_of(level, opacity, ramps)`,
   the one rule: `ffmpeg_alpha_ramps` is its level 255). The colour planes never see the alpha (swscale's way in copies it, the way back reads RGB), so they are the unmasked layer's round trip. The compositor maps the mask's plane through
@@ -1142,7 +1151,7 @@ reproduced exactly:
   (45 opacities at the ties, a wide feather so a picture holds every level, resized in half of them), `motion_parity.rs` `a_mask_on_a_layer_below_full_opacity_is_drawn_as_the_export_draws_it`; all 0 differing samples on 6.1.1 and 9.0.2.
   **The ledger**: T12's masked ghost (360 + 362 frames; `mask_with/on a layer below full opacity` was the only cause in 722 of its 733 frames) **is drawn, still and motion: 6.1.1 49,400 -> 50,122 (70.9% -> 71.9%), 9.0.2 45,830 -> 46,552 (65.8% -> 66.8%)** of
   69,666; the variant leaves (b) and (c); T11's other 11 frames of it (a callout's pop-in, a keyed opacity under a mask) pass this variant now and are still refused for their other causes (the keyed mask, the keyed crop), so the total does not show the keyed part.
-* **A chroma key on a layer below full opacity is drawn the same way** (a constant opacity; a still's sampled keyed one is that too). The chain is `format=yuva420p`, `chromakey` (the alpha plane), then `colorchannelmixer=aa=<opacity>` inside the round
+* **A chroma key on a layer below full opacity is drawn the same way** (a constant opacity; a keyed one, in a still as in an export frame, is the `geq`'s product, "Keyed opacity"). The chain is `format=yuva420p`, `chromakey` (the alpha plane), then `colorchannelmixer=aa=<opacity>` inside the round
   trip, and the round trip cannot tell whose plane it maps: `LayerFades::mask_alpha` is also made for a keyed layer (`has_chroma_key`), and the key's plane goes through `Compositor::alpha_levels` before the blend, so a dissolve's ramp, the 256/255 scale and the ties
   of `lrint` are the mask's (`ffmpeg_alpha_of`). Nothing else changes: there is no `geq`, so no `mask_edge` and no shifted planes, and the colour planes are the unkeyed translucent layer's round trip. The probe holds the chain to it
   (`roundtrip_probe` `KEYED_CASES`: four cases that run the engine's own `chromakey` text, `kerf_core::chroma_key_filter`, over a picture whose chroma is a ramp, split the keyed picture so the key alone and the key through `colorchannelmixer` come from one graph (the key's
@@ -1231,7 +1240,9 @@ model on both builds but at a height of 7). `-cpuflags 0` is not (the C vertical
   a slide and a push, and the fade to black that stays FFmpeg's). **0 differing samples in every plane of every frame, 6.1.1 and 9.0.2** (the stills: planes, PNG and display; 34 exports, 731 frames). The refusals have cases (`refused/translucent-odd-layer under 16 px`, `blended`, `with an effect`; `key+opacity/odd 19x10`, still and export;
   `what_a_translucent_or_resized_blended_clip_is_still_refused_for_is_refused` keeps its odd, blended case), and the plan's unit test holds each guard (`a_translucent_layer_of_odd_size_is_drawn_with_a_model_of_it_and_refused_beyond_what_it_was_held_to`: dropping the model, the minimum side, the turn, the blend, the grade or the effect guard, or counting an opaque or keyed layer, fails it).
 
-**Keyed opacity** (export frames). FFmpeg's chain has a `geq` whose alpha is `(int)(opacity(T) * 255)` (`T` the frame's time on the
+**Keyed opacity** (export frames, and stills: the FFmpeg still runs the export's `geq` too, with the value it samples, so a Still plan
+carries `keyed_alpha` / `keyed_opacity` as a Motion plan does and the compositor draws both the same way, the `geq`'s edge on 6.1
+included; it took the RGB round trip there, or nothing at 1, while the file had the `geq`). FFmpeg's chain has a `geq` whose alpha is `(int)(opacity(T) * 255)` (`T` the frame's time on the
 clip's `fps` grid) where a constant opacity takes `colorchannelmixer` and the RGB round trip. The plan evaluates it
 (`PlanLayer::keyed_alpha`, `core-render-plan.md`) and the compositor blends with that one alpha in integers (`LayerFades::alpha`),
 no round trip; the clip's fades and a dissolve's ramp act on it as on any alpha plane. The `geq` also copies Y, U and V through

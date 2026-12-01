@@ -35,8 +35,8 @@ export const MASK_PROPERTY: Record<MaskNumber, Property> = {
 
 /** The frame a mask's fractions are of, on the canvas: the picture as the mask filter gets it. A letterboxed identity
  *  layer is padded to the whole canvas first (`letterbox_pad` before the `geq`), so its frame is the layer; any other
- *  is the picture, turned with it. (A letterboxed layer whose transform is animated is padded by the still and not by
- *  the export: `maskRefusal` keeps the handles off it.) */
+ *  is the picture, turned with it. (A letterboxed layer whose transform is animated is padded by no renderer, only by
+ *  the page's own geometry, `placementOf`'s `STILL`: `maskRefusal` keeps the handles off it.) */
 export function maskFrame(g: LayerGeometry): Box {
 	if (g.matte) return { cx: g.origin[0] + g.layer[0] / 2, cy: g.origin[1] + g.layer[1] / 2, w: g.layer[0], h: g.layer[1], angle: 0 };
 	const b = pictureBox(g);
@@ -55,9 +55,9 @@ export function maskFrame(g: LayerGeometry): Box {
  *  - a letterboxed layer (`g.matte`, the pose at the playhead the identity) whose transform is animated
  *    (`Clip::is_animated`: a number of the transform keyed or moved by a behaviour): the export never pads a clip whose
  *    transform is animated (`geom_identity = t.is_identity() && !anim`, `video_chain.rs`) and cuts its mask on the
- *    fitted picture, while the scrubbed still (and the plan's still mode) pads a pose it samples to the identity and
- *    cuts it on the whole frame (`still_graph.rs`). The paused picture and the file disagree, so no handle can sit where
- *    both put the mask;
+ *    fitted picture, and so do the scrubbed still and the plan's still mode (`still_graph.rs`, `Keyed::SAMPLED`). Only
+ *    the page's own geometry (`placementOf`'s `STILL`) still pads a pose that samples to the identity, so a handle
+ *    would sit on a padded frame the mask is not cut on;
  *  - a Fill & crop picture of the frame's own shape held zoomed in, cut to a window around the overlay's reach before
  *    the mask is laid over it (`FitOrder::Uncropped`, `bound_crop`), a window the page does not work out. */
 export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Canvas, g?: Pick<LayerGeometry, 'matte'>): string | null {
@@ -72,7 +72,7 @@ export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Ca
 }
 
 export const MASK_REFUSED_ANIMATED =
-	'This clip does not fill the frame and its transform is animated: the export cuts its mask on the picture, the paused preview on the whole frame, so no handle can sit where both put it. Set the mask in the Inspector.';
+	'This clip does not fill the frame and its transform is animated, so its mask is cut on the picture alone, which the Preview does not place for it yet: set the mask in the Inspector.';
 export const MASK_REFUSED_ZOOMED =
 	'This clip is zoomed in under Fill & crop, where its mask is cut on a window the Preview does not place: set the mask in the Inspector.';
 

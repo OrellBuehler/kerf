@@ -693,8 +693,80 @@ so the feature is **only** activated through these forwards — which is what ma
   sigma, a vignette and a mask edge defined at another scale. Only a chain with nothing between (a bare Ken Burns) could be
   folded, and that would make every GPU-6 keyed-zoom case a refusal, unredrawable here (no adapter), on a per-frame
   `force_original_aspect_ratio` that was not measured on 6.1 / 9.0. The still follows
-  (`still_clip_chain_graded(.., order)`; judged at the *delivery* frame, no `bound_crop`: one frame). Golden: structural
+  (`still_clip_chain_graded(.., order, bound)`; judged at the *delivery* frame) **and bounds an `Uncropped` picture with the
+  export's window**, on its own canvas: `bound_crop((ow, oh), pan_reach, turned, bound_margin * ow / W)`, every length
+  scaled, the blur's margin too (else a preview's window is relatively wider and a mask lands elsewhere), so at the delivery's
+  width it is the export's text. It was left unbounded ("one frame"), but a mask or a vignette is laid over that window: a 16:9
+  picture in a 640x360 Cover frame zoomed to 2 with the default hard mask cut the export's middle row at 156..485 and the still's
+  at 0..640 (253 levels, mean 125); a vignette 98 levels, mean 29. Bounded, both are the export's to the level at the delivery's
+  width (the vignette to its dither, below). **At a preview's size** the window's 4 px steps are the canvas's own, so a mask edge
+  is within 1 px of the export's scaled at half the delivery's width and 2.0 px off at a third (640 for 1920), **with or without a
+  blur**: a hard mask on a same-shape cover zoomed to 2 under a blur of sigma 4 and 10, and a title at sigma 6, cut within 1.4 px of
+  the export's on both axes at half and a third (`a_blurred_masked_cover_keeps_its_mask_where_the_export_cuts_it_at_a_previews_size`).
+  Keeping the blur's three sigma unscaled instead (`8 * s + 3 sigma`) was tried and reverted: it moved that mask 3.5 to 11.4 px (at
+  1920: sigma 10 at 640 from 153..488 to 143..498). **Known remaining difference, with a blur:** the still blurs its smaller picture
+  with the clip's own sigma (`video_effect_filter` does not scale it) while its window's margin is scaled, so near the canvas edge
+  the blur reads the window's clamped edge: a band up to about 51 px wide at a third of the width for sigma 10, 12 levels at most
+  (measured at 1920; 49 px, 15 levels on a busy 640 x 360 picture). **The follow-up, measured in a scratch copy:** crop wide for
+  the blur's reach first (margin `8 * s + 3 sigma`), and push a second `bound_crop` with the export-proportional margin after the
+  last blur and before `format` / the chroma key / the mask; a vignette after a blur needs the second crop right after the last
+  blur. The mask's cuts were within 1.3 px and the blur band 2 to 3 px at 640. Leave the second crop out where the two windows are
+  equal, so the delivery's size and every unblurred still keep their argv byte for byte. **A title** is ordered as a picture of the frame's shape (`rf.is_some() ||
+  clip.is_generated()`, as `video_chain.rs` does): the still read the size of an asset a title has none of (unknown, "hangs
+  over"), so a title zoomed in under Cover was cropped to the frame and enlarged (its mask on the whole enlarged frame: 246 levels)
+  and one zoomed out or moved got a window the export lacks. Golden: structural
   families `zoom-folded`, `cover-uncropped` and their `still-` / `preview-` forms; the moved sets equal them exactly.
+  **The still pads a clip as the export does: by whether the clip is animated, not by the pose it samples.** The export
+  pads (and gives the plain fit, `Fitted`) only `geom_identity = t.is_identity() && !anim` (`anim = Clip::is_animated`: a
+  transform number keyed, the stretch's too, or moved by a behaviour); the still read the sampled `tf` alone, so a keyed clip
+  at a moment it samples to the identity was letterboxed to the whole frame there and bare in the file. The still now takes
+  `Clip::is_animated` (`still_clip_chain_graded(.., animated, ..)`) and the clip's own `fit_order`. Measured
+  (`still_pad_rendered.rs`, 9.0.2, 720x540 into 640x360 Contain, opacity keyed 0 to 1 over a second, frame at 3 s): the
+  default hard mask cut the export's middle row at 200..441 and the still's at 160..481 (as 1920 wide: 600..1323 against
+  480..1443; 243 levels, mean 10.8), and Blur alike (an animated clip takes no fill); without a mask, a track below showed
+  beside the picture in the file and was hidden by black bars in the still (128 levels, mean 17), a vignette was laid over
+  the padded frame (42 levels, mean 9.7); a moving position or zoom sampled at its rest pose was placed padded; a keyed
+  position under Cover was the plain fit where the export is `Uncropped` (a blur's edge 55 levels). A screen blend's clear
+  bars and a plain clip over black changed nothing visible. Now each is the export's to the level, except a `vignette`'s
+  5 levels (mean 0.6): its dither is a generator that runs on across frames, which an unanimated clip shows the same. The
+  moving-still route and the stretch's rules are unchanged (a stretch that moves already counted). The plan's still mode
+  follows (`core-render-plan.md`). **A keyed opacity is the export's `geq` in the still too**: a clip whose opacity has a key below
+  1 is drawn by the export through `format=yuva420p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='(curve)*alpha(X,Y)'` on every
+  frame, at 1 included; the still now writes that `geq` with the value it samples (`(v)*alpha(X,Y)`, `(keep)*(v)*alpha(X,Y)` under a
+  mask), where it took the static opacity's RGB round trip below 1 and ran nothing at 1. Found on the distro FFmpeg 6.1, whose `geq`
+  is not the identity on the colour planes (it copies a plane's last column and row from their neighbours, `geq_edge`): the
+  unmasked opacity-keyed stills at 1 were 2 to 3 levels off the export there (a few pixels of the picture's last row, where its V
+  plane differs from the row above by a level after the fit `scale`), exact on 9.0.2 and 4.4.2; a masked one ran a `geq` in both
+  and was exact. **The larger reasons are on every build:** below 1 the old still's RGB round trip was 4 to 13 levels off the
+  export's alpha-only `geq` (7 at 0.5), 33 when turned 30 degrees, and 10 to 59 inside the clip's fades (59 in a fade-in, 10 in a
+  fade-out at 1), because its fades ran on `yuv420p` (black 16) where the export's run on the alpha plane (black 0); they run on
+  the alpha plane in both now. Each is exact now on 9.0.2 and 4.4.2 (`still_pad_rendered.rs`, the `keyed-opacity-*` cases). The
+  plan carries the still's `keyed_alpha` and the compositor draws it as an export frame's (`core-render-plan.md`, `gpu.md`).
+  **What it costs:** the one-shot still of an opacity-keyed clip runs a `geq` (measured, 9.0.2, a proxy-shaped input: one keyed
+  clip 25-30 ms became 49 at 960 wide and 34-56 became 127 at 1920; three keyed layers 137 became 323 at 1920; on long-GOP
+  originals the decode dominates). Plain scrubbing does not pay it (a scrub window already runs the export graph and its frames
+  are cached); what pays is a frame a window refuses (inside a fade or a transition, a title's last frame) and the one-shot users:
+  the MCP frame tool, the scopes, `export_still`. Follow-up: an alpha-only filter would be exact only where the build's `geq` edge
+  is `Exact` (9.0.2, 4.4.2), so it needs a graph that depends on the build, or a change to the export (moving its digests).
+  **One alpha level off the grid:** the still writes `fnum(tf.opacity)`, the curve at `transform_at(local)`
+  (`still_graph.rs`, `planner.rs`'s Still `keyed_opacity`), where the export evaluates the curve at the frame's time in FFmpeg's
+  arithmetic; off the frame grid the truncated alphas differ by a step on 5 of 13,376 sampled frames (export 255, still 254 at the
+  end of a ramp starting at 1.3 s, 50 fps). The GPU matches the still. Follow-up: evaluate `keyframe_value(curve,
+  ffmpeg_frame_time(k, pick), start)` as the Motion plan does, for the graph and the still plan alike. **GPU coverage:** on a real
+  adapter unchanged or better (the fades and quarter turns of a keyed-opacity clip are drawn now); refused where the curve is at 1:
+  a dip to white (needed), and mixed matrices where colour is negotiated (FFmpeg 9 style), which is **wider than needed**:
+  `convert_refusal`'s arm `|| layer.keyed_alpha.is_some()` fires at `keyed_alpha` 255, although FFmpeg's keyed still at 1 equals
+  the unkeyed one in 16 of 16 measured cases (it is needed while a fade runs), and its text says "an opacity below 1" at 1. Follow-up,
+  repro `checker/sp/opacity/refused/bt709 over untagged/plain @ 0.75`; not changed here. While the `geq`-edge probe has not answered
+  (and under bare A0 caps) every paused frame of an opacity-keyed clip goes to FFmpeg (`Unsupported::KeyedOpacity`).
+  **Known differences left:** a clip whose rotation turns (a key or a sway / spin), sampled
+  where it is at 0 degrees: the export's `rotate` in its `hypot(iw,ih)` box leaves a 2-column fringe at the picture's edge that
+  the still, which writes no `rotate` at 0, does not draw (a sway at its zero: 173 levels worst, mean 0.42). The playback
+  stream's window margin is the export's, unscaled at the stream's preview size (`video_chain.rs` `bound_margin` via
+  `preview_stream.rs`), so pausing can move a mask edge by a few preview pixels against playback (3 px at 640 wide, 7 with a
+  blur of sigma 4): scaling it would move the preview-stream golden. Two older ones, found in review and not changed here: a
+  moving still image (Ken Burns) is 21 to 50 levels off the export (the still scales its picture's copy for its own moment, the
+  export for the clip's greatest zoom), and a static opacity on a clip whose position moves is 9 to 12 levels off.
   **The shape itself is a property of the project**, not of one render:
   `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`) is the frame the cut
   is being made *for*. `export_format` applies it between the footage-derived

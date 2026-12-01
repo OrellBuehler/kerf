@@ -131,11 +131,14 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   read at `ffmpeg_frame_time(k)`; slot boundary is `exact_time(k)`; outgoing clip plays on its tail; a keyframed clip is
   never padded and always scales again (`LayerGeometry::resolve_with`/`Placement`); text on `between(t,start,end)`.
   (`is the export graph at output frame`)
+- A still pads a keyframed clip no more than the export: `placement()` gives it `Keyed::SAMPLED` (sampled numbers, static
+  chain, never padded) and the planner the clip's own `fit_order`, whatever the pose samples to; padding it (the old
+  `keyframed: None`) had the compositor draw the old still's padded frame, not the file's. (`A still pads a keyframed clip`)
 - Fades, tails and travel are in both plans; a compositor says whether it draws them (`caps.fades`, `transitions`,
   `dip_white`), otherwise `reasons` refuses (`Fade`/`Tail`/`Travel`/`DipToWhite`). (`Fades, tails and travel are in both plans`)
 - A fade is its integer factor (`FadeStep::factor_at_frame`: `65535 * i / N` truncated, complement for fade-out;
   `FADE_FULL` = filter does not run). `fade_ops(layer)`, `on_alpha_plane(layer)` (alpha chain: rotation, opacity < 1, mask,
-  key, dissolve entered through, keyed rotation/opacity in an export frame: `fade` black is 0 there, 16 on `yuv420p`),
+  key, dissolve entered through, keyed rotation in an export frame, keyed opacity in either: `fade` black is 0 there, 16 on `yuv420p`),
   `through_rgba(layer)`. Where the still's `fade` runs on the `fps=` timebase and the canvas parses the rate differently,
   a still inside a fade is `PickRate`, as an export frame always is. (`A fade is its **integer factor**`)
 - A Motion plan holds **candidates** at a clip's closing edge (window contains the frame time, end included); `fps_pick`
@@ -310,8 +313,7 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   text, and `placement_probe_motion`; a probe that cannot tell is `Unknown` and refuses). (`only once a probe of the FFmpeg in`)
 - With the cap a placed layer is still refused for: rotation, opacity < 1 or dip to white ahead of it (`ZoomBehind`, moving
   position too; a grade is drawn behind it); odd-height picture (`Geometry`: `pad` keeps or loses the last row by how the
-  graph allocated the frame); letterboxed picture at the identity pose in a still (the still pads to the whole frame first,
-  opaque bars); picture not 4:2:0 or gray (`PlacedFormat`; planar 4:4:4/4:2:2 drawn where `GpuCaps::placed_chroma` says
+  graph allocated the frame); picture not 4:2:0 or gray (`PlacedFormat`; planar 4:4:4/4:2:2 drawn where `GpuCaps::placed_chroma` says
   the probe matched); a moving still image (`StillMotion`'s own graph); a pose leaving the table's range
   (`PlacementFrame::reachable`). (`for an odd-height picture`)
 - A placed layer whose asset did not record its range (`color_range` `None`), where the composite's range is negotiated, is
@@ -335,8 +337,9 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   (`Live behaviours`)
 - A stabilized clip is refused in Still and Motion (`Unsupported::Stabilized`): vid.stab/`deshake` frames no pass draws.
   (`A stabilized clip is refused`)
-- A layer below full opacity (`RenderPlan::through_rgba`: constant opacity < 1, in a still a sampled keyed one too; an export
-  frame's keyed alpha is a `geq`, not this; a mask or key on it is drawn) takes FFmpeg's `yuva420p -> argb -> yuva420p`
+- A layer below full opacity (`RenderPlan::through_rgba`: constant opacity < 1; a keyed opacity is a `geq` alpha, not this, in an
+  export frame and a still alike, `keyed_alpha` carried in both, `KeyedOpacity` without the cap; a mask or key on it is drawn)
+  takes FFmpeg's `yuva420p -> argb -> yuva420p`
   round trip around `colorchannelmixer`; the compositor reproduces it to the sample on x86 (`roundtrip_probe`).
   `GpuCaps::translucent_approximate` (set unless the probe says `Match`; `A0` leaves it off) makes `reasons` refuse every
   such layer, `TranslucentApproximate`. Its turn (see Rotation), unknown matrix (`TranslucentMatrix`) and a fade to
@@ -399,16 +402,18 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   `engine-cli.md` "A zoom is part of the fit"): FFmpeg takes it in **one** `scale` to frame times zoom (`Folded`: zoom in
   under Contain; `Uncropped`: Cover clip that zooms/pans with the cover hanging over, or any Cover zoom in) where
   `LayerGeometry` and the compositor fit then scale. `size_free_reasons` pushes `FoldedFit(layer, which)` in both modes for
-  every cap until the compositor draws the one-stage picture with parity cases. A still sampling a keyed pose to identity,
-  a moving zoom, zoom out under Contain, a same-shape Cover clip that moves/zooms out, masked or vignetted clips stay
-  `Fitted` (so a webcam PiP over 16:9 keeps drawing). (`A zoom that is part of the fit is refused`)
+  every cap until the compositor draws the one-stage picture with parity cases. A still sampling a keyed pose to identity
+  takes the clip's order, as the export does; a moving zoom, zoom out under Contain, a same-shape Cover clip that moves/zooms
+  out, masked or vignetted clips stay `Fitted` (so a webcam PiP over 16:9 keeps drawing). (`A zoom that is part of the fit is
+  refused`)
 - A stretch (`Transform.scale_x` / `scale_y`) is refused whatever the caps: `Unsupported::Stretch(layer)` (kind `stretch`) in
   both modes when the sampled `PlanLayer.transform.is_stretched()` or `Animated.stretches` (a moving one, every frame, also
   where it samples to 1, 1); keys at 1 throughout refuse nothing; a moving stretch's chain is an unmeasured route. Lifting it
   is the GPU package's (drawing + parity cases). (`A stretch is refused whatever the caps`)
 - `LayerGeometry` is fit-then-zoom unless told the order (`Placement::order`, `Fitted` by default: the plan's; the Preview
-  passes a stretched clip's own); `Folded` / `Uncropped` is the one-stage `fit_scale` (Cover not cut, `keep` whole; the export's
-  `bound_crop` not modelled: nothing upright, up to ~2 px turned, the still has none). The plan passes `Fitted` and refuses
+  passes a stretched clip's own); `Folded` / `Uncropped` is the one-stage `fit_scale` (Cover not cut, `keep` whole; the
+  `bound_crop` the export and the still both apply is not modelled: nothing upright, up to 1.5 px turned, the same for both). The
+  plan passes `Fitted` and refuses
   `FoldedFit` until the compositor draws it with parity on both FFmpegs (`fit-then-zoom by default`).
 - The stretch in the geometry: held = a factor per side on the zoom's stage (`iw*z*sx` left to right), its own stage after a
   folded fit, a second `scale` for the Cover crop's grid; moving = `Placement::stretch` (`StretchFrame` from
@@ -466,7 +471,8 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
 - `PlanLayer::keyed_alpha` is the `geq`'s alpha in an export frame, `(int)(opacity(T) * 255)`: curve through
   `engine::keyframe_value` (`keyframe_expr`'s arithmetic in its own order, same segment by the same comparisons, constants
   the `f64`s `av_expr` parses back; `sweep.rs` holds it to the bit) at `T = ffmpeg_frame_time(k)` on the clip's `fps` grid;
-  `None` in a still and for a curve that never leaves 1. (`which samples the opacity`)
+  in a still the same `geq`'s alpha with the sampled value (the still runs the export's `geq`); `None` for a curve that never
+  leaves 1. (`in a still the same`)
 - That `geq` is the mask's too (`PlanLayer::keyed_opacity` is the curve's `f64` that `keyed_alpha` truncates; under a mask the
   `geq` multiplies it with the mask's keep before truncating), so a moving zoom (or a blend on a key/mask) is judged by
   `keyed_alpha < 255` as well as sampled opacity (`alpha_plane_refusal`, `zoom_order_refusal`; a mask is drawn under it).

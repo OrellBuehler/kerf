@@ -8451,6 +8451,205 @@ fn the_scrubbed_still_crops_like_the_export_when_the_delivery_covers() {
     assert!(!covered.contains("pad="), "and never letterboxes: {covered}");
 }
 
+/// The `-filter_complex` of an argv.
+fn graph_in(args: &[String]) -> String {
+    let at = args.iter().position(|a| a == "-filter_complex").unwrap();
+    args[at + 1].clone()
+}
+
+/// The filter graph of `tl`'s still at `t`, `width` wide.
+fn still_graph_of(tl: &Timeline, assets: &[Asset], opts: &ExportOptions, t: f64, width: u32) -> String {
+    graph_in(&build_still_args(tl, assets, opts, t, width, None, &StillOutput::JpegPipe { quality: 3 }).unwrap())
+}
+
+/// The filter graph of `tl`'s export.
+fn export_graph_of(tl: &Timeline, assets: &[Asset], opts: &ExportOptions) -> String {
+    graph_in(&build_export_args(tl, assets, "out.mp4", opts).unwrap())
+}
+
+/// A keyed opacity is the export's `geq` alpha in the still: the sampled value's own text (`fnum`, read back exactly)
+/// times the alpha, on `yuva420p`, at 1 too; under a mask the one `geq` with the mask's keep, as the export writes it; never
+/// the static opacity's `colorchannelmixer`, which an unkeyed opacity keeps (`still_pad_rendered.rs` holds the pixels).
+#[test]
+fn the_still_writes_a_keyed_opacity_as_the_exports_geq_with_its_sampled_value() {
+    use crate::model::{Mask, PropertyKey};
+    let asset = test_asset(vec![video_stream(1440, 1080, 30.0)]);
+    let mut keyed = make_clip(asset.id, 0.0, 4.0, 0.0);
+    keyed.set_property_keys(
+        Property::Opacity,
+        vec![PropertyKey::new(0.0, 0.0), PropertyKey::new(3.0, 1.0)],
+    );
+    let assets = [asset];
+    let opts = ExportOptions {
+        resolution: Some((1920, 1080)),
+        ..ExportOptions::default()
+    };
+    let colour = "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)'";
+    for t in [0.7, 1.5, 3.5] {
+        let v = keyed.transform_at(t).opacity;
+        let text = fnum(v);
+        assert_eq!(text.parse::<f64>().unwrap(), v, "the text reads back as the value");
+        let plain = still_graph_of(&single(vec![keyed.clone()]), &assets, &opts, t, 1920);
+        assert!(
+            plain.contains(&format!("format=yuva420p,{colour}:a='({text})*alpha(X,Y)'")),
+            "{t}: {plain}"
+        );
+        assert!(!plain.contains("colorchannelmixer"), "{t}: {plain}");
+        let mut masked = keyed.clone();
+        masked.mask = Some(Mask::default());
+        let under = still_graph_of(&single(vec![masked.clone()]), &assets, &opts, t, 1920);
+        let keep = mask_keep_expr(masked.mask.as_ref().unwrap());
+        assert!(
+            under.contains(&format!("format=yuva420p,{colour}:a='({keep})*({text})*alpha(X,Y)'")),
+            "{t}: {under}"
+        );
+        // The export's own, with the curve where the still has its value.
+        let export = export_graph_of(&single(vec![masked]), &assets, &opts);
+        assert!(export.contains(&format!("{colour}:a='({keep})*(if(lt((T-0),0),")), "{export}");
+    }
+    // At 1 (the curve held after its last key) the `geq` is there all the same.
+    assert!(still_graph_of(&single(vec![keyed]), &assets, &opts, 3.5, 1920).contains(":a='(1)*alpha(X,Y)'"));
+    // An unkeyed opacity keeps the static RGB round trip.
+    let mut constant = make_clip(assets[0].id, 0.0, 4.0, 0.0);
+    constant.transform.opacity = 0.5;
+    let graph = still_graph_of(&single(vec![constant]), &assets, &opts, 1.0, 1920);
+    assert!(
+        graph.contains("colorchannelmixer=aa=0.5") && !graph.contains("geq="),
+        "{graph}"
+    );
+}
+
+/// The still pads a clip no more than the export does: one with a transform number keyed is centred bare by the
+/// overlay in both, whatever the still's moment samples it to, so its mask is cut on the fitted picture and the
+/// tracks below show beside it (`still_pad_rendered.rs` holds the pixels). An unkeyed clip is padded in both.
+#[test]
+fn the_still_of_a_keyed_clip_at_the_identity_pose_is_not_padded() {
+    use crate::model::{Mask, PropertyKey};
+    let asset = test_asset(vec![video_stream(1440, 1080, 30.0)]);
+    let mut keyed = make_clip(asset.id, 0.0, 4.0, 0.0);
+    keyed.mask = Some(Mask::default());
+    let plain = keyed.clone();
+    keyed.set_property_keys(
+        Property::Opacity,
+        vec![PropertyKey::new(0.0, 0.0), PropertyKey::new(1.0, 1.0)],
+    );
+    assert!(keyed.transform_at(3.0).is_identity());
+    let assets = [asset];
+    for fit in [Fit::Contain, Fit::Blur] {
+        let opts = ExportOptions {
+            resolution: Some((1920, 1080)),
+            fit,
+            ..ExportOptions::default()
+        };
+        let keyed = single(vec![keyed.clone()]);
+        for graph in [
+            still_graph_of(&keyed, &assets, &opts, 3.0, 1920),
+            export_graph_of(&keyed, &assets, &opts),
+        ] {
+            assert!(
+                graph.contains("scale=1920:1080:force_original_aspect_ratio=decrease") && !graph.contains("pad="),
+                "{fit:?}: {graph}"
+            );
+        }
+        let plain = single(vec![plain.clone()]);
+        for graph in [
+            still_graph_of(&plain, &assets, &opts, 3.0, 1920),
+            export_graph_of(&plain, &assets, &opts),
+        ] {
+            assert!(graph.contains("pad=1920:1080:"), "{fit:?}: {graph}");
+        }
+    }
+}
+
+/// A Cover clip zoomed in is taken in one resample and bounded round its centre ([`FitOrder::Uncropped`]); the
+/// still bounds it with the export's window, every length of it (the blur's margin too) scaled to the still's canvas,
+/// so a mask is laid over the same part of the picture at a preview's size too.
+#[test]
+fn the_still_bounds_an_uncropped_cover_with_the_exports_window_on_its_canvas() {
+    use crate::model::Mask;
+    let asset = test_asset(vec![video_stream(1920, 1080, 30.0)]);
+    let mut zoomed = make_clip(asset.id, 0.0, 4.0, 0.0);
+    zoomed.transform.scale = 2.0;
+    zoomed.mask = Some(Mask::default());
+    zoomed.effects = vec![VideoEffect::Blur { sigma: 4.0 }];
+    assert_eq!(zoomed.fit_order(Fit::Cover, false), crate::model::FitOrder::Uncropped);
+    let opts = ExportOptions {
+        resolution: Some((1920, 1080)),
+        fit: Fit::Cover,
+        ..ExportOptions::default()
+    };
+    let tl = single(vec![zoomed]);
+    let assets = [asset];
+    // Half the frame and a margin of 8 + 3 sigma on each side of the centre.
+    let window = "crop=w='iw-4*floor(max(0,iw-1960)/4)':h='ih-4*floor(max(0,ih-1120)/4)'";
+    let fitted = format!("scale=1920*2:1080*2:force_original_aspect_ratio=increase,{window},");
+    let export = export_graph_of(&tl, &assets, &opts);
+    assert!(export.contains(&fitted), "{export}");
+    let still = still_graph_of(&tl, &assets, &opts, 1.0, 1920);
+    assert!(still.contains(&fitted), "{still}");
+    // At half the size the window is half the export's, margin and all, so the mask is laid over the same part of the
+    // picture (the still's blur is the clip's own sigma: a band at the canvas edge, `engine-cli.md`, "Known differences left").
+    let half = still_graph_of(&tl, &assets, &opts, 1.0, 960);
+    assert!(
+        half.contains(
+            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-980)/4)':h='ih-4*floor(max(0,ih-560)/4)',"
+        ),
+        "{half}"
+    );
+}
+
+/// A title's pictures come out at the frame's own size, so under Cover a title is ordered as a picture of the frame's
+/// shape, in the still as in the export (it has no asset, whose size the still read: unknown, so "hangs over"): zoomed
+/// in it is uncropped and bounded in both, zoomed out or moved it is cropped to the frame in both.
+#[test]
+fn a_title_under_cover_is_ordered_in_the_still_as_in_the_export() {
+    use crate::model::{Mask, TitleClip};
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 160 90\"><rect width=\"160\" height=\"90\" fill=\"#e04040\"/></svg>";
+    let opts = ExportOptions {
+        resolution: Some((1920, 1080)),
+        fit: Fit::Cover,
+        ..ExportOptions::default()
+    };
+    let title = |edit: &dyn Fn(&mut Clip)| {
+        let mut c = Clip::title(
+            TitleClip {
+                name: "Card".into(),
+                svg: svg.into(),
+                template: None,
+            },
+            0.0,
+            4.0,
+        );
+        edit(&mut c);
+        single(vec![c])
+    };
+    crate::svg::raster::with_pinned_dir("/kerf-test/svg", || {
+        let zoomed = title(&|c| {
+            c.transform.scale = 2.0;
+            c.mask = Some(Mask::default());
+        });
+        let window = "scale=1920*2:1080*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-1936)/4)':h='ih-4*floor(max(0,ih-1096)/4)',";
+        for graph in [
+            export_graph_of(&zoomed, &[], &opts),
+            still_graph_of(&zoomed, &[], &opts, 1.0, 1920),
+        ] {
+            assert!(graph.contains(window), "{graph}");
+        }
+        for (name, edit) in [
+            ("zoomed out", &(|c: &mut Clip| c.transform.scale = 0.8) as &dyn Fn(&mut Clip)),
+            ("moved", &|c: &mut Clip| c.transform.pos_x = 0.2),
+        ] {
+            let tl = title(edit);
+            for graph in [export_graph_of(&tl, &[], &opts), still_graph_of(&tl, &[], &opts, 1.0, 1920)] {
+                assert!(
+                    graph.contains("force_original_aspect_ratio=increase,crop=1920:1080,") && !graph.contains("iw-4*floor("),
+                    "{name}: {graph}"
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn fit_defaults_to_the_historical_letterbox() {
     assert_eq!(ExportOptions::default().fit, Fit::Contain);

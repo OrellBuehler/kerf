@@ -585,8 +585,9 @@ fn marked_of(dir: &Path, w: u32, h: u32) -> Asset {
     asset
 }
 
-/// The geometry of `clip` at clip-local `t` on a `frame`, as the still places it (`export: false`) or the export
-/// (`true`: the clip's keys make it a keyframed layer): its order, and the frame of a stretch that moves.
+/// The geometry of `clip` at clip-local `t` on a `frame`, as the still places it (`export: false`: a keyed clip's numbers
+/// sampled, never padded, `Keyed::SAMPLED` with a keyed opacity kept keyed, its `geq` alpha, as `RenderPlan::placement` gives
+/// it) or the export (`true`: the clip's keys make it a keyframed layer): its order, and the frame of a stretch that moves.
 fn geometry_at(
     clip: &Clip,
     src: (u32, u32),
@@ -599,11 +600,20 @@ fn geometry_at(
     let tf = clip.transform_at(t);
     let order = clip.fit_order(fit, crate::layer_geometry::cover_overflows(Some(src), frame, &tf));
     let placement = Placement {
-        keyframed: (export && clip.is_animated()).then(|| Keyed {
-            scale: clip.is_driven(Property::Scale),
-            rotation: clip.is_driven(Property::Rotation),
-            rotates: clip.rotation_turns(),
-            opacity: clip.is_keyed(Property::Opacity),
+        keyframed: clip.is_animated().then(|| {
+            if export {
+                Keyed {
+                    scale: clip.is_driven(Property::Scale),
+                    rotation: clip.is_driven(Property::Rotation),
+                    rotates: clip.rotation_turns(),
+                    opacity: clip.is_keyed(Property::Opacity),
+                }
+            } else {
+                Keyed {
+                    opacity: clip.is_keyed(Property::Opacity),
+                    ..Keyed::SAMPLED
+                }
+            }
         }),
         order,
         stretch: clip.stretch_moves().then(|| crate::stretch_frame(clip, frame)),

@@ -28,7 +28,8 @@
 //!    includes the tail; slide and push offsets join the position;
 //! 4. a keyframed clip is never padded and always runs `scale eval=frame`
 //!    ([`Placement`](crate::layer_geometry::Placement));
-//! 5. keyframed opacity is a `geq` alpha rather than the RGB round trip, and a keyframed
+//! 5. keyframed opacity is a `geq` alpha rather than the RGB round trip, its curve read at the
+//!    frame's time (the still runs the same `geq`, with the value it samples), and a keyframed
 //!    zoom is the **last** stage of the clip's chain, after `fps` and after every effect,
 //!    mask and rotation ([`Animated`]);
 //! 6. a text overlay is on `between(t,start,end)`, end included (so is a floating animated SVG
@@ -66,9 +67,7 @@ use crate::error::{Error, Result};
 use crate::frame_pick::{FpsPick, Pick};
 use crate::layer_geometry::Keyed;
 use crate::media::{MediaResolver, OriginalMedia, SourceMedia};
-use crate::model::{
-    bt709_labels, Asset, FitOrder, Hdr, Projection, Property, StreamInfo, StreamKind, TextOverlay, Timeline, VideoEffect,
-};
+use crate::model::{bt709_labels, Asset, Hdr, Projection, Property, StreamInfo, StreamKind, TextOverlay, Timeline, VideoEffect};
 use crate::plan_caps::{GpuCaps, LayerRef};
 use crate::plan_svg::{PlanSvg, SvgTitle};
 use crate::render_plan::{
@@ -840,24 +839,20 @@ impl Planner {
                 } else {
                     Pick::AtOrAfter(source_time)
                 };
-                // A still that samples a keyed pose to the identity draws the plain fit; the export's chain
-                // for the clip (a keyed clip is never padded) is the clip's own. Under Cover it matters whether
-                // the cover of the frame hangs over it, judged from the picture as decoded (a reprojection
-                // comes out at the frame's size).
+                // The clip's own order, in a still as in the export: a still that samples a keyed pose to the
+                // identity draws the export's chain for the clip (never the padded plain fit). Under Cover it
+                // matters whether the cover of the frame hangs over it, judged from the picture as decoded (a
+                // reprojection comes out at the frame's size).
                 let canvas_size = (self.canvas.width, self.canvas.height);
-                let fit_order = if !motion && clip.transform_at(local).is_identity() {
-                    FitOrder::Fitted
+                let picture = if reframe.is_some() {
+                    Some(canvas_size)
                 } else {
-                    let picture = if reframe.is_some() {
-                        Some(canvas_size)
-                    } else {
-                        Some((stream.width, stream.height))
-                    };
-                    clip.fit_order(
-                        self.canvas.fit,
-                        crate::layer_geometry::cover_overflows(picture, canvas_size, &clip.transform),
-                    )
+                    Some((stream.width, stream.height))
                 };
+                let fit_order = clip.fit_order(
+                    self.canvas.fit,
+                    crate::layer_geometry::cover_overflows(picture, canvas_size, &clip.transform),
+                );
                 let blur_fill = (self.canvas.fit == crate::model::Fit::Blur
                     && crate::engine::blur_fill_clip(clip, planned.fx.alpha))
                 .then(|| {
@@ -867,10 +862,16 @@ impl Planner {
                         .and_then(|o| Some((o.width?, o.height?)))
                         .unwrap_or((stream.width, stream.height))
                 });
-                let keyed_opacity = (motion && planned.animated.is_some_and(|a| a.opacity)).then(|| {
-                    let pick = self.canvas.pick_fps;
-                    let t = ffmpeg_frame_time(u64::try_from(frame).unwrap_or(0), pick.num, pick.den);
-                    keyframe_value(&clip.property_curve(Property::Opacity), t, clip.timeline_start)
+                // A keyed opacity is a `geq` alpha in the export and the still alike: the export's curve evaluated at the
+                // frame's time, the still's the value it samples (and writes, read back exactly).
+                let keyed_opacity = planned.animated.is_some_and(|a| a.opacity).then(|| {
+                    if motion {
+                        let pick = self.canvas.pick_fps;
+                        let t = ffmpeg_frame_time(u64::try_from(frame).unwrap_or(0), pick.num, pick.den);
+                        keyframe_value(&clip.property_curve(Property::Opacity), t, clip.timeline_start)
+                    } else {
+                        clip.transform_at(local).opacity
+                    }
                 });
                 layers.push(PlanLayer {
                     clip_id: clip.id,
@@ -1128,7 +1129,9 @@ mod tests {
     use super::*;
     use crate::clip_timing::FadeTint;
     use crate::engine::test_support::{make_clip, single, test_asset, timeline_of, video_stream, video_track};
-    use crate::model::{Clip, Color, Delivery, Fit, Framing, Keyframe, Mask, Track, Transform, Transition, TransitionKind};
+    use crate::model::{
+        Clip, Color, Delivery, Fit, FitOrder, Framing, Keyframe, Mask, Track, Transform, Transition, TransitionKind,
+    };
     use crate::plan_caps::{EffectKinds, GpuCaps, TenBitKinds, Unsupported};
     use crate::render_plan::active_video_clips;
     use crate::render_plan::RenderPlan;
@@ -2266,7 +2269,8 @@ mod tests {
         assert_eq!(geom.layer, (w, h));
 
         // A keyframed clip that happens to sit at identity is centred by the overlay rather
-        // than padded, in the export; the still pads it.
+        // than padded, in the export and in the still alike; only the export's zoom is a second
+        // `scale` (`eval=frame`), the still's sampled 1 none.
         let mut clip = make_clip(a.id, 0.0, 4.0, 0.0);
         clip.keyframes = vec![keyed(0.0, 1.0, 0.0), keyed(2.0, 1.0, 0.0)];
         let mut tl = single(vec![clip]);
@@ -2278,9 +2282,20 @@ mod tests {
             plan.layer_geometry(&plan.layers[0], (1080, 1920)).unwrap()
         };
         let (still, export) = (geometry(PlanMode::Still), geometry(PlanMode::Motion));
-        assert!(still.matte && still.stages.len() == 1);
+        assert!(!still.matte && still.stages.len() == 1);
         assert!(!export.matte && export.stages.len() == 2);
         assert_eq!((export.picture, export.origin), ((1080, 608), (0, 656)));
+        assert_eq!((still.picture, still.origin), (export.picture, export.origin));
+        // ... where an unkeyed clip at identity is padded in both.
+        let mut tl = single(vec![make_clip(a.id, 0.0, 4.0, 0.0)]);
+        tl.format = Some(Delivery::new(1080, 1920, Fit::Contain));
+        for mode in [PlanMode::Still, PlanMode::Motion] {
+            let plan = planner(&tl, std::slice::from_ref(&a), mode, &opts(30.0))
+                .at_frame(30)
+                .unwrap();
+            let geom = plan.layer_geometry(&plan.layers[0], (1080, 1920)).unwrap();
+            assert!(geom.matte && geom.stages.len() == 1, "{mode:?}");
+        }
     }
 
     #[test]
@@ -2306,11 +2321,14 @@ mod tests {
                 assert_eq!(plan.layers[0].keyed_alpha, Some(want), "{fps} fps frame {k}");
             }
         }
-        // A still samples the opacity and draws it like a static one; a curve that never leaves 1 has no `geq`.
+        // A still runs the same `geq` with the value it samples (the transform's, which it writes); a curve that never leaves
+        // 1 has no `geq`.
         let still = planner(&tl, std::slice::from_ref(&a), PlanMode::Still, &opts(30.0))
             .at(1.0)
             .unwrap();
-        assert_eq!(still.layers[0].keyed_alpha, None);
+        let sampled = still.layers[0].transform.opacity;
+        assert_eq!(still.layers[0].keyed_opacity, Some(sampled));
+        assert_eq!(still.layers[0].keyed_alpha, Some((sampled * 255.0) as u8));
         let mut opaque = make_clip(a.id, 0.0, 4.0, 0.0);
         opaque.set_property_keys(
             Property::Opacity,
@@ -2460,7 +2478,8 @@ mod tests {
             ),
             "{why_blended_key:?}"
         );
-        // A still samples the opacity (no `geq`), so a chroma key is judged by the sampled value as before.
+        // A still runs the export's `geq` too, with the value it samples: at 1 (alpha 255, the `geq` there all the same) and
+        // fallen below it, a chroma key under it is drawn as under the export's.
         let mut sampled = make_clip(a.id, 0.0, 4.0, 0.0);
         sampled.effects = vec![VideoEffect::ChromaKey {
             color: "green".into(),
@@ -2477,10 +2496,14 @@ mod tests {
         );
         let still = planner(&single(vec![sampled]), &assets, PlanMode::Still, &opts(30.0));
         let held = still.at(0.5).unwrap();
-        assert_eq!(held.layers[0].keyed_alpha, None);
+        assert_eq!(
+            (held.layers[0].keyed_alpha, held.layers[0].keyed_opacity),
+            (Some(255), Some(1.0))
+        );
         assert!(held.reasons(&caps, held.size(u32::MAX)).is_empty());
-        // ... and one that has fallen below 1 is a constant opacity of that value in a still, which a key's alpha goes through as a mask's does.
         let falling = still.at(1.5).unwrap();
+        assert_eq!(falling.layers[0].keyed_opacity, Some(falling.layers[0].transform.opacity));
+        assert!(falling.layers[0].keyed_alpha.is_some_and(|a| a < 255));
         assert_eq!(falling.reasons(&caps, falling.size(u32::MAX)), vec![]);
     }
 
@@ -2846,9 +2869,10 @@ mod tests {
             let plan = planner(&tl, &assets, mode, o).at_frame(15).unwrap();
             plan.reasons(&GpuCaps::A0, plan.size(u32::MAX))
         };
-        // The still samples the opacity and takes the RGB round trip A0 matches; the export
-        // draws a `geq` alpha, which is another arithmetic, and a whole other plan.
-        assert!(at(PlanMode::Still, &opts(30.0)).is_empty());
+        // The still runs the export's `geq` alpha with the value it samples, which A0 does not draw (a compositor that knows
+        // its FFmpeg's `geq` does); the export frame is a whole other plan besides.
+        let still = at(PlanMode::Still, &opts(30.0));
+        assert!(matches!(still.as_slice(), [Unsupported::KeyedOpacity(_)]), "{still:?}");
         let why = at(PlanMode::Motion, &opts(30.0));
         assert!(has(&why, |u| matches!(u, Unsupported::Motion)) && has(&why, |u| matches!(u, Unsupported::KeyedOpacity(_))));
         // ... and only an 8-bit 4:2:0 delivery that is not a gif is drawn at all.

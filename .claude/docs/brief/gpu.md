@@ -333,7 +333,8 @@ real filter on every build, not assumed from a version number.
   the turn, the round trip here comes before): keyed opacity and a black fade on an OPAQUE layer commute with
   the turn and are drawn. (`**A quarter turn of a translucent layer is refused**`)
 - A letterboxed layer is the whole frame: `pad` emits a full canvas, so an identity clip not filling the frame
-  covers what is below and `eq` grades the bars (`LayerGeometry.matte`).
+  covers what is below and `eq` grades the bars (`LayerGeometry.matte`). Only an unkeyed clip: a keyed one at its
+  identity moment is no letterbox in the export, the still or the plan.
   (`**A letterboxed layer is the whole frame.**`)
 - `pad` always drops the last odd COLUMN and the last odd ROW only when the `scale` before it resampled; AT THE
   ORIGIN whether it drops the row depends on the decoder and frame writability, so an odd-height picture at the
@@ -605,6 +606,9 @@ real filter on every build, not assumed from a version number.
   254); cached per `(mask, size)` in `MaskCache` (8 planes / 96 MiB). The blend takes alpha PER SAMPLE
   (`fs_compose_exact`; chroma = `overlay`'s 2x2 average); on a letterbox the mask is the padded frame's.
   (`The alpha plane is `geq`'s`)
+- A clip keyed in its transform is never a letterbox, whatever its pose samples to (`Keyed::SAMPLED` in a still, as the
+  export): its mask is the fitted picture's, the track below shows beside it. Parity: `mask/letterboxed 9:16, keyed at
+  the identity pose`. (`A clip keyed in its transform is no letterbox`)
 - FFmpeg 6.1's `geq` reads a plane's last column and row ONE IN (clamps to `w - 2` / `h - 2`); 9.0 copies them.
   `kerf_core::geq_edge()` measures which; the blend reads the layer one in (`ComposeParams::edge`) and planes of
   a late zoom and of a TURNED layer are shifted BEFORE the scale / turn (`edge_planes`, `fs_edge`). A mask or
@@ -673,7 +677,8 @@ real filter on every build, not assumed from a version number.
 
 ## Keyed opacity and keyed colour
 
-- Keyed opacity (export frames): the chain's `geq` alpha is `(int)(opacity(T) * 255)`; the plan carries it
+- Keyed opacity (export frames, and stills: the still runs the export's `geq` with its sampled value): the chain's `geq` alpha
+  is `(int)(opacity(T) * 255)`; the plan carries it
   (`PlanLayer::keyed_alpha`), the compositor blends that one alpha in integers (`LayerFades::alpha`), NO round
   trip; the `geq` copies Y/U/V so 6.1 shifts them one in (`mask_edge`; before a turn: `edge_planes`); turned by
   a quarter drawn. (`**Keyed opacity** (export frames)`)
