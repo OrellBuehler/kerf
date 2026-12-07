@@ -353,13 +353,15 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   button, a number whose edit is a key, and every key writer refuse while the playhead is off the clip; while a speed
   ramp is set Rate is off (`One way to write a time`).
 - The stretch is two rows of the Transform section right after *Scale*, *Scale X* / *Scale Y* (`STRETCH_ROW`, `slider-row.ts`: Scale's
-  travel, a 100 % rest (tick, double-click), typed 1 %-1000 %; the ◇ slot): an edit is `setStretch` (a key at the playhead for a keyed
+  travel, a 100 % rest (tick, double-click), typed `MIN_STRETCH`..`MAX_STRETCH` (`channels.ts`, 1 %-1000 %; the ◇ slot): an edit is `setStretch` (a key at the playhead for a keyed
   axis, else one `set_transform`; never `setTf`, which routes by the bundle the stretch is not in), a multi-selection edits the
   highlighted clip only like its neighbours, `transformDraft` drafts a static stretch and none for a keyed axis (`admits the stretch`).
   The panel also admits it elsewhere: `transformKeyRows` counts its keys (rows carry `stretch`), so a clip keyed only there reads its
-  keyframes and offers Clear keyframes; `transformSummary` says `stretched 1.5 × 1`; a static or keyed stretch gets ONE line above the
-  rows (`stretchNote`, `data-stretch-note`) with More and *Reset stretch* (`stretchResetEdits`: `set_transform` at 1 +
-  `set_property_tracks` emptying BOTH axes, not just those the page saw keyed, so a key landing meanwhile goes too; ONE `apply_edits`).
+  keyframes and offers Clear keyframes; `transformSummary` says `stretched 1.5 × 1`; every picture clip gets ONE line above the rows with
+  More: one with none says how to get one (`Ctrl-drag an edge…`, `data-stretch-hint`; under a Fill & crop frame its picture overflows,
+  `stretchStartsInRows`, it says to use the rows), a static or keyed stretch says so (`stretchNote`, `data-stretch-note`) beside
+  *Reset stretch* (`stretchResetEdits`: `set_transform` at 1 + `set_property_tracks` emptying BOTH axes, not just those the page saw
+  keyed, so a key landing meanwhile goes too; ONE `apply_edits`).
   *Reset transform* is one `set_transform(DEFAULT_TRANSFORM)`, whose `scale_x` / `scale_y` are 1; it leaves keys alone, as for scale.
 - `title-color.ts` is the port of the engine's `valid_color`: ffmpeg's name table (no `grey`), alpha read as the
   engine reads it, nothing written that it refuses; a colour change is built from the title the edit began on
@@ -647,11 +649,13 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   Scale Y, along the picture's own axis (the pointer is read in the box's frame, so a turned picture is dragged along its angle) and about
   the centre as a corner scales, so ONE number is written and position, zoom, turn and crop stay; factor = the pointer's distance from the
   centre along the axis over the press's, times the pose's stretch, held to 0.01..=10 (a press under 1 px from the centre writes nothing);
-  snapping as the corners' (6 px, Alt inverts; stops at 1, which writes exactly 1, and on frame / safe-area / other-picture lines by the
-  bounds' half extents); Shift does nothing; ONE `set_transform_at` on release (`scale_x` / `scale_y` only, a key for a keyed axis),
+  snapping as the corners' (6 px, Alt inverts; stops at 1, which writes exactly 1, but not where the unstretched picture has no box where a
+  stretch puts it, `stretchRests`: an overflowing Fill & crop frame, so the ghost does not flash the window at 1; and on frame / safe-area /
+  other-picture lines by the bounds' half extents); Shift does nothing; ONE `set_transform_at` on release (`scale_x` / `scale_y` only, a key for a keyed axis),
   readout `Scale X 150%`, Escape / pointercancel / blur abandon. An edge that can crop still crops (hollow grip, untouched); Ctrl (⌘ on
-  a Mac) + drag stretches, the grips drawn solid while the key is down, what a press does decided by its own modifiers (`edgeKind`), a
-  grip being dragged keeping its kind; an edge that cannot crop is a solid stretch grip plain. No stretch edge where the box is not
+  a Mac) + drag stretches; what a press does is decided by the pointerdown's own modifiers (`edgeKind` = `edgePress`), never by a remembered
+  key (a Ctrl let go while `active` was false is not heard); the grips drawn solid while the key is down is only the look (`edgeLook`, `primary`,
+  followed from keys and every pointer move, cleared by blur and when `active` goes false), a grip being dragged keeping its kind; an edge that cannot crop is a solid stretch grip plain. No stretch edge where the box is not
   the picture (`stretchReach`: a Fill & crop frame an unstretched picture overflows, whose box is the window), the Inspector's rows
   write its first stretch (`An edge stretches one axis`).
 - Motion presets: the library Motion tab (`MotionTab.svelte`); click = `applyMotion(preset)` in `ops.ts`: one
@@ -1532,7 +1536,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 ## Open ends the full file states
 
-- Transform handles: not done are a box on a moving stretch's odd-height picture, a live GPU picture during the drag (A3), and
+- Transform handles: not done are a box on a moving stretch's odd-height picture, an edge stretch on touch or a pen (no modifier to hold;
+  the rows are the way), a live GPU picture during the drag (A3), and
   every clip in its fit order with reachable handles (an unstretched zoomed Fill & crop clip's box is the window; it jumps to the
   cover once a stretch is held, which is why such a clip has no stretch edge, `stretchReach`). That package's acceptance
   list: no snap rounding noise (100 % detent writes nothing; PiP back writes nothing), crop handle stays mounted past the frame,

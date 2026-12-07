@@ -654,15 +654,19 @@ called something else (the Inspector still spells its labels inline: it can impo
 their rows (below; the test no longer skips `STRETCH_PROPERTIES`). The Inspector **admits the stretch**: `transformKeyRows` counts the stretch's keys with the five's (a
 moment held by a stretch key alone is a transform key, as `set_keyframe_easing` / `clear_keyframes` have it), so a clip keyed only
 there reads its keyframes, its rows carry the stretch (`stretch`, drawn `· stretch 1.5 × 1`) and *Clear keyframes* is offered; the
-Transform summary says it (`transformSummary`: `100% · 0° · stretched 1.5 × 1`, `· stretched` for one that moves); and a static or
-keyed stretch gets ONE line at the top of the Transform section, above its rows (`stretchNote`: `Stretch 1.5 × 1`, `Stretch 1 × 1.3 ·
-keyed`, `Stretch keyed, changing over the clip`; `data-stretch-note`) with a More (how it is drawn and dragged in the Preview) and **Reset stretch**
+Transform summary says it (`transformSummary`: `100% · 0° · stretched 1.5 × 1`, `· stretched` for one that moves); and the Transform section of every
+picture clip has ONE line at the top, above its rows, with a More (`aria-expanded`; how the stretch is drawn and dragged in the Preview): a static
+or keyed stretch says so (`stretchNote`: `Stretch 1.5 × 1`, `Stretch 1 × 1.3 · keyed`, `Stretch keyed, changing over the clip`;
+`data-stretch-note`) beside **Reset stretch**; a clip with none says how to get one (`Ctrl-drag an edge in the Preview to stretch it.`,
+`data-stretch-hint`), or, under a Fill & crop frame that cuts its picture where the Preview has no edge to stretch it by yet
+(`stretchStartsInRows`, the clip-only form of `stretchReach`, tested to agree with it), `Stretch it with Scale X and Scale Y.`; the More's
+Fill & crop sentence shows only there, its Reset and odd-height sentences only on a stretched clip. **Reset stretch**
 (`editor.resetStretch` → `stretchResetEdits`: `set_transform` with both at 1 plus `set_property_tracks` emptying both axes'
 tracks, ONE `apply_edits` named *Reset stretch*; both always, not only the axes the page's copy shows keyed, so a key an edit
 lands in between cannot stay behind, and an empty track is pruned). **Scale X / Scale Y are two rows of the Transform section**, right
 after *Scale* (UI-STRETCH): the kit's `rangeRow` / `SliderRow` over `STRETCH_ROW` (`slider-row.ts`, `slider-row.test.ts`: Scale's own
 travel 10-200 %, step 5 %, the rest tick and the double-click at 100 %, shown as a percentage, a typed entry held to 1 %-1000 %, the core's
-`(0, MAX_STRETCH]` less the least a gesture leaves), each with the ◇ slot. An edit is `setStretch`, not `setTf`: the stretch is never in
+`(0, MAX_STRETCH]` less the least a gesture leaves, `MIN_STRETCH` in `channels.ts` beside `MAX_STRETCH`, one floor for the row and the edge drag), each with the ◇ slot. An edit is `setStretch`, not `setTf`: the stretch is never in
 the whole-transform bundle (its keys are tracks of their own), so `setTf`'s routing by the bundle's keys is not its way in; a keyed axis
 is a key at the playhead (`keyAtPlayhead`, the row is off while the playhead is off the clip, `editWritesKey`), an unkeyed one one
 `set_transform` of that number; the GPU draft (`transformDraft`) draws a static stretch and none for a keyed axis. The rows show the
@@ -1124,17 +1128,22 @@ corner scales — the opposite edge goes the same distance the other way, so a d
 from the centre along that axis against the press's (a press a pixel or two off the edge does not jump; one under 1 px from the centre
 writes nothing), multiplied into the stretch the pose has (held, or a keyed one sampled at the playhead, `stretchOf`), held to `MIN_STRETCH`
 (0.01) ..= `MAX_STRETCH` (10), a pointer taken across the centre leaving the least. Snapping is the corners' (6 px, **Alt** inverts): the
-stretch stops at none (1, the detent writes exactly 1, which clears a held one) and an edge of the bounds stops on a frame, safe-area or
+stretch stops at none (1, the detent writes exactly 1, which clears a held one; not where the unstretched picture has no box where a stretch
+puts it, `stretchRests`: under a Fill & crop frame its picture overflows, placement is the frame's window at exactly 1 and the whole cover either
+side, so the stop is skipped and the ghost does not flash the window as the drag crosses 1 — the way back to none there is the rows'
+double-click or *Reset stretch*, though a pointer that lands on 1.0000 by chance still writes it) and an edge of the bounds stops on a frame, safe-area or
 other picture's line, solved on the bounds' half extents as the factor grows (`reach * factor + keep` along each frame axis, so a quarter-turned
 picture reaches the horizontal lines with its width); of two lines equally near the one on the dragged edge's side gets the guide. **Shift does
 nothing** on a stretch, as on a corner. The ghost is `ghostGeometry` of the clip as the edit would leave it, the readout `Scale X 150%` (`· key`
 for a keyed axis), and one `set_transform_at` lands on release (`scale_x` / `scale_y` only, and only when it differs from the start at four
 decimals; a keyed axis a key at `keyTime`, else its static value), Escape / pointercancel / lost capture / blur abandon it like every handle
 gesture. **Which edge is which**: an edge that can crop still crops, with the same hollow grip and the same gesture, untouched; **Ctrl
-(Command on a Mac) + drag** stretches instead — while the key is down the four grips are drawn solid like the corners (`primary`, followed by
-`keydowncapture` / `keyupcapture`, cleared by a blur; what a press does is decided by the press's own modifiers, `edgeKind`, so a missed key
-event cannot turn a crop into a stretch or back), and a grip being dragged keeps its kind (the crop grip must stay mounted under the pointer);
-an edge that cannot crop (a Fill & crop frame, position / scale / rotation keyed or moved by a behaviour, a stretch that moves) is a solid
+(Command on a Mac) + drag** stretches instead. What a press does is decided by the press's own modifiers and nothing remembered: `edgeKind` is
+`edgePress(crop, stretchable, primaryHeld(the pointerdown event))`, so a Ctrl released while the listeners were away (`active` goes false for a
+play or a proposal's preview, and the window listeners unmount with it) cannot turn a plain press on a crop grip into a stretch. The solid look
+of the four grips while the key is down (`edgeLook`) is only the hint ahead of a press: `primary` follows `keydowncapture` / `keyupcapture` and
+every pointer move over the layer (so it is right again as soon as the pointer moves), is cleared by a blur and whenever `active` goes false, and
+a grip being dragged keeps its kind (the crop grip must stay mounted under the pointer); an edge that cannot crop (a Fill & crop frame, position / scale / rotation keyed or moved by a behaviour, a stretch that moves) is a solid
 stretch grip with no modifier. The box's tooltip says which (`…an edge to crop; Ctrl-drag an edge to stretch`, or `…an edge to stretch`).
 **Where the box is not the picture there is no stretch edge** (`stretchReach`): `placementOf` places an unstretched clip as the plain still and a
 stretched one in its fit order, which differ under a Fill & crop frame the picture overflows (the unstretched box is the frame's window, the
@@ -1146,7 +1155,8 @@ in how an unstretched clip is placed, snapped or cropped is touched (`placementO
 tests below are as they were).
 
 Not done: a box on a moving stretch's odd-height picture
-(`Layer.unplaced`), a live GPU picture during the drag (A3), and **every clip in its fit order with its handles in reach**: an
+(`Layer.unplaced`), an edge stretch on touch or a pen (the gesture is a modifier plus a drag, and there is no key to hold on those: the Inspector's rows
+are their way), a live GPU picture during the drag (A3), and **every clip in its fit order with its handles in reach**: an
 unstretched clip's box is still fit-then-zoom, so a zoomed Fill & crop clip's box is the frame's window where the still draws the
 whole cover, and it jumps to the cover once a stretch is held on it; a box larger than the frame can put handles off the panel. A
 package that places every clip in its order (`placementOf` with `fitOrder` for all) and keeps the handles reachable must pass, besides
