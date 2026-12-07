@@ -5,7 +5,8 @@
  * snapping, the 90° detent and the Shift constraints are here, the pointer plumbing is
  * `TransformHandles.svelte`'s. One edit is written per gesture, on release (`set_transform_at`). A stretched picture
  * (Scale X / Scale Y) is placed with its stretch (`placementOf`: its fit order, and the frame a moving one is drawn on);
- * no gesture here writes the stretch. The one picture placed without a box is a moving stretch's of odd height
+ * move, corner scale, turn and crop never write it, an edge held with the primary modifier (or an edge that cannot crop)
+ * writes it and nothing else (`stretchPose`). The one picture placed without a box is a moving stretch's of odd height
  * (`Layer.unplaced`), whose last row the export draws or covers as its other filters fall.
  *
  * A clip's live behaviours (a sway, a shake, ...) move the picture, so the box is drawn **at the picture** (the pose
@@ -13,7 +14,7 @@
  * written is the pose they ride on (`toBase`): a drag moves the pose, and the behaviour goes on moving it. */
 
 import { placementOf } from './clip-placement';
-import { baseTransformAt, isDriven, keyTime, poseTransform, stretchMoves, transformAt } from './channels';
+import { baseTransformAt, isDriven, keyTime, MAX_STRETCH, poseTransform, stretchMoves, transformAt } from './channels';
 import {
 	pixFmtSubsampling,
 	resolveLayer,
@@ -25,6 +26,7 @@ import {
 	type Placement,
 	type Resolved
 } from './layer-geometry';
+import type { Platform } from './keymap';
 import { trackRenders } from './levels';
 import { clipDuration, DEFAULT_TRANSFORM, type Asset, type Clip, type Fit, type Timeline, type Transform } from './types';
 
@@ -281,6 +283,8 @@ const round = (v: number, places: number) => {
 /** The decimals a gesture writes each number to. */
 const PLACES: Partial<Record<keyof Transform, number>> = {
 	scale: 4,
+	scale_x: 4,
+	scale_y: 4,
 	pos_x: 4,
 	pos_y: 4,
 	rotation: 2,
@@ -461,6 +465,104 @@ export function cropPose(start: Transform, layer: Pick<Layer, 'src' | 'box' | 'g
 	return { patch, guides };
 }
 
+/** The smallest a gesture stretches an axis to (the zoom's own floor, `MIN_SCALE`; the engine takes anything above 0). */
+export const MIN_STRETCH = 0.01;
+
+/** The picture's own axis an edge stretches: the left and right edges its width (`x`), the top and bottom its height (`y`). */
+export const edgeAxis = (edge: Edge): 'x' | 'y' => (edge === 'left' || edge === 'right' ? 'x' : 'y');
+
+/** Whether the platform's primary modifier is down (Command on a Mac, Ctrl elsewhere): what turns an edge that crops into
+ *  one that stretches. A Mac's Ctrl-click is a right click, so it is not the one there. */
+export const primaryHeld = (e: { ctrlKey: boolean; metaKey: boolean }, platform: Platform): boolean => (platform === 'mac' ? e.metaKey : e.ctrlKey);
+
+/**
+ * Stretch one of the picture's own axes by dragging an edge, about the box's centre as a corner scales: the edge goes where
+ * the pointer goes along the picture's axis (a turned picture is dragged along its own, whatever angle the pointer takes),
+ * its opposite edge goes the same distance the other way, and nothing but `scale_x` / `scale_y` is written — the position,
+ * the zoom, the turn and the crop stay as they are, so a keyed one is not keyed by it. The factor is the pointer's distance
+ * from the centre along that axis against where the press started (so a press a pixel or two off the edge does not
+ * jump), applied to the stretch the pose has (a held one multiplies, a keyed one is sampled at the playhead), held to
+ * `MIN_STRETCH..=MAX_STRETCH`; a pointer taken across the centre leaves the least. Snapping stops the picture at no
+ * stretch (1) or an edge of its bounds on a target, as the corners do; the opposite edge snaps the same way.
+ */
+export function stretchPose(start: Transform, box: Box, edge: Edge, from: [number, number], to: [number, number], snap: Snapping): Moved {
+	const axis = edgeAxis(edge);
+	const prop = axis === 'x' ? 'scale_x' : 'scale_y';
+	const out = edge === 'right' || edge === 'bottom' ? 1 : -1;
+	const [fx, fy] = toLocal(box, from[0], from[1]);
+	const [tx, ty] = toLocal(box, to[0], to[1]);
+	const d0 = out * (axis === 'x' ? fx : fy);
+	const d1 = out * (axis === 'x' ? tx : ty);
+	// Pressed on the centre side of the centre, or so close to it that a pixel is a different factor: nothing to stretch by.
+	if (!(d0 >= 1)) return { patch: {}, guides: [] };
+	const held = stretchOf(start)[axis === 'x' ? 0 : 1];
+	const now = d1 / d0;
+	let factor = now;
+	const guides: Guide[] = [];
+	if (snap.on) {
+		const half = (axis === 'x' ? box.w : box.h) / 2;
+		const other = (axis === 'x' ? box.h : box.w) / 2;
+		const c = Math.abs(Math.cos(box.angle));
+		const s = Math.abs(Math.sin(box.angle));
+		// The bounds' half extents as the factor grows: `reach * factor + keep` along each frame axis.
+		const [rx, ry] = axis === 'x' ? [half * c, half * s] : [half * s, half * c];
+		const [kx, ky] = axis === 'x' ? [other * s, other * c] : [other * c, other * s];
+		type Candidate = { factor: number; px: number; guide: Guide | null; near: boolean };
+		let best: Candidate | null = null;
+		// Of two as close, the one the dragged edge is the nearer to (the opposite edge reaches the mirror line at the same factor).
+		const consider = (f: number, px: number, guide: Guide | null, near: boolean) => {
+			const b = best as Candidate | null;
+			if (f > 0 && px <= snap.threshold && (!b || px < b.px - 1e-9 || (Math.abs(px - b.px) <= 1e-9 && near && !b.near))) best = { factor: f, px, guide, near };
+		};
+		consider(1 / held, Math.abs(1 / held - now) * half, null, true);
+		// The edge's way out, on the frame: a line on that side of the centre is the dragged edge's own.
+		const outX = out * (axis === 'x' ? Math.cos(box.angle) : -Math.sin(box.angle));
+		const outY = out * (axis === 'x' ? Math.sin(box.angle) : Math.cos(box.angle));
+		// A target line the bounds' edge could stop on: the factor that puts it there, and how far (px) that moves the edge.
+		const line = (at: number, centre: number, reach: number, keep: number, guide: Guide, way: number) => {
+			const f = (Math.abs(at - centre) - keep) / reach;
+			consider(f, Math.abs(f - now) * reach, guide, (at - centre) * way >= 0);
+		};
+		if (rx > 1e-9) for (const x of snap.targets.xs) line(x, box.cx, rx, kx, { axis: 'x', at: x }, outX);
+		if (ry > 1e-9) for (const y of snap.targets.ys) line(y, box.cy, ry, ky, { axis: 'y', at: y }, outY);
+		const b = best as Candidate | null;
+		if (b) {
+			factor = b.factor;
+			if (b.guide) guides.push(b.guide);
+		}
+	}
+	const next = Math.min(Math.max(held * factor, MIN_STRETCH), MAX_STRETCH);
+	return { patch: { [prop]: fix(prop, next) }, guides };
+}
+
+/** How much a probe stretches an axis by in `stretchReach` (the other way when that would pass the most). */
+const PROBE = 1.25;
+
+/**
+ * Whether the box on screen is the picture's own extent, so an edge of it is where the picture's edge is and stretching
+ * moves the two together. `placementOf` places a stretched clip in its fit order and a clip with no stretch as the plain
+ * still, which agree everywhere but under a Fill & crop frame the picture overflows: there the unstretched box is the
+ * frame's window and the stretched one the whole cover, so the first pixel of a drag would send the edge off with it.
+ * Probed on the clip as the edit would leave it (`ghostGeometry`): stretch each axis by a quarter and see the box follow on
+ * that axis and keep its other side, to a few pixels (`overlay` rounds to even, a zoom folded into the fit is a pixel or two
+ * out). A box that does not follow offers no stretch handle, and the Inspector's Scale X / Scale Y write the first stretch.
+ */
+export function stretchReach(layer: Pick<Layer, 'clip' | 'local' | 'src' | 'grid' | 'pose' | 'base' | 'box'>, canvas: Canvas): boolean {
+	const stretch = stretchOf(layer.pose);
+	for (const axis of ['x', 'y'] as const) {
+		const held = stretch[axis === 'x' ? 0 : 1];
+		const to = held * PROBE <= MAX_STRETCH ? held * PROBE : held / PROBE;
+		const g = ghostGeometry(layer, canvas, axis === 'x' ? { scale_x: to } : { scale_y: to });
+		if (!g) return false;
+		const probed = pictureBox(g);
+		const [side, across] = axis === 'x' ? [probed.w - layer.box.w * (to / held), probed.h - layer.box.h] : [probed.h - layer.box.h * (to / held), probed.w - layer.box.w];
+		const size = Math.max(layer.box.w, layer.box.h) * Math.max(to / held, 1);
+		const tolerance = 3 + 0.005 * size;
+		if (Math.abs(side) > tolerance || Math.abs(across) > tolerance) return false;
+	}
+	return true;
+}
+
 /** A patch worked out against the picture (the box on screen, live behaviours included) as the numbers to write: a
  *  behaviour rides on top of the pose, so the pose that puts the picture where the pointer took it is the target less
  *  what the behaviour adds at this moment (a position and a rotation are offset by it, the zoom is divided by the
@@ -496,7 +598,7 @@ export function resizeCursor(base: number, angle: number): string {
 }
 
 /** What the pointer says while a gesture is held. */
-export function readout(kind: 'move' | 'scale' | 'rotate' | 'crop', pose: Transform, edge?: Edge): string {
+export function readout(kind: 'move' | 'scale' | 'rotate' | 'crop' | 'stretch', pose: Transform, edge?: Edge): string {
 	const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
 	switch (kind) {
 		case 'move':
@@ -508,6 +610,10 @@ export function readout(kind: 'move' | 'scale' | 'rotate' | 'crop', pose: Transf
 		case 'crop': {
 			const key = `crop_${edge ?? 'left'}` as keyof Transform;
 			return `crop ${edge} ${pct(pose[key] ?? 0)}`;
+		}
+		case 'stretch': {
+			const y = edgeAxis(edge ?? 'left') === 'y';
+			return `Scale ${y ? 'Y' : 'X'} ${pct((y ? pose.scale_y : pose.scale_x) ?? 1)}`;
 		}
 	}
 }
