@@ -736,6 +736,21 @@ What the parity harness forced, all recorded in `kerf-gpu`'s docs and shaders:
   (`parity.rs`, `motion_parity.rs`) were edited and compile but not run. Drawing a folded layer needs a one-stage
   `LayerGeometry` (`scaled` = the folded box, `keep` = the centred window a Cover clip keeps), the TS port and corpus
   following, and a parity case per shape on both FFmpegs.
+  **A held per-axis stretch is drawn; one that moves is FFmpeg's** (`Transform::scale_x` / `scale_y`, `Unsupported::Stretch`, `core-render-plan.md`).
+  FFmpeg's chain for a held one is the zoom's `scale` with a factor per side (`iw*z*sx:ih*z*sy`, truncated), its own stage after a one-stage fit and
+  ahead of the placement, a rotation, the grade, the mask and the opacity; `LayerGeometry` already had it as a second `ScaleStage`, and the
+  compositor's scaler draws it like any resample (swscale's tables, a single-tap axis through `yuv2plane1`), so **no pass was added: the plan's refusal
+  was lifted and parity cases hold it**. What the resample cannot be is refused as for any other (`FormatResize`: a stretched still image, 4:4:4, 4:2:2,
+  10-bit or gray picture, which FFmpeg resizes in its own format; `Shrink`; `ScalerApproximate`; a dip to white on a layer the scaler now resizes;
+  a translucent odd layer), each shown by a refused case. Measured on 9.0.2, zero differing samples in the planes, the PNG and the display
+  (`checker_sp_stills_a_held_stretch_*`): Contain, Blur and a same-shape Cover in 640x360, 360x640 and 480x480 frames, over a track and over black, for X alone,
+  Y alone and both (0.5 to 1.5, an odd result 0.7734 / 0.5028), of a pillar, a letterbox and an odd-width picture (77 stills); beside a crop, a held zoom out and a
+  position, quarter turns, a mask, each effect, an eq, a fade, an opacity (an odd result too), a key, a blend, a retimed clip, keyed-and-held values, a moving zoom
+  or position (the stretch is a stage ahead of the placement), factors from 0.02 to 10, each named scaler, a BT.709 and a BT.2020 stack, two stretched layers
+  and every transition (71 stills; a dip to white is refused for the resized layer); and every frame of 57 export cases (`motion_parity.rs`, 30 or 60 frames each: Y and UV 0 differing, 99.0 dB).
+  **A stretch that moves** (a transparent padded frame and a bilinear
+  `perspective` per frame) is refused on every frame (`Stretch`), also where it samples to 1, 1. **Not run**: FFmpeg 6.1 (`FixedBt601`) was not available where this
+  was written; the cases hold on the pinned 9.0.2, and the BT.709 / BT.2020 stacks are drawn or refused by the policy's own rule.
 
 **Text: FFmpeg rasterises, the compositor blends** (`text.rs`, `text/seq.rs`, `shaders/text.wgsl`, `GpuCaps::text`).
 

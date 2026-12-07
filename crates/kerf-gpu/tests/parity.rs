@@ -27139,3 +27139,484 @@ fn checker_sp_stills_keyed_opacity_beside_other_keyed_numbers() {
     }
     run.finish("opacity beside other keyed numbers");
 }
+
+/// The per-axis stretches the families below run: each axis alone (shrunk, grown), both, and an odd result.
+const SP_STRETCHES: [(&str, f64, f64); 7] = [
+    ("x1.5", 1.5, 1.0),
+    ("x0.5", 0.5, 1.0),
+    ("y0.5", 1.0, 0.5),
+    ("y1.5", 1.0, 1.5),
+    ("x0.75 y1.25", 0.75, 1.25),
+    ("x1.3 y0.6", 1.3, 0.6),
+    ("x0.7734 y0.5028", 0.7734, 0.5028),
+];
+
+fn sp_stretch(sx: f64, sy: f64) -> impl Fn(&mut Clip) {
+    move |c: &mut Clip| {
+        c.transform.scale_x = sx;
+        c.transform.scale_y = sy;
+    }
+}
+
+/// A held per-axis stretch (`Transform::scale_x` / `scale_y`, held or keyed and not moving) is a second `scale` in the export's chain,
+/// ahead of everything but the fit: drawn as the same two resamples under Contain, Blur and a same-shape Cover, in landscape, portrait
+/// and square frames, over a track and over black, and for pictures of every shape (a pillar, a letterbox, an odd width). Zero
+/// differing samples in the planes, the PNG and the display.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_held_stretch_is_drawn_exactly_in_contain_blur_and_a_same_shape_cover() {
+    let m = media();
+    let (pillar, odd_width) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall = Delivery::new(360, 640, Fit::Contain);
+    let square = Delivery::new(480, 480, Fit::Contain);
+    let blur_wide = Delivery::new(640, 360, Fit::Blur);
+    let blur_tall = Delivery::new(360, 640, Fit::Blur);
+    let wide_cover = Delivery::new(640, 360, Fit::Cover);
+    let tall_cover = Delivery::new(360, 640, Fit::Cover);
+    let mut run = SpRun::default();
+    for (n, sx, sy) in SP_STRETCHES {
+        let edit = sp_stretch(sx, sy);
+        for (shape, top, d) in [
+            ("640x360 in a 640x360 contain", &m.testsrc, wide),
+            ("640x360 in a 360x640 contain", &m.testsrc, tall),
+            ("640x360 in a 480x480 contain", &m.testsrc, square),
+            ("480x360 pillar in a 640x360 contain", pillar, wide),
+            ("360x640 portrait in a 640x360 contain", &m.portrait, wide),
+            ("640x360 in a 640x360 blur", &m.testsrc, blur_wide),
+            ("640x360 in a 360x640 blur", &m.testsrc, blur_tall),
+            ("640x360 in a 640x360 cover", &m.testsrc, wide_cover),
+            ("360x640 portrait in a 360x640 cover", &m.portrait, tall_cover),
+        ] {
+            let (tl, assets) = sp_cut(top, Some(&m.gradient), d, &edit);
+            run.exact(&format!("checker/sp/stretch/{shape}/{n}"), &tl, &assets, &[1.0]);
+        }
+        // Over black (no track below), and an odd-width picture.
+        let (tl, assets) = sp_cut(&m.testsrc, None, wide, &edit);
+        run.exact(&format!("checker/sp/stretch/over black/{n}"), &tl, &assets, &[1.0]);
+        let (tl, assets) = sp_cut(odd_width, Some(&m.gradient), wide, &edit);
+        run.exact(
+            &format!("checker/sp/stretch/odd width in a 640x360 contain/{n}"),
+            &tl,
+            &assets,
+            &[1.0],
+        );
+    }
+    run.finish("a held stretch in Contain, Blur and a same-shape Cover");
+}
+
+/// A held stretch beside the rest of what a layer carries: a crop, a held zoom or position, a quarter turn, a mask, the effects, the
+/// eq, a fade, translucency (an odd result too), a keyed-and-held value, a moving zoom or position (the stretch is a stage ahead of
+/// the placement), a blend, a key, a retimed clip, extreme and near-identity factors, other pictures, each named scaler, a BT.709 and
+/// a BT.2020 stack, two stretched layers, and every transition (the dip to white is refused for a layer the scaler resizes).
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_held_stretch_beside_the_rest_of_the_layer_is_drawn_exactly() {
+    use kerf_core::Property as P;
+    use kerf_core::VideoEffect as E;
+    let m = media();
+    let (pillar, _) = shapes();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let wide_cover = Delivery::new(640, 360, Fit::Cover);
+    let mut run = SpRun::default();
+    let st = sp_stretch(0.7, 0.9);
+    let on = |top: &Asset, d: Delivery, edit: &dyn Fn(&mut Clip)| sp_cut(top, Some(&m.gradient), d, edit);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.crop_left = 0.1;
+        c.transform.crop_top = 0.05;
+        c.transform.crop_right = 0.07;
+        c.transform.scale_x = 1.2;
+        c.transform.scale_y = 0.7;
+    });
+    run.exact("checker/sp/stretch/with/a crop in a contain", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide_cover, &|c| {
+        c.transform.crop_left = 0.1;
+        c.transform.crop_right = 0.1;
+        c.transform.crop_top = 0.1;
+        c.transform.crop_bottom = 0.1;
+        c.transform.scale_x = 1.2;
+        c.transform.scale_y = 0.7;
+    });
+    run.exact("checker/sp/stretch/with/a crop in a cover", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.scale = 0.6;
+        c.transform.scale_x = 1.3;
+        c.transform.scale_y = 0.8;
+    });
+    run.exact("checker/sp/stretch/with/a held zoom out", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.scale = 0.6;
+        c.transform.pos_x = 0.2;
+        c.transform.pos_y = -0.1;
+        c.transform.scale_x = 1.3;
+        c.transform.scale_y = 0.8;
+    });
+    run.exact("checker/sp/stretch/with/a held zoom out and a position", &tl, &assets, &[1.0]);
+    for deg in [90.0, 180.0, 270.0] {
+        let (tl, assets) = on(&m.testsrc, wide, &|c| {
+            c.transform.rotation = deg;
+            c.transform.scale = 0.8;
+            c.transform.scale_x = 1.3;
+            c.transform.scale_y = 0.7;
+        });
+        run.exact(&format!("checker/sp/stretch/with/a turn of {deg}"), &tl, &assets, &[1.0]);
+    }
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        st(c);
+        c.mask = Some(a_mask(kerf_core::MaskShape::Ellipse, 0.1, false));
+    });
+    run.exact("checker/sp/stretch/with/a mask", &tl, &assets, &[1.0]);
+    for (n, e) in [
+        ("blur", E::Blur { sigma: 3.0 }),
+        ("grayscale", E::Grayscale),
+        ("invert", E::Invert),
+        ("sharpen", E::Sharpen { amount: 0.5 }),
+        ("vignette", E::Vignette),
+    ] {
+        let (tl, assets) = on(&m.testsrc, wide, &|c| {
+            st(c);
+            c.effects = vec![e.clone()];
+        });
+        run.exact(&format!("checker/sp/stretch/with/the {n} effect"), &tl, &assets, &[1.0]);
+    }
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        st(c);
+        c.color.contrast = 1.2;
+        c.color.saturation = 1.3;
+    });
+    run.exact("checker/sp/stretch/with/an eq", &tl, &assets, &[1.0]);
+    for op in [0.5, 0.8] {
+        let (tl, assets) = on(&m.testsrc, wide, &|c| {
+            st(c);
+            c.transform.opacity = op;
+        });
+        run.exact(&format!("checker/sp/stretch/with/an opacity of {op}"), &tl, &assets, &[1.0]);
+    }
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.scale_x = 0.7734;
+        c.transform.scale_y = 0.5028;
+        c.transform.opacity = 0.6;
+    });
+    run.exact("checker/sp/stretch/with/an opacity and an odd result", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        st(c);
+        c.fade_in = 1.5;
+    });
+    run.exact("checker/sp/stretch/with/a fade in", &tl, &assets, &[0.5]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        sp_prop(c, P::ScaleX, &[(0.0, 0.7), (1.9, 0.7)]);
+    });
+    run.exact("checker/sp/stretch/with/a width keyed and held", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        sp_prop(c, P::ScaleY, &[(0.0, 0.7), (1.9, 0.7)]);
+        sp_prop(c, P::Scale, &[(0.0, 0.6), (1.9, 0.6)]);
+    });
+    run.exact(
+        "checker/sp/stretch/with/a height and a zoom keyed and held",
+        &tl,
+        &assets,
+        &[1.0],
+    );
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.scale_x = 0.7;
+        sp_prop(c, P::Opacity, &[(0.0, 0.5), (1.9, 0.9)]);
+    });
+    run.exact("checker/sp/stretch/with/a keyed opacity", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.scale_x = 0.7;
+        sp_prop(c, P::Contrast, &[(0.0, 0.8), (1.9, 1.4)]);
+    });
+    run.exact("checker/sp/stretch/with/a keyed contrast", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.keyframes = zoom_keys(0.5, 0.9, (0.1, 0.0));
+        st(c);
+    });
+    run.exact("checker/sp/stretch/with/a moving zoom", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(pillar, wide, &|c| {
+        c.keyframes = zoom_keys(0.5, 0.9, (0.1, 0.0));
+        c.transform.scale_x = 0.7;
+    });
+    run.exact("checker/sp/stretch/with/a moving zoom on a pillar", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        sp_prop(c, P::PosX, &[(0.0, -0.2), (1.9, 0.2)]);
+        c.transform.scale = 0.6;
+        st(c);
+    });
+    run.exact("checker/sp/stretch/with/a moving position", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.scale = 0.6;
+        c.transform.scale_x = 0.7;
+        c.effects = vec![E::Blur { sigma: 3.0 }];
+        c.mask = Some(a_mask(kerf_core::MaskShape::Ellipse, 0.1, false));
+    });
+    run.exact("checker/sp/stretch/with/a zoom out, a blur and a mask", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.transform.scale = 0.6;
+        c.transform.scale_x = 0.7;
+        c.transform.opacity = 0.7;
+        c.mask = Some(a_mask(kerf_core::MaskShape::Rect, 0.0, false));
+    });
+    run.exact(
+        "checker/sp/stretch/with/a zoom out, an opacity and a mask",
+        &tl,
+        &assets,
+        &[1.0],
+    );
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        st(c);
+        c.blend_mode = kerf_core::BlendMode::Multiply;
+    });
+    run.exact("checker/sp/stretch/with/a blend", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        st(c);
+        c.effects = vec![a_key("0x00ff00", 0.3, 0.1)];
+    });
+    run.exact("checker/sp/stretch/with/a key", &tl, &assets, &[1.0]);
+    let (tl, assets) = on(&m.testsrc, wide, &|c| {
+        c.speed = 2.0;
+        c.source_out = 2.0;
+        c.transform.scale_x = 0.7;
+    });
+    run.exact("checker/sp/stretch/with/a clip at twice the speed", &tl, &assets, &[1.0]);
+    for (n, sx, sy) in [
+        ("x1.0001 y1.0001", 1.0001, 1.0001),
+        ("x1.0001", 1.0001, 1.0),
+        ("x10", 10.0, 1.0),
+        ("y10", 1.0, 10.0),
+        ("x0.05", 0.05, 1.0),
+        ("x0.02", 0.02, 1.0),
+        ("x3 y3", 3.0, 3.0),
+        ("x0.3 y0.3", 0.3, 0.3),
+    ] {
+        let (tl, assets) = on(&m.testsrc, wide, &sp_stretch(sx, sy));
+        run.exact(&format!("checker/sp/stretch/factors/{n}"), &tl, &assets, &[1.0]);
+    }
+    for (n, top, t) in [
+        ("a jpeg", &m.jpeg, 1.0),
+        ("a noise picture", &m.noise, 0.1),
+        ("a checker picture", &m.checker, 0.1),
+    ] {
+        let (tl, assets) = on(top, wide, &sp_stretch(0.7, 0.9));
+        run.exact(&format!("checker/sp/stretch/pictures/{n}"), &tl, &assets, &[t]);
+    }
+    for (n, top) in [("a jpeg", &m.jpeg), ("a png", &m.png640)] {
+        let (tl, assets) = on(top, wide, &|c| {
+            c.keyframes = zoom_keys(0.5, 0.9, (0.1, 0.0));
+            st(c);
+        });
+        run.exact(
+            &format!("checker/sp/stretch/pictures/{n} under a moving zoom"),
+            &tl,
+            &assets,
+            &[1.0],
+        );
+    }
+    for name in ["bilinear", "bicubic", "lanczos", "spline", "neighbor"] {
+        let (tl, assets) = on(&m.testsrc, wide, &|c| {
+            c.transform.scale_x = 0.7;
+            c.transform.scale_y = 1.3;
+        });
+        run.exact_with(
+            &format!("checker/sp/stretch/scaler/{name}"),
+            &tl,
+            &assets,
+            &[1.0],
+            &scaler_opts(name),
+        );
+    }
+    let (tl, assets) = sp_cut(&m.bars709, Some(&m.gradient709), wide, &|c| c.transform.scale_x = 0.7);
+    run.exact_or_refused(
+        "checker/sp/stretch/matrix/BT.709 over BT.709",
+        &tl,
+        &assets,
+        &[1.0],
+        &["colour matrix"],
+    );
+    let (tl, assets) = sp_cut(&m.bars2020, Some(&m.bars2020), wide, &|c| {
+        c.transform.scale_x = 0.7;
+        c.transform.opacity = 0.6;
+    });
+    run.exact_or_refused(
+        "checker/sp/stretch/matrix/translucent BT.2020 over BT.2020",
+        &tl,
+        &assets,
+        &[1.0],
+        &["colour matrix"],
+    );
+    let mut under = clip(&m.gradient, 0.0, 2.0, 0.0);
+    under.transform.scale_y = 0.8;
+    let mut over = clip(&m.testsrc, 0.0, 2.0, 0.0);
+    over.transform.scale_x = 0.5;
+    over.transform.scale_y = 1.3;
+    run.exact(
+        "checker/sp/stretch/two stretched layers",
+        &timeline(vec![vec![under], vec![over]], None),
+        &[m.gradient.clone(), m.testsrc.clone()],
+        &[1.0],
+    );
+    // Every transition into a stretched clip: one that covers the frame (x1.4) and one the outgoing clip shows around (x0.6).
+    let o30 = ExportOptions {
+        fps: Some(30.0),
+        ..ExportOptions::default()
+    };
+    let assets = vec![m.bars.clone(), m.testsrc.clone()];
+    for kind in TransitionKind::ALL {
+        for (cover, sx) in [("covering", 1.4), ("partial", 0.6)] {
+            let mut incoming = clip(&m.testsrc, 0.0, 1.0, 1.0);
+            incoming.transform.scale_x = sx;
+            incoming.transition_in = Some(Transition { kind, duration: 0.6 });
+            let tl = timeline(vec![vec![clip(&m.bars, 0.0, 1.0, 0.0), incoming]], None);
+            let case = format!("checker/sp/stretch/transition/{} into a {cover} clip", kind.as_str());
+            if kind == TransitionKind::DipToWhite {
+                run.refused(&case, &tl, &assets, 1.2, "a dip to white on a layer the scaler resizes");
+            } else {
+                run.exact_with(&case, &tl, &assets, &[1.2], &o30);
+            }
+        }
+    }
+    run.finish("a held stretch beside the rest of the layer");
+}
+
+/// What stays FFmpeg's beside a stretch, each drawn anyway so that the refusal is shown to be needed: a stretch that moves (a transparent
+/// frame of its own and a `perspective` per frame), a stretched layer the scaler resizes in a format other than 8-bit 4:2:0, a Contain
+/// zoom in, a stretched Cover that is more than fitted (opacity, an effect, a quarter turn, a zoom, a keyed stretch: the `crop` that bounds
+/// it is not what the compositor's picture does), an odd side of a Cover picture that does not hang over the frame, a dip to white, and a
+/// clip of another matrix than the composite's.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_what_stays_ffmpegs_beside_a_stretch_is_refused() {
+    use kerf_core::Property as P;
+    let m = media();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall_cover = Delivery::new(360, 640, Fit::Cover);
+    let mut run = SpRun::default();
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), wide, &|c| {
+        sp_prop(c, P::ScaleX, &[(0.0, 0.5), (1.9, 1.5)]);
+    });
+    run.refused(
+        "checker/sp/stretch/refused/a width that moves",
+        &tl,
+        &assets,
+        1.0,
+        "a non-uniform scale",
+    );
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), wide, &|c| {
+        sp_prop(c, P::ScaleY, &[(0.0, 0.5), (1.9, 1.5)]);
+        c.transform.scale_x = 0.8;
+    });
+    run.refused(
+        "checker/sp/stretch/refused/a height that moves",
+        &tl,
+        &assets,
+        1.0,
+        "a non-uniform scale",
+    );
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), wide, &|c| {
+        sp_prop(c, P::ScaleX, &[(0.0, 0.5), (1.9, 1.5)]);
+        c.transform.scale = 0.6;
+        c.mask = Some(a_mask(kerf_core::MaskShape::Rect, 0.0, false));
+    });
+    run.refused(
+        "checker/sp/stretch/refused/a width that moves, zoomed out and masked",
+        &tl,
+        &assets,
+        1.0,
+        "a non-uniform scale",
+    );
+    for (n, top) in [
+        ("a still image", &m.still),
+        ("a png", &m.png640),
+        ("4:4:4", &m.yuv444),
+        ("4:2:2", &m.yuv422),
+        ("10-bit", &m.tenbit),
+        ("gray", &m.gray),
+    ] {
+        let (tl, assets) = sp_cut(top, Some(&m.gradient), wide, &sp_stretch(0.7, 0.9));
+        run.refused(
+            &format!("checker/sp/stretch/refused/{n} resized by the stretch"),
+            &tl,
+            &assets,
+            1.0,
+            "is not planar 8-bit 4:2:0",
+        );
+    }
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), wide, &|c| {
+        c.transform.scale = 1.5;
+        c.transform.scale_x = 0.7;
+    });
+    run.refused(
+        "checker/sp/stretch/refused/a Contain zoom in",
+        &tl,
+        &assets,
+        1.0,
+        "a zoom in under Contain",
+    );
+    let cover_and = |what: &str, edit: &dyn Fn(&mut Clip), reason: &str, run: &mut SpRun| {
+        let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &|c| {
+            c.transform.scale_x = 0.5;
+            edit(c);
+        });
+        run.refused(
+            &format!("checker/sp/stretch/refused/a stretched cover with {what}"),
+            &tl,
+            &assets,
+            1.0,
+            reason,
+        );
+    };
+    cover_and(
+        "an opacity",
+        &|c| c.transform.opacity = 0.6,
+        "Cover clip that zooms or pans",
+        &mut run,
+    );
+    cover_and(
+        "a blur",
+        &|c| c.effects = vec![kerf_core::VideoEffect::Blur { sigma: 3.0 }],
+        "Cover clip that zooms or pans",
+        &mut run,
+    );
+    cover_and(
+        "a quarter turn",
+        &|c| c.transform.rotation = 90.0,
+        "Cover clip that zooms or pans",
+        &mut run,
+    );
+    cover_and(
+        "a zoom out",
+        &|c| c.transform.scale = 0.8,
+        "Cover clip that zooms or pans",
+        &mut run,
+    );
+    cover_and(
+        "its width keyed and held",
+        &|c| sp_prop(c, P::ScaleX, &[(0.0, 0.5), (1.9, 0.5)]),
+        "Cover clip that zooms or pans",
+        &mut run,
+    );
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &sp_stretch(0.5, 1.0));
+    run.refused(
+        "checker/sp/stretch/refused/a stretched cover that hangs over the frame",
+        &tl,
+        &assets,
+        1.0,
+        "Cover clip that zooms or pans",
+    );
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient709), wide, &sp_stretch(0.7, 1.0));
+    run.exact_or_refused(
+        "checker/sp/stretch/refused/a BT.601 clip over a BT.709 one",
+        &tl,
+        &assets,
+        &[1.0],
+        &["colour matrix"],
+    );
+    let (tl, assets) = sp_cut(&m.bars709, Some(&m.gradient), wide, &sp_stretch(0.7, 1.0));
+    run.exact_or_refused(
+        "checker/sp/stretch/refused/a BT.709 clip over a BT.601 one",
+        &tl,
+        &assets,
+        &[1.0],
+        &["colour matrix"],
+    );
+    run.finish("what stays FFmpeg's beside a stretch");
+}

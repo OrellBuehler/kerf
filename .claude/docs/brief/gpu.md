@@ -356,6 +356,10 @@ real filter on every build, not assumed from a version number.
 - A zoom in under Contain, and a Cover clip that zooms or pans over a hanging cover, FOLD into one `scale` (fit
   then zoom is no longer FFmpeg's graph): refused (`Unsupported::FoldedFit`); zooms out and scale 1 unchanged.
   (`**That geometry is fit, then zoom, and FFmpeg's graph no longer is for a zoom in**`)
+- A held per-axis stretch (`scale_x` / `scale_y`) is the zoom's `scale` with a factor per side, a second `ScaleStage` of the
+  geometry: drawn by the scaler with no new pass, judged as any resample (`FormatResize`, `Shrink`, `ScalerApproximate`, dip to
+  white on a resized layer). One that moves (padded frame + `perspective` per frame) is refused on every frame
+  (`Unsupported::Stretch`); a stretched Cover picture that hangs over the frame is `Uncropped`, still `FoldedFit`; FFmpeg 6.1 not run. (`**A held per-axis stretch is drawn; one that moves is FFmpeg's**`)
 
 ## Text
 

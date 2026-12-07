@@ -28995,3 +28995,251 @@ fn checker_444b_motion_an_untagged_hd_picture_labelled_bt709_beside_a_tagged_one
     }
     t.finish("the BT.709 label", 20, &P4M_REFUSALS);
 }
+
+// ---- a per-axis stretch ------------------------------------------------------------------
+
+fn stretch_refused() -> Refusing {
+    refusing("Stretch", |u| matches!(u, Unsupported::Stretch(..)))
+}
+
+/// A stretch held still (a static `scale_x` / `scale_y`, or a keyed one that does not move) is a second `scale` of the layer's own
+/// geometry in the export's chain, ahead of the zoom's placement, a rotation, the grade and the mask: every frame of an export drawn
+/// as the export draws it, for each axis alone and both, in landscape, portrait and square frames under Contain, Cover and Blur, over
+/// the layer below, with a fade, a transition, a moving zoom and a translucent layer.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_held_stretch_is_drawn_as_the_export_draws_it() {
+    use kerf_core::{Property, PropertyKey};
+    let m = media();
+    let assets = [m.bars.clone(), m.testsrc.clone(), m.portrait.clone()];
+    let under = || clip(&m.bars, 0.5, 1.5, 0.0);
+    let on_top = |d: Option<Delivery>, edit: &dyn Fn(&mut Clip)| {
+        let mut c = clip(&m.testsrc, 0.5, 1.5, 0.0);
+        edit(&mut c);
+        timeline(vec![vec![under()], vec![c]], d)
+    };
+    let stretch = |sx: f64, sy: f64| {
+        move |c: &mut Clip| {
+            c.transform.scale_x = sx;
+            c.transform.scale_y = sy;
+        }
+    };
+    for (n, sx, sy) in [
+        ("x0.6", 0.6, 1.0),
+        ("x1.4", 1.4, 1.0),
+        ("y0.8", 1.0, 0.8),
+        ("y1.3", 1.0, 1.3),
+        ("x1.3 y0.7", 1.3, 0.7),
+        ("x0.7734 y0.5028", 0.7734, 0.5028),
+    ] {
+        for (shape, d) in [
+            ("the source's frame", None),
+            ("a 640x360 contain", Some(Delivery::new(640, 360, Fit::Contain))),
+            ("a 360x640 contain", Some(Delivery::new(360, 640, Fit::Contain))),
+            ("a 480x480 contain", Some(Delivery::new(480, 480, Fit::Contain))),
+            ("a 360x640 blur", Some(Delivery::new(360, 640, Fit::Blur))),
+            ("a 640x360 cover", Some(Delivery::new(640, 360, Fit::Cover))),
+        ] {
+            let tl = on_top(d, &stretch(sx, sy));
+            run(&format!("stretch/{shape}/{n}"), &tl, &assets, 30.0, 1.0);
+        }
+    }
+    // A Cover that hangs over the frame is the export's one `scale` and the `crop` that bounds its picture: refused.
+    run_refusing(
+        "stretch/a 360x640 cover that hangs over the frame",
+        &on_top(Some(Delivery::new(360, 640, Fit::Cover)), &stretch(0.5, 1.0)),
+        &assets,
+        30.0,
+        1.0,
+        &refusing("FoldedFit", |u| matches!(u, Unsupported::FoldedFit(..))),
+    );
+    let wide = Some(Delivery::new(640, 360, Fit::Contain));
+    run(
+        "stretch/a portrait source in a 640x360 contain",
+        &timeline(
+            vec![
+                vec![under()],
+                vec![{
+                    let mut c = clip(&m.portrait, 0.5, 1.5, 0.0);
+                    c.transform.scale_x = 1.4;
+                    c.transform.scale_y = 0.8;
+                    c
+                }],
+            ],
+            wide,
+        ),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/keyed and held",
+        &on_top(wide, &|c| {
+            c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 0.7), PropertyKey::new(2.0, 0.7)]);
+            c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.2), PropertyKey::new(2.0, 1.2)]);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/zoomed out and placed",
+        &on_top(wide, &|c| {
+            c.transform.scale = 0.6;
+            c.transform.pos_x = 0.2;
+            c.transform.pos_y = -0.1;
+            stretch(1.3, 0.8)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/with a fade in and out",
+        &on_top(wide, &|c| {
+            c.fade_in = 0.4;
+            c.fade_out = 0.4;
+            stretch(0.7, 0.9)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/translucent",
+        &on_top(wide, &|c| {
+            c.transform.opacity = 0.6;
+            stretch(0.7, 0.9)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/translucent, odd result",
+        &on_top(wide, &|c| {
+            c.transform.opacity = 0.6;
+            stretch(0.7734, 0.5028)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/under a moving zoom",
+        &timeline(
+            vec![
+                vec![under()],
+                vec![{
+                    let mut c = zooming(&m.testsrc, 0.5, 0.9, (0.1, 0.0));
+                    stretch(0.7, 0.9)(&mut c);
+                    c
+                }],
+            ],
+            wide,
+        ),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/under a moving position",
+        &on_top(wide, &|c| {
+            c.transform.scale = 0.6;
+            c.set_property_keys(Property::PosX, vec![PropertyKey::new(0.0, -0.2), PropertyKey::new(1.0, 0.2)]);
+            stretch(0.7, 0.9)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/masked",
+        &on_top(wide, &|c| {
+            c.mask = Some(mask_of(kerf_core::MaskShape::Ellipse, 0.1, false));
+            stretch(0.7, 0.9)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    // Into a transition: the stretched clip enters through each kind, over a frame it covers (x1.4) and one it leaves open (x0.6).
+    for kind in [
+        TransitionKind::Crossfade,
+        TransitionKind::DipToBlack,
+        TransitionKind::SlideLeft,
+        TransitionKind::SlideDown,
+        TransitionKind::PushRight,
+        TransitionKind::PushUp,
+    ] {
+        for (cover, sx) in [("covering", 1.4), ("partial", 0.6)] {
+            let (mut tl, a) = pair(m, Some(kind), 0.6, 1.0);
+            tl.tracks[0].clips[1].transform.scale_x = sx;
+            run(
+                &format!("stretch/into a {} over a {cover} clip", kind.as_str()),
+                &tl,
+                &a,
+                30.0,
+                2.0,
+            );
+        }
+    }
+}
+
+/// A stretch that moves (a keyed `scale_x` / `scale_y` whose value changes) is a transparent frame of its own and a `perspective` per
+/// frame in the export: refused on every frame, with or without a zoom, a mask or a fade, and the frames of the export stay FFmpeg's.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_stretch_that_moves_is_refused_and_ffmpegs() {
+    use kerf_core::{Property, PropertyKey};
+    let m = media();
+    let assets = [m.bars.clone(), m.testsrc.clone()];
+    let wide = Some(Delivery::new(640, 360, Fit::Contain));
+    let on_top = |d: Option<Delivery>, edit: &dyn Fn(&mut Clip)| {
+        let mut c = clip(&m.testsrc, 0.5, 1.5, 0.0);
+        edit(&mut c);
+        timeline(vec![vec![clip(&m.bars, 0.5, 1.5, 0.0)], vec![c]], d)
+    };
+    let widening = |c: &mut Clip| {
+        c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 0.5), PropertyKey::new(1.0, 1.5)]);
+    };
+    run_refusing(
+        "stretch/moving width",
+        &on_top(wide, &widening),
+        &assets,
+        30.0,
+        1.0,
+        &stretch_refused(),
+    );
+    run_refusing(
+        "stretch/moving height",
+        &on_top(wide, &|c| {
+            c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.4), PropertyKey::new(1.0, 0.6)]);
+        }),
+        &assets,
+        30.0,
+        1.0,
+        &stretch_refused(),
+    );
+    run_refusing(
+        "stretch/moving width in a portrait cover",
+        &on_top(Some(Delivery::new(360, 640, Fit::Cover)), &widening),
+        &assets,
+        30.0,
+        1.0,
+        &stretch_refused(),
+    );
+    run_refusing(
+        "stretch/moving width, zoomed out, masked and faded",
+        &on_top(wide, &|c| {
+            widening(c);
+            c.transform.scale = 0.6;
+            c.fade_in = 0.4;
+            c.mask = Some(mask_of(kerf_core::MaskShape::Rect, 0.0, false));
+        }),
+        &assets,
+        30.0,
+        1.0,
+        &stretch_refused(),
+    );
+}

@@ -406,10 +406,11 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   takes the clip's order, as the export does; a moving zoom, zoom out under Contain, a same-shape Cover clip that moves/zooms
   out, masked or vignetted clips stay `Fitted` (so a webcam PiP over 16:9 keeps drawing). (`A zoom that is part of the fit is
   refused`)
-- A stretch (`Transform.scale_x` / `scale_y`) is refused whatever the caps: `Unsupported::Stretch(layer)` (kind `stretch`) in
-  both modes when the sampled `PlanLayer.transform.is_stretched()` or `Animated.stretches` (a moving one, every frame, also
-  where it samples to 1, 1); keys at 1 throughout refuse nothing; a moving stretch's chain is an unmeasured route. Lifting it
-  is the GPU package's (drawing + parity cases). (`A stretch is refused whatever the caps`)
+- A held stretch (`Transform.scale_x` / `scale_y`, static or keyed and not moving) is not refused: it is the geometry's second
+  `ScaleStage`, judged as any resample (`FormatResize`, `Shrink`, `ScalerApproximate`, `FoldedFit`, the dip to white on a resized
+  layer). A moving one (`Animated.stretches`, every frame, also where it samples to 1, 1) is refused whatever the caps:
+  `Unsupported::Stretch(layer, what)` (kind `stretch`; the message says "a non-uniform scale"); keys at 1 throughout refuse
+  nothing. (`A held stretch is drawn; one that moves is refused whatever the caps`)
 - `LayerGeometry` is fit-then-zoom unless told the order (`Placement::order`, `Fitted` by default: the plan's; the Preview
   passes a stretched clip's own); `Folded` / `Uncropped` is the one-stage `fit_scale` (Cover not cut, `keep` whole; the
   `bound_crop` the export and the still both apply is not modelled: nothing upright, up to 1.5 px turned, the same for both). The

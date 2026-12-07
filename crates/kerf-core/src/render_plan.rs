@@ -633,7 +633,7 @@ pub struct Animated {
     /// The clip's stretch moves ([`Clip::stretch_moves`]): the export draws its width and height scaled apart on a frame of
     /// its own, through a `perspective` per frame, which no compositor pass draws; every frame of such a layer is refused
     /// (`Unsupported::Stretch`), whatever this frame's stretch samples to. (A stretch that holds still is the sampled
-    /// [`PlanLayer::transform`]'s own, refused the same way.)
+    /// [`PlanLayer::transform`]'s own, a second `scale` stage of the layer's geometry that the compositor draws.)
     pub stretches: bool,
 }
 
@@ -1916,9 +1916,15 @@ impl RenderPlan {
             if layer.timing.stabilized {
                 out.push(Unsupported::Stabilized(at()));
             }
-            // The width and height scaled apart: no pass draws a stretch, so FFmpeg draws the layer, whatever the caps.
-            if layer.transform.is_stretched() || layer.animated.is_some_and(|a| a.stretches) {
-                out.push(Unsupported::Stretch(at()));
+            // The width and height scaled apart. One that holds still is the zoom's own `scale` with a factor per side, a stage of the
+            // geometry the compositor draws (and judges like any other resample: `FormatResize`, `Shrink`, `ScalerApproximate`,
+            // `FoldedFit`, ...). One that moves is drawn by FFmpeg on a frame of its own through a `perspective` per frame, which no pass
+            // draws, whatever the caps and whatever this frame's stretch samples to.
+            if layer.animated.is_some_and(|a| a.stretches) {
+                out.push(Unsupported::Stretch(
+                    at(),
+                    "that moves (FFmpeg draws the picture's width and height scaled apart on a frame of its own through a `perspective` per frame, which the compositor does not draw)",
+                ));
             }
             // A blend mode is FFmpeg's `blend` over the composite in RGB, through two placements and a conversion
             // each way (`engine::blend_chains`): drawn for the modes in `caps.blend`, in the matrix the graph names
@@ -3325,8 +3331,8 @@ impl RenderPlan {
                 .animated
                 .filter(|a| a.places && !a.still_motion)
                 .map(|a| crate::layer_geometry::Placed { zoom: a.zooms }),
-            // (The plan refuses a stretch and a fit that takes the zoom, `Unsupported::Stretch` / `FoldedFit`: its
-            // geometry is fit then zoom, a sampled stretch a stage.)
+            // (The plan refuses a fit that takes the zoom in its own resample, `Unsupported::FoldedFit`, and a stretch that moves,
+            // `Unsupported::Stretch`: its geometry is fit then zoom, a sampled held stretch a stage.)
             ..Placement::STILL
         }
     }

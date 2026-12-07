@@ -1189,11 +1189,13 @@ mod tests {
         why.iter().any(pick)
     }
 
-    /// A stretch (width and height scaled apart) is drawn by FFmpeg: every frame of a stretched layer is refused with
+    /// A stretch (width and height scaled apart) that moves is drawn by FFmpeg: every frame of such a layer is refused with
     /// its own reason, in a still and in an export frame, whatever the caps say they draw, a stretch that moves even at
-    /// a frame where it samples to 1, 1; keys that hold it at 1 throughout draw nothing and refuse nothing.
+    /// a frame where it samples to 1, 1; a stretch held (static, or keyed and not moving) is a second `scale` of the
+    /// layer's own geometry, which the compositor draws: nothing size-free is refused for it; keys that hold it at 1
+    /// throughout draw nothing and refuse nothing.
     #[test]
-    fn a_stretched_layer_is_ffmpegs_with_a_reason_of_its_own() {
+    fn a_stretch_that_moves_is_ffmpegs_with_a_reason_of_its_own_and_a_held_one_is_not_refused() {
         use crate::model::{Property, PropertyKey};
         let a = asset();
         let assets = std::slice::from_ref(&a);
@@ -1205,7 +1207,7 @@ mod tests {
         };
         let stretch = |why: &[Unsupported]| {
             why.iter()
-                .filter(|u| matches!(u, Unsupported::Stretch(l) if l.index == 0))
+                .filter(|u| matches!(u, Unsupported::Stretch(l, _) if l.index == 0))
                 .count()
         };
         let reasons = |edit: &dyn Fn(&mut Clip), mode: PlanMode, t: f64, caps: &GpuCaps| {
@@ -1217,19 +1219,28 @@ mod tests {
         let moving =
             |c: &mut Clip| c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(2.0, 2.0)]);
         type Edit<'a> = &'a dyn Fn(&mut Clip);
-        let cases: [(&str, Edit); 3] = [
+        let held: [(&str, Edit); 3] = [
             ("static", &|c: &mut Clip| c.transform.scale_y = 0.8),
             ("keyed and held", &|c: &mut Clip| {
                 c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.5), PropertyKey::new(2.0, 1.5)]);
             }),
-            ("moving", &moving),
+            ("static in both axes", &|c: &mut Clip| {
+                c.transform.scale_x = 1.3;
+                c.transform.scale_y = 0.6;
+            }),
         ];
-        for (name, edit) in cases {
+        for (name, edit) in held {
             for mode in [PlanMode::Still, PlanMode::Motion] {
                 for caps in [&GpuCaps::A0, &generous] {
                     let why = reasons(edit, mode, 1.0, caps);
-                    assert_eq!(stretch(&why), 1, "{name} {mode:?}: {why:?}");
+                    assert_eq!(stretch(&why), 0, "{name} {mode:?}: {why:?}");
                 }
+            }
+        }
+        for mode in [PlanMode::Still, PlanMode::Motion] {
+            for caps in [&GpuCaps::A0, &generous] {
+                let why = reasons(&moving, mode, 1.0, caps);
+                assert_eq!(stretch(&why), 1, "moving {mode:?}: {why:?}");
             }
         }
         // At its first frame the moving stretch samples to 1, 1: still the export's frame and FFmpeg's.
@@ -1239,6 +1250,7 @@ mod tests {
         assert_eq!(refusal.layer(), Some(0));
         assert!(!refusal.frame_wide());
         assert!(refusal.to_string().contains("non-uniform scale"), "{refusal}");
+        assert!(refusal.to_string().contains("perspective"), "{refusal}");
         // Keys at 1 throughout, and the plain clip: nothing.
         let neutral =
             |c: &mut Clip| c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(2.0, 1.0)]);
@@ -1251,6 +1263,13 @@ mod tests {
         let plan = planner(&tl, assets, PlanMode::Still, &opts(30.0)).at(1.0).unwrap();
         assert!((plan.layers[0].transform.scale_x - 1.5).abs() < 1e-9);
         assert!(plan.layers[0].animated.is_some_and(|a| a.stretches));
+        // A held one is in the pose and not in `animated`'s moving set.
+        let mut c = make_clip(a.id, 0.0, 4.0, 0.0);
+        c.transform.scale_x = 1.3;
+        let tl = single(vec![c]);
+        let plan = planner(&tl, assets, PlanMode::Still, &opts(30.0)).at(1.0).unwrap();
+        assert!((plan.layers[0].transform.scale_x - 1.3).abs() < 1e-9);
+        assert!(!plan.layers[0].animated.is_some_and(|a| a.stretches));
     }
 
     #[test]
@@ -3327,6 +3346,64 @@ mod tests {
                 let (order, refused) = refused(clip, mode);
                 assert_eq!((order, refused), (FitOrder::Fitted, false), "{mode:?} {name}");
             }
+        }
+    }
+
+    /// A held stretch is a stage of the layer's geometry (the fit, then the stretch's own `scale`), still and export frame alike,
+    /// and refuses nothing for itself; a stretched Cover clip whose cover hangs over the frame is the export's `Uncropped` order,
+    /// which no pass draws yet: `FoldedFit`.
+    #[test]
+    fn a_held_stretch_is_a_geometry_stage_and_a_stretched_cover_that_hangs_over_the_frame_is_refused() {
+        let a = asset();
+        let assets = [a.clone()];
+        let cover = ExportOptions {
+            resolution: Some((360, 640)),
+            fit: Fit::Cover,
+            ..opts(30.0)
+        };
+        let contain = ExportOptions {
+            resolution: Some((640, 360)),
+            fit: Fit::Contain,
+            ..opts(30.0)
+        };
+        let caps = GpuCaps {
+            motion: true,
+            ..GpuCaps::A0
+        };
+        let judged = |o: &ExportOptions, edit: &dyn Fn(&mut crate::model::Clip), mode: PlanMode| {
+            let mut c = make_clip(a.id, 0.0, 4.0, 0.0);
+            edit(&mut c);
+            let plan = planner(&single(vec![c]), &assets, mode, o).at_frame(15).unwrap();
+            let size = plan.size(u32::MAX);
+            let why = plan.reasons(&caps, size);
+            let geometry = plan.layer_geometry(&plan.layers[0], size).ok();
+            (plan.layers[0].fit_order, plan.placement(&plan.layers[0]).order, why, geometry)
+        };
+        let stretched = |sx: f64, sy: f64| {
+            move |c: &mut crate::model::Clip| {
+                c.transform.scale_x = sx;
+                c.transform.scale_y = sy;
+            }
+        };
+        for mode in [PlanMode::Still, PlanMode::Motion] {
+            let (order, placed, why, geometry) = judged(&contain, &stretched(0.5, 1.25), mode);
+            assert_eq!((order, placed), (FitOrder::Fitted, FitOrder::Fitted), "{mode:?}");
+            assert!(why.is_empty(), "{mode:?}: {why:?}");
+            let geometry = geometry.unwrap();
+            assert_eq!(geometry.stages.len(), 2, "{mode:?}: {geometry:?}");
+            assert_eq!(
+                geometry.picture,
+                (320, 450),
+                "{mode:?}: the fit's 640x360, half as wide and a quarter taller"
+            );
+            let (_, _, _, plain) = judged(&contain, &|_| {}, mode);
+            assert_eq!(plain.unwrap().stages.len(), 1, "{mode:?}");
+            let (_, _, why, geometry) = judged(&contain, &stretched(1.0, 1.0), mode);
+            assert!(why.is_empty() && geometry.unwrap().stages.len() == 1, "{mode:?}");
+            // Cover where the cover hangs over the frame: `Uncropped`, refused.
+            let (order, placed, why, _) = judged(&cover, &stretched(0.5, 1.0), mode);
+            assert_eq!((order, placed), (FitOrder::Uncropped, FitOrder::Fitted), "{mode:?}");
+            assert!(has(&why, |u| matches!(u, Unsupported::FoldedFit(..))), "{mode:?}: {why:?}");
         }
     }
 
