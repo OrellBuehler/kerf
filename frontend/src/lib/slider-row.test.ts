@@ -8,6 +8,7 @@ import {
 	PERCENT,
 	ROW_GAP,
 	SECONDS,
+	STRETCH_ROW,
 	TIMES,
 	editable,
 	entryFor,
@@ -424,5 +425,42 @@ describe('a row’s slider in its column, at every theme thumb', () => {
 		expect(row).toContain('--pad: calc(var(--slider-thumb-w) / 2);');
 		expect(row).toContain(`margin-inline: calc(min(var(--slider-thumb-w) / 2, ${ROW_GAP}px) * -1);`);
 		expect(row).toContain(`column-gap: ${ROW_GAP}px;`);
+	});
+});
+
+// Scale X / Scale Y (the stretch) are Scale's own row: a percentage with its rest at 100 %, typed up to the core's ten.
+describe('the stretch rows', () => {
+	test('rest at 100 %: a tick where Scale has it, a double-click that goes back, nothing to do at rest', () => {
+		expect(neutralOf(STRETCH_ROW)).toBe(1);
+		expect(tickPos(STRETCH_ROW)).toBe(tickPos(SCALE));
+		expect(resetTo(1.5, STRETCH_ROW)).toBe(1);
+		expect(resetTo(0.4, STRETCH_ROW)).toBe(1);
+		expect(resetTo(1, STRETCH_ROW)).toBeNull();
+		expect(isBipolar(STRETCH_ROW)).toBe(false);
+		expect(readout(1, STRETCH_ROW)).toBe('100%');
+		expect(readout(1.5, STRETCH_ROW)).toBe('150%');
+		expect(readout(1 / 3, STRETCH_ROW)).toBe('33%');
+	});
+
+	test('a typed entry is read in percent and held to what the core takes: 1 % to 1000 %', () => {
+		expect(parseEntry('150', STRETCH_ROW)).toBe(1.5);
+		expect(parseEntry('150%', STRETCH_ROW)).toBe(1.5);
+		expect(parseEntry('133', STRETCH_ROW)).toBe(1.33);
+		expect(parseEntry('300', STRETCH_ROW)).toBe(3);
+		expect(parseEntry('2000', STRETCH_ROW)).toBe(10);
+		expect(parseEntry('0', STRETCH_ROW)).toBe(0.01);
+		expect(parseEntry('-5', STRETCH_ROW)).toBe(0.01);
+		expect(parseEntry('wide', STRETCH_ROW)).toBeNull();
+		// Typing the rest back is a write (not "no change") whenever the row is off it, and none when it is on it.
+		expect(entryFor('100', 1.5, STRETCH_ROW)).toEqual({ kind: 'commit', value: 1 });
+		expect(entryFor('100', 1, STRETCH_ROW)).toEqual({ kind: 'revert' });
+	});
+
+	test('the travel is Scale\'s, and a value past it is shown as it is, the thumb at the end', () => {
+		expect([STRETCH_ROW.min, STRETCH_ROW.max, STRETCH_ROW.step]).toEqual([SCALE.min, SCALE.max, SCALE.step]);
+		expect(toPos(5, STRETCH_ROW)).toBe(1);
+		expect(readout(5, STRETCH_ROW)).toBe('500%');
+		expect(fromPos(1, STRETCH_ROW)).toBe(2);
+		expect(stepBy(1, { kind: 'step', dir: 1, size: 'normal' }, STRETCH_ROW)).toBe(1.05);
 	});
 });
