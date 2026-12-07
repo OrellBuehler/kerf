@@ -27,6 +27,7 @@ import {
 	trackFit,
 	type RowSpec
 } from './slider-row';
+import { MAX_STRETCH, MIN_STRETCH } from './channels';
 
 // The Inspector's rows, as they are declared there.
 const POS_X: RowSpec = { min: -0.5, max: 0.5, step: 0.01, neutral: 0 };
@@ -443,6 +444,7 @@ describe('the stretch rows', () => {
 	});
 
 	test('a typed entry is read in percent and held to what the core takes: 1 % to 1000 %', () => {
+		expect(STRETCH_ROW.limit).toEqual({ min: MIN_STRETCH, max: MAX_STRETCH });
 		expect(parseEntry('150', STRETCH_ROW)).toBe(1.5);
 		expect(parseEntry('150%', STRETCH_ROW)).toBe(1.5);
 		expect(parseEntry('133', STRETCH_ROW)).toBe(1.33);

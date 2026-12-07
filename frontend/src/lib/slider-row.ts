@@ -4,7 +4,7 @@
  * own units, and what is *shown* is that times `scale` with `digits` decimals and a `unit`
  * (a fraction shown as a percentage, an angle in degrees). */
 
-import { MAX_STRETCH } from './channels';
+import { MAX_STRETCH, MIN_STRETCH } from './channels';
 import type { SliderKey } from './slider-gesture';
 
 export interface RowSpec {
@@ -64,7 +64,7 @@ export const SECONDS = { digits: 2, unit: 's' } as const;
 
 /** The Scale X / Scale Y rows (the stretch): Scale's own travel, step and rest tick (a stretch of 1 is none, and a double-click
  *  puts it back), shown as a percentage, typed entries held to what the core takes (`MIN_STRETCH`'s 1 % up to `MAX_STRETCH`). */
-export const STRETCH_ROW: RowSpec = { min: 0.1, max: 2, step: 0.05, neutral: 1, limit: { min: 0.01, max: MAX_STRETCH }, ...PERCENT };
+export const STRETCH_ROW: RowSpec = { min: 0.1, max: 2, step: 0.05, neutral: 1, limit: { min: MIN_STRETCH, max: MAX_STRETCH }, ...PERCENT };
 
 /** What an edit was on when it began: the scope, the value it started from and the row's spec,
  *  which depends on the scope (a fade's limit is its clip's length). */
