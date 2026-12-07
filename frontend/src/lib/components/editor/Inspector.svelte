@@ -98,6 +98,7 @@
 		svgSourceSummary,
 		timingSummary
 	} from '#lib/inspector-summary';
+	import { renderCanvas, stretchStartsInRows } from '#lib/transform-handles';
 	import { fitOffer, musicSummary } from '#lib/music-ui';
 	import { isRamped } from '#lib/speed-ramp';
 	import { rampSummary } from '#lib/speed-ramp-edit';
@@ -310,6 +311,9 @@
 	/** The one line the Transform section says of the stretch (Scale X / Scale Y), above their rows, with the way to take it all
 	 *  off: null without one. */
 	const stretch = $derived(clip ? stretchNote(clip) : null);
+	/** Under a Fill & crop frame that cuts the picture, an unstretched clip has no edge in the Preview to stretch it by: its first
+	 *  stretch is set here (`stretchStartsInRows`). */
+	const stretchHere = $derived(clip ? stretchStartsInRows(clip, editor.assets, renderCanvas(editor.timeline, editor.assets)) : false);
 	// Every keyed number as the eased polyline the export draws, whichever of the legacy bundle and
 	// the numbers' own tracks drives it (`baseTransformAt`). The pose **without** the live behaviours: they ride on
 	// top (the Behaviours section), and what these sliders write is the pose, so a sway does not make the numbers
@@ -1726,29 +1730,32 @@
 				</InspectorSection>
 	{:else if id === 'transform'}
 				<InspectorSection title="Transform" summary={transformSummary(clip, tf)}>
-				{#if stretch}
-					<!-- A stretch says so in one line above its rows and offers to take it all off (both axes and their keys); how it is
-					     drawn and changed in the Preview is behind More, a button (`aria-expanded`), not a tooltip a keyboard cannot reach. -->
-					<div data-stretch-note style="display:flex;align-items:flex-start;gap:8px;margin:0 0 6px">
-						<p style="flex:1;min-width:0;font-size:12px;line-height:1.45;color:var(--text-muted);margin:2px 0 0">
-							{stretch}
-							<button type="button" class="more" aria-expanded={showStretchWhy} aria-controls="stretch-why" onclick={() => (showStretchWhy = !showStretchWhy)}
-								>{showStretchWhy ? 'Less' : 'More'}</button
-							>
-						</p>
+				<!-- A line above the rows, for every picture: a stretch says so and offers to take it all off (both axes and their keys), a
+				     picture without one says how to stretch it; how it is drawn and changed in the Preview is behind More, a button
+				     (`aria-expanded`), not a tooltip a keyboard cannot reach. -->
+				<div data-stretch-note={stretch ? '' : undefined} data-stretch-hint={stretch ? undefined : ''} style="display:flex;align-items:flex-start;gap:8px;margin:0 0 6px">
+					<p style="flex:1;min-width:0;font-size:12px;line-height:1.45;color:var(--text-muted);margin:2px 0 0">
+						{stretch ?? (stretchHere ? 'Stretch it with Scale X and Scale Y.' : `${settings.modLabel('primary')}-drag an edge in the Preview to stretch it.`)}
+						<button type="button" class="more" aria-expanded={showStretchWhy} aria-controls="stretch-why" onclick={() => (showStretchWhy = !showStretchWhy)}
+							>{showStretchWhy ? 'Less' : 'More'}</button
+						>
+					</p>
+					{#if stretch}
 						<Btn size="sm" pending={editor.locked} onclick={() => run(() => editor.resetStretch(clip.id))}>Reset stretch</Btn
 						>
-					</div>
-					{#if showStretchWhy}
-						<p id="stretch-why" style="font-size:12px;line-height:1.45;color:var(--text-muted);margin:0 0 6px">
-							Scale X and Scale Y scale the picture's width and height apart, on top of Scale; Reset stretch puts both back to 1
-							and takes out their keys. In the Preview, {settings.modLabel('primary')}-drag an edge of the picture's box to stretch it along that edge's own
-							axis (an edge that cannot crop stretches without it); a corner, the box and the knob never change the stretch. Only a
-							stretch that changes over the clip, on a picture of odd height, gets no box; set that one's position, scale, rotation
-							and opacity here. Under a Fill &amp; crop frame that cuts the picture the Preview has no edge to stretch an unstretched
-							clip by: set its first stretch here.
-						</p>
 					{/if}
+				</div>
+				{#if showStretchWhy}
+					<p id="stretch-why" style="font-size:12px;line-height:1.45;color:var(--text-muted);margin:0 0 6px">
+						Scale X and Scale Y scale the picture's width and height apart, on top of Scale.
+						{#if stretch}Reset stretch puts both back to 1 and takes out their keys.{/if}
+						In the Preview, {settings.modLabel('primary')}-drag an edge of the picture's box to stretch it along that edge's own axis (an edge
+						that cannot crop stretches without it); a corner, the box and the knob never change the stretch.
+						{#if stretch}Only a stretch that changes over the clip, on a picture of odd height, gets no box; set that one's position,
+							scale, rotation and opacity here.{/if}
+						{#if stretchHere}Under a Fill &amp; crop frame that cuts this picture the Preview has no edge to stretch it by until it has a
+							stretch: set the first one here.{/if}
+					</p>
 				{/if}
 				{@render rangeRow('Scale', tf.scale, { min: 0.1, max: 2, step: 0.05, neutral: DEFAULT_TRANSFORM.scale, ...PERCENT }, (v, at) =>
 					setTf({ scale: v }, at), 'scale', liveTf((v) => ({ scale: v })))}

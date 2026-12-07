@@ -12,6 +12,8 @@
 		changed,
 		croppable,
 		cropPose,
+		edgeLook,
+		edgePress,
 		ghostGeometry,
 		layersAt,
 		movePose,
@@ -27,6 +29,7 @@
 		snapTargets,
 		stretchPose,
 		stretchReach,
+		stretchRests,
 		sweep,
 		toBase,
 		topLayerAt,
@@ -70,7 +73,7 @@
 	const lockedTrack = (clipId: string) => editor.timeline.tracks.some((t) => t.locked && t.clips.some((c) => c.id === clipId));
 	const picked = $derived(layers.find((l) => l.clip.id === editor.selectedClipId && !lockedTrack(l.clip.id)) ?? null);
 	// A picture whose edge the page cannot place (a moving stretch's of odd height, `Layer.unplaced`) gets no box: a note
-	// says so instead. A stretched picture otherwise has its box, with the stretch, and no gesture here writes the stretch.
+	// says so instead. A stretched picture otherwise has its box, with the stretch: an edge stretches it (`stretchable`).
 	const selected = $derived(picked && !picked.unplaced ? picked : null);
 	const refused = $derived(picked?.unplaced ?? false);
 
@@ -91,6 +94,8 @@
 		pointer: [number, number];
 		moved: boolean;
 		committing: boolean;
+		/** A stretch drag: the picture with no stretch has its box where a stretch puts it, so 1 is a stop (`stretchRests`). */
+		rests: boolean;
 	};
 	let drag = $state<Drag | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
@@ -102,17 +107,18 @@
 	// An edge stretches only where the box is the picture's own extent (`stretchReach`): under a Fill & crop frame the picture
 	// overflows, an unstretched clip's box is the frame's window and the edge would run off at the first pixel.
 	const stretchable = $derived(selected ? stretchReach(selected, canvas) : false);
-	// The primary modifier is down (⌘ on a Mac, Ctrl elsewhere): the edges that crop are drawn as the ones that stretch. What
-	// a press does is decided by the press's own modifiers (`edgeKind`), this is the look of the grips ahead of it.
+	// The primary modifier is down (⌘ on a Mac, Ctrl elsewhere) as last heard of, from a key or a pointer move: the edges that
+	// crop are drawn as the ones that stretch. It is the look of the grips ahead of a press and no more: a press decides for
+	// itself from its own modifiers (`edgeKind`), so a key let go while the listeners were away (`active` went false for a play
+	// or a proposal's preview) cannot turn a plain press into a stretch.
 	let primary = $state(false);
+	$effect(() => {
+		if (!active) primary = false;
+	});
 	// What the four edge grips are: hollow ones crop, solid ones stretch (like the corners, which scale), none where neither
 	// can be. A grip being dragged stays what it is, so it is not taken from under the pointer by a key.
-	const edges = $derived.by((): 'crop' | 'stretch' | null => {
-		if (live?.kind === 'crop' || live?.kind === 'stretch') return live.kind;
-		if (crop && !(primary && stretchable)) return 'crop';
-		return stretchable ? 'stretch' : null;
-	});
-	const edgeKind = (e: PointerEvent): 'crop' | 'stretch' => (edges === 'stretch' || (stretchable && primaryHeld(e, settings.platform)) ? 'stretch' : 'crop');
+	const edges = $derived.by((): 'crop' | 'stretch' | null => (live?.kind === 'crop' || live?.kind === 'stretch' ? live.kind : edgeLook(crop, stretchable, primary)));
+	const edgeKind = (e: PointerEvent): 'crop' | 'stretch' => edgePress(crop, stretchable, primaryHeld(e, settings.platform));
 	$effect(() => {
 		shown = box !== null || refused;
 	});
@@ -148,7 +154,7 @@
 		if (r.width <= 0) return;
 		const geom = { k: canvas.width / r.width, origin: { left: r.left, top: r.top } };
 		const at = toCanvas(geom, e);
-		drag = { kind, edge, layer, from: at, last: at, swept: 0, ...geom, patch: {}, ghost: null, guides: [], pointer: [e.clientX - r.left, e.clientY - r.top], moved: false, committing: false };
+		drag = { kind, edge, layer, from: at, last: at, swept: 0, ...geom, patch: {}, ghost: null, guides: [], pointer: [e.clientX - r.left, e.clientY - r.top], moved: false, committing: false, rests: kind === 'stretch' && edge ? stretchRests(layer, canvas, edge) : true };
 		try {
 			(e.currentTarget as Element).setPointerCapture(e.pointerId);
 			capture = { el: e.currentTarget as Element, id: e.pointerId };
@@ -203,7 +209,7 @@
 				m = cropPose(start, d.layer, d.edge!, at, canvas, snap);
 				break;
 			case 'stretch':
-				m = stretchPose(start, b, d.edge!, d.from, at, snap);
+				m = stretchPose(start, b, d.edge!, d.from, at, snap, d.rests);
 				break;
 		}
 		// Placed as the clip the edit would leave: a stretched clip's order and its moving stretch's frame follow the pose.
@@ -288,7 +294,10 @@
 				cancel();
 			}
 		})}
-		onpointermove={onMove}
+		onpointermove={(e) => {
+			primary = primaryHeld(e, settings.platform);
+			onMove(e);
+		}}
 		onpointerup={onUp}
 		onpointercancel={cancel}
 		onlostpointercapture={onLostCapture}

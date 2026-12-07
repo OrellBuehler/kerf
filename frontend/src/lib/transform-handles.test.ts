@@ -5,9 +5,10 @@ import {
 	croppable,
 	cropPose,
 	edgeAxis,
+	edgeLook,
+	edgePress,
 	geometryOf,
 	layersAt,
-	MIN_STRETCH,
 	movePose,
 	otherBoxes,
 	pictureBox,
@@ -20,6 +21,8 @@ import {
 	snapTargets,
 	stretchPose,
 	stretchReach,
+	stretchRests,
+	stretchStartsInRows,
 	sweep,
 	toBase,
 	topLayerAt,
@@ -29,7 +32,7 @@ import {
 	type Edge,
 	type Snapping
 } from './transform-handles';
-import { MAX_STRETCH } from './channels';
+import { MAX_STRETCH, MIN_STRETCH } from './channels';
 import { STILL } from './layer-geometry';
 import { DEFAULT_TRANSFORM, type Asset, type Clip, type Timeline, type Track, type Transform } from './types';
 
@@ -512,23 +515,23 @@ describe('gestures on an ordinary clip write what they always did', () => {
 	});
 });
 
+const snapOn = (canvas: Canvas = W169, threshold = 6): Snapping => ({ on: true, targets: snapTargets(canvas, [], null), threshold });
+/** The point of `edge` of `l`'s box `along` px further out, on the box's own axis (whatever its angle). */
+const onEdge = (l: Pick<ReturnType<typeof layersAt>[number], 'box'>, edge: Edge, along: number, across = 0): [number, number] => {
+	const b = l.box;
+	const x = edgeAxis(edge) === 'x';
+	const out = edge === 'right' || edge === 'bottom' ? 1 : -1;
+	const u: [number, number] = x ? [Math.cos(b.angle), Math.sin(b.angle)] : [-Math.sin(b.angle), Math.cos(b.angle)];
+	const v: [number, number] = x ? [-u[1], u[0]] : [u[1], -u[0]];
+	const reach = out * ((x ? b.w : b.h) / 2 + along);
+	return [b.cx + u[0] * reach + v[0] * across, b.cy + u[1] * reach + v[1] * across];
+};
+
 // An edge drag that stretches one of the picture's own axes (`stretchPose`): about the centre as a corner scales, along the
 // picture's axis whatever the angle, writing `scale_x` / `scale_y` and nothing else.
 describe('an edge stretches one axis of the picture about its centre', () => {
 	const shot = [asset('a', 1920, 1080)];
 	const one = (t: Partial<Transform>, canvas: Canvas = W169) => layersAt({ tracks: [track('v1', [clip('c', 'a', 0, t)])] }, shot, canvas, 1)[0];
-	const snapOn = (canvas: Canvas = W169, threshold = 6): Snapping => ({ on: true, targets: snapTargets(canvas, [], null), threshold });
-	/** The point of `edge` of `l`'s box `along` px further out, on the box's own axis (whatever its angle). */
-	const onEdge = (l: ReturnType<typeof one>, edge: Edge, along: number, across = 0): [number, number] => {
-		const b = l.box;
-		const x = edgeAxis(edge) === 'x';
-		const out = edge === 'right' || edge === 'bottom' ? 1 : -1;
-		const u: [number, number] = x ? [Math.cos(b.angle), Math.sin(b.angle)] : [-Math.sin(b.angle), Math.cos(b.angle)];
-		const v: [number, number] = x ? [-u[1], u[0]] : [u[1], -u[0]];
-		const reach = out * ((x ? b.w : b.h) / 2 + along);
-		return [b.cx + u[0] * reach + v[0] * across, b.cy + u[1] * reach + v[1] * across];
-	};
-
 	test('each edge is the axis it lies across: left and right the width, top and bottom the height', () => {
 		expect(['left', 'right', 'top', 'bottom'].map((e) => edgeAxis(e as Edge))).toEqual(['x', 'x', 'y', 'y']);
 	});
@@ -608,6 +611,8 @@ describe('an edge stretches one axis of the picture about its centre', () => {
 		expect(m.patch).toEqual({ scale_x: 1 });
 		expect(m.guides).toEqual([]);
 		expect(stretchPose(l.pose, l.box, 'right', onEdge(l, 'right', 0), near, off).patch.scale_x).toBeCloseTo(1.004, 4);
+		// Where the picture with no stretch has no box of its own to be at (`stretchRests`), 1 is no stop.
+		expect(stretchPose(l.pose, l.box, 'right', onEdge(l, 'right', 0), near, snapOn(), false).patch.scale_x).toBeCloseTo(1.004, 4);
 		// An unstretched clip at the press has nothing to write, snapping or not.
 		const plain = one({ scale: 0.5 });
 		expect(changed(plain.pose, stretchPose(plain.pose, plain.box, 'right', onEdge(plain, 'right', 0), onEdge(plain, 'right', 2), snapOn()).patch)).toEqual({});
@@ -691,6 +696,31 @@ describe('an edge stretches one axis of the picture about its centre', () => {
 		expect(primaryHeld({ ctrlKey: true, metaKey: false }, 'other')).toBe(true);
 		expect(primaryHeld({ ctrlKey: false, metaKey: true }, 'other')).toBe(false);
 	});
+
+	test('a press on an edge decides from its own modifier: where it can crop, only the primary one stretches it', () => {
+		const plain = { ctrlKey: false, metaKey: false };
+		const ctrl = { ctrlKey: true, metaKey: false };
+		// A Ctrl heard once and never let go (the listeners were away for a play or a proposal's preview) leaves the grips
+		// looking held; the press carries its own modifiers, and a plain one on a croppable clip crops.
+		expect(edgePress(true, true, primaryHeld(plain, 'other'))).toBe('crop');
+		expect(edgePress(true, true, primaryHeld(ctrl, 'other'))).toBe('stretch');
+		expect(edgePress(true, true, primaryHeld(ctrl, 'mac'))).toBe('crop');
+		// Where an edge cannot crop it stretches, modifier or not; where it cannot stretch it crops.
+		expect(edgePress(false, true, false)).toBe('stretch');
+		expect(edgePress(false, true, true)).toBe('stretch');
+		expect(edgePress(true, false, true)).toBe('crop');
+		expect(edgePress(true, false, false)).toBe('crop');
+	});
+
+	test('the grips are drawn hollow to crop, solid to stretch, the primary modifier turning one into the other, none where neither', () => {
+		expect(edgeLook(true, true, false)).toBe('crop');
+		expect(edgeLook(true, true, true)).toBe('stretch');
+		expect(edgeLook(true, false, true)).toBe('crop');
+		expect(edgeLook(false, true, false)).toBe('stretch');
+		expect(edgeLook(false, true, true)).toBe('stretch');
+		expect(edgeLook(false, false, true)).toBeNull();
+		expect(edgeLook(false, false, false)).toBeNull();
+	});
 });
 
 // Where the box is the picture's own extent an edge of it can be stretched (`stretchReach`).
@@ -727,6 +757,52 @@ describe('an edge is offered where the box is the picture, and not where the str
 		// A picture the frame is the shape of has nothing hanging over it: the window is the picture.
 		const cover: Canvas = { ...W169, fit: 'cover' };
 		expect(stretchReach(one({}, cover), cover)).toBe(true);
+	});
+
+	test('no stretch is a place to stop only where the unstretched picture has its box: not under an overflowing Fill & crop frame', () => {
+		// 16:9 in a 9:16 frame with a held stretch of 150% across: the box at 100% would be the frame's window.
+		const l = one({ scale_x: 1.5 }, tall);
+		expect(l.box.w).toBeGreaterThan(3413);
+		expect(stretchRests(l, tall, 'right')).toBe(false);
+		expect(stretchRests(one({ scale_x: 0.5 }, tall), tall, 'left')).toBe(false);
+		const near = (e: Edge) => [onEdge(l, e, 0), onEdge(l, e, (l.box.w / 2) * (1 / 1.5) * 1.002 - l.box.w / 2)] as const;
+		const [pressed, at] = near('right');
+		const snapped = stretchPose(l.pose, l.box, 'right', pressed, at, snapOn(tall), stretchRests(l, tall, 'right'));
+		expect(snapped.patch.scale_x).toBeCloseTo(1.002, 4);
+		expect(stretchPose(l.pose, l.box, 'right', pressed, at, snapOn(tall)).patch.scale_x).toBe(1);
+		// The other axis held stretched keeps the fit order at 1, so the box follows; so does everything under Contain.
+		expect(stretchRests(one({ scale_x: 1.5, scale_y: 1.5 }, tall), tall, 'right')).toBe(true);
+		expect(stretchRests(one({ scale: 0.5, scale_x: 1.3 }), W169, 'right')).toBe(true);
+		expect(stretchRests(one({ scale: 0.5, scale_x: 1.3, rotation: 30 }), W169, 'top')).toBe(true);
+		const cover: Canvas = { ...W169, fit: 'cover' };
+		expect(stretchRests(one({ scale_x: 1.5 }, cover), cover, 'left')).toBe(true);
+	});
+
+	test('the Inspector says the first stretch is set in its rows where, and only where, the clip has no edge to be stretched by', () => {
+		const cover: Canvas = { ...W169, fit: 'cover' };
+		const cases: [Partial<Transform>, Canvas][] = [
+			[{}, tall],
+			[{ scale: 0.6 }, tall],
+			[{ scale_x: 1.5 }, tall],
+			[{ scale_x: 1.5, scale_y: 0.7 }, tall],
+			[{}, cover],
+			[{ scale: 0.5, scale_x: 1.4 }, W169],
+			[{}, W169],
+			[{ scale: 2 }, { ...W169, fit: 'blur' }]
+		];
+		for (const [t, canvas] of cases) {
+			const stretched = t.scale_x !== undefined || t.scale_y !== undefined;
+			const layer = one(t, canvas);
+			const c = clip('c', 'a', 0, t);
+			// Unstretched clips: it is the answer `stretchReach` gives for the clip as it is drawn.
+			if (!stretched) expect(stretchStartsInRows(c, shot, canvas), JSON.stringify([t, canvas.fit])).toBe(!stretchReach(layer, canvas));
+			else expect(stretchStartsInRows(c, shot, canvas), JSON.stringify([t, canvas.fit])).toBe(false);
+		}
+		expect(stretchStartsInRows(clip('c', 'a', 0, {}), shot, tall)).toBe(true);
+		// A key at 1 throughout draws nothing, so it is no stretch; a clip with no picture has no box to ask about.
+		const flat: Clip = { ...clip('f', 'a', 0, {}), channels: [{ prop: 'scale_x', keys: [{ time: 0, value: 1 }, { time: 2, value: 1 }] }] };
+		expect(stretchStartsInRows(flat, shot, tall)).toBe(true);
+		expect(stretchStartsInRows(clip('n', 'gone', 0, {}), shot, tall)).toBe(false);
 	});
 
 	test('a number that is keyed, or a behaviour, does not take the edge away', () => {
