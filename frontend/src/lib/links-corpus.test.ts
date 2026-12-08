@@ -158,6 +158,11 @@ function replay(c: Case): Outcome {
 				}
 			};
 		}
+		case 'restore_source_range': {
+			const done = ops.restoreRange(tl, e, op.asset_id, op.from, op.to);
+			const { seconds, closed, clips } = done.result;
+			return { ...done, report: { seconds, closed, clips: clips.length } };
+		}
 		case 'ripple_delete_gap': {
 			const done = ops.rippleDeleteGap(tl, e, op.track_id, op.at);
 			const { track_id, from, to, moved } = done.result;

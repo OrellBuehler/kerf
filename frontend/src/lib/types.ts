@@ -1295,6 +1295,20 @@ export interface CutAll {
 	not_cut: string[];
 }
 
+/** What `restore_source_range` did (`Restored`). */
+export interface Restored {
+	asset_id: string;
+	/** The range of the asset's footage that came back, as it was asked for. */
+	from: number;
+	to: number;
+	/** How long it plays for, in timeline seconds: how far the clips after it moved. */
+	seconds: number;
+	/** The cut is closed: its two pieces are one clip again. */
+	closed: boolean;
+	/** The clips it came back in, as they are now: the named track's first, then each partner's. */
+	clips: Clip[];
+}
+
 /** What `lift_range` / `extract_range` did (`RangeEdit`). */
 export interface RangeEdit {
 	/** The range as it was asked for (a start before 0 is held at 0). */

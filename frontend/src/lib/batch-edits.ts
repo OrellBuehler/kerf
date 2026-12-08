@@ -78,6 +78,7 @@ export const BATCHABLE_TOOLS: readonly string[] = [
 	'move_clips',
 	'ripple_delete',
 	'cut_clip_range',
+	'restore_source_range',
 	'roll_edit',
 	'slip_clip',
 	'slide_clip',
@@ -456,6 +457,7 @@ export type BatchApi = Pick<
 	| 'moveClips'
 	| 'rippleDelete'
 	| 'cutClipRange'
+	| 'restoreSourceRange'
 	| 'rollEdit'
 	| 'slipClip'
 	| 'slideClip'
@@ -571,6 +573,13 @@ export function harnessEdits(api: BatchApi): Record<string, HarnessEdit> {
 			keys: [...clipId, 'from', 'to', ...link],
 			async run(a, h) {
 				await api.cutClipRange(str(a, 'clip_id'), num(a, 'from'), num(a, 'to'), optBool(a, 'link'));
+				return h.last();
+			}
+		},
+		restore_source_range: {
+			keys: ['asset_id', 'from', 'to', ...link],
+			async run(a, h) {
+				await api.restoreSourceRange(str(a, 'asset_id'), num(a, 'from'), num(a, 'to'), optBool(a, 'link'));
 				return h.last();
 			}
 		},

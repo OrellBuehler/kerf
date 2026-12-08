@@ -167,7 +167,9 @@
   `KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- links_corpus`.
   The fixture is pinned `eol=lf` in `.gitattributes` (like the golden argv files) *and* the
   freshness test compares with `\r\n` normalized, so a Windows checkout with `autocrlf`
-  cannot fail it for a line ending.
+  cannot fail it for a line ending. The cases after the range edits are **restore cases** (`restore_cases`, `restore_random_cases`: 28
+  hand-made and 60 seeded): each starts from a timeline a real cut left (`cut_by` runs `cut_clip_range` on a `Project` and renumbers
+  the pieces it made, so the file stays stable), and `restore.ts` must give the engine's answer or its exact refusal.
   **Speed ramps change what "in step" is measured by.** A ramped clip has no offset to compare: `content_offset` is a
   point *outside* the window, reached by running the first key's speed backwards, and a head trim (which rebases the ramp
   and so changes that speed) would move it while moving no footage — a partner would be shifted for nothing. So with a ramp

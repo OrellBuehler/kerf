@@ -80,6 +80,28 @@ describe('applyEdits in the browser harness', () => {
 		expect(await head()).toBe(was);
 	});
 
+	test('a restore puts a cut back as one revision, answers what came back, and what it refuses is a batch that records nothing', async () => {
+		const before = await getTimeline();
+		const asset = clipOf(before, 'c1').asset_id;
+		await cutClipRange('c1', 4, 6);
+		const cut = await getTimeline();
+		const was = await head();
+		const done = await applyEdits([{ tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6 } }], 'Restore “the middle”');
+		expect(await head()).toBe(was + 1);
+		expect(await current()).toMatchObject({ label: 'Restore “the middle”', source: 'user' });
+		expect(done.results[0]).toMatchObject({ asset_id: asset, from: 4, to: 6, seconds: 2, closed: true });
+		expect((done.results[0] as { clips: { id: string }[] }).clips.map((c) => c.id)).toEqual(['c1', 'c3']);
+		expect(done.timeline).toEqual(before);
+		expect(await undo()).toEqual(cut);
+
+		await expect(applyEdits([{ tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6 } }, { tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6 } }])).rejects.toThrow(
+			'op 1 (restore_source_range): invalid argument: V1 still shows part of that range'
+		);
+		expect(await getTimeline()).toEqual(cut);
+		expect(await head()).toBe(was);
+		await expect(applyEdits([{ tool: 'restore_source_range', args: { from: 4, to: 6 } }])).rejects.toThrow('missing field `asset_id`');
+	});
+
 	test('what it leaves is what the single-op functions leave, step by step', async () => {
 		const batched = (await applyEdits(tidy)).timeline;
 		await revertTo(0);

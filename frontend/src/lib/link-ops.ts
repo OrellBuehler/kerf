@@ -57,6 +57,7 @@ import {
 	type DetachedMany
 } from './links';
 import { moveClips as moveClipsOn, removeClips as removeClipsOn } from './multi-edit';
+import { applyRestore, planRestore, restoreAnchors } from './restore';
 import { checkOwnLanes, conformLinks, rippleLanes } from './ripple';
 import { splitRemoveClips as splitRemoveClipsOn } from './edit-modes';
 import { MAX_DELIVERY_FPS, MIN_DELIVERY_FPS } from './delivery-formats';
@@ -67,7 +68,7 @@ import {
 	rippleDeleteGap as rippleDeleteGapOn,
 	splitAllTracks as splitAllTracksOn
 } from './range-edit';
-import type { Asset, Clip, ClipCut, ClipMove, CutAll, GapClosed, LockTrim, RangeEdit, SpeedKey, SplitSide, Timeline, Track } from './types';
+import type { Asset, Clip, ClipCut, ClipMove, CutAll, GapClosed, LockTrim, RangeEdit, Restored, SpeedKey, SplitSide, Timeline, Track } from './types';
 import { clipDuration } from './types';
 import { trimRamp } from './speed-ramp';
 
@@ -301,6 +302,23 @@ export function cutRange(tl: Timeline, env: EditEnv, clipId: string, from: numbe
 			return env.links ? cutClipRangeLinked(t, clipId, from, to, notes) : cutClipRange(t, clipId, from, to);
 		}),
 		'Cut range'
+	);
+}
+
+/** `Project::restore_source_range`: a cut source range put back where `cutRange` took it out — one `Restore range`
+ *  revision that never ripples, the cut's two halves one clip again and its linked partners put back with it. */
+export function restoreRange(tl: Timeline, env: EditEnv, assetId: string, from: number, to: number): Edited<Restored> {
+	finite('from', from);
+	finite('to', to);
+	if (env.asset && !env.asset(assetId)) throw new Error(`asset not found: ${assetId}`);
+	// The clips the edit names to the sync lock are known before it runs: the plan reads the cut the edit will find.
+	const anchors = restoreAnchors(planRestore(tl, assetId, from, to, env.links, env.footage));
+	return edited(
+		runEdit(tl, { ...env, ripple: false, anchors }, (t, notes) => {
+			const plan = planRestore(t, assetId, from, to, env.links, env.footage);
+			return applyRestore(t, plan, notes);
+		}),
+		'Restore range'
 	);
 }
 

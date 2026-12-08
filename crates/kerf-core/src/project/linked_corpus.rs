@@ -1681,6 +1681,353 @@ fn range_random_cases() -> Vec<Case> {
     out
 }
 
+// ---- putting a cut range back ------------------------------------------------------
+
+/// `before` with `cuts` made in it the way the transcript makes them (`cut_clip_range`, linked clips with it), the
+/// pieces the cuts made given fixed ids so the file does not move between runs. A cut after the first names a clip
+/// that is still there: the piece before an earlier cut keeps its clip's id.
+fn cut_by(before: &Timeline, cuts: &[(Uuid, f64, f64)]) -> Timeline {
+    let project = Project::open_in_memory().expect("a project");
+    for a in assets() {
+        project.insert_asset(&a).expect("an asset");
+    }
+    project.save_timeline(before).expect("a timeline");
+    for (clip, from, to) in cuts {
+        // The clip the span is in now: an earlier cut may have left it in the piece after it.
+        let now = project.timeline().expect("a timeline");
+        let (lane, asset) = before
+            .tracks
+            .iter()
+            .enumerate()
+            .find_map(|(i, tr)| tr.clips.iter().find(|c| c.id == *clip).map(|c| (i, c.asset_id)))
+            .expect("a clip of the timeline");
+        let holder = now.tracks[lane]
+            .clips
+            .iter()
+            .find(|c| c.asset_id == asset && c.source_in <= *from && *to <= c.source_out)
+            .map_or(*clip, |c| c.id);
+        project.cut_clip_range(holder, *from, *to).expect("a cut");
+    }
+    let mut t = project.timeline().expect("a timeline");
+    let known: HashSet<Uuid> = before.tracks.iter().flat_map(|tr| tr.clips.iter().map(|c| c.id)).collect();
+    let known_groups: HashSet<Uuid> = before
+        .tracks
+        .iter()
+        .flat_map(|tr| tr.clips.iter().filter_map(|c| c.link_id))
+        .collect();
+    let (mut clips, mut groups) = (0x7000u128, HashMap::new());
+    for track in &mut t.tracks {
+        for c in &mut track.clips {
+            if !known.contains(&c.id) {
+                clips += 1;
+                c.id = uid(clips);
+            }
+            if let Some(g) = c.link_id.filter(|g| !known_groups.contains(g)) {
+                let n = groups.len() as u128;
+                c.link_id = Some(*groups.entry(g).or_insert_with(|| uid(0x8001 + n)));
+            }
+        }
+    }
+    t
+}
+
+fn restore_op(asset: u128, from: f64, to: f64) -> Value {
+    json!({"kind": "restore_source_range", "asset_id": uid(asset), "from": from, "to": to})
+}
+
+/// Two shots of the `AV` asset on V1, each with its sound on A1 (linked), and a music bed on A2 that is linked to
+/// nothing: `[c1 source 5..15 at 1, c2 source 30..38 at 12]`.
+fn restore_base() -> (Timeline, Ids, [Uuid; 4]) {
+    let mut ids = Ids::new();
+    let (c1, c2) = (ids.clip(AV, 5.0, 15.0, 1.0), ids.clip(AV, 30.0, 38.0, 12.0));
+    let (a1, a2) = (ids.clip(AV, 5.0, 15.0, 1.0), ids.clip(AV, 30.0, 38.0, 12.0));
+    let bed = ids.clip(MUS, 0.0, 30.0, 0.0);
+    let mut t = timeline(vec![
+        lane(StreamKind::Video, "V1", 0, vec![c1.clone(), c2.clone()]),
+        lane(StreamKind::Audio, "A1", 1, vec![a1.clone(), a2.clone()]),
+        lane(StreamKind::Audio, "A2", 2, vec![bed]),
+    ]);
+    link(&mut t, &mut ids, &[c1.id, a1.id]);
+    link(&mut t, &mut ids, &[c2.id, a2.id]);
+    (t, ids, [c1.id, c2.id, a1.id, a2.id])
+}
+
+fn restore_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    let (base, mut ids, [c1, ..]) = restore_base();
+    let cut = |spans: &[(f64, f64)]| cut_by(&base, &spans.iter().map(|(f, t)| (c1, *f, *t)).collect::<Vec<_>>());
+
+    let whole = cut(&[(8.0, 11.0)]);
+    out.push(case(
+        "restore the whole range of a cut in the middle of a linked shot",
+        whole.clone(),
+        restore_op(AV, 8.0, 11.0),
+    ));
+    out.push(with_flags(
+        case(
+            "restore under ripple mode never ripples",
+            whole.clone(),
+            restore_op(AV, 8.0, 11.0),
+        ),
+        true,
+        true,
+    ));
+    out.push(with_flags(
+        case(
+            "restore with the links off puts back the named track alone",
+            whole.clone(),
+            restore_op(AV, 8.0, 11.0),
+        ),
+        false,
+        false,
+    ));
+    let larger = cut(&[(8.0, 12.0)]);
+    out.push(case(
+        "restore the front of a larger cut grows the clip before it",
+        larger.clone(),
+        restore_op(AV, 8.0, 10.0),
+    ));
+    out.push(case(
+        "restore the back of a larger cut grows the clip after it back",
+        larger.clone(),
+        restore_op(AV, 10.0, 12.0),
+    ));
+    out.push(case(
+        "restore the middle of a larger cut is refused",
+        larger,
+        restore_op(AV, 9.0, 11.0),
+    ));
+    out.push(case(
+        "restore the head of a clip that a cut took",
+        cut(&[(5.0, 8.0)]),
+        restore_op(AV, 5.0, 8.0),
+    ));
+    out.push(case(
+        "restore the tail of a clip that a cut took",
+        cut(&[(12.0, 15.0)]),
+        restore_op(AV, 12.0, 15.0),
+    ));
+    out.push(case(
+        "restore a range of the second of two cuts in one clip",
+        cut(&[(6.0, 8.0), (11.0, 13.0)]),
+        restore_op(AV, 6.0, 8.0),
+    ));
+    out.push(case(
+        "restore a range a clip still shows is refused",
+        cut(&[(6.0, 8.0), (11.0, 13.0)]),
+        restore_op(AV, 8.0, 11.0),
+    ));
+    out.push(case(
+        "restore footage nothing was cut from is refused",
+        base.clone(),
+        restore_op(AV, 8.0, 11.0),
+    ));
+    out.push(case(
+        "restore footage no clip of is on the timeline is refused",
+        whole.clone(),
+        restore_op(VID, 8.0, 11.0),
+    ));
+    out.push(case(
+        "restore a range that touches no clip is refused",
+        whole.clone(),
+        restore_op(AV, 20.0, 22.0),
+    ));
+    out.push(case(
+        "restore an empty range is refused",
+        whole.clone(),
+        restore_op(AV, 9.0, 9.0),
+    ));
+    out.push(case(
+        "restore a range that ends before it starts is refused",
+        whole.clone(),
+        restore_op(AV, 11.0, 8.0),
+    ));
+    {
+        let mut t = whole.clone();
+        t.tracks[0].locked = true;
+        out.push(case("restore on a locked track is refused", t, restore_op(AV, 8.0, 11.0)));
+        let mut t = whole.clone();
+        t.tracks[1].locked = true;
+        out.push(case(
+            "restore refuses a linked sound on a locked track",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    for (what, set) in [
+        ("in reverse", (|c: &mut Clip| c.speed = -1.0) as fn(&mut Clip)),
+        ("at another speed", |c: &mut Clip| c.speed = 2.0),
+    ] {
+        let mut b = base.clone();
+        for track in &mut b.tracks[..2] {
+            set(&mut track.clips[0]);
+        }
+        let t = cut_by(&b, &[(c1, 8.0, 11.0)]);
+        out.push(case(
+            &format!("restore a cut in a clip that plays {what} is refused"),
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    {
+        let mut b = base.clone();
+        for track in &mut b.tracks[..2] {
+            let c = track.clips.iter_mut().find(|c| c.timeline_start == 1.0).expect("a clip");
+            c.fade_in = 0.5;
+            c.fade_out = 0.5;
+        }
+        out.push(case(
+            "restore brings back the fades the cut took off the clip's ends",
+            cut_by(&b, &[(c1, 8.0, 11.0)]),
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    {
+        let mut t = whole.clone();
+        let after = t.tracks[0]
+            .clips
+            .iter_mut()
+            .find(|c| c.source_in > 10.0 && c.source_in < 12.0)
+            .expect("a piece");
+        after.volume = 0.5;
+        out.push(case(
+            "restore between two pieces that differ is refused",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    {
+        let mut t = whole.clone();
+        let after = t.tracks[0]
+            .clips
+            .iter_mut()
+            .find(|c| c.source_in > 10.0 && c.source_in < 12.0)
+            .expect("a piece");
+        after.fade_in = 0.3;
+        out.push(case(
+            "restore across a fade at the cut is refused",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    {
+        let mut t = whole.clone();
+        let on_a1 = t.tracks[1]
+            .clips
+            .iter_mut()
+            .find(|c| c.source_in > 10.0 && c.source_in < 12.0)
+            .expect("a sound piece");
+        on_a1.link_id = None;
+        out.push(case(
+            "restore with a linked sound whose second half lost its link is refused",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    {
+        let mut t = whole.clone();
+        let mut x = ids.clip(MUS, 0.0, 1.5, 4.5);
+        x.id = ids.id();
+        t.tracks[1].clips.push(x);
+        out.push(case(
+            "restore onto an unlinked clip on a partner's track is refused",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    {
+        let mut b = base.clone();
+        b.tracks[0].clips[0].source_out = 60.0;
+        b.tracks[1].clips[0].source_out = 60.0;
+        b.tracks[0].clips[0].source_in = 50.0;
+        b.tracks[1].clips[0].source_in = 50.0;
+        b.tracks[0].clips[1].timeline_start = 30.0;
+        b.tracks[1].clips[1].timeline_start = 30.0;
+        let t = cut_by(&b, &[(c1, 57.0, 60.0)]);
+        out.push(case(
+            "restore past the end of the footage is refused",
+            t.clone(),
+            restore_op(AV, 57.0, 61.0),
+        ));
+        out.push(case("restore up to the end of the footage", t, restore_op(AV, 57.0, 60.0)));
+    }
+    {
+        // The sound was cut at another stretch than the picture: not what this cut was.
+        let mut t = whole;
+        t.tracks[1]
+            .clips
+            .iter_mut()
+            .find(|c| c.source_in > 10.0 && c.source_in < 12.0)
+            .expect("a sound piece")
+            .source_in += 0.5;
+        out.push(case(
+            "restore with a sound cut at another stretch is refused",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    {
+        // The picture's second shot and the sound after it move with the cut, a clip of another asset does not.
+        let mut b = base.clone();
+        let x = ids.clip(MUS, 2.0, 4.0, 20.0);
+        b.tracks[2].clips.push(x);
+        let t = cut_by(&b, &[(c1, 8.0, 11.0)]);
+        out.push(case(
+            "restore moves the linked shots after the cut and leaves the unlinked bed where it was",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    out
+}
+
+/// A restore of what a random cut took out of a random picture of one of the shapes the random cases use: the whole
+/// range, the part of it next to the clip before the cut, the part next to the clip after it, or a range that still
+/// shows footage.
+fn restore_random_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    let mut seed = 5000u64;
+    while out.len() < RESTORE_RANDOM_CASES {
+        seed += 1;
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut ids = Ids::new();
+        let (kind, t0) = match seed % 3 {
+            0 => ("mirrored", mirrored(&mut rng, &mut ids, false)),
+            1 => ("a titled cut", mirrored(&mut rng, &mut ids, true)),
+            _ => ("a J/L-cut", jl(&mut rng, &mut ids)),
+        };
+        let pictures: Vec<Clip> = t0.tracks[0].clips.iter().filter(|c| c.asset_id == uid(AV)).cloned().collect();
+        let c = pictures[rng.below(pictures.len())].clone();
+        let len = c.source_out - c.source_in;
+        let (from, to) = match (seed / 3) % 4 {
+            1 => (c.source_in, round3(c.source_in + (0.2 + rng.unit() * 0.4) * len)),
+            2 => (round3(c.source_out - (0.2 + rng.unit() * 0.4) * len), c.source_out),
+            _ => {
+                let a = round3(c.source_in + (0.1 + rng.unit() * 0.3) * len);
+                (a, round3(a + (0.15 + rng.unit() * 0.3) * len))
+            }
+        };
+        let before = cut_by(&t0, &[(c.id, from, to)]);
+        let part = round3(from + (to - from) * (0.3 + rng.unit() * 0.4));
+        let (name, op) = match (seed / 12) % 4 {
+            0 => ("the whole range", restore_op(AV, from, to)),
+            1 => ("the front of it", restore_op(AV, from, part)),
+            2 => ("the back of it", restore_op(AV, part, to)),
+            _ => ("a range that is still shown", restore_op(AV, round3(from - 0.5), part)),
+        };
+        out.push(Case {
+            name: format!("restore {name} of a cut on {kind} (seed {seed})"),
+            ripple: rng.below(2) == 0,
+            links: !seed.is_multiple_of(7),
+            before,
+            op,
+        });
+    }
+    out
+}
+
+const RESTORE_RANDOM_CASES: usize = 60;
+
 // ---- running a case, and writing down the answer -----------------------------------
 
 fn uuid_of(v: &Value) -> Uuid {
@@ -1824,6 +2171,10 @@ fn apply(p: &Project, op: &Value) -> Result<Value> {
                 "lock_trimmed": lock_trimmed(&done.lock_trimmed),
             }))
         }
+        "restore_source_range" => {
+            let done = p.restore_source_range(uuid_of(&op["asset_id"]), f("from"), f("to"))?;
+            Ok(json!({"seconds": done.seconds, "closed": done.closed, "clips": done.clips.len()}))
+        }
         "ripple_delete_gap" => {
             let done = p.ripple_delete_gap(uuid_of(&op["track_id"]), f("at"))?;
             Ok(json!({
@@ -1954,6 +2305,8 @@ fn corpus() -> Value {
     // The range edits come last, so every case above them is written exactly as it was.
     cases.extend(range_cases());
     cases.extend(range_random_cases());
+    cases.extend(restore_cases());
+    cases.extend(restore_random_cases());
     let results: Vec<Value> = cases
         .iter()
         .map(|c| {
@@ -2040,6 +2393,7 @@ fn the_corpus_covers_the_ops_and_both_outcomes() {
         "lift_range",
         "extract_range",
         "ripple_delete_gap",
+        "restore_source_range",
     ] {
         assert!(kinds.contains(kind), "no case for `{kind}`");
     }
