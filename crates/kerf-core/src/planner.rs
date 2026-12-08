@@ -182,6 +182,8 @@ struct PlannedStill {
     stat: StillStatic,
     export: StillMotion,
     flags: String,
+    /// The clip's numbers at every frame it is drawn on: what the scaled copy of a still is made for ([`StillLayer::samples`]).
+    samples: std::sync::Arc<[StillSample]>,
 }
 
 /// The clips of one video track sorted by start, with the running maximum of their
@@ -338,7 +340,12 @@ impl Planner {
                 .get(&clip.asset_id)
                 .filter(|a| a.is_image && !a.proxy)
                 .and_then(|_| routes.of(clip, originals, &fx))
-                .map(|(stat, export, flags)| PlannedStill { stat, export, flags });
+                .map(|route| PlannedStill {
+                    stat: route.stat,
+                    export: route.motion,
+                    flags: route.flags,
+                    samples: route.samples,
+                });
             starts.push(clip.timeline_start);
             // The engine's own conditions for a chain on an alpha plane (`video_clip_chain_stamped`: `transform_alpha`, a mask, a chroma
             // key, a crossfade, a keyed zoom or position's `placement`, a source with an alpha channel): a number keyed at 1 needs none.
@@ -913,6 +920,7 @@ impl Planner {
                         sample: StillSample::at(clip, local),
                         pose: StillMotion::pose_at(clip, local),
                         flags: p.flags.clone(),
+                        samples: p.samples.clone(),
                         export: motion.then(|| p.export.clone()),
                         clip_wide: motion,
                     }),

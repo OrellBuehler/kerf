@@ -341,8 +341,8 @@ thumbnails.
   the export's frame-time value on rare off-grid frames; `convert_refusal` refuses mixed matrices at `keyed_alpha` 255, wider than
   needed (follow-ups: `What it costs`, `One alpha level off the grid`, `GPU coverage`). Known left:
   a turning clip sampled at 0 degrees (the export's `hypot` box leaves a 2-column fringe, 173 levels worst), and the stream's
-  window margin unscaled at its preview size (a mask edge a few px off the paused still); older, unchanged: a Ken Burns still
-  21-50 levels off the export, a static opacity on a clip whose position moves 9-12 (`Known differences left`).
+  window margin unscaled at its preview size (a mask edge a few px off the paused still); older, unchanged: a static opacity on a clip
+  whose position moves 9-12 levels off (`Known differences left`).
 - The frame shape is a project property: `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`);
   `export_format` applies it between the footage default and an explicit `opts.resolution` (the dialog's size wins);
   unset, graphs are byte-identical (`The shape itself is a property of the project`).
@@ -741,12 +741,14 @@ thumbnails.
 - Moving still (`cli/still_motion.rs`, `StillMotion`, pure): a still image whose zoom / position / animated crop moves
   (`Clip::picture_moves`) is scaled once ahead of the `loop` to the smallest size covering the greatest magnification
   (`HEADROOM` 2%), cut once, then one `perspective` per frame + `crop=W:H:0:0`; the scrubbed still uses
-  `StillMotion::at`; the input gets `-framerate` alone; a part reads it from its start (`restartable`); the GPU draws it
+  `StillMotion::at` out of the same copy: scaled for the greatest magnification of EVERY frame (`still_moves_for` samples, at its
+  canvas; made for its moment alone it was another resample, 42-116 levels off), so GPU plan `StillLayer::samples` is the same; the input gets `-framerate` alone; a part reads it from its start (`restartable`); the GPU draws it
   from FFmpeg's copy (`gpu.md` "Moving stills"; `kerf_core::still_motion`, `cli::StillRoutes`). Eligibility
   (`still_motion_for`, every frame): an image, no rotation / mask / reframe / HDR / blur / sharpen / vignette, known size,
   crop never wider than the picture, the picture covering the whole frame at every frame under the clip's fit order;
-  else the general chain. Golden `ken-burns`, `still-ken-burns`, `preview-ken-burns`, `ken-burns-scaled-once`
-  (`**A moving still**`, `**Eligibility**`).
+  else the general chain. Golden `ken-burns`, `still-ken-burns`, `preview-ken-burns`, `ken-burns-scaled-once`, and
+  `still-ken-burns-clip-copy` (51 still cases moved by the all-frames copy). Held by `still_ken_burns_rendered` (`#[ignore]`d).
+  (`**A moving still**`, `**Eligibility**`, `out of the export's copy`).
 - Keyed volume = `asetnsamples=n=128:p=0,volume='..':eval=frame` after `atempo` (so `t` is the clip's playing time).
   `volume` holds one gain per frame and decoders hand over 1024 samples (a fade would step audibly); `p=0` is required
   (default pads the last frame with silence). Tests keep hold steps off the 128-sample frame grid (float rounding of

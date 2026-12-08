@@ -18,7 +18,7 @@
 //! still moves it.
 //!
 //! It is taken only where it draws what the general chain would at every frame, sub-pixel
-//! ([`StillMotion::new`]): a still with no rotation, mask, reframe, tone-map or spatial effect, whose
+//! ([`StillMotion::build`]): a still with no rotation, mask, reframe, tone-map or spatial effect, whose
 //! picture covers the whole frame at every frame of the clip (a zoom in, a pan inside it). Anything
 //! else keeps the general chain.
 
@@ -51,7 +51,9 @@ impl StillMotion {
     /// moves judged at the clip-local `times` (every frame it is drawn on), or `None` where the
     /// general chain draws it: a still that does not move, or whose move this cannot draw as that
     /// chain does. `judge` is the delivery's own frame, which decides the fit order (as it does for
-    /// a scrubbed still drawn smaller).
+    /// a scrubbed still drawn smaller). (The engine's own plans are made over [`still_moves_for`]'s
+    /// samples; this is the tests' shorthand for a list of times.)
+    #[cfg(test)]
     pub(super) fn new(
         clip: &Clip,
         picture: Option<(u32, u32)>,

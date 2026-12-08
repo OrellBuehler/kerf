@@ -764,9 +764,8 @@ so the feature is **only** activated through these forwards — which is what ma
   the still, which writes no `rotate` at 0, does not draw (a sway at its zero: 173 levels worst, mean 0.42). The playback
   stream's window margin is the export's, unscaled at the stream's preview size (`video_chain.rs` `bound_margin` via
   `preview_stream.rs`), so pausing can move a mask edge by a few preview pixels against playback (3 px at 640 wide, 7 with a
-  blur of sigma 4): scaling it would move the preview-stream golden. Two older ones, found in review and not changed here: a
-  moving still image (Ken Burns) is 21 to 50 levels off the export (the still scales its picture's copy for its own moment, the
-  export for the clip's greatest zoom), and a static opacity on a clip whose position moves is 9 to 12 levels off.
+  blur of sigma 4): scaling it would move the preview-stream golden. An older one, found in review and not changed here: a
+  static opacity on a clip whose position moves is 9 to 12 levels off (a moving still image, 21 to 50 levels off, is fixed: `A moving still`).
   **The shape itself is a property of the project**, not of one render:
   `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`) is the frame the cut
   is being made *for*. `export_format` applies it between the footage-derived
@@ -1750,10 +1749,15 @@ so the feature is **only** activated through these forwards — which is what ma
   `perspective` (`sense=source`, bilinear, `eval=frame`, its time from `in` behind a pinned `fps` as a keyed
   crop's) mapping the frame onto the window of the fit, `transform_at`'s zoom and position and `crop_window_at`,
   then `crop=W:H:0:0`: the frame comes out whole and is overlaid at the corner (a slide or push still moves it).
-  The scrubbed still runs the same filters with the numbers of its moment (`StillMotion::at`), the input gets
+  The scrubbed still runs the same filters with the numbers of its moment (`StillMotion::at`) **out of the export's copy**: scaled
+  once for the greatest magnification of every frame of the clip (`still_moves_for`, the samples the export judges, at the
+  still's own canvas), not for the moment alone (another size, so another Lanczos resample: 42 to 116 levels off the export's
+  frame on a busy 2400x1600 picture at 640x360 and at half of it, exact only where the moment is the clip's greatest zoom; both builds),
+  the input gets
   `-framerate` alone, a part reads it from its start (`restartable`), and the GPU compositor draws it from the copy
   FFmpeg makes (`gpu.md`, "Moving stills"; the pure model is `kerf_core::still_motion`: `StillStatic` / `StillSample` /
-  `StillMotion::build` / `corners`, which this file's `StillMotion::new` wraps for the clip, and `cli::StillRoutes`,
+  `StillMotion::build` / `corners` (`StillMotion::new` wraps them for a clip in tests; the engine and the planner build from
+  `still_moves_for`'s statics and samples), and `cli::StillRoutes`,
   which the planner asks per clip; the text builders here are unchanged). **Eligibility** (`still_motion_for`, judged at the delivery frame over every
   frame of the clip and the curves' points): an image, no rotation (static or keyed), mask, reframe, HDR,
   blur / sharpen / vignette, a known size, the crop never wider than the picture, and the picture covering the
@@ -1769,6 +1773,14 @@ so the feature is **only** activated through these forwards — which is what ma
   Golden: the appended `ken-burns` family (`ken_burns_for`), `ken-burns`, `still-ken-burns`,
   `preview-ken-burns`, `ken-burns-scaled-once`; the decode-once hold moved every case with a still in the
   export, preview and parts files, and seven still cases that draw a moving still.
+  The still's copy for every frame of the clip (above) re-blessed `still.txt` alone: 51 of 10800 still cases in 12 of 108 blocks,
+  exactly the structural `still-ken-burns-clip-copy` (a moving still whose copy for its canvas differs from the one its moment alone
+  would make; the rest of `still-ken-burns`, 3616 cases, kept its argv: the copy for its moment was already the clip's);
+  no export, preview or parts digest moved. `still_ken_burns_rendered.rs` (`#[ignore]`d) holds the still to the export's frame k, the
+  frames compared pixel by pixel as `rgb24`, at the delivery's size and at half of it against the export rendered at that resolution:
+  six moves (zoom in / out + pan, held zoom + pan, animated crop, a late start, Contain zoomed to cover), 40 frames, worst 0 on
+  9.0.2 and 4.4.2 (116 before, mean 2.6). `RenderPlan::for_render` / `StillLayer::geometry` build the GPU's copy over
+  `StillLayer::samples` the same way, so the compositor draws from the copy the export makes (`gpu.md`).
   **A keyed volume** is `asetnsamples=n=128:p=0,volume='…':eval=frame` placed *after* `atempo`, so its `t`
   is the clip's own playing time (checked at speed 0.5 / 2, reversed, late on the timeline, range
   export). `volume` holds one gain for a whole frame and decoders hand over 1024 samples (21 ms) — a fade

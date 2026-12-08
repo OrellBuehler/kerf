@@ -33,7 +33,7 @@ pub(super) fn build_still_args(
 /// canvas (`ow` x `oh`: the export's aspect capped to `max_width`, even). A region zoom composites a
 /// canvas wide enough that the region alone is `max_width` — the delivery frame caps it, so a zoom
 /// never upscales. The builder and whatever draws the still's titles first both ask this.
-fn still_canvas(
+pub(super) fn still_canvas(
     timeline: &Timeline,
     assets: &[Asset],
     opts: &ExportOptions,
@@ -169,18 +169,16 @@ pub(super) fn build_still_args_rendered(
     for (n, layer) in active.iter().enumerate() {
         let (ac, clip) = (&layer.active, layer.active.clip);
         let flat = clips.iter().position(|c| std::ptr::eq(*c, clip));
-        // A still the export draws through `still_motion` is drawn through it here, at this moment.
+        // A still the export draws through `still_motion` is drawn through it here, at this moment: the picture scaled once
+        // for the greatest magnification of **every** frame of the clip, as the export's copy is (for this canvas), and the
+        // pose of this moment drawn out of it. A copy made for this moment alone is another resample (tens of levels off a
+        // busy picture).
         let still_motion = flat
-            .and_then(|flat| still_motion_for(clip, assets, &fmt, &fx[flat]))
-            .and_then(|_| {
-                StillMotion::new(
-                    clip,
-                    still_motion::displayed(asset_of(clip.asset_id)),
-                    (fmt.width, fmt.height),
-                    (ow, oh),
-                    fmt.fit,
-                    &[ac.local_time],
-                )
+            .and_then(|flat| still_moves_for(clip, assets, &fmt, &fx[flat]))
+            .and_then(|(stat, samples)| {
+                // (Judged at the delivery's frame, as the export judges it.)
+                StillMotion::build(&stat, (fmt.width, fmt.height), &samples)?;
+                StillMotion::build(&stat, (ow, oh), &samples)
             })
             .map(|m| format!("{},{}", m.once(&canvas.sf), m.at(clip, ac.local_time)));
         let tf = ac.transform();

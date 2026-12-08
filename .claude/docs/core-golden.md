@@ -327,3 +327,10 @@
   3000 of 10800 still cases moved, **exactly** the new structural `still-opacity-keyed` (a still layer whose clip has an opacity key below 1:
   its `colorchannelmixer` became the `geq`, at 1 a `geq` appeared, under a mask the `geq` gained the value), every member moved, none outside;
   0 export and 0 preview cases (`KERF_GOLDEN_CASES` on the commit before and after); `export.txt`, `parts.txt`, `preview.txt` are main's.
+- **The scrubbed moving still draws from the export's copy** (`engine-cli.md`, "A moving still"): `still.txt` alone re-blessed; 51 of 10800
+  still cases moved (12 of 108 blocks), **exactly** the new structural `still-ken-burns-clip-copy` (a still layer on the moving still's route
+  whose copy for its canvas, made for the clip's greatest zoom over every frame, differs from the one its own moment's zoom would make:
+  `scale=Q:flags=lanczos,crop=..` and so the `perspective` numbers after it), every member moved, none outside; the other 3565 of the 3616
+  `still-ken-burns` cases kept their argv (the copy for their moment was already the clip's). Attributed with a temporary switch
+  per change in one build (base = both off, each alone, both on; removed before the bless): 0 export, 0 preview and 0 parts cases moved
+  (`KERF_GOLDEN_CASES` / `KERF_GOLDEN_PARTS_CASES`); `export.txt`, `parts.txt`, `preview.txt` are main's.

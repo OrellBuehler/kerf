@@ -432,7 +432,7 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
 - Moving-still route (`PlanLayer::still: Some(StillLayer)`, `takes_still_route`, `kerf_core::still_motion`): the export's
   scaled copy (`once`) and one `perspective` per frame whose four corners the plan evaluates (`StillMotion::corners`, the
   expression's operation order, pose from `property_at`). A still plan depends on the render size and is worked out by
-  `RenderPlan::for_render(size)`: every decoding compositor entry point does it (`render_plan`, `render_plan_with`,
+  `RenderPlan::for_render(size)` over `StillLayer::samples` (every frame the clip is drawn on, so the copy is the clip's, not the moment's): every decoding compositor entry point does it (`render_plan`, `render_plan_with`,
   `render_plan_texture_with`, `render_draft_texture_with`) and a caller that decodes and composites by hand must too;
   `composite_*` from a plan not worked out is `Unsupported`, never a draw from a picture the compositor scaled itself.
   (`**The moving still's route**`)
