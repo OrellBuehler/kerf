@@ -28402,7 +28402,7 @@ fn checker_sp_stills_sx_the_extremes_of_the_range_are_drawn_exactly_or_refused_b
         let at_draw = sp_planes(&tl, &assets, 1.0, u32::MAX, &ExportOptions::default());
         match at_draw {
             Err(e) if e.contains("a stage of the layer's geometry") && e.contains("at most 8192 px") => {
-                run.lines.push(format!("REFUSED  {case}: by the plan: {e}"))
+                run.lines.push(format!("REFUSED  {case}: by the plan: {e}"));
             }
             other => {
                 let msg = format!("{case}: expected the plan's texture limit refusal, got {other:?}");
