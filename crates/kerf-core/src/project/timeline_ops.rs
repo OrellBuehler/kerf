@@ -208,6 +208,43 @@ impl Project {
         )
     }
 
+    /// Put a cut **source-time** range of an asset's footage back on the timeline — the inverse of
+    /// [`Project::cut_clip_range`], which is what undoing a transcript delete wants and a trim is not
+    /// (its ripple moves clips the cut left standing, and the sync lock shortens the sounds of other tracks).
+    ///
+    /// `[from, to]` must be missing from the timeline and next to footage that is still there: the clip
+    /// whose footage ends at `from` grows to `to`, the clip whose footage starts at `to` grows back to
+    /// `from`, and with both side by side (the whole of a cut) they are one clip again. The first track that
+    /// has them is the named one and closes nothing but opens room for what came back — every clip after it
+    /// moves later — while on the other tracks only what the cut moved goes back: the linked partners'
+    /// halves, which grow with it, and the linked clips after them (the sync lock; an unlinked clip stays).
+    /// Anything the cut would not have left — reversed, retimed or animated clips, pieces that differ, a
+    /// partner cut another way, another track at the range that is not part of the cut, a clip that would
+    /// land on one it is not linked to, a locked track — refuses, changing nothing. See
+    /// [`Timeline::restore_plan`] for every rule. Never ripples, whatever the ripple mode; one revision.
+    /// `with_links(Some(false))` puts back the named track alone.
+    pub fn restore_source_range(&self, asset_id: Uuid, from: f64, to: f64) -> Result<Restored> {
+        finite("from", from)?;
+        finite("to", to)?;
+        self.require_asset(asset_id)?;
+        let links = self.links_active();
+        let footage = self.source_limits()?;
+        // The pieces the edit names to the sync lock are known before it runs: the plan reads the cut the edit
+        // will find (the staged one for an agent).
+        let plan = self.working_timeline()?.restore_plan(asset_id, from, to, links, &footage)?;
+        self.edit_named_exact(
+            &plan.anchors(),
+            |_| "Restore range".to_string(),
+            |timeline| {
+                let plan = timeline.restore_plan(asset_id, from, to, links, &footage)?;
+                let mut trimmed = Vec::new();
+                let restored = timeline.apply_restore(&plan, &mut trimmed);
+                self.edit_notes.borrow_mut().extend(trimmed);
+                restored
+            },
+        )
+    }
+
     /// Move a clip to a new index within its track and re-flow the track gaplessly.
     pub fn reorder(&self, track_id: Uuid, clip_id: Uuid, new_index: usize) -> Result<()> {
         self.edit_named_exact(

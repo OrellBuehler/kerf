@@ -29,7 +29,7 @@ use crate::model::{
     MAX_SVG_SECONDS, MIN_FOV, MIN_SPEED,
 };
 use crate::model::{AutoIncluded, SkippedChange, StagedAssetChange, Tag};
-use crate::model::{Detached, DetachedMany};
+use crate::model::{Detached, DetachedMany, Restored};
 use crate::model::{Property, PropertyKey, PropertyTrack, TransformPatch};
 use crate::model::{SvgOverlay, SvgOverlayPatch, SvgPreset, GENERATED_ASSET};
 use crate::svg::{check_params, SvgDoc};
@@ -2408,6 +2408,11 @@ mod range_ops_tests;
 /// The review round's project-level fixes (numbers, ranges, footage, staging, library, paths).
 #[cfg(test)]
 mod review_tests;
+
+/// `restore_source_range`, the inverse of a transcript cut: one revision, staged, refused without a trace, and under
+/// fire never wrong.
+#[cfg(test)]
+mod restore_tests;
 
 /// A clip's stretch (width and height scaled apart): one revision, refused whole, staged, keyed per axis.
 #[cfg(test)]
