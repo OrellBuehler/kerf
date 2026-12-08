@@ -48,6 +48,7 @@
 		quoted,
 		rememberCuts,
 		restoreReason,
+		revisionStamp,
 		selectedTokens,
 		tokenText,
 		wholeLine,
@@ -85,10 +86,11 @@
 	/** The selection's ends: a token on a line shown is selected when it lies between them. */
 	const selLo = $derived(sel ? Math.min(sel.anchor, sel.focus) : -1);
 	const selHi = $derived(sel ? Math.max(sel.anchor, sel.focus) : -2);
-	/** The project's current revision: a cut made here is remembered against the revision it left (`CutMemo`). */
-	const currentSeq = () => editor.history.find((r) => r.current)?.seq ?? null;
+	/** The project's current revision (`revisionStamp`: its number is reused after an undo): a cut made here is remembered
+	 *  against the revision it left (`CutMemo`). */
+	const currentRev = () => revisionStamp(editor.history);
 	/** The track a stretch was cut on, when a cut made here took it and nothing has been edited since. */
-	const trackOf = (from: number, to: number) => (assetId ? cutTrack(ui.transcriptCuts, currentSeq(), assetId, from, to) : undefined);
+	const trackOf = (from: number, to: number) => (assetId ? cutTrack(ui.transcriptCuts, currentRev(), assetId, from, to) : undefined);
 	const plan = $derived(picked.length ? planCut(layout, picked, gone, clipIndex) : null);
 	/** The cut words of the selection and what putting them back takes, worked out cheaply (no question to the engine). */
 	const restorable = $derived(picked.length ? planRestoreWords(layout, picked, gone, clipIndex, assetId, undefined, trackOf) : null);
@@ -116,14 +118,14 @@
 	);
 	/** What the engine would refuse a struck line's ↺ with, asked when the pointer or the focus reaches it — not of every
 	 *  struck line at every change of the cut (each is a whole edit of a copy of it). */
-	let asked = $state<{ line: number; seq: number | null; why: string | null } | null>(null);
+	let asked = $state<{ line: number; rev: string | null; why: string | null } | null>(null);
 	function askLine(line: number, [t0, t1]: [number, number]) {
-		const seq = currentSeq();
-		if (asked && asked.line === line && asked.seq === seq) return;
+		const rev = currentRev();
+		if (asked && asked.line === line && asked.rev === rev) return;
 		const p = planRestoreWords(layout, range([t0, t1]), gone, clipIndex, assetId, restoreCheck(), trackOf);
-		asked = { line, seq, why: p.tooMany ? `One edit restores at most ${MAX_EDITS} stretches of the cut: select less` : p.refused };
+		asked = { line, rev, why: p.tooMany ? `One edit restores at most ${MAX_EDITS} stretches of the cut: select less` : p.refused };
 	}
-	const lineWhy = (line: number) => (asked && asked.line === line && asked.seq === currentSeq() ? asked.why : null);
+	const lineWhy = (line: number) => (asked && asked.line === line && asked.rev === currentRev() ? asked.why : null);
 	const lineGone = $derived(layout.lines.map(([a, b]) => gone.slice(a, b + 1).every(Boolean)));
 	const tabLine = $derived(
 		cursor !== null && shownSet.has(cursor) ? cursor : activeTx >= 0 && shownSet.has(activeTx) ? activeTx : (shown[0] ?? null)
@@ -230,9 +232,9 @@
 			return;
 		}
 		try {
-			const before = currentSeq();
+			const before = currentRev();
 			await editor.applyEdits(p.ops, p.label);
-			ui.transcriptCuts = rememberCuts(ui.transcriptCuts, before, currentSeq(), assetId, p.cuts);
+			ui.transcriptCuts = rememberCuts(ui.transcriptCuts, before, currentRev(), assetId, p.cuts);
 			sel = null;
 			toast(`Cut ${plural(p.words, 'word')} from the timeline`, { action: undoAction() });
 		} catch (e) {
@@ -262,9 +264,9 @@
 			return;
 		}
 		try {
-			const before = currentSeq();
+			const before = currentRev();
 			const results = await editor.applyEdits(p.ops, p.label);
-			ui.transcriptCuts = rememberCuts(ui.transcriptCuts, before, currentSeq(), assetId, []);
+			ui.transcriptCuts = rememberCuts(ui.transcriptCuts, before, currentRev(), assetId, []);
 			sel = null;
 			// A linked clip that was shorter than the clip at the cut's edge grew by as much as the clip did: the
 			// engine cannot know how much it had, so it says so, once.

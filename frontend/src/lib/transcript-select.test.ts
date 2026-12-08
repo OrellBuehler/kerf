@@ -12,6 +12,7 @@ import {
 	cutTrack,
 	rememberCuts,
 	restoreReason,
+	revisionStamp,
 	LIVE_RESTORE_CHECKS,
 	onTimeline,
 	quoted,
@@ -520,40 +521,69 @@ describe('the track a cut was made on', () => {
 		expect(both.cuts.map((c) => [c.from, c.to])).toEqual(both.ops.map((o) => [o.args!.from as number, o.args!.to as number]));
 	});
 
+	/** The history list as the engine reports it: revisions 1..n, the one at `head` current, `at` the time each was recorded. */
+	const history = (head: number, at: Record<number, string>) =>
+		Object.keys(at)
+			.map(Number)
+			.sort((a, b) => a - b)
+			.map((seq) => ({ seq, created_at: at[seq], current: seq === head }));
+
 	test('it is known while the revision the cut left is the current one, for the footage it took and a part of it', () => {
-		const memos = rememberCuts([], 4, 5, 'a', cuts);
-		expect(memos).toEqual([{ asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1', seq: 5 }]);
-		expect(cutTrack(memos, 5, 'a', 0.7, 1.9)).toBe('v1');
-		expect(cutTrack(memos, 5, 'a', 0.7, 1.2)).toBe('v1');
-		expect(cutTrack(memos, 5, 'a', 1.9, 2.5)).toBeUndefined();
-		expect(cutTrack(memos, 5, 'b', 0.7, 1.9)).toBeUndefined();
+		const memos = rememberCuts([], '4@t4', '5@t5', 'a', cuts);
+		expect(memos).toEqual([{ asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1', rev: '5@t5' }]);
+		expect(cutTrack(memos, '5@t5', 'a', 0.7, 1.9)).toBe('v1');
+		expect(cutTrack(memos, '5@t5', 'a', 0.7, 1.2)).toBe('v1');
+		expect(cutTrack(memos, '5@t5', 'a', 1.9, 2.5)).toBeUndefined();
+		expect(cutTrack(memos, '5@t5', 'b', 0.7, 1.9)).toBeUndefined();
 	});
 
 	test('an edit that was not the panel own — or an undo — ends it, and a redo gives it back', () => {
-		const memos = rememberCuts([], 4, 5, 'a', cuts);
-		expect(cutTrack(memos, 6, 'a', 0.7, 1.9)).toBeUndefined();
-		expect(cutTrack(memos, 4, 'a', 0.7, 1.9)).toBeUndefined();
-		expect(cutTrack(memos, 5, 'a', 0.7, 1.9)).toBe('v1');
+		const memos = rememberCuts([], '4@t4', '5@t5', 'a', cuts);
+		expect(cutTrack(memos, '6@t6', 'a', 0.7, 1.9)).toBeUndefined();
+		expect(cutTrack(memos, '4@t4', 'a', 0.7, 1.9)).toBeUndefined();
+		expect(cutTrack(memos, '5@t5', 'a', 0.7, 1.9)).toBe('v1');
 		expect(cutTrack(memos, null, 'a', 0.7, 1.9)).toBeUndefined();
 	});
 
+	test('a revision number the engine reuses after an undo is not the revision the cut left', () => {
+		// The cut is revision 2. Undo goes to 1; an unrelated edit then records revision 2 again — the same number, a later time.
+		const cutRev = revisionStamp(history(2, { 1: 't1', 2: 't2' }));
+		const memos = rememberCuts([], revisionStamp(history(1, { 1: 't1' })), cutRev, 'a', cuts);
+		expect(cutTrack(memos, cutRev, 'a', 0.7, 1.9)).toBe('v1');
+		const undone = revisionStamp(history(1, { 1: 't1', 2: 't2' }));
+		expect(cutTrack(memos, undone, 'a', 0.7, 1.9)).toBeUndefined();
+		const unrelated = revisionStamp(history(2, { 1: 't1', 2: 't3' }));
+		expect(unrelated).not.toBe(cutRev);
+		expect(cutTrack(memos, unrelated, 'a', 0.7, 1.9)).toBeUndefined();
+		// And a redo, which brings the very revision back, brings the memo with it.
+		expect(cutTrack(memos, revisionStamp(history(2, { 1: 't1', 2: 't2' })), 'a', 0.7, 1.9)).toBe('v1');
+		// The panel's own next edit after the unrelated one starts from nothing it can trust.
+		const next = rememberCuts(memos, unrelated, revisionStamp(history(3, { 1: 't1', 2: 't3', 3: 't4' })), 'a', []);
+		expect(next).toEqual([]);
+	});
+
+	test('no current revision is no stamp', () => {
+		expect(revisionStamp([])).toBeNull();
+		expect(revisionStamp([{ seq: 1, created_at: 't1', current: false }])).toBeNull();
+	});
+
 	test('the panel own next edit keeps what is still true, drops what an outside edit made stale, and a re-cut replaces', () => {
-		const first = rememberCuts([], 1, 2, 'a', cuts);
-		const second = rememberCuts(first, 2, 3, 'a', [{ from: 5, to: 6, track_id: 'a1' }]);
-		expect(second.map((m) => [m.from, m.track_id, m.seq])).toEqual([
-			[0.7, 'v1', 3],
-			[5, 'a1', 3]
+		const first = rememberCuts([], '1@t1', '2@t2', 'a', cuts);
+		const second = rememberCuts(first, '2@t2', '3@t3', 'a', [{ from: 5, to: 6, track_id: 'a1' }]);
+		expect(second.map((m) => [m.from, m.track_id, m.rev])).toEqual([
+			[0.7, 'v1', '3@t3'],
+			[5, 'a1', '3@t3']
 		]);
 		// Somebody edited between (the project went 3 → 4 outside the panel): the older memos are not carried on.
-		const third = rememberCuts(second, 4, 5, 'a', [{ from: 8, to: 9, track_id: 'v1' }]);
-		expect(third.map((m) => [m.from, m.seq])).toEqual([[8, 5]]);
+		const third = rememberCuts(second, '4@t4', '5@t5', 'a', [{ from: 8, to: 9, track_id: 'v1' }]);
+		expect(third.map((m) => [m.from, m.rev])).toEqual([[8, '5@t5']]);
 		// A new cut over footage an older memo covers replaces it.
-		const again = rememberCuts(second, 3, 4, 'a', [{ from: 0.8, to: 1.0, track_id: 'a1' }]);
+		const again = rememberCuts(second, '3@t3', '4@t4', 'a', [{ from: 0.8, to: 1.0, track_id: 'a1' }]);
 		expect(again.map((m) => [m.from, m.track_id])).toEqual([
 			[5, 'a1'],
 			[0.8, 'a1']
 		]);
-		expect(rememberCuts(second, 3, null, 'a', [])).toEqual([]);
+		expect(rememberCuts(second, '3@t3', null, 'a', [])).toEqual([]);
 	});
 });
 

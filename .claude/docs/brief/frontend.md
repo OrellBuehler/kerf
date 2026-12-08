@@ -874,7 +874,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `edit.restoreWords` (`Mod+Shift+Backspace`, never Alt: Ctrl+Alt+Backspace zaps X) is the list's key and, from the
   timeline, `ui.restoreTranscriptWords`, cleared by a panel's cleanup only if still its own (`tries every op on a copy of the cut`).
 - A restore from the panel names the track its own cut was made on: `CutPlan.cuts` → `ui.transcriptCuts` (`CutMemo`, stamped with the
-  revision it left; any other edit ends it) → `track_id` on each op; a cut it did not make that the engine cannot place is refused
+  revision it left, `seq` + `created_at` because the engine reuses seq numbers after an undo; any other edit or an undo ends it, a redo gives it back) → `track_id` on each op; a cut it did not make that the engine cannot place is refused
   with "undo the cut instead"; an op answer with `edge_partners` makes the toast say a linked clip grew (`The track the cut was made on`).
 - The filter is `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip
   showing most of its cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads

@@ -11,7 +11,7 @@ import { restoreRange } from './link-ops';
 import { clipShowing, SHOWN_EPS, srcToTimeline } from './transcript';
 import { matches, terms, wordsOf } from './transcript-search';
 import { clipDuration } from './types';
-import type { Clip, EditOp, Timeline, Track, TranscriptSegment, Word } from './types';
+import type { Clip, EditOp, Revision, Timeline, Track, TranscriptSegment, Word } from './types';
 
 /** Narrower than this a stretch of footage is nothing to cut or put back (the engine refuses under 1e-9). */
 const EPS = 1e-6;
@@ -511,40 +511,49 @@ export interface RestoreWordsPlan {
 	checked: boolean;
 }
 
-/** A cut the panel made: the footage it took, the track of the clip it named, and the revision it left behind. A restore
- *  is told the track only while that revision is still the project's current one: any edit since — the user's own on
- *  the timeline, an agent's — and what the memo says about the cut may no longer be true. */
+/** A revision's identity: its `seq` alone is not one — an undo and then an edit records the next revision under the same
+ *  number (the engine deletes what lies after the head and assigns head + 1) — so the time it was recorded at goes with it,
+ *  which the revision that comes after an undo never shares. `null` without a current revision. */
+export function revisionStamp(history: readonly Pick<Revision, 'seq' | 'created_at' | 'current'>[]): string | null {
+	const head = history.find((r) => r.current);
+	return head ? `${head.seq}@${head.created_at}` : null;
+}
+
+/** A cut the panel made: the footage it took, the track of the clip it named, and the revision it left behind
+ *  (`revisionStamp`). A restore is told the track only while that revision is still the project's current one: any edit
+ *  since — the user's own on the timeline, an agent's, one made after an undo — and what the memo says about the cut may
+ *  no longer be true. An undo ends it too, and a redo gives it back: the revision it stamps is current again. */
 export interface CutMemo {
 	asset_id: string;
 	from: number;
 	to: number;
 	track_id: string;
-	seq: number;
+	rev: string;
 }
 
-/** The memos still true after the panel's own edit took the project from revision `before` to `after`, and `added`
+/** The memos still true after the panel's own edit took the project from the revision `before` to `after`, and `added`
  *  (cuts it just made, on `assetId`): memos from before an edit that was not the panel's are dropped, the rest are
  *  stamped with the new revision, and a memo the new cuts overlap is replaced by them. */
 export function rememberCuts(
 	memos: readonly CutMemo[],
-	before: number | null,
-	after: number | null,
+	before: string | null,
+	after: string | null,
 	assetId: string | null,
 	added: readonly { from: number; to: number; track_id: string }[]
 ): CutMemo[] {
 	if (after === null) return [];
 	const kept = memos
-		.filter((m) => m.seq === before)
+		.filter((m) => m.rev === before)
 		.filter((m) => !added.some((c) => m.asset_id === assetId && c.from < m.to - EPS && m.from < c.to - EPS))
-		.map((m) => ({ ...m, seq: after }));
-	return assetId ? [...kept, ...added.map((c) => ({ ...c, asset_id: assetId, seq: after }))] : kept;
+		.map((m) => ({ ...m, rev: after }));
+	return assetId ? [...kept, ...added.map((c) => ({ ...c, asset_id: assetId, rev: after }))] : kept;
 }
 
-/** The track the cut that took `[from, to]` of `assetId` was made on, when the panel made it and nothing has been
- *  edited since (`current` is the project's current revision). */
-export function cutTrack(memos: readonly CutMemo[], current: number | null, assetId: string, from: number, to: number): string | undefined {
+/** The track the cut that took `[from, to]` of `assetId` was made on, when the panel made it and nothing has been edited
+ *  since (`current` is the project's current revision, `revisionStamp`). */
+export function cutTrack(memos: readonly CutMemo[], current: string | null, assetId: string, from: number, to: number): string | undefined {
 	if (current === null) return undefined;
-	return memos.find((m) => m.seq === current && m.asset_id === assetId && m.from < to - EPS && from < m.to - EPS)?.track_id;
+	return memos.find((m) => m.rev === current && m.asset_id === assetId && m.from < to - EPS && from < m.to - EPS)?.track_id;
 }
 
 /** What a refusal of `restore_source_range` says to someone who selected words. */

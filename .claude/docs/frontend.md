@@ -1673,9 +1673,14 @@ a larger one is checked by the edit itself, whose refusal the toast says. A stre
 it and is refused (the reason is rewritten to "restore from the first or the last cut word"). **The track the cut was made on** is
 told to the engine (`track_id` on each op) when the panel made the cut: `planCut` returns `cuts` (the footage and the track of
 the clip each op names), `rememberCuts` keeps them in `ui.transcriptCuts` as `CutMemo`s stamped with the revision the cut left
-(`editor.history`'s current `seq`), and `cutTrack` answers for a stretch only while that revision is still current — any edit from
-elsewhere, the user's own or an agent's, ends the memory, an undo too and a redo gives it back; the panel's own restore re-stamps
-what is still true. A cut the panel did not make, whose track matters (an unlinked clip after it), is refused by the engine and
+(`revisionStamp(editor.history)`: the current revision's `seq` **and** its `created_at`), and `cutTrack` answers for a stretch only
+while that exact revision is current. The number alone is not an identity — `record_revision` deletes what lies after the head and
+assigns head + 1, so a cut at seq 2, an undo and an unrelated edit leave a *different* revision under seq 2, which a number-stamped
+memo took for the cut's — and the revision list exposes no id, so the time it was recorded at (ns in the engine; it differs for any
+two revisions a human edit apart, which is the only way an undo's number gets reused) goes with it. Any edit from elsewhere, the
+user's own or an agent's, or an undo ends the memory; a redo brings the very same revision back, and the memo with it. The panel's
+own cut or restore re-stamps what is still true and drops the rest (a memo stamped before an edit that was not the panel's). The
+clock is the only thing the stamp trusts: two revisions recorded in the same instant would alias (the browser harness stamps in ms). A cut the panel did not make, whose track matters (an unlinked clip after it), is refused by the engine and
 the sentence is rewritten (`restoreReason`): "cannot tell which track this cut was made on (V1 or A1) … undo the cut instead".
 When a restore grew a linked clip at the cut's edge (`edge_partners` in an op's answer, read from `AppliedEdits.results`), the toast
 says so once: the clip grew by the same amount, which may be more than it had. `edit.restoreWords` (registry, `Mod+Shift+Backspace`, `edits: 'cut'`;
