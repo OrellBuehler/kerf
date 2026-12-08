@@ -12262,9 +12262,16 @@ fn t6_same(a: &kerf_gpu::YuvFrame, b: &kerf_gpu::YuvFrame) -> bool {
     (a.width, a.height) == (b.width, b.height) && a.y == b.y && a.u == b.u && a.v == b.v
 }
 
-/// A scrub over a moving still, with a copy for every position (the FFmpeg still sizes the copy by the zoom it shows then): each ask
-/// that is answered with a frame is answered with the picture FFmpeg makes for **that** position, at that render's size, and the
-/// answers that are not are `Busy`; a file replaced under the scrub is not served from the old copy; a second size is a second copy.
+/// The filters of the scaled copy a still plan draws from (`copy_of`'s text, which the copies are kept by) at `size`.
+fn t6_copy_text(plan: &RenderPlan, size: (u32, u32)) -> String {
+    let still = plan.layers[0].still.as_ref().expect("the moving still's route");
+    still.once(&still.geometry(size).expect("worked out for the size"))
+}
+
+/// A scrub over a moving still, whose copy is the clip's (made for its greatest zoom over every frame, as the export makes it, at the size
+/// the render has): the first ask is `Busy` while the copy is made and no later position of the clip is, each ask that is answered with a
+/// frame is answered with the picture FFmpeg makes for **that** position, at that render's size, and what asks for another copy (an edit of
+/// the clip's zoom, another render size) is `Busy` until it is there; a file replaced under the scrub is not served from the old copy.
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_t6_a_scrub_never_draws_a_stale_or_wrong_size_copy() {
@@ -12283,7 +12290,9 @@ fn checker_t6_a_scrub_never_draws_a_stale_or_wrong_size_copy() {
     let ask = |plan: &RenderPlan, hint: Hint| source.frames(&plan.layers, hint);
     let (mut busy, mut served) = (0, 0);
     let mut fails = Vec::new();
-    // 1. The first ask for a position is Busy (the copy is made on a thread of its own), then served; the copy is the one made for it.
+    // 1. The first ask of the clip is Busy (the copy is made on a thread of its own), then served; the copy is the clip's, the same text at
+    // every position of it, so no later position asks for another (and is never Busy); each is drawn as the picture FFmpeg makes for it.
+    let mut clip_copy: Option<String> = None;
     for (n, t) in [0.0, 0.31, 0.62, 0.93, 1.5, 2.2, 3.01, 3.9].into_iter().enumerate() {
         let (plan, size) = t6_plan(&tl, assets, t, 960);
         assert!(
@@ -12291,13 +12300,23 @@ fn checker_t6_a_scrub_never_draws_a_stale_or_wrong_size_copy() {
             "t={t}: {:?}",
             plan.reasons(&compositor().caps(), size)
         );
+        let text = t6_copy_text(&plan, size);
+        let same_copy = clip_copy.get_or_insert_with(|| text.clone()) == &text;
+        if !same_copy {
+            fails.push(format!(
+                "t={t}: another copy than the first position's ({text}, not {})",
+                clip_copy.as_deref().unwrap_or_default()
+            ));
+        }
+        // (Asked before the one-shot decode below, which takes a process's time: what is kept is not made again meanwhile.)
+        let mut answer = ask(&plan, Hint::Scrub);
         let want = kerf_gpu::decode_layers(&plan.layers).expect("the one-shot decode")[0]
             .clone()
             .expect("a frame");
         let started = std::time::Instant::now();
         let mut first = true;
         loop {
-            match ask(&plan, Hint::Scrub) {
+            match answer {
                 Ok(frames) => {
                     served += 1;
                     let got = frames[0].as_ref().expect("a frame");
@@ -12313,6 +12332,10 @@ fn checker_t6_a_scrub_never_draws_a_stale_or_wrong_size_copy() {
                     busy += 1;
                     if first && n == 0 {
                         eprintln!("T6 scrub: Busy for the first position, as the copy is made");
+                    } else if first && same_copy {
+                        fails.push(format!(
+                            "t={t}: Busy for a position of a clip whose copy was made: the copy is the clip's, not the position's"
+                        ));
                     }
                     first = false;
                 }
@@ -12326,6 +12349,7 @@ fn checker_t6_a_scrub_never_draws_a_stale_or_wrong_size_copy() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
+            answer = ask(&plan, Hint::Scrub);
         }
         // The same plan again is served at once, from the copy, with no wait.
         let again = ask(&plan, Hint::Scrub);
@@ -12338,10 +12362,29 @@ fn checker_t6_a_scrub_never_draws_a_stale_or_wrong_size_copy() {
             Err(e) => fails.push(format!("t={t}: the kept copy was not served again: {e}")),
         }
     }
-    assert!(busy > 0, "no ask was ever Busy: the first copy of a position was waited for");
-    // 2. A position whose copy is not made is Busy for every hint but Exact, and while one is being made a second position is Busy too.
-    let (plan_a, _) = t6_plan(&tl, assets, 0.47, 960);
-    let (plan_b, _) = t6_plan(&tl, assets, 0.83, 960);
+    assert!(busy > 0, "no ask was ever Busy: the first copy of the clip was waited for");
+    // 2. A copy that is not made is Busy for every hint but Exact, and while one is being made a second one is Busy too. What asks for another
+    // now is an edit of the clip's own keys (a drag of its zoom: another greatest magnification, so another scaled size), not another position.
+    let dragged = |zoom: f64| {
+        t6_one(
+            &png,
+            4.0,
+            (zoom, (0.05, 0.02)),
+            (1.1, (-0.04, 0.0)),
+            delivery(1920, 1080, Fit::Cover),
+        )
+    };
+    let (tl_a, tl_b) = (dragged(1.9), dragged(2.1));
+    let (plan_a, size_a) = t6_plan(&tl_a, assets, 0.47, 960);
+    let (plan_b, size_b) = t6_plan(&tl_b, assets, 0.83, 960);
+    let (text_a, text_b) = (t6_copy_text(&plan_a, size_a), t6_copy_text(&plan_b, size_b));
+    for (plan, size) in [(&plan_a, size_a), (&plan_b, size_b)] {
+        assert!(plan.reasons(&compositor().caps(), size).is_empty());
+    }
+    assert!(
+        text_a != text_b && [&text_a, &text_b].iter().all(|text| Some(*text) != clip_copy.as_ref()),
+        "an edit of the clip's zoom asks for another copy than the clip's and than the other edit's"
+    );
     assert!(matches!(ask(&plan_a, Hint::Scrub), Err(GpuError::Busy(_))));
     assert!(
         matches!(ask(&plan_b, Hint::Forward { fps: 30.0 }), Err(GpuError::Busy(_))),

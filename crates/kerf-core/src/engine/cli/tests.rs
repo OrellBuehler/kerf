@@ -8587,12 +8587,28 @@ fn the_still_bounds_an_uncropped_cover_with_the_exports_window_on_its_canvas() {
     assert!(export.contains(&fitted), "{export}");
     let still = still_graph_of(&tl, &assets, &opts, 1.0, 1920);
     assert!(still.contains(&fitted), "{still}");
-    // At half the size the window is half the export's, margin and all, so the mask is laid over the same part of the
-    // picture (the still's blur is the clip's own sigma: a band at the canvas edge, `engine-cli.md`, "Known differences left").
+    // At half the size the window the mask is laid over is half the export's, margin and all, so the mask lands over the
+    // same part of the picture. The still's blur is the clip's own sigma, which reaches further past the canvas than that
+    // margin: it reads the margin the export has at this resolution (8 + 3 sigma = 20 px each side: 1000 x 580) and the picture
+    // is cut to the proportional window (980 x 560) right after it.
     let half = still_graph_of(&tl, &assets, &opts, 1.0, 960);
+    let (wide, narrow) = (
+        "crop=w='iw-4*floor(max(0,iw-1000)/4)':h='ih-4*floor(max(0,ih-580)/4)'",
+        "crop=w='iw-4*floor(max(0,iw-980)/4)':h='ih-4*floor(max(0,ih-560)/4)'",
+    );
+    assert!(
+        half.contains(&format!(
+            "scale=960*2:540*2:force_original_aspect_ratio=increase,{wide},setsar=1,gblur=sigma=4,{narrow},format=yuva420p,geq="
+        )),
+        "{half}"
+    );
+    // Not a blurred clip: the one proportional window, where it always was.
+    let mut sharp = tl;
+    sharp.tracks[0].clips[0].effects.clear();
+    let half = still_graph_of(&sharp, &assets, &opts, 1.0, 960);
     assert!(
         half.contains(
-            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-980)/4)':h='ih-4*floor(max(0,ih-560)/4)',"
+            "scale=960*2:540*2:force_original_aspect_ratio=increase,crop=w='iw-4*floor(max(0,iw-968)/4)':h='ih-4*floor(max(0,ih-548)/4)',setsar=1,"
         ),
         "{half}"
     );

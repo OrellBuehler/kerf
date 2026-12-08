@@ -526,7 +526,7 @@ real filter on every build, not assumed from a version number.
   (`**Refused** (each a specific `StillMotion` detail`)
 - `copies.rs`: one process-wide LRU of 96 MiB, single flight, failures 30 s. An export frame's copy is made
   ahead (`CursorFeed::open` / `open_planned`, which answers `Opened::Skipped` for a refused plan); a moving
-  still has NO cursor; a still plan's copy is made for the instant: `Hint::Exact` waits, every other hint gets
+  still has NO cursor; a still plan's copy is made for the clip's greatest zoom over every frame at the render size (`StillLayer::samples`): `Hint::Exact` waits, every other hint gets
   `Busy` and renders through FFmpeg. Source bounded 1..8192 a side.
   (`**The copies are kept apart from the frames**`)
 - A photograph the probe saw turned or a file replaced since: Cover's one-stage fit is the engine's own text

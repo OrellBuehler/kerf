@@ -869,35 +869,59 @@ pub struct PlanLayer {
 }
 
 /// The route a moving still takes through the graph ([`crate::still_motion`]): the numbers that make its scaled copy
-/// and its `perspective`, as the export (the clip's frames) or the FFmpeg still (this instant) write them.
-#[derive(Debug, Clone, PartialEq)]
+/// (made for every frame of the clip, in the export and in the FFmpeg still alike) and the `perspective` of this frame.
+#[derive(Clone, PartialEq)]
 pub struct StillLayer {
     /// What does not change over the clip: the picture, the fit, the static crop.
     pub stat: crate::still_motion::StillStatic,
-    /// The clip's numbers at this instant (the zoom, the position, the crop's window).
-    pub sample: crate::still_motion::StillSample,
     /// The numbers `perspective`'s expressions evaluate to at this frame.
     pub pose: crate::still_motion::StillPose,
+    /// The clip's numbers at every frame it is drawn on, which the export's scaled copy is made for (its greatest magnification, the
+    /// window any of them reads). A still's copy is made for the same ones at the size it renders at, as the export of that size
+    /// makes its own, so the frame it shows is the file's.
+    pub samples: std::sync::Arc<[crate::still_motion::StillSample]>,
     /// The delivery's scaler flags for the scaled copy (`:flags=...`, empty when it names none).
     pub flags: String,
     /// The move as the graph draws it: an export frame's is the clip's own, made over every frame it is drawn on at the
-    /// delivery's frame; a still's is made for this instant at the size it renders at, which is not known when the cut is
+    /// delivery's frame; a still's is made over the same frames at the size it renders at, which is not known when the cut is
     /// planned ([`RenderPlan::for_render`] works it out; until then it is `None` and nothing is drawn from the layer).
     pub export: Option<crate::still_motion::StillMotion>,
     /// `export` is the clip's own (an export frame's plan), not one made for a render.
     pub clip_wide: bool,
 }
 
+/// The numbers of up to thousands of frames would drown an assertion message: the count and the ends.
+impl std::fmt::Debug for StillLayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StillLayer")
+            .field("stat", &self.stat)
+            .field("pose", &self.pose)
+            .field(
+                "samples",
+                &format_args!(
+                    "{} (first {:?}, last {:?})",
+                    self.samples.len(),
+                    self.samples.first(),
+                    self.samples.last()
+                ),
+            )
+            .field("flags", &self.flags)
+            .field("export", &self.export)
+            .field("clip_wide", &self.clip_wide)
+            .finish()
+    }
+}
+
 impl StillLayer {
     /// The move at a render of `size`, or `None` where the graph does not take this route there: an export frame is drawn at
-    /// the delivery's frame only, and the still at `size` makes its scaled copy for the one instant it draws
-    /// (`StillMotion::build`), which can fail where the clip's frames would not.
+    /// the delivery's frame only, and the still at `size` makes its scaled copy as the export of that size does, for every
+    /// frame of the clip (`StillMotion::build`), which can fail where the clip's frames would not.
     pub fn geometry(&self, size: (u32, u32)) -> Option<crate::still_motion::StillMotion> {
         match &self.export {
             // An export frame's move is the delivery's, and so is the still's once worked out for a render: both are drawn at the
             // frame they were made for. (A still plan not yet worked out for a size is judged by what the render would make.)
             Some(m) => (m.frame == size).then(|| m.clone()),
-            None => crate::still_motion::StillMotion::build(&self.stat, size, &[self.sample]),
+            None => crate::still_motion::StillMotion::build(&self.stat, size, &self.samples),
         }
     }
 
@@ -1339,8 +1363,8 @@ impl RenderPlan {
                     }
                 }
             };
-            // The export draws a moving still at the delivery's frame; the FFmpeg still makes its scaled copy for the instant
-            // and the size it renders, which can leave the route (the general chain draws it there).
+            // The export draws a moving still at the delivery's frame; the FFmpeg still makes its scaled copy, over every frame of
+            // the clip, at the size it renders, which can leave the route (the general chain draws it there).
             if self.takes_still_route(layer) {
                 match layer.still.as_ref().and_then(|s| s.geometry(size).map(|m| (s, m))) {
                     None => reasons.push(Unsupported::StillMotion(
@@ -3539,13 +3563,13 @@ impl RenderPlan {
             || layer.fx.fades.iter().any(|s| s.tint == FadeTint::Alpha)
     }
 
-    /// This plan for a render of `size`: the moving stills' scaled copies worked out for the instant at that size, as the FFmpeg
-    /// still makes them (an export frame's are the clip's own and are not touched). A still plan's moving still is drawn only
+    /// This plan for a render of `size`: the moving stills' scaled copies worked out at that size over every frame of the clip, as the
+    /// FFmpeg still makes them (an export frame's are the clip's own and are not touched). A still plan's moving still is drawn only
     /// from a plan that has been through this at the size it is composited at.
     pub fn for_render(mut self, size: (u32, u32)) -> Self {
         for layer in &mut self.layers {
             if let Some(still) = layer.still.as_mut().filter(|s| !s.clip_wide) {
-                still.export = crate::still_motion::StillMotion::build(&still.stat, size, &[still.sample]);
+                still.export = crate::still_motion::StillMotion::build(&still.stat, size, &still.samples);
             }
             // (A fit picture stamped for another size is made again for this one.)
             if layer
