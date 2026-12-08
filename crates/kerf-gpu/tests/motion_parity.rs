@@ -29262,10 +29262,13 @@ fn a_stretch_that_moves_is_refused_and_ffmpegs() {
 
 // ---- checker/sx: a held per-axis stretch in an export, adversarially --------------------------------------------------------------
 
+/// The assets `sx_m_asset` has made, by size and whether they carry noise.
+type SxAssets = BTreeMap<(u32, u32, bool), Asset>;
+
 /// A lossless `yuv420p` picture of `w`x`h`, made once, 2 s long (an odd side is cut from the next even size with `crop ... exact=1`): the test
 /// card, or per-sample noise in all three planes. Untagged.
 fn sx_m_asset(w: u32, h: u32, noise: bool) -> Asset {
-    static MADE: OnceLock<Mutex<BTreeMap<(u32, u32, bool), Asset>>> = OnceLock::new();
+    static MADE: OnceLock<Mutex<SxAssets>> = OnceLock::new();
     let made = MADE.get_or_init(|| Mutex::new(BTreeMap::new()));
     let mut made = made.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(a) = made.get(&(w, h, noise)) {
@@ -29701,7 +29704,7 @@ fn checker_sx_motion_a_seeded_sweep_of_stretched_pictures_over_every_frame_shape
         let under = clip(&m.bars, 0.5, 1.5, 0.0);
         let mut c = clip(&top, 0.5, 1.5, 0.0);
         sx_m_set(sx, sy)(&mut c);
-        let assets = [m.bars.clone(), top.clone()];
+        let assets = [m.bars.clone(), top];
         let tl = timeline(vec![vec![under], vec![c]], Some(d));
         let fit = format!("{:?}", d.fit);
         run.case(
@@ -29754,17 +29757,17 @@ fn checker_sx_motion_a_held_stretch_beside_each_thing_a_layer_carries() {
         ("opacity 0.999", &|c| c.transform.opacity = 0.999),
         ("a keyed opacity", &|c| sx_m_key(c, P::Opacity, &[(0.0, 0.4), (1.0, 1.0)])),
         ("a rect mask", &|c| {
-            c.mask = Some(mask_of(kerf_core::MaskShape::Rect, 0.0, false))
+            c.mask = Some(mask_of(kerf_core::MaskShape::Rect, 0.0, false));
         }),
         ("a feathered ellipse mask", &|c| {
-            c.mask = Some(mask_of(kerf_core::MaskShape::Ellipse, 0.2, false))
+            c.mask = Some(mask_of(kerf_core::MaskShape::Ellipse, 0.2, false));
         }),
         ("an inverted mask", &|c| {
-            c.mask = Some(mask_of(kerf_core::MaskShape::Ellipse, 0.0, true))
+            c.mask = Some(mask_of(kerf_core::MaskShape::Ellipse, 0.0, true));
         }),
         ("blur", &|c| c.effects = vec![kerf_core::VideoEffect::Blur { sigma: 3.0 }]),
         ("sharpen", &|c| {
-            c.effects = vec![kerf_core::VideoEffect::Sharpen { amount: 1.0 }]
+            c.effects = vec![kerf_core::VideoEffect::Sharpen { amount: 1.0 }];
         }),
         ("grayscale", &|c| c.effects = vec![kerf_core::VideoEffect::Grayscale]),
         ("invert", &|c| c.effects = vec![kerf_core::VideoEffect::Invert]),
@@ -29800,21 +29803,21 @@ fn checker_sx_motion_a_held_stretch_beside_each_thing_a_layer_carries() {
             c.transform.crop_right = 0.15;
         }),
         ("a held key on the stretch itself", &|c| {
-            sx_m_key(c, P::ScaleX, &[(0.0, c.transform.scale_x), (1.0, c.transform.scale_x)])
+            sx_m_key(c, P::ScaleX, &[(0.0, c.transform.scale_x), (1.0, c.transform.scale_x)]);
         }),
         ("breathe", &|c| {
             c.behaviors = vec![kerf_core::Behavior::Breathe {
                 amount: 0.1,
                 speed: 1.0,
                 phase: 0.0,
-            }]
+            }];
         }),
         ("drift", &|c| {
             c.behaviors = vec![kerf_core::Behavior::Drift {
                 speed: 0.1,
                 angle: 30.0,
                 phase: 0.0,
-            }]
+            }];
         }),
     ];
     for (shape, d) in [

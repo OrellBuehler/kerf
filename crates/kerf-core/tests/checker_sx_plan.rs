@@ -56,8 +56,11 @@ fn asset(w: u32, h: u32) -> Asset {
     }
 }
 
+/// A stretch, `(width, height)` factors.
+type Stretch = (f64, f64);
+
 /// The stretch the plan's layer carries at output frames `0..30` of a one second clip, and the stretch the graph is built from.
-fn carried(edit: &dyn Fn(&mut Clip)) -> (Vec<(f64, f64)>, Option<(f64, f64)>) {
+fn carried(edit: &dyn Fn(&mut Clip)) -> (Vec<Stretch>, Option<Stretch>) {
     let a = asset(640, 360);
     let mut clip = Clip::new(a.id, 0.0, 1.0, 0.0);
     edit(&mut clip);

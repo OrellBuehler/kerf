@@ -27710,10 +27710,13 @@ const SX_ODD_COVER: [&str; 1] = ["a stretched Cover picture of odd size"];
 /// The refusal of a shrink steeper than the scaler comparison covers.
 const SX_STEEP: [&str; 1] = ["steeper than the"];
 
+/// The assets `sx_asset` has made, by size and whether they carry noise.
+type SxAssets = BTreeMap<(u32, u32, bool), Asset>;
+
 /// A lossless `yuv420p` picture of `w`x`h` made once (an odd side is cut from the next even size with `crop ... exact=1`): the test card, or
 /// per-sample noise in all three planes. Untagged.
 fn sx_asset(w: u32, h: u32, noise: bool) -> Asset {
-    static MADE: OnceLock<Mutex<BTreeMap<(u32, u32, bool), Asset>>> = OnceLock::new();
+    static MADE: OnceLock<Mutex<SxAssets>> = OnceLock::new();
     let made = MADE.get_or_init(|| Mutex::new(BTreeMap::new()));
     let mut made = made.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(a) = made.get(&(w, h, noise)) {
@@ -27915,7 +27918,7 @@ fn checker_sp_stills_sx_a_seeded_sweep_of_pictures_frames_fits_and_factors() {
             1 => (1.0, rng.pick(&factors)),
             _ => (rng.pick(&factors), rng.pick(&factors)),
         };
-        let top = sx_asset(sw, sh, rng.next() % 2 == 0);
+        let top = sx_asset(sw, sh, rng.next().is_multiple_of(2));
         let (tl, assets) = sp_cut(
             &top,
             Some(&sx_asset(fw, fh, false)),
@@ -28106,7 +28109,7 @@ fn checker_sp_stills_sx_an_odd_stretched_picture_beside_everything_a_layer_carri
             &tl,
             &assets,
             &[1.0],
-            &["a rotation", "rotat", "odd"],
+            &["rotation", "rotated", "rotating", "odd"],
         );
     }
     // A static crop, a zoom out and a position round it.
@@ -28196,7 +28199,7 @@ fn checker_sp_stills_sx_a_stretched_cover_beside_each_thing_that_decides_whether
     on("gamma", &[1.0], &|c| c.color.gamma = 1.8);
     on("temperature", &[1.0], &|c| c.color.temperature = 0.4);
     on("a keyed contrast", &[1.0], &|c| {
-        sp_prop(c, P::Contrast, &[(0.0, 0.8), (1.9, 1.4)])
+        sp_prop(c, P::Contrast, &[(0.0, 0.8), (1.9, 1.4)]);
     });
     for (n, shape, feather, inverted) in [
         ("rect", kerf_core::MaskShape::Rect, 0.0, false),
@@ -28204,7 +28207,7 @@ fn checker_sp_stills_sx_a_stretched_cover_beside_each_thing_that_decides_whether
         ("ellipse inverted", kerf_core::MaskShape::Ellipse, 0.0, true),
     ] {
         on(&format!("a {n} mask"), &[1.0], &|c| {
-            c.mask = Some(a_mask(shape, feather, inverted))
+            c.mask = Some(a_mask(shape, feather, inverted));
         });
     }
     for (n, e) in [
@@ -28219,7 +28222,7 @@ fn checker_sp_stills_sx_a_stretched_cover_beside_each_thing_that_decides_whether
     }
     on("an opacity of 0.6", &[1.0], &|c| c.transform.opacity = 0.6);
     on("a keyed opacity", &[0.5, 1.5], &|c| {
-        sp_prop(c, P::Opacity, &[(0.0, 0.5), (1.9, 1.0)])
+        sp_prop(c, P::Opacity, &[(0.0, 0.5), (1.9, 1.0)]);
     });
     for deg in [90.0, 180.0, 270.0] {
         on(&format!("a turn of {deg}"), &[1.0], &|c| c.transform.rotation = deg);
@@ -28232,7 +28235,7 @@ fn checker_sp_stills_sx_a_stretched_cover_beside_each_thing_that_decides_whether
         sp_prop(c, P::ScaleX, &[(0.0, sx), (1.9, sx)]);
     });
     on("a held key on the zoom", &[1.0], &|c| {
-        sp_prop(c, P::Scale, &[(0.0, 1.0), (1.9, 1.0)])
+        sp_prop(c, P::Scale, &[(0.0, 1.0), (1.9, 1.0)]);
     });
     on("a multiply blend", &[1.0], &|c| c.blend_mode = kerf_core::BlendMode::Multiply);
     on("a screen blend", &[1.0], &|c| c.blend_mode = kerf_core::BlendMode::Screen);
@@ -28271,7 +28274,8 @@ fn checker_sp_stills_sx_a_stretched_cover_with_each_addon_over_random_pictures()
     let sources: [(u32, u32); 5] = [(640, 360), (360, 640), (481, 360), (360, 201), (1280, 720)];
     let frames: [(u32, u32); 4] = [(360, 640), (640, 360), (480, 480), (358, 202)];
     let factors = [0.31, 0.5, 0.67, 0.8, 1.2, 1.5, 2.3];
-    let addons: Vec<(&str, Box<dyn Fn(&mut Clip)>)> = vec![
+    type Addon<'a> = (&'a str, Box<dyn Fn(&mut Clip)>);
+    let addons: Vec<Addon> = vec![
         ("opacity", Box::new(|c: &mut Clip| c.transform.opacity = 0.6)),
         ("turn90", Box::new(|c: &mut Clip| c.transform.rotation = 90.0)),
         ("turn180", Box::new(|c: &mut Clip| c.transform.rotation = 180.0)),
@@ -28308,7 +28312,7 @@ fn checker_sp_stills_sx_a_stretched_cover_with_each_addon_over_random_pictures()
                 1 => (1.0, rng.pick(&factors)),
                 _ => (rng.pick(&factors), rng.pick(&factors)),
             };
-            let top = sx_asset(sw, sh, rng.next() % 2 == 0);
+            let top = sx_asset(sw, sh, rng.next().is_multiple_of(2));
             let (tl, assets) = sp_cut(
                 &top,
                 Some(&sx_asset(fw, fh, false)),
