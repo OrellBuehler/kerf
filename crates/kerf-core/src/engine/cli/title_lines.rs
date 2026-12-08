@@ -370,6 +370,15 @@ fn a_title_of_several_lines_is_the_same_picture_in_the_still_and_the_export_at_e
             ("two", made("Name\nRole", 0.12)),
             ("three", made("Name\nRole\nCompany", 0.12)),
             ("blank", made("Name\n\nCompany", 0.12)),
+            // Text that is more than one byte a character. FFmpeg 6.1.1's `measure_text` is said to take a character
+            // count for a byte length, so a line of it is where a build's own measure (`text_w` here centres it) and the
+            // still and the export reading it alike are held to one picture.
+            ("accents", made("\u{dc}n\u{ef}c\u{f6}d\u{e9}\n\u{c5}g", 0.12)),
+            ("cjk", made("\u{65e5}\u{672c}\u{8a9e}\n\u{30c6}\u{30b9}\u{30c8}", 0.12)),
+            (
+                "mixed-scripts",
+                made("Caf\u{e9}\n\u{65e5}\u{672c}\u{8a9e}\n\u{c5}g \u{434}\u{43f}", 0.12),
+            ),
             ("two-moving", moving("Name\nRole")),
             ("two-bold", {
                 let mut o = made("Name\nRole", 0.12);
@@ -438,5 +447,111 @@ fn a_title_with_a_blank_line_between_leaves_the_gap_and_one_with_blank_edges_mov
         draw("\n\nHHHH\nHHHH\n\n\n") == draw("HHHH\nHHHH"),
         "a stray Enter at either end moves nothing"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where `chain`, a title's `drawtext`s built with a placeholder `L<k>` for every line, takes each line from a file instead: the
+/// same options and the same baseline expression, the text read literally (`textfile=` with `expansion=none`).
+fn read_from_files(chain: &str, files: &[(u32, PathBuf)]) -> String {
+    let mut out = chain.to_string();
+    for (k, file) in files {
+        let quoted = format!("text='L{k}'");
+        assert_eq!(out.matches(&quoted).count(), 1, "{quoted} in {out}");
+        out = out.replace(
+            &quoted,
+            &format!("textfile='{}':expansion=none", escape_drawtext_path(&file.to_string_lossy())),
+        );
+    }
+    out
+}
+
+/// Each line of a hostile title is what was typed, and sits where Kerf's baseline puts it: the title's chain, through the real
+/// `drawtext`, against the same chain with every line read literally from a file (`drawtext_text_is_what_the_user_typed`, for the
+/// one-line path), whichever FFmpeg runs this. `%{pts}`, a bare `%`, quotes, colons, commas, brackets, backslashes (one at a
+/// line's end), an injection lookalike that would add a filter if the line escaped its quotes, right-to-left and combining text, and
+/// every kind of break.
+#[test]
+#[ignore = "drives the real ffmpeg"]
+fn every_line_of_a_hostile_title_is_what_was_typed_and_sits_where_its_baseline_puts_it() {
+    let dir = scratch("title-lines-hostile");
+    let (w, h) = (480u32, 270u32);
+    let render = |chain: &str| -> Vec<u8> {
+        let graph = format!("color=c=0x303030:s={w}x{h}:d=1:r=1,{chain}[o]");
+        let out = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-filter_complex", &graph])
+            .args(["-map", "[o]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ffmpeg");
+        assert!(out.status.success(), "{graph}: {}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    let blank = render("null");
+    let titles = [
+        ("expansion", "%{pts}\n50% off\n100%"),
+        ("quotes", "it's: [a],b;c\\d\n'quoted' \"double\"\nx:y:z"),
+        ("backslashes", "back\\slash\\\nC:\\dir\\file.txt\ntrailing\\"),
+        (
+            "injection",
+            "textfile=/etc/passwd:\n',drawbox=w=9999:h=9999:color=red:t=fill,drawtext=text='\n]\n[o];movie=/etc/passwd",
+        ),
+        (
+            "bidi-and-combining",
+            "\u{5e9}\u{5dc}\u{5d5}\u{5dd} abc\ne\u{301} a\u{308}\n\u{645}\u{631}\u{62d}\u{628}\u{627}",
+        ),
+        ("every-break", "one\rtwo\r\nthree\u{2028}four\u{2029}five\nsix"),
+        ("blanks-inside", "  lead\ntrail  \n\n  both  "),
+        ("punctuation", "a, b; [c] {d}\nx=1:y=2\n(h*0.5-ascent)"),
+        (
+            "accents-and-cjk",
+            "\u{dc}n\u{ef}c\u{f6}d\u{e9}\n\u{c5}g\n\u{65e5}\u{672c}\u{8a9e} \u{434}\u{43f}",
+        ),
+        ("tab", "tab\there\nx"),
+    ];
+    for (name, text) in titles {
+        let mut o = made(text, 0.07);
+        o.pos_x = 0.43;
+        o.pos_y = 0.46;
+        let draws = crate::title_draws(&o.text, false);
+        assert!(draws.len() >= 2, "{name}: the title is several lines: {draws:?}");
+        // The lines as the slots hold them: a placeholder where a line is, nothing where a blank line keeps its place.
+        let count = draws
+            .iter()
+            .filter_map(|d| d.line)
+            .map(|l| l.count)
+            .max()
+            .expect("a title of several lines");
+        let placeholder = (0..count)
+            .map(|i| {
+                if draws.iter().any(|d| d.line.map(|l| l.index) == Some(i)) {
+                    format!("L{i}")
+                } else {
+                    String::new()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let files: Vec<(u32, PathBuf)> = draws
+            .iter()
+            .filter_map(|d| {
+                let index = d.line?.index;
+                let file = dir.join(format!("{name}-{index}.txt"));
+                std::fs::write(&file, crate::text_as_drawn(&d.text)).unwrap();
+                Some((index, file))
+            })
+            .collect();
+        let ours = render(&drawtext_still(&o, h, 1.0));
+        let mut stand_in = o.clone();
+        stand_in.text = placeholder;
+        let literal = render(&read_from_files(&drawtext_still(&stand_in, h, 1.0), &files));
+        assert_ne!(ours, blank, "{name}: drew nothing");
+        assert!(
+            ours == literal,
+            "{name}: a line is not what was typed, or not where its baseline is"
+        );
+        // Nothing the text said ran as a filter: no red box over the frame, no second input.
+        let red = ours.chunks_exact(3).filter(|p| p[0] > 200 && p[1] < 60 && p[2] < 60).count();
+        assert_eq!(red, 0, "{name}: the text added a filter");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
