@@ -690,8 +690,9 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   keys every keyed position number at the nearest frame (`addKeyTracks`); counts as a page overlay for
   `routePreview` (`A position key is the union of the two`).
 - Mask handles (`MaskHandles.svelte`, `mask-handles.ts`): for the selected unlocked picture under the playhead with a mask; the
-  mask's frame is the picture the `geq` gets (after crop, fit and zoom, before rotation: the transform box, or the whole canvas for
-  a letterboxed layer with an unanimated identity transform, `maskFrame`); puck moves, edges size (opposite edge stays, Shift about
+  mask's frame is the picture the `geq` gets (after crop, fit and zoom, before rotation: the picture box of the still's placement,
+  `maskGeometry` / `stillPlacementOf`, which is `Layer.box` except for a `Folded` / `Uncropped` unstretched clip where the transform
+  handles keep fit-then-zoom; or the whole canvas for a letterboxed layer with an unanimated identity transform, `maskFrame`); puck moves, edges size (opposite edge stays, Shift about
   the centre), the feather knob (on the vertical axis, drawn 16 px right of it, past the right edge on a mask under 28 px a
   side on screen) softens along its axis; snapping as the handles';
   one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
@@ -701,8 +702,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   a held stretch, the stretched picture; a moving one, the whole masked picture times the factor, skipping the zoom rule, being
   `Fitted`), so a clip whose transform is animated (`transformAnimated` pinned to `Clip::is_animated`) is cut on its fitted picture
   even at an identity pose, where an unanimated letterboxed one is the padded layer (`The sampled order`; replayed over
-  `fixtures/sampled-placement-corpus.json`, `sampled-placement.test.ts`); not modelled and not refused: the sub-pixel `perspective`
-  of a moving zoom or position (about 2 px, as the transform handles); refused with a note (`maskRefusal`, `MASK_REFUSED_ZOOMED`)
+  `fixtures/sampled-placement-corpus.json`, `sampled-placement.test.ts`; compared numerically, `1e-9`, as the behaviours corpus); not modelled and not refused: the sub-pixel `perspective`
+  of a moving zoom or position (the integer geometry is within 3 px of it, measured up to 2.5 px over 200k cases, as for the transform handles); refused with a note (`maskRefusal`, `MASK_REFUSED_ZOOMED`)
   only a same-shape Fill & crop picture held zoomed in (`FitOrder::Uncropped`, the `bound_crop` window is not worked out;
   `coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).
