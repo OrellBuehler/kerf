@@ -29202,6 +29202,101 @@ fn a_held_stretch_is_drawn_as_the_export_draws_it() {
     }
 }
 
+/// The few shapes of `a_held_stretch_is_drawn_as_the_export_draws_it` (57 exports, over two minutes) that CI holds to both of its FFmpegs
+/// (`ci.yml`, "Run the stretch parity cases"): a Contain and a Blur frame, a result that is odd and one that is not, a Cover that hangs over the
+/// frame and one whose odd side is refused, a keyed stretch that holds, a translucent layer, a moving zoom and a crossfade.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_held_stretch_in_the_shapes_ci_holds_to_both_ffmpegs() {
+    use kerf_core::{Property, PropertyKey};
+    let m = media();
+    let assets = [m.bars.clone(), m.testsrc.clone()];
+    let under = || clip(&m.bars, 0.5, 1.5, 0.0);
+    let on_top = |d: Option<Delivery>, edit: &dyn Fn(&mut Clip)| {
+        let mut c = clip(&m.testsrc, 0.5, 1.5, 0.0);
+        edit(&mut c);
+        timeline(vec![vec![under()], vec![c]], d)
+    };
+    let stretch = |sx: f64, sy: f64| {
+        move |c: &mut Clip| {
+            c.transform.scale_x = sx;
+            c.transform.scale_y = sy;
+        }
+    };
+    let wide = Some(Delivery::new(640, 360, Fit::Contain));
+    let tall_blur = Some(Delivery::new(360, 640, Fit::Blur));
+    let tall_cover = Some(Delivery::new(360, 640, Fit::Cover));
+    run(
+        "stretch/ci/a 640x360 contain, x1.3 y0.7",
+        &on_top(wide, &stretch(1.3, 0.7)),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/ci/a 360x640 blur, an odd result",
+        &on_top(tall_blur, &stretch(0.7734, 0.5028)),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/ci/a 360x640 cover that hangs over the frame",
+        &on_top(tall_cover, &stretch(0.5, 1.0)),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run_refusing(
+        "stretch/ci/a 360x640 cover with an odd side that does not hang over the frame",
+        &on_top(tall_cover, &stretch(0.7734, 0.5028)),
+        &assets,
+        30.0,
+        1.0,
+        &refusing("Geometry", |u| matches!(u, Unsupported::Geometry(..))),
+    );
+    run(
+        "stretch/ci/keyed and held",
+        &on_top(wide, &|c| {
+            c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 0.7), PropertyKey::new(2.0, 0.7)]);
+            c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.2), PropertyKey::new(2.0, 1.2)]);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/ci/translucent, odd result",
+        &on_top(wide, &|c| {
+            c.transform.opacity = 0.6;
+            stretch(0.7734, 0.5028)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+    );
+    run(
+        "stretch/ci/under a moving zoom",
+        &timeline(
+            vec![
+                vec![under()],
+                vec![{
+                    let mut c = zooming(&m.testsrc, 0.5, 0.9, (0.1, 0.0));
+                    stretch(0.7, 0.9)(&mut c);
+                    c
+                }],
+            ],
+            wide,
+        ),
+        &assets,
+        30.0,
+        1.0,
+    );
+    let (mut tl, a) = pair(m, Some(TransitionKind::Crossfade), 0.6, 1.0);
+    tl.tracks[0].clips[1].transform.scale_x = 1.4;
+    run("stretch/ci/into a crossfade over a covering clip", &tl, &a, 30.0, 2.0);
+}
+
 /// A stretch that moves (a keyed `scale_x` / `scale_y` whose value changes) is a transparent frame of its own and a `perspective` per
 /// frame in the export: refused on every frame, with or without a zoom, a mask or a fade, and the frames of the export stay FFmpeg's.
 #[test]
