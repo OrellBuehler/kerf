@@ -710,8 +710,12 @@ so the feature is **only** activated through these forwards — which is what ma
   15 levels on a busy 640 x 360 picture). The first crop is now the margin the export has at this resolution (`bound_margin` unscaled:
   the export's own text at the still's resolution), then the blur, then the export-proportional `bound_crop` right after the **last**
   blur and ahead of `format` / the chroma key / the mask, so a mask or a vignette after it is laid over the proportional window. The
-  crop keeps the picture's four-pixel lattice, so the second lands where the one proportional crop did (a unit test over 740 picture
-  widths). One crop, as before, where nothing blurs, at the delivery's own size (the two are one text) and where a vignette comes
+  crop keeps the picture's four-pixel lattice, so on an even picture the second lands where the one proportional crop did. On an odd one
+  (a 4:3 picture's `scale=640*1.23:360*1.23:force_original_aspect_ratio=increase` is 787 wide) the 4:2:0 `crop` rounds the width and
+  height down to even, the second starts from the first's lattice, and the window is the one crop's or a step (4 px) wider, never
+  narrower (787: the export's 672 leaves 674, then 651 leaves 654; the one crop 650, a pixel under its need): the picture does not see
+  it (the canvas is cut from the window's centre), a mask laid over it sees half a step at most (a unit test over 700 picture widths).
+  One crop, as before, where nothing blurs, at the delivery's own size (the two are one text) and where a vignette comes
   before the blur (it would be laid over the wide window). **Measured** (`still_blur_bound_rendered.rs`, `#[ignore]`d: a busy and a flat
   picture at 1920x1080 and 640x360, zoomed to 2 under Cover, sigma 4, 6 and 10, a pan, still widths from the delivery's own down to a
   sixth, under rect, ellipse, feathered, inverted and inverted-feathered masks), the blurred still against the export rendered at the
@@ -721,8 +725,14 @@ so the feature is **only** activated through these forwards — which is what ma
   the same cases are 2 levels worst, mean up to 0.49, **as at the delivery's size before the change**: the still's `scale`, `gblur` and
   `overlay` negotiate `yuva420p` where the export's chain is held to `yuv420p` by its trailing `format`, and a `format=yuv420p` right
   behind the blur makes the still exact there (measured by hand); the tests hold 4.4 to 2 levels / mean 0.6 and 9.0 to 1 / 0.1
-  (`ffmpeg_major`). Left: that `format` in the still moves every still's argv. The GPU refuses an `Uncropped` cover (`FoldedFit`), so it
-  draws none of these. **A title** is ordered as a picture of the frame's shape (`rf.is_some() ||
+  (`ffmpeg_major`). Left: that `format` in the still moves every still's argv. **Odd sizes** (three more `#[ignore]`d cases: a 1600x1200 picture
+  at zoom 1.23 and 1.37 of a 1080p delivery, widths 1920 / 960 / 640 / 320, and at 1.23 of a 640x360 delivery, widths 640 / 320 / 213,
+  sigma 2.5; the picture comes out 787 wide at a third of 1.23): the whole frame against the export at the still's resolution is 0
+  levels off on 9.0.2 at every size with the two crops, the one proportional crop the still had before 4 to 15 (up to 10 at a third,
+  13 to 15 at a sixth); on 4.4.2 the 2-level floor with two crops, 5 to 15 with one; the mask's edges are at most 1.5 px off the
+  export's, scaled, with either. The kept pixels of a mask are not held there: under a mask the export itself puts a busy odd picture a
+  pixel off the unmasked one (24 to 39 levels, at the delivery's own width too, where the still's graph is the export's text). The GPU
+  refuses an `Uncropped` cover (`FoldedFit`), so it draws none of these. **A title** is ordered as a picture of the frame's shape (`rf.is_some() ||
   clip.is_generated()`, as `video_chain.rs` does): the still read the size of an asset a title has none of (unknown, "hangs
   over"), so a title zoomed in under Cover was cropped to the frame and enlarged (its mask on the whole enlarged frame: 246 levels)
   and one zoomed out or moved got a window the export lacks. Golden: structural
@@ -1769,7 +1779,8 @@ so the feature is **only** activated through these forwards — which is what ma
   FFmpeg makes (`gpu.md`, "Moving stills"; the pure model is `kerf_core::still_motion`: `StillStatic` / `StillSample` /
   `StillMotion::build` / `corners` (`StillMotion::new` wraps them for a clip in tests; the engine and the planner build from
   `still_moves_for`'s statics and samples), and `cli::StillRoutes`,
-  which the planner asks per clip; the text builders here are unchanged). **Eligibility** (`still_motion_for`, judged at the delivery frame over every
+  which the planner asks per clip; the text builders here are unchanged). The playback stream and a range export build their copy over the slice they
+  render (the clip they are handed is the slice), so a zoom-out's copy there can differ from the paused still's (pre-existing). **Eligibility** (`still_motion_for`, judged at the delivery frame over every
   frame of the clip and the curves' points): an image, no rotation (static or keyed), mask, reframe, HDR,
   blur / sharpen / vignette, a known size, the crop never wider than the picture, and the picture covering the
   whole frame at every frame under the clip's own fit order (Cover's frame crop when `Fitted`); anything else,

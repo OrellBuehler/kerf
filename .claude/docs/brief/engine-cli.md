@@ -329,8 +329,11 @@ thumbnails.
   nothing blurs, at the delivery's size, or a vignette comes before the blur): the still's blur is unscaled while the margin is, so one
   window left a band at the canvas edge (up to ~51 px at a third, sigma 10, 11-29 levels); an unscaled `8 * s + 3 sigma` single margin moved
   the mask 3.5 to 11.4 px and was reverted. Now 0 levels on 9.0.2 at every size and mask, mask edges <= 1.9 px as before; 4.4.2 holds a 2-level
-  floor (the still negotiates `yuva420p`, the export `yuv420p`). `still_blur_bound_rendered`, golden `still-blur-window-twice`
-  (`With a blur the still cuts the window twice`).
+  floor (the still negotiates `yuva420p`, the export `yuv420p`). The two crops compose exactly on an even picture; on an odd one (787 wide
+  at a third of zoom 1.23) the 4:2:0 `crop` rounds down to even and the window is the one crop's or 4 px wider, never narrower (invisible to the
+  picture, half a step on a mask): 0 levels on 9.0.2 against the one crop's 4-15, 2 on 4.4.2 against 5-15; the kept pixels of a mask are not
+  held on odd sizes (the export puts them a pixel off the unmasked picture itself). `still_blur_bound_rendered`, golden `still-blur-window-twice`
+  (`With a blur the still cuts the window twice`, `Odd sizes`).
   Golden `zoom-folded`,
   `cover-uncropped` and `still-` / `preview-` forms (`A zoom is part of the fit`, `Folding the moving zoom`, `and bounds an`).
 - The still pads a clip as the export does: by whether the clip is animated (`Clip::is_animated`, the export's
@@ -746,7 +749,7 @@ thumbnails.
   (`Clip::picture_moves`) is scaled once ahead of the `loop` to the smallest size covering the greatest magnification
   (`HEADROOM` 2%), cut once, then one `perspective` per frame + `crop=W:H:0:0`; the scrubbed still uses
   `StillMotion::at` out of the same copy: scaled for the greatest magnification of EVERY frame (`still_moves_for` samples, at its
-  canvas; made for its moment alone it was another resample, 42-116 levels off), so GPU plan `StillLayer::samples` is the same; the input gets `-framerate` alone; a part reads it from its start (`restartable`); the GPU draws it
+  canvas; made for its moment alone it was another resample, 42-116 levels off), so GPU plan `StillLayer::samples` is the same (the playback stream and a range export build their copy over the slice they render, so a zoom-out's copy there can differ from the paused still's: pre-existing); the input gets `-framerate` alone; a part reads it from its start (`restartable`); the GPU draws it
   from FFmpeg's copy (`gpu.md` "Moving stills"; `kerf_core::still_motion`, `cli::StillRoutes`). Eligibility
   (`still_motion_for`, every frame): an image, no rotation / mask / reframe / HDR / blur / sharpen / vignette, known size,
   crop never wider than the picture, the picture covering the whole frame at every frame under the clip's fit order;
