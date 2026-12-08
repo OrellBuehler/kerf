@@ -57,6 +57,7 @@ import {
 	type DetachedMany
 } from './links';
 import { moveClips as moveClipsOn, removeClips as removeClipsOn } from './multi-edit';
+import { applyRestore, planRestore, restoreAnchors, restoreOrigins } from './restore';
 import { checkOwnLanes, conformLinks, rippleLanes } from './ripple';
 import { splitRemoveClips as splitRemoveClipsOn } from './edit-modes';
 import { MAX_DELIVERY_FPS, MIN_DELIVERY_FPS } from './delivery-formats';
@@ -67,7 +68,7 @@ import {
 	rippleDeleteGap as rippleDeleteGapOn,
 	splitAllTracks as splitAllTracksOn
 } from './range-edit';
-import type { Asset, Clip, ClipCut, ClipMove, CutAll, GapClosed, LockTrim, RangeEdit, SpeedKey, SplitSide, Timeline, Track } from './types';
+import type { Asset, Clip, ClipCut, ClipMove, CutAll, GapClosed, LockTrim, RangeEdit, Restored, SpeedKey, SplitSide, Timeline, Track } from './types';
 import { clipDuration } from './types';
 import { trimRamp } from './speed-ramp';
 
@@ -98,6 +99,9 @@ interface RunOptions {
 	links: boolean;
 	/** The clips the edit named: their track speaks for a link group when the sync lock must choose. */
 	anchors?: readonly string[];
+	/** A clip the edit put together out of pieces, and the piece the sync lock judges it against
+	 *  (`Project::edit_origin`). */
+	origin?: ReadonlyMap<string, string>;
 	/** The clips the edit itself put somewhere (a trimmed or a new clip): none may end up on another clip
 	 *  of its track (`Project::edit_lanes`, checked after the ripple, which may have made the room). */
 	lanes?: readonly string[];
@@ -138,7 +142,7 @@ export function runEdit<R>(
 		const left = opts.ripple && sync ? structuredClone(next) : undefined;
 		if (opts.ripple) next = rippleLanes(next, before);
 		if (sync) {
-			conformLinks(next, before, new Set(opts.anchors ?? []), new Map(), left, notes);
+			conformLinks(next, before, new Set(opts.anchors ?? []), new Map(opts.origin ?? []), left, notes);
 			checkCarriedLanes(next, before, carried);
 			const broke = firstSyncBreak(next, before);
 			if (broke) throw syncBreakError(broke);
@@ -301,6 +305,24 @@ export function cutRange(tl: Timeline, env: EditEnv, clipId: string, from: numbe
 			return env.links ? cutClipRangeLinked(t, clipId, from, to, notes) : cutClipRange(t, clipId, from, to);
 		}),
 		'Cut range'
+	);
+}
+
+/** `Project::restore_source_range`: a cut source range put back where `cutRange` took it out — one `Restore range`
+ *  revision that never ripples, the cut's two halves one clip again and its linked partners put back with it.
+ *  `trackId` is the track the cut was made on; without it a restore the choice of track would change is refused. */
+export function restoreRange(tl: Timeline, env: EditEnv, assetId: string, from: number, to: number, trackId?: string): Edited<Restored> {
+	finite('from', from);
+	finite('to', to);
+	if (env.asset && !env.asset(assetId)) throw new Error(`asset not found: ${assetId}`);
+	// The clips the edit names to the sync lock are known before it runs: the plan reads the cut the edit will find.
+	const first = planRestore(tl, assetId, from, to, env.links, env.footage, trackId);
+	return edited(
+		runEdit(tl, { ...env, ripple: false, anchors: restoreAnchors(first), origin: restoreOrigins(first) }, (t, notes) => {
+			const plan = planRestore(t, assetId, from, to, env.links, env.footage, trackId);
+			return applyRestore(t, plan, notes);
+		}),
+		'Restore range'
 	);
 }
 

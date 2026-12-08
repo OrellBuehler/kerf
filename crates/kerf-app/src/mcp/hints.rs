@@ -92,6 +92,7 @@ pub(super) const TOOLS: &[(&str, &str, Effect, ToolSet)] = &[
     ("move_clips", "Move clips", Set, Core),
     ("ripple_delete", "Ripple delete", Edit, Core),
     ("cut_clip_range", "Cut range from clip", Edit, Core),
+    ("restore_source_range", "Restore cut range", Edit, Core),
     ("roll_edit", "Roll edit", Edit, Core),
     ("slip_clip", "Slip clip", Edit, Core),
     ("slide_clip", "Slide clip", Edit, Core),

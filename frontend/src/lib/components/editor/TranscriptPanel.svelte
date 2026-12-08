@@ -1,7 +1,10 @@
 <script lang="ts">
 	// The transcript as text you edit. Click a word to move the playhead to it; drag, or Shift-click, to select a run of
 	// words (a line without word times is one piece); Delete or × cuts the selection from the timeline as one revision,
-	// and a stretch that is gone reads struck through (the cut's toast and Undo bring it back).
+	// and a stretch that is gone reads struck through; Restore (or its key) puts the selection's cut words back where they
+	// were cut, as one revision too — the cut's toast and Undo bring a cut back as well. A restore is told the track a cut
+	// made here was made on (the engine cannot always tell it, and a cut made elsewhere that it cannot tell is refused with
+	// a sentence on the button), and says so when a linked clip at the cut's edge grew by more than it had.
 	// The list is one tab stop: the arrows move through it (Shift extends), Enter moves the playhead to the selection,
 	// Escape lets go. A filter narrows the lines, speakers label and filter
 	// them, and the selection is drawn on the timeline (`ui.transcriptSpans`). Empty, it says which of five reasons
@@ -15,6 +18,10 @@
 	import IconBtn from './IconBtn.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { settings } from '#lib/settings.svelte';
+	import { contextMenu } from '#lib/context-menu.svelte';
+	import { transcriptMenu } from '#lib/transcript-menu';
+	import { sourceLimits } from '#lib/trim-tools';
+	import type { Timeline } from '#lib/types';
 	import { editor, PreviewReadOnly } from '#lib/state.svelte';
 	import { mediaStatus } from '#lib/media-status.svelte';
 	import { toast } from '#lib/notifications.svelte';
@@ -28,6 +35,7 @@
 	import { activeLineIndex, fmtClock, speakersOf, transcriptLines } from '#lib/transcript';
 	import {
 		batchReason,
+		cutTrack,
 		filterTranscript,
 		goneTokens,
 		indexClips,
@@ -36,7 +44,11 @@
 		moveSelection,
 		onTimeline,
 		planCut,
+		planRestoreWords,
 		quoted,
+		rememberCuts,
+		restoreReason,
+		revisionStamp,
 		selectedTokens,
 		tokenText,
 		wholeLine,
@@ -74,7 +86,46 @@
 	/** The selection's ends: a token on a line shown is selected when it lies between them. */
 	const selLo = $derived(sel ? Math.min(sel.anchor, sel.focus) : -1);
 	const selHi = $derived(sel ? Math.max(sel.anchor, sel.focus) : -2);
+	/** The project's current revision (`revisionStamp`: its number is reused after an undo): a cut made here is remembered
+	 *  against the revision it left (`CutMemo`). */
+	const currentRev = () => revisionStamp(editor.history);
+	/** The track a stretch was cut on, when a cut made here took it and nothing has been edited since. */
+	const trackOf = (from: number, to: number) => (assetId ? cutTrack(ui.transcriptCuts, currentRev(), assetId, from, to) : undefined);
 	const plan = $derived(picked.length ? planCut(layout, picked, gone, clipIndex) : null);
+	/** The cut words of the selection and what putting them back takes, worked out cheaply (no question to the engine). */
+	const restorable = $derived(picked.length ? planRestoreWords(layout, picked, gone, clipIndex, assetId, undefined, trackOf) : null);
+	/** The selection once it has stopped changing: the engine is asked about it only then, not at every move of a drag
+	 *  (each question is a whole edit of a copy of the cut). */
+	let settled = $state<readonly number[]>([]);
+	$effect(() => {
+		const now = picked;
+		if (now.length === 0) {
+			settled = now;
+			return;
+		}
+		const timer = setTimeout(() => (settled = now), 150);
+		return () => clearTimeout(timer);
+	});
+	const settledNow = $derived(settled.length === picked.length && settled.every((t, i) => t === picked[i]));
+	/** The restore with every op tried on a copy of the cut: `refused` is the engine's own reason, in time for the button
+	 *  to say it before it is pressed. */
+	const restoreChecked = $derived.by(() =>
+		settledNow && restorable && restorable.ops.length > 0 ? planRestoreWords(layout, picked, gone, clipIndex, assetId, restoreCheck(), trackOf) : null
+	);
+	const restoreOffer = $derived(restoreChecked ?? restorable);
+	const restoreWhy = $derived(
+		restoreOffer?.tooMany ? `One edit restores at most ${MAX_EDITS} stretches of the cut: select less` : (restoreChecked?.refused ?? null)
+	);
+	/** What the engine would refuse a struck line's ↺ with, asked when the pointer or the focus reaches it — not of every
+	 *  struck line at every change of the cut (each is a whole edit of a copy of it). */
+	let asked = $state<{ line: number; rev: string | null; why: string | null } | null>(null);
+	function askLine(line: number, [t0, t1]: [number, number]) {
+		const rev = currentRev();
+		if (asked && asked.line === line && asked.rev === rev) return;
+		const p = planRestoreWords(layout, range([t0, t1]), gone, clipIndex, assetId, restoreCheck(), trackOf);
+		asked = { line, rev, why: p.tooMany ? `One edit restores at most ${MAX_EDITS} stretches of the cut: select less` : p.refused };
+	}
+	const lineWhy = (line: number) => (asked && asked.line === line && asked.rev === currentRev() ? asked.why : null);
 	const lineGone = $derived(layout.lines.map(([a, b]) => gone.slice(a, b + 1).every(Boolean)));
 	const tabLine = $derived(
 		cursor !== null && shownSet.has(cursor) ? cursor : activeTx >= 0 && shownSet.has(activeTx) ? activeTx : (shown[0] ?? null)
@@ -97,11 +148,12 @@
 
 	const uid = $props.id();
 	const cutSelectionTip = $derived(settings.tip('Cut the selection', 'edit.delete'));
-	/** A struck line: what was cut comes back with Undo (the cut's toast has one too) — the panel has no way of its own to
-	 *  put a cut back, since a trim is not the cut undone (`.claude/docs/frontend.md`). */
+	const restoreSelectionTip = $derived(settings.tip('Restore the cut words', 'edit.restoreWords', 'One edit; the cut closes again, its linked sound with it'));
+	/** A struck line: cut from the timeline, and put back with Restore (a trim is not the cut undone) or with Undo while
+	 *  the cut is the last edit. */
 	const struckTip = $derived.by(() => {
 		const keys = settings.shortcut('edit.undo');
-		return { text: 'Not on the timeline', detail: `What was cut comes back with Undo${keys ? ` (${keys})` : ''}` };
+		return { text: 'Not on the timeline', detail: `Restore puts it back; so does Undo${keys ? ` (${keys})` : ''}, right after a cut` };
 	});
 
 	let list = $state<HTMLElement | null>(null);
@@ -180,13 +232,64 @@
 			return;
 		}
 		try {
+			const before = currentRev();
 			await editor.applyEdits(p.ops, p.label);
+			ui.transcriptCuts = rememberCuts(ui.transcriptCuts, before, currentRev(), assetId, p.cuts);
 			sel = null;
 			toast(`Cut ${plural(p.words, 'word')} from the timeline`, { action: undoAction() });
 		} catch (e) {
 			report(e instanceof PreviewReadOnly ? e : new Error(failure('Cutting the selection failed', batchReason(e))));
 		}
 	}
+
+	/** What the engine is asked about a restore: a copy of the cut as it is now, and how far each asset's footage reaches. */
+	const restoreCheck = () => ({ timeline: $state.snapshot(editor.timeline) as Timeline, footage: sourceLimits(editor.assets) });
+
+	/** Put the cut words of `tokens` back on the timeline: one revision, whatever it touches. */
+	async function restore(tokens: readonly number[]) {
+		if (holdForPreview() || editor.busy) return;
+		const p = planRestoreWords(layout, tokens, gone, clipIndex, assetId, restoreCheck(), trackOf);
+		if (p.ops.length === 0) {
+			toast.info(tokens.length ? 'None of that is cut from the timeline' : 'Select cut words to restore them', { id: 'transcript-restore', duration: 1800 });
+			return;
+		}
+		if (p.tooMany) {
+			report(
+				new Error(`Restoring the selection failed — it runs over ${p.ops.length} stretches of the cut and one edit restores at most ${MAX_EDITS}: select less`)
+			);
+			return;
+		}
+		if (p.refused) {
+			report(new Error(failure('Restoring the selection failed', p.refused)));
+			return;
+		}
+		try {
+			const before = currentRev();
+			const results = await editor.applyEdits(p.ops, p.label);
+			ui.transcriptCuts = rememberCuts(ui.transcriptCuts, before, currentRev(), assetId, []);
+			sel = null;
+			// A linked clip that was shorter than the clip at the cut's edge grew by as much as the clip did: the
+			// engine cannot know how much it had, so it says so, once.
+			const grown = results.some((r) => ((r as { edge_partners?: unknown[] } | null)?.edge_partners?.length ?? 0) > 0);
+			toast(
+				grown
+					? `Restored ${plural(p.words, 'word')} to the timeline — a linked clip at the cut's edge grew by the same amount, which may be more than it had`
+					: `Restored ${plural(p.words, 'word')} to the timeline`,
+				{ action: undoAction() }
+			);
+		} catch (e) {
+			report(e instanceof PreviewReadOnly ? e : new Error(failure('Restoring the selection failed', restoreReason(e))));
+		}
+	}
+
+	// The key reaches the panel from the timeline too, where the selection is drawn (`edit.restoreWords`).
+	$effect(() => {
+		const mine = () => void restore(picked);
+		ui.restoreTranscriptWords = mine;
+		return () => {
+			if (ui.restoreTranscriptWords === mine) ui.restoreTranscriptWords = null;
+		};
+	});
 
 	// ---- the keyboard ------------------------------------------------------------------------------------------
 
@@ -211,6 +314,9 @@
 				break;
 			case 'cut':
 				if (!e.repeat) void cut(picked);
+				break;
+			case 'restore':
+				if (!e.repeat) void restore(picked);
 				break;
 			case 'copy': {
 				// With nothing selected there is nothing to copy — and the key is still the list's, not the timeline's.
@@ -308,6 +414,49 @@
 		});
 	}
 
+	/** The menu of the selection: a right-click inside it keeps it, one outside takes the word (or the line's time) under
+	 *  the pointer first, as a click would. */
+	function onContextMenu(e: MouseEvent) {
+		if (!(e.target instanceof Element) || e.target.closest('button')) return;
+		const hit = hitOf(e.target);
+		if (!hit) return;
+		let tokens: readonly number[] = picked;
+		const line = 'tok' in hit ? layout.tokens[hit.tok].line : hit.line;
+		if ('tok' in hit ? !picked.includes(hit.tok) : !picked.some((t) => layout.tokens[t].line === line)) {
+			const next = 'tok' in hit ? { anchor: hit.tok, focus: hit.tok } : wholeLine(layout, line);
+			sel = next;
+			tokens = selectedTokens(next, layout, shownSet);
+		}
+		cursor = line;
+		const cutPlan = planCut(layout, tokens, gone, clipIndex);
+		const put = planRestoreWords(layout, tokens, gone, clipIndex, assetId, restoreCheck(), trackOf);
+		const cutRefused = cutPlan.locked.length
+			? `${cutPlan.locked.join(', ')} ${cutPlan.locked.length === 1 ? 'is' : 'are'} locked`
+			: cutPlan.tooMany
+				? `One edit cuts at most ${MAX_EDITS} pieces: select less`
+				: null;
+		const restoreRefused = put.tooMany ? `One edit restores at most ${MAX_EDITS} stretches of the cut: select less` : put.refused;
+		contextMenu.show(
+			e,
+			transcriptMenu(
+				{
+					cutWords: cutPlan.ops.length > 0 ? cutPlan.words : 0,
+					cutRefused,
+					restoreWords: put.ops.length > 0 ? put.words : 0,
+					restoreRefused,
+					copyable: tokenText(layout, tokens) !== '',
+					key: (id) => settings.shortcut(id as Parameters<typeof settings.shortcut>[0]),
+					previewing: editor.previewingStaged
+				},
+				{
+					cut: () => void cut(tokens),
+					restore: () => void restore(tokens),
+					copy: () => copyText(tokenText(layout, tokens), 'Transcript text')
+				}
+			)
+		);
+	}
+
 	function onDoubleClick(e: MouseEvent) {
 		const hit = hitAt(e.clientX, e.clientY);
 		if (!hit) return;
@@ -330,7 +479,8 @@
 		if (!picked.length) return '';
 		const words = picked.reduce((n, t) => n + layout.tokens[t].to - layout.tokens[t].from, 0);
 		if (!plan || plan.words === 0) return `${plural(words, 'word')}, cut`;
-		return `${plural(plan.words, 'word')} · ${plan.seconds.toFixed(1)} s`;
+		const back = restorable && restorable.words > 0 ? ` · ${restorable.words} cut` : '';
+		return `${plural(plan.words, 'word')} · ${plan.seconds.toFixed(1)} s${back}`;
 	});
 
 	/** What the empty transcript panel should say and offer. An empty transcript
@@ -495,6 +645,7 @@
 				onkeydown={onListKey}
 				onpointerdown={onPointerDown}
 				ondblclick={onDoubleClick}
+				oncontextmenu={onContextMenu}
 				onfocusin={onFocusIn}
 			>
 				{#each shown as i, k (i)}
@@ -503,6 +654,7 @@
 					{@const struck = lineGone[i]}
 					{@const lit = filter?.words.get(i)}
 					{@const inSel = sel !== null && t0 <= selHi && t1 >= selLo}
+					{@const why = struck ? (inSel ? restoreWhy : lineWhy(i)) : null}
 					{#if speakers.length > 1 && l.speaker && (k === 0 || txLines[shown[k - 1]].speaker !== l.speaker)}
 						<div class="speaker" role="presentation">{l.speaker}</div>
 					{/if}
@@ -545,6 +697,20 @@
 								onclick={() => void cut(inSel ? picked : range([t0, t1]))}
 								style="margin:-4px 0"><Icon n="x" s={12} /></IconBtn
 							>
+						{:else}
+							<IconBtn
+								size={24}
+								class="act"
+								data-tone="quiet"
+								tabindex={-1}
+								pending={editor.busy || why !== null}
+								title={why ? { text: 'Cannot restore these words', detail: why } : inSel ? restoreSelectionTip : 'Restore this line'}
+								onmousedown={keepFocusInList}
+								onpointerenter={() => void (inSel || askLine(i, layout.lines[i]))}
+								onfocus={() => void (inSel || askLine(i, layout.lines[i]))}
+								onclick={() => void restore(inSel ? picked : range([t0, t1]))}
+								style="margin:-4px 0"><Icon n="rotate-ccw" s={12} /></IconBtn
+							>
 						{/if}
 					</div>
 				{/each}
@@ -563,6 +729,16 @@
 						title={settings.tip('Cut the selection from the timeline', 'edit.delete', 'One edit, however many clips it runs over')}
 						onmousedown={keepFocusInList}
 						onclick={(e: MouseEvent) => void cut(picked).then(() => backToList(e))}>Cut</Btn
+					>
+				{/if}
+				{#if restoreOffer && restoreOffer.ops.length > 0}
+					<Btn
+						size="sm"
+						icon="rotate-ccw"
+						pending={editor.busy || restoreWhy !== null}
+						title={restoreWhy ? { text: 'Cannot restore these words', detail: restoreWhy } : restoreSelectionTip}
+						onmousedown={keepFocusInList}
+						onclick={(e: MouseEvent) => void restore(picked).then(() => backToList(e))}>Restore</Btn
 					>
 				{/if}
 				<IconBtn

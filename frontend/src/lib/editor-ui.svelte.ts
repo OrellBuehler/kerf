@@ -36,6 +36,7 @@ import type {
 	TranscriptionStatus
 } from './types';
 import { activeRun, counterKind, failureNotice, importJobs, kindInfo, kindOfStage, missingSteps, stepCounter, stepWords, type ActiveRun, type StepCounter } from './analysis-steps';
+import type { CutMemo } from './transcript-select';
 import { mediaStatus } from './media-status.svelte';
 import { DEFAULT_SORT, NO_FILTER, binView, filterActive, type BinFilter, type BinSort } from './bin-view';
 import { filterByTags } from './tag-ui';
@@ -292,6 +293,13 @@ class EditorUi {
 	 *  timeline seconds. `cut` is that the selection is about to be (or has been) removed there; a span with `cut: false`
 	 *  is another place the same footage plays. Published by the transcript panel; the timeline only draws it. */
 	transcriptSpans = $state<readonly TranscriptSpan[]>([]);
+	/** Put the transcript's selected words back (`edit.restoreWords`): set while the Transcript panel is mounted, so the
+	 *  key reaches it from the timeline too, where the selection is drawn; `null` without the panel. */
+	restoreTranscriptWords: (() => void) | null = null;
+	/** The cuts the Transcript panel made, with the track of the clip each named: a restore needs the track the cut was made
+	 *  on, which the cut no longer shows (`CutMemo`). Valid only against the revision a cut left, so an edit from anywhere
+	 *  else ends it. */
+	transcriptCuts = $state<readonly CutMemo[]>([]);
 	/** A clip the keyboard has moved the selection to: the timeline scrolls it into view (and moves its own focus
 	 *  along when it holds it). **One shot**: the timeline that handles it clears it, and one nobody handled (the
 	 *  timeline is closed, or in another window) lapses after `REVEAL_MS` — a request that stayed would be replayed by

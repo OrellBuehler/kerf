@@ -3290,6 +3290,19 @@ export async function cutClipRange(clipId: string, from: number, to: number, lin
 	return invoke<Timeline>('cut_clip_range', { clipId, from, to, link });
 }
 
+/** Put a source-time range back where `cutClipRange` took it out — its inverse: the cut's two halves are one clip
+ * again, the clips after it move later and the linked clips (a picture's detached sound) come back with it unless
+ * `link` is `false`. `trackId` is the track the cut was made on; without it a restore the choice of track would
+ * change is refused. Rejects, changing nothing, with what stops it being put back exactly (`planRestore` says
+ * the same before asking). */
+export async function restoreSourceRange(assetId: string, from: number, to: number, link?: boolean, trackId?: string): Promise<Timeline> {
+	if (!inTauri()) {
+		devRun((tl) => ops.restoreRange(tl, devEnv(false, link), assetId, from, to, trackId));
+		return snapshot();
+	}
+	return invoke<Timeline>('restore_source_range', { assetId, from, to, trackId, link });
+}
+
 // ---- edit modes: roll, slip, slide, split-and-remove ----------------------
 // The harness runs the faithful mirror in `edit-modes.ts`; the desktop app asks the
 // backend, which clamps to each clip's footage and its neighbours (and says so by
@@ -3477,6 +3490,7 @@ const harnessTable = () =>
 		moveClips,
 		rippleDelete,
 		cutClipRange,
+		restoreSourceRange,
 		rollEdit,
 		slipClip,
 		slideClip,

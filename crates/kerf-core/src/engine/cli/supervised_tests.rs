@@ -120,10 +120,38 @@ fn a_child_that_has_exited_is_reaped_at_once() {
 
 // ---- discard_partial -----------------------------------------------------------
 
-fn scratch(tag: &str) -> PathBuf {
+struct Scratch {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn scratch(tag: &str) -> Scratch {
     let dir = std::env::temp_dir().join(format!("kerf-discard-{}-{tag}", std::process::id()));
+    // A run that was killed leaves its directory, and a reused process id would find the file it left.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir.join("out.mp4")
+    let path = dir.join("out.mp4");
+    Scratch { dir, path }
 }
 
 #[test]

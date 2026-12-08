@@ -8,6 +8,12 @@ import {
 	listIntent,
 	moveSelection,
 	planCut,
+	planRestoreWords,
+	cutTrack,
+	rememberCuts,
+	restoreReason,
+	revisionStamp,
+	LIVE_RESTORE_CHECKS,
 	onTimeline,
 	quoted,
 	selectedTokens,
@@ -16,7 +22,7 @@ import {
 	type TxCursor,
 	type TxIntent
 } from './transcript-select';
-import { cutRange } from './link-ops';
+import { cutRange, restoreRange } from './link-ops';
 import { clipShowing, srcToTimeline } from './transcript';
 import type { Clip, EditOp, Timeline, Track, TranscriptSegment } from './types';
 
@@ -116,6 +122,12 @@ describe('listIntent', () => {
 		expect(listIntent(key('Delete'), null)).toBeNull();
 		expect(listIntent(key('a', { ctrlKey: true }), 'edit.selectAll')).toEqual({ kind: 'all' });
 		expect(listIntent(key('c', { ctrlKey: true }), 'edit.copy')).toEqual({ kind: 'copy' });
+	});
+
+	test('restore is whatever key the restore action is bound to', () => {
+		expect(listIntent(key('Backspace', { ctrlKey: true, shiftKey: true }), 'edit.restoreWords')).toEqual({ kind: 'restore' });
+		expect(listIntent(key('r'), 'edit.restoreWords')).toEqual({ kind: 'restore' });
+		expect(listIntent(key('Backspace', { ctrlKey: true, shiftKey: true }), null)).toBeNull();
 	});
 
 	test('the rest is the page’s: Space still plays', () => {
@@ -371,6 +383,217 @@ describe('planCut', () => {
 		const p = planCut(big, big.tokens.map((_, i) => i), goneTokens(big, idx), idx);
 		expect(p.ops).toHaveLength(MAX_EDITS + 1);
 		expect(p.tooMany).toBe(true);
+	});
+});
+
+describe('planRestoreWords', () => {
+	const FOOTAGE = new Map([
+		['a', 60],
+		['b', 60]
+	]);
+	const tl = (tracks: Track[]) => ({ tracks }) as unknown as Timeline;
+	/** The linked pair with `spans` of the interview cut out of it — the cut the transcript panel makes — and what the panel then asks. */
+	function afterCuts(spans: [number, number][]) {
+		let t = tl(linked());
+		for (const [from, to] of spans) {
+			const holder = t.tracks[0].clips.find((c) => c.asset_id === 'a' && c.source_in <= from && to <= c.source_out)!;
+			t = cutRange(t, { ripple: false, links: true, footage: FOOTAGE, hasAudio: () => true }, holder.id, from, to).timeline;
+		}
+		return t;
+	}
+	/** What the panel asks, the cut having been made on V1 (the panel's memory of it) unless `named` is `false`. */
+	const restoreOf = (picked: number[], t: Timeline, check = true, named = true) => {
+		const idx = indexClips('a', t.tracks);
+		return planRestoreWords(
+			layout,
+			picked,
+			goneTokens(layout, idx),
+			idx,
+			'a',
+			check ? { timeline: t, footage: FOOTAGE } : undefined,
+			named ? () => 'v1' : undefined
+		);
+	};
+
+	test('the words of a cut are one op for the stretch they took, and putting it back is the timeline before the cut', () => {
+		const before = tl(linked());
+		const t = afterCuts([[0.7, 1.9]]);
+		const p = restoreOf([1, 2], t);
+		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1' } }]);
+		expect(p.words).toBe(2);
+		expect(p.seconds).toBeCloseTo(1.2, 9);
+		expect(p.label).toBe('Restore “there, friend.”');
+		expect(p.refused).toBeNull();
+		expect(p.checked).toBe(true);
+		expect(p.tooMany).toBe(false);
+		const back = restoreRange(t, { ripple: false, links: true, footage: FOOTAGE, hasAudio: () => true }, 'a', 0.7, 1.9, 'v1').timeline;
+		expect(back.tracks.map((x) => x.clips.map((c) => [c.timeline_start, c.source_in, c.source_out]))).toEqual(
+			before.tracks.map((x) => x.clips.map((c) => [c.timeline_start, c.source_in, c.source_out]))
+		);
+	});
+
+	test('only the cut words of a selection count: the ones still on the timeline are not put back twice', () => {
+		const t = afterCuts([[0.7, 1.9]]);
+		const p = restoreOf([0, 1, 2, 3], t);
+		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1' } }]);
+		expect(p.words).toBe(2);
+		expect(p.refused).toBeNull();
+		const none = restoreOf([0, 3], t);
+		expect(none.ops).toEqual([]);
+		expect(none.words).toBe(0);
+		expect(none.label).toBe('Restore from the transcript');
+	});
+
+	test('the pauses a cut left either side stay: two cuts with a word between them are two stretches, earliest first', () => {
+		const t = afterCuts([
+			[1.2, 1.9],
+			[0.2, 0.6]
+		]);
+		const p = restoreOf([0, 1, 2], t);
+		expect(p.ops.map((o) => [o.args!.from, o.args!.to])).toEqual([
+			[0.2, 0.6],
+			[1.2, 1.9]
+		]);
+		expect(p.refused).toBeNull();
+		expect(p.words).toBe(2);
+	});
+
+	test('a word in the middle of a cut has nothing beside it, and the reason says where to start', () => {
+		const t = afterCuts([[0.2, 1.9]]);
+		const p = restoreOf([1], t);
+		expect(p.ops).toHaveLength(1);
+		expect(p.refused).toBe('Restore from the first or the last cut word: a word in the middle of a cut has nothing beside it to come back to');
+		expect(restoreOf([0, 1], t).refused).toBeNull();
+		expect(restoreOf([1, 2], t).refused).toBeNull();
+	});
+
+	test('a cut the panel did not make that works as one made on a track and not on another says so and to undo it instead', () => {
+		const t = afterCuts([[0.7, 1.9]]);
+		const p = restoreOf([1, 2], t, true, false);
+		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9 } }]);
+		expect(p.refused).toMatch(
+			/^Cannot tell which track this cut was made on: put back as one made on V1 it works, as one made on A1 it does not \(the clip linked to this one would run into another clip on V1 at [0-9:.]+ that is not linked to it — move that clip first\); undo the cut instead$/
+		);
+	});
+
+	test('two tracks that both work and end up differently are asked about by name', () => {
+		const asked =
+			'op 0 (restore_source_range): invalid argument: the cut could have been made on V1 or A1, and the clips after it that are not linked to it end up in different places depending on which: say which track it was made on, or undo the cut instead';
+		expect(restoreReason(new Error(asked))).toBe(
+			'Cannot tell which track this cut was made on (V1 or A1), and where the clips after it end up depends on it: undo the cut instead'
+		);
+		// A reason that is not about the track is left as the engine says it.
+		expect(restoreReason(new Error('op 0 (restore_source_range): invalid argument: track V1 is locked'))).toBe('Track V1 is locked');
+	});
+
+	test('what the engine refuses is the reason: a locked track names itself', () => {
+		const t = afterCuts([[0.7, 1.9]]);
+		t.tracks[0].locked = true;
+		expect(restoreOf([1, 2], t).refused).toBe('Track V1 is locked');
+		const sound = afterCuts([[0.7, 1.9]]);
+		sound.tracks[1].locked = true;
+		expect(restoreOf([1, 2], sound).refused).toBe('A linked clip is on locked track A1 — unlock it first');
+	});
+
+	test('without a timeline to try them on nothing is asked, and as many ops as are asked about are the limit', () => {
+		const t = afterCuts([[0.7, 1.9]]);
+		const p = restoreOf([1, 2], t, false);
+		expect(p.checked).toBe(false);
+		expect(p.refused).toBeNull();
+		expect(p.ops).toHaveLength(1);
+		expect(LIVE_RESTORE_CHECKS).toBeLessThan(MAX_EDITS);
+	});
+
+	test('more stretches than one revision runs is said up front, and no footage on the timeline is a reason of its own', () => {
+		const words = Array.from({ length: MAX_EDITS * 2 + 2 }, (_, i) => w('w', i, i + 0.5));
+		const many = layoutTranscript([{ start: 0, end: words.length, text: 'w', words }]);
+		const shown = [track('v1', [clip({ id: 'v', source_in: -1, source_out: -0.5 })])];
+		const idx = indexClips('a', shown);
+		const everyOther = many.tokens.map((_, i) => i).filter((i) => i % 2 === 0);
+		const p = planRestoreWords(many, everyOther, goneTokens(many, idx), idx, 'a');
+		expect(p.ops).toHaveLength(MAX_EDITS + 1);
+		expect(p.tooMany).toBe(true);
+		expect(restoreReason(new Error('op 0 (restore_source_range): invalid argument: no clip of that footage is on the timeline, so there is nothing to put the range back next to'))).toBe(
+			'None of this footage is on the timeline, so there is nothing to put the words back next to'
+		);
+	});
+});
+
+describe('the track a cut was made on', () => {
+	const cuts = [{ from: 0.7, to: 1.9, track_id: 'v1' }];
+
+	test('the cut plan says the track of the clip each op names, in the ops order', () => {
+		const tracks = linked();
+		const p = cutOf([1, 2], tracks);
+		expect(p.ops).toHaveLength(1);
+		expect(p.cuts).toEqual([{ from: 0.7, to: 1.9, track_id: 'v1' }]);
+		const both = cutOf([0, 1, 2, 4], tracks);
+		expect(both.cuts.map((c) => [c.from, c.to])).toEqual(both.ops.map((o) => [o.args!.from as number, o.args!.to as number]));
+	});
+
+	/** The history list as the engine reports it: revisions 1..n, the one at `head` current, `at` the time each was recorded. */
+	const history = (head: number, at: Record<number, string>) =>
+		Object.keys(at)
+			.map(Number)
+			.sort((a, b) => a - b)
+			.map((seq) => ({ seq, created_at: at[seq], current: seq === head }));
+
+	test('it is known while the revision the cut left is the current one, for the footage it took and a part of it', () => {
+		const memos = rememberCuts([], '4@t4', '5@t5', 'a', cuts);
+		expect(memos).toEqual([{ asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1', rev: '5@t5' }]);
+		expect(cutTrack(memos, '5@t5', 'a', 0.7, 1.9)).toBe('v1');
+		expect(cutTrack(memos, '5@t5', 'a', 0.7, 1.2)).toBe('v1');
+		expect(cutTrack(memos, '5@t5', 'a', 1.9, 2.5)).toBeUndefined();
+		expect(cutTrack(memos, '5@t5', 'b', 0.7, 1.9)).toBeUndefined();
+	});
+
+	test('an edit that was not the panel own — or an undo — ends it, and a redo gives it back', () => {
+		const memos = rememberCuts([], '4@t4', '5@t5', 'a', cuts);
+		expect(cutTrack(memos, '6@t6', 'a', 0.7, 1.9)).toBeUndefined();
+		expect(cutTrack(memos, '4@t4', 'a', 0.7, 1.9)).toBeUndefined();
+		expect(cutTrack(memos, '5@t5', 'a', 0.7, 1.9)).toBe('v1');
+		expect(cutTrack(memos, null, 'a', 0.7, 1.9)).toBeUndefined();
+	});
+
+	test('a revision number the engine reuses after an undo is not the revision the cut left', () => {
+		// The cut is revision 2. Undo goes to 1; an unrelated edit then records revision 2 again — the same number, a later time.
+		const cutRev = revisionStamp(history(2, { 1: 't1', 2: 't2' }));
+		const memos = rememberCuts([], revisionStamp(history(1, { 1: 't1' })), cutRev, 'a', cuts);
+		expect(cutTrack(memos, cutRev, 'a', 0.7, 1.9)).toBe('v1');
+		const undone = revisionStamp(history(1, { 1: 't1', 2: 't2' }));
+		expect(cutTrack(memos, undone, 'a', 0.7, 1.9)).toBeUndefined();
+		const unrelated = revisionStamp(history(2, { 1: 't1', 2: 't3' }));
+		expect(unrelated).not.toBe(cutRev);
+		expect(cutTrack(memos, unrelated, 'a', 0.7, 1.9)).toBeUndefined();
+		// And a redo, which brings the very revision back, brings the memo with it.
+		expect(cutTrack(memos, revisionStamp(history(2, { 1: 't1', 2: 't2' })), 'a', 0.7, 1.9)).toBe('v1');
+		// The panel's own next edit after the unrelated one starts from nothing it can trust.
+		const next = rememberCuts(memos, unrelated, revisionStamp(history(3, { 1: 't1', 2: 't3', 3: 't4' })), 'a', []);
+		expect(next).toEqual([]);
+	});
+
+	test('no current revision is no stamp', () => {
+		expect(revisionStamp([])).toBeNull();
+		expect(revisionStamp([{ seq: 1, created_at: 't1', current: false }])).toBeNull();
+	});
+
+	test('the panel own next edit keeps what is still true, drops what an outside edit made stale, and a re-cut replaces', () => {
+		const first = rememberCuts([], '1@t1', '2@t2', 'a', cuts);
+		const second = rememberCuts(first, '2@t2', '3@t3', 'a', [{ from: 5, to: 6, track_id: 'a1' }]);
+		expect(second.map((m) => [m.from, m.track_id, m.rev])).toEqual([
+			[0.7, 'v1', '3@t3'],
+			[5, 'a1', '3@t3']
+		]);
+		// Somebody edited between (the project went 3 → 4 outside the panel): the older memos are not carried on.
+		const third = rememberCuts(second, '4@t4', '5@t5', 'a', [{ from: 8, to: 9, track_id: 'v1' }]);
+		expect(third.map((m) => [m.from, m.rev])).toEqual([[8, '5@t5']]);
+		// A new cut over footage an older memo covers replaces it.
+		const again = rememberCuts(second, '3@t3', '4@t4', 'a', [{ from: 0.8, to: 1.0, track_id: 'a1' }]);
+		expect(again.map((m) => [m.from, m.track_id])).toEqual([
+			[5, 'a1'],
+			[0.8, 'a1']
+		]);
+		expect(rememberCuts(second, '3@t3', null, 'a', [])).toEqual([]);
 	});
 });
 

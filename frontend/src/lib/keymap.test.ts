@@ -374,6 +374,9 @@ const ADDED_MOD_SHIFT: Record<string, string> = {
 	d: 'edit.reattachAudio',
 	l: 'edit.unlink',
 	k: 'edit.splitAll',
+	// Restore the transcript's cut words: Backspace is Delete's key, with ⌘ / Ctrl and Shift for its way back. Not Alt: Ctrl+Alt+Backspace
+	// ends the X session on some Linux desktops, and Ctrl+Alt is AltGr on a Windows keyboard that has one.
+	backspace: 'edit.restoreWords',
 	arrowleft: 'select.extendPrev',
 	arrowright: 'select.extendNext',
 	arrowup: 'select.extendAbove',
@@ -1061,6 +1064,7 @@ describe('keys that act once per press', () => {
 			'edit.extract',
 			'edit.delete',
 			'edit.rippleDelete',
+			'edit.restoreWords',
 			'edit.trimStart',
 			'edit.trimEnd',
 			'edit.rippleTrimStart',

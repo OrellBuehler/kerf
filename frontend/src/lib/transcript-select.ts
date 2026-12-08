@@ -5,10 +5,13 @@
 
 import { MAX_EDITS } from './batch-edits';
 import type { TranscriptSpan } from './editor-ui.svelte';
+import type { SourceLimits } from './edit-modes';
+import { tidyReason } from './failure-copy';
+import { restoreRange } from './link-ops';
 import { clipShowing, SHOWN_EPS, srcToTimeline } from './transcript';
 import { matches, terms, wordsOf } from './transcript-search';
 import { clipDuration } from './types';
-import type { Clip, EditOp, Track, TranscriptSegment, Word } from './types';
+import type { Clip, EditOp, Revision, Timeline, Track, TranscriptSegment, Word } from './types';
 
 /** Narrower than this a stretch of footage is nothing to cut or put back (the engine refuses under 1e-9). */
 const EPS = 1e-6;
@@ -89,6 +92,7 @@ export type TxIntent =
 	| { kind: 'move'; move: 'up' | 'down' | 'left' | 'right'; extend: boolean }
 	| { kind: 'all' }
 	| { kind: 'cut' }
+	| { kind: 'restore' }
 	| { kind: 'copy' }
 	| { kind: 'seek' }
 	| { kind: 'clear' };
@@ -109,6 +113,7 @@ const ARROWS: Record<string, 'up' | 'down' | 'left' | 'right'> = { ArrowUp: 'up'
 export function listIntent(e: KeyLike, action: string | null): TxIntent | null {
 	if (e.key === 'Escape' || action === 'edit.clearSelection') return { kind: 'clear' };
 	if (action === 'edit.delete' || action === 'edit.rippleDelete') return { kind: 'cut' };
+	if (action === 'edit.restoreWords') return { kind: 'restore' };
 	if (action === 'edit.selectAll') return { kind: 'all' };
 	if (action === 'edit.copy') return { kind: 'copy' };
 	const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
@@ -289,9 +294,8 @@ function clipsOver(clips: TxClips, a: number, b: number): Placed[] {
 	return out.sort((p, q) => p.order - q.order || p.clip.timeline_start - q.clip.timeline_start);
 }
 
-/** Whether each token is gone from the timeline: no clip of the asset shows more than `SHOWN_EPS` of it (the rule a
- *  line is struck through by, `clipShowing` — float noise at a cut is not footage). */
-export function goneTokens(layout: TxLayout, clips: TxClips): boolean[] {
+/** The stretches of the asset's footage that some clip shows, ordered and apart (overlapping windows count once). */
+function shownUnion(clips: TxClips): [number, number][] {
 	const spans = clips.placed.map((p): [number, number] => [p.w0, p.w1]).sort((a, b) => a[0] - b[0]);
 	const union: [number, number][] = [];
 	for (const [a, b] of spans) {
@@ -299,6 +303,13 @@ export function goneTokens(layout: TxLayout, clips: TxClips): boolean[] {
 		if (tail && a <= tail[1]) tail[1] = Math.max(tail[1], b);
 		else union.push([a, b]);
 	}
+	return union;
+}
+
+/** Whether each token is gone from the timeline: no clip of the asset shows more than `SHOWN_EPS` of it (the rule a
+ *  line is struck through by, `clipShowing` — float noise at a cut is not footage). */
+export function goneTokens(layout: TxLayout, clips: TxClips): boolean[] {
+	const union = shownUnion(clips);
 	return layout.tokens.map(({ start, end }) => {
 		// The stretches that end after the token starts and start before it ends: a sliver of one is not enough.
 		for (let i = upperBound(union, start, (s) => s[1]); i < union.length && union[i][0] <= end; i++) {
@@ -359,6 +370,9 @@ export interface CutPlan {
 	label: string;
 	/** More ops than one revision runs (`MAX_EDITS`). */
 	tooMany: boolean;
+	/** The footage each op cuts and the track of the clip it names, in the ops' order: what a restore needs to know
+	 *  to put a cut back on the track it was made on (`CutMemo`). */
+	cuts: { from: number; to: number; track_id: string }[];
 }
 
 /** `[lo, hi]` less the stretches of `taken` (ordered, apart), looking only at those it overlaps. */
@@ -462,13 +476,175 @@ export function planCut(layout: TxLayout, selected: readonly number[], gone: rea
 		seconds,
 		locked: [...new Set(targets.filter((t) => t.p.track.locked).map((t) => t.p.track.name))],
 		label: text ? `Cut ${quoted(text)}` : 'Cut from the transcript',
-		tooMany: targets.length > MAX_EDITS
+		tooMany: targets.length > MAX_EDITS,
+		cuts: targets.map(({ p, from, to }) => ({ from, to, track_id: p.track.id }))
 	};
 }
 
 function spanOf(c: Clip, from: number, to: number): { s: number; e: number } {
 	const [s, e] = stretch(c, from, to);
 	return { s, e };
+}
+
+// ---- restoring a selection --------------------------------------------------------------------------------------
+
+/** More restores than this are not asked about live: each is a whole edit of a copy of the cut, so what the panel
+ *  works out on every settled selection stays small, and a bigger one is checked by the edit itself. */
+export const LIVE_RESTORE_CHECKS = 24;
+
+export interface RestoreWordsPlan {
+	/** `restore_source_range` ops, one per stretch of the selection's footage that is missing from the timeline,
+	 *  earliest first: each comes back next to footage that is still there. */
+	ops: EditOp[];
+	/** Words of the selection that are cut from the timeline. */
+	words: number;
+	/** Timeline seconds they play for once back. */
+	seconds: number;
+	/** The revision's name. */
+	label: string;
+	/** Why it cannot be done as it stands, in a sentence — what the engine says when it refuses, for as many ops as
+	 *  `LIVE_RESTORE_CHECKS` allows asking about, in order — else `null`. */
+	refused: string | null;
+	/** More ops than one revision runs (`MAX_EDITS`). */
+	tooMany: boolean;
+	/** Whether the engine was asked (every op was tried on a copy of the cut). */
+	checked: boolean;
+}
+
+/** A revision's identity: its `seq` alone is not one — an undo and then an edit records the next revision under the same
+ *  number (the engine deletes what lies after the head and assigns head + 1) — so the time it was recorded at goes with it,
+ *  which the revision that comes after an undo never shares. `null` without a current revision. */
+export function revisionStamp(history: readonly Pick<Revision, 'seq' | 'created_at' | 'current'>[]): string | null {
+	const head = history.find((r) => r.current);
+	return head ? `${head.seq}@${head.created_at}` : null;
+}
+
+/** A cut the panel made: the footage it took, the track of the clip it named, and the revision it left behind
+ *  (`revisionStamp`). A restore is told the track only while that revision is still the project's current one: any edit
+ *  since — the user's own on the timeline, an agent's, one made after an undo — and what the memo says about the cut may
+ *  no longer be true. An undo ends it too, and a redo gives it back: the revision it stamps is current again. */
+export interface CutMemo {
+	asset_id: string;
+	from: number;
+	to: number;
+	track_id: string;
+	rev: string;
+}
+
+/** The memos still true after the panel's own edit took the project from the revision `before` to `after`, and `added`
+ *  (cuts it just made, on `assetId`): memos from before an edit that was not the panel's are dropped, the rest are
+ *  stamped with the new revision, and a memo the new cuts overlap is replaced by them. */
+export function rememberCuts(
+	memos: readonly CutMemo[],
+	before: string | null,
+	after: string | null,
+	assetId: string | null,
+	added: readonly { from: number; to: number; track_id: string }[]
+): CutMemo[] {
+	if (after === null) return [];
+	const kept = memos
+		.filter((m) => m.rev === before)
+		.filter((m) => !added.some((c) => m.asset_id === assetId && c.from < m.to - EPS && m.from < c.to - EPS))
+		.map((m) => ({ ...m, rev: after }));
+	return assetId ? [...kept, ...added.map((c) => ({ ...c, asset_id: assetId, rev: after }))] : kept;
+}
+
+/** The track the cut that took `[from, to]` of `assetId` was made on, when the panel made it and nothing has been edited
+ *  since (`current` is the project's current revision, `revisionStamp`). */
+export function cutTrack(memos: readonly CutMemo[], current: string | null, assetId: string, from: number, to: number): string | undefined {
+	if (current === null) return undefined;
+	return memos.find((m) => m.rev === current && m.asset_id === assetId && m.from < to - EPS && from < m.to - EPS)?.track_id;
+}
+
+/** What a refusal of `restore_source_range` says to someone who selected words. */
+export function restoreReason(error: unknown): string {
+	const text = tidyReason(batchReason(error));
+	const which = /^The cut could have been made on (.+?), and the clips after it/.exec(text);
+	if (which)
+		return `Cannot tell which track this cut was made on (${which[1]}), and where the clips after it end up depends on it: undo the cut instead`;
+	// It works as a cut made on one track and not on another, and the panel has no way to say which it was.
+	const only = /^If the cut was made on (.+?): (.+) \(made on (.+?) it would be put back: name the track it was made on, or undo the cut instead\)$/s.exec(text);
+	if (only)
+		return `Cannot tell which track this cut was made on: put back as one made on ${only[3]} it works, as one made on ${only[1]} it does not (${only[2]}); undo the cut instead`;
+	if (text.startsWith('No clip ends where that range starts'))
+		return 'Restore from the first or the last cut word: a word in the middle of a cut has nothing beside it to come back to';
+	if (text.startsWith('No clip of that footage is on the timeline'))
+		return 'None of this footage is on the timeline, so there is nothing to put the words back next to';
+	return text;
+}
+
+/**
+ * The words of `selected` that are cut from the timeline, as one revision of restores (`restore_source_range`, the
+ * inverse of the cut): each run of cut words is a span of the asset's footage, from its first word's start to its last
+ * word's end, less what some clip still shows — the pauses a cut left either side stay where they are. Each stretch that
+ * is missing comes back next to the footage beside it, so a stretch in the middle of a cut, with nothing beside it, is
+ * refused. With `timeline`, every op is tried on a copy of it, in order, as the engine will run them, and the first
+ * refusal is `refused`; without, nothing is asked and `refused` is `null`. `trackOf` says the track a stretch was cut on
+ * when it is known (`cutTrack`); a restore the choice of track would change is refused without it.
+ */
+export function planRestoreWords(
+	layout: TxLayout,
+	selected: readonly number[],
+	gone: readonly boolean[],
+	clips: TxClips,
+	assetId: string | null,
+	check?: { timeline: Timeline; footage: SourceLimits },
+	trackOf?: (from: number, to: number) => string | undefined
+): RestoreWordsPlan {
+	const runs: [number, number][] = [];
+	for (const t of selected) {
+		if (!gone[t]) continue;
+		const tail = runs[runs.length - 1];
+		if (tail && t === tail[1] + 1) tail[1] = t;
+		else runs.push([t, t]);
+	}
+	const union = shownUnion(clips);
+	const stretches: [number, number][] = [];
+	let words = 0;
+	for (const [r0, r1] of runs) {
+		let a = Infinity;
+		let b = -Infinity;
+		for (let t = r0; t <= r1; t++) {
+			a = Math.min(a, layout.tokens[t].start);
+			b = Math.max(b, layout.tokens[t].end);
+			words += layout.tokens[t].to - layout.tokens[t].from;
+		}
+		if (b - a > EPS) stretches.push(...subtract(a, b, union));
+	}
+	stretches.sort((p, q) => p[0] - q[0]);
+	const ops: EditOp[] = assetId
+		? stretches.map(([from, to]) => {
+				const track_id = trackOf?.(from, to);
+				return { tool: 'restore_source_range', args: { asset_id: assetId, from, to, ...(track_id ? { track_id } : {}) } };
+			})
+		: [];
+	const text = tokenText(
+		layout,
+		runs.flatMap(([r0, r1]) => Array.from({ length: r1 - r0 + 1 }, (_, i) => r0 + i))
+	);
+	const plan: RestoreWordsPlan = {
+		ops,
+		words,
+		seconds: stretches.reduce((n, [a, b]) => n + (b - a), 0),
+		label: text ? `Restore ${quoted(text)}` : 'Restore from the transcript',
+		refused: null,
+		tooMany: ops.length > MAX_EDITS,
+		checked: false
+	};
+	if (check && ops.length > 0 && ops.length <= LIVE_RESTORE_CHECKS) {
+		plan.checked = true;
+		let timeline = check.timeline;
+		const env = { ripple: false, links: true, footage: check.footage, hasAudio: () => false };
+		for (const { args } of ops) {
+			try {
+				timeline = restoreRange(timeline, env, assetId!, args!.from as number, args!.to as number, args!.track_id as string | undefined).timeline;
+			} catch (e) {
+				plan.refused = restoreReason(e);
+				break;
+			}
+		}
+	}
+	return plan;
 }
 
 /** Why a batch was refused, without the `op 2 (cut_clip_range): ` the batch puts in front: the panel names the op. */

@@ -641,6 +641,9 @@ pub use stabilize::{Stabilize, MAX_STABILIZE_ZOOM};
 mod links;
 pub use links::{Detached, DetachedMany, SkippedDetach};
 
+mod restore;
+pub use restore::{RestorePlan, Restored};
+
 mod cut_transcript;
 pub use cut_transcript::{CutLine, CutWord};
 

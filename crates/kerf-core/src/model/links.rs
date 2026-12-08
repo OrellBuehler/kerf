@@ -462,7 +462,7 @@ impl Timeline {
         self.link_index().groups().flatten().copied().collect()
     }
 
-    fn clip_mut(&mut self, clip_id: Uuid) -> Option<&mut Clip> {
+    pub(super) fn clip_mut(&mut self, clip_id: Uuid) -> Option<&mut Clip> {
         let (ti, ci) = self.locate(clip_id)?;
         Some(&mut self.tracks[ti].clips[ci])
     }

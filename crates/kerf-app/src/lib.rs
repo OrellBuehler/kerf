@@ -1769,6 +1769,7 @@ pub fn run() {
             commands::editing::move_clips,
             commands::editing::ripple_delete,
             commands::editing::cut_clip_range,
+            commands::editing::restore_source_range,
             commands::editing::roll_edit,
             commands::editing::slip_clip,
             commands::editing::slide_clip,

@@ -95,7 +95,8 @@
   named — the next shot after a delete, its sound on another track — so after every
   edit each link group is put back in the relationship it had: every member's offset
   moved is measured against its own before (a clip an op *created*, the tail of a cut,
-  is measured against the clip it was cut from, `origin`), the group's **authority** is
+  is measured against the clip it was cut from, `origin`; a restore that joins a partner's two halves hands the joined clip's tail
+  to `run_edit`'s own conform pass the same way, `Project::edit_origin`, one-shot), the group's **authority** is
   the member the edit **named** (`anchors`, from `edit_named*`; the first in track order
   when it named several), else the member on a named clip's track, else the first member
   that moved, and the others — *every* other member, other named ones included — are
@@ -167,7 +168,9 @@
   `KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- links_corpus`.
   The fixture is pinned `eol=lf` in `.gitattributes` (like the golden argv files) *and* the
   freshness test compares with `\r\n` normalized, so a Windows checkout with `autocrlf`
-  cannot fail it for a line ending.
+  cannot fail it for a line ending. The cases after the range edits are **restore cases** (`restore_cases`, `restore_random_cases`: 28
+  hand-made and 60 seeded): each starts from a timeline a real cut left (`cut_by` runs `cut_clip_range` on a `Project` and renumbers
+  the pieces it made, so the file stays stable), and `restore.ts` must give the engine's answer or its exact refusal.
   **Speed ramps change what "in step" is measured by.** A ramped clip has no offset to compare: `content_offset` is a
   point *outside* the window, reached by running the first key's speed backwards, and a head trim (which rebases the ramp
   and so changes that speed) would move it while moving no footage — a partner would be shifted for nothing. So with a ramp

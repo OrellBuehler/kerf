@@ -547,6 +547,16 @@ const ACTION_LIST = [
 		hint: 'Removes the selected clips and closes the gaps behind them.'
 	},
 	{
+		id: 'edit.restoreWords',
+		repeat: false,
+		label: 'Restore cut words',
+		group: 'edit',
+		context: 'global',
+		edits: 'cut',
+		defaults: ['Mod+Shift+Backspace'],
+		hint: 'Puts the transcript’s selected words back on the timeline where they were cut, as one edit: the cut’s two halves are one clip again, its linked sound put back with it, and the clips after it move later.'
+	},
+	{
 		id: 'edit.trimStart',
 		repeat: false,
 		label: 'Trim start to playhead',

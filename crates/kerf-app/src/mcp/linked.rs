@@ -162,7 +162,7 @@ impl KerfMcp {
     #[tool(
         description = "LINK clips into one group — a picture and the sound that goes with it, or any clips that must \
                        stay together. From then on move_clip(s) / trim / split_at / remove(_clips) / ripple_delete / \
-                       cut_clip_range / set_speed / set_speed_ramp / roll_edit / slip_clip / slide_clip / split_remove(_clips) carry the \
+                       cut_clip_range / restore_source_range / set_speed / set_speed_ramp / roll_edit / slip_clip / slide_clip / split_remove(_clips) carry the \
                        edit to the others (pass link=false on those to edit one alone) and any ripple, cut or delete \
                        that moves a linked clip moves its partners by the same amount — a sound that leads or trails \
                        its picture (a J- or L-cut) stays that far ahead or behind. Only linked clips follow: an \

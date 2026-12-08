@@ -29,7 +29,7 @@ use crate::model::{
     MAX_SVG_SECONDS, MIN_FOV, MIN_SPEED,
 };
 use crate::model::{AutoIncluded, SkippedChange, StagedAssetChange, Tag};
-use crate::model::{Detached, DetachedMany};
+use crate::model::{Detached, DetachedMany, Restored};
 use crate::model::{Property, PropertyKey, PropertyTrack, TransformPatch};
 use crate::model::{SvgOverlay, SvgOverlayPatch, SvgPreset, GENERATED_ASSET};
 use crate::svg::{check_params, SvgDoc};
@@ -324,6 +324,9 @@ pub struct Project {
     /// Clips whose lane the edit being started must leave clear (checked after the ripple, against
     /// the cut before): `trim` and `add_clip_to_timeline` register theirs just before the edit runs.
     edit_lanes: RefCell<Vec<Uuid>>,
+    /// Clips the edit being started puts together out of pieces, and the piece each is to be judged against by the
+    /// sync lock (`Timeline::conform_links`' `origin`): `restore_source_range` registers its own just before it runs.
+    edit_origin: RefCell<HashMap<Uuid, Uuid>>,
     /// Counts the projects this one has been replaced by ([`Project::replace_with`]), so a job that
     /// resolved its inputs under one project can tell its result is for another.
     generation: u64,
@@ -447,6 +450,7 @@ impl Project {
             edit_notes: RefCell::new(Vec::new()),
             edit_carried: RefCell::new(Vec::new()),
             edit_lanes: RefCell::new(Vec::new()),
+            edit_origin: RefCell::new(HashMap::new()),
             generation: 0,
             change_base: 0,
             agent_review: Cell::new(true),
@@ -1032,6 +1036,7 @@ impl Project {
         carried.borrow_mut().clear();
         // The lanes the op asked to have checked, registered just before it called in.
         let lanes: Vec<Uuid> = self.edit_lanes.take();
+        let origin: HashMap<Uuid, Uuid> = self.edit_origin.take();
         let f = move |timeline: &mut Timeline| -> Result<R> {
             // The sync lock and guard: with links in force and something linked, the
             // partners of what the edit moved follow it, and an edit that would
@@ -1052,7 +1057,7 @@ impl Project {
                 }
                 if sync {
                     let mut trimmed = Vec::new();
-                    timeline.conform_links_noted(before, &anchors, &HashMap::new(), left.as_ref(), &mut trimmed)?;
+                    timeline.conform_links_noted(before, &anchors, &origin, left.as_ref(), &mut trimmed)?;
                     notes.borrow_mut().extend(trimmed);
                     // The partners a trim carried, now that the ripple has made what room it will.
                     timeline.check_carried_lanes(before, &carried.take())?;
@@ -2408,6 +2413,11 @@ mod range_ops_tests;
 /// The review round's project-level fixes (numbers, ranges, footage, staging, library, paths).
 #[cfg(test)]
 mod review_tests;
+
+/// `restore_source_range`, the inverse of a transcript cut: one revision, staged, refused without a trace, and under
+/// fire never wrong.
+#[cfg(test)]
+mod restore_tests;
 
 /// A clip's stretch (width and height scaled apart): one revision, refused whole, staged, keyed per axis.
 #[cfg(test)]
