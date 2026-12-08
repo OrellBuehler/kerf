@@ -3,20 +3,24 @@
 // A title is typed where it is drawn: a double-click on its box in the Preview (or Enter on the selected box) opens a
 // field over it, one edit when the field is left (Enter, or focus going elsewhere in the window), none on Escape. What
 // the field may hold is what the engine can draw, and it opens on the text as it is drawn:
-//  - a plain title (`TextOverlay`) is FFmpeg's `drawtext`, which draws one line: the engine turns a line break into a
-//    space (`clean_drawtext`), and the GPU preview's text path takes the same text (`text_as_drawn`). So the field is one
-//    line, opens on the stored text with each break a space (an agent may have written `Name\nRole`), and a pasted break
-//    is the space the render would draw.
+//  - a plain title (`TextOverlay`) is one `drawtext` per line (`title-lines.ts`): its text is as many lines as it has line
+//    breaks, centred on its position, so the field is several lines (Enter writes, Shift+Enter starts a line) and opens
+//    on the stored text with every kind of break a line feed. A title with a box stays one line, as `drawtext` always
+//    drew it: its field is one line and opens on the text with each break the space it is drawn as, a paste's break the
+//    same; the engine refuses a box on a title of several lines, and the field says so where it can.
 //  - an animated preset title takes a second line only as its subtitle (`fade_up`, `typewriter`, `lower_third`; not
 //    `word_pop`): each of the two is drawn on one line (`clean_text` collapses whitespace), so the field is two lines —
 //    the text, then the subtitle, each flattened as drawn — and no more.
 //  - a custom or template title's text is in its source or its template's controls (the Inspector): no field here.
 
 import { takesParam } from './svg-titles';
+import { titleDraws, titleLinesRefusal } from './title-lines';
 import type { SvgOverlay, SvgOverlayPatch, SvgPresetInfo, SvgPresetKind, TextOverlay } from './types';
 
-/** What the field under a plain title says about its one line. */
-export const PLAIN_TITLE_NOTE = 'One line. For a name over a role, use the animated Lower third.';
+/** What the field under a plain title says about its lines. */
+export const PLAIN_TITLE_NOTE = 'Shift+Enter starts a new line.';
+/** What the field under a plain title with a box says: it has the one line. */
+export const BOXED_TITLE_NOTE = 'One line: a title with a box has no second line. Clear the box for several.';
 
 /** Every line break `clean_drawtext` turns into a space: LF, CR, CRLF (once), U+2028, U+2029. */
 const BREAK = /\r\n|[\r\n\u2028\u2029]/g;
@@ -26,16 +30,46 @@ const BREAK = /\r\n|[\r\n\u2028\u2029]/g;
  *  control). LF and CR are spaces by then. */
 const DRAWTEXT_DROPS = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g;
 
-/** A plain title's text as drawtext draws it (`clean_drawtext`): each line break one space, the other control characters
- *  but the tab gone. What the field opens on. */
+/** The same, with the line feed kept: the controls of a title that may have several lines. */
+const LINE_DROPS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+/** A plain title's text as drawtext draws it on one line (`clean_drawtext`): each line break one space, the other control
+ *  characters but the tab gone. What the field of a title with a box opens on. */
 export const drawnTitleText = (text: string): string => text.replace(BREAK, ' ').replace(DRAWTEXT_DROPS, '');
 
-/** A plain title's typed text as it is written: one line, a break the space the render draws. `null` when it draws
- *  what the title already draws (nothing typed, or only a break turned into the space it was drawn as). */
-export function plainTitleEdit(o: Pick<TextOverlay, 'text'>, typed: string): string | null {
-	const text = drawnTitleText(typed);
-	return text === drawnTitleText(o.text) ? null : text;
+/** A plain title's text as its lines are written: every kind of break a line feed, the other control characters but the
+ *  tab gone. What the field of a title with no box opens on. */
+export const titleLinesText = (text: string): string => text.replace(BREAK, '\n').replace(LINE_DROPS, '');
+
+/** What of a plain title the field reads: its text, and whether it has a box. */
+export type PlainTitle = Pick<TextOverlay, 'text'> & { bg?: string | null };
+
+/** A title has a box when one is set (the engine reads the colour: one it cannot read is no box, and the page, which does
+ *  not know every name FFmpeg does, takes it for one). */
+export const titleHasBox = (o: { bg?: string | null }): boolean => !!o.bg;
+
+/** The text a plain title's field opens on, and what it holds when it is left. */
+export const plainTitleText = (o: PlainTitle): string => (titleHasBox(o) ? drawnTitleText(o.text) : titleLinesText(o.text));
+
+/** What each title draws, as one string: a title and a text that draw alike are one edit that need not be made. */
+const drawnAs = (text: string, boxed: boolean): string =>
+	titleDraws(text, boxed)
+		.map((d) => `${d.line ? `${d.line.index}/${d.line.count}` : ''}:${drawnTitleText(d.text)}`)
+		.join('\n');
+
+/** A plain title's typed text as it is written: the lines as typed (one line for a title with a box, a break the space the
+ *  render draws). `null` when it draws what the title already draws (nothing typed, or a break turned into the line or the
+ *  space it was drawn as). */
+export function plainTitleEdit(o: PlainTitle, typed: string): string | null {
+	const boxed = titleHasBox(o);
+	const text = boxed ? drawnTitleText(typed) : titleLinesText(typed);
+	return drawnAs(text, boxed) === drawnAs(o.text, boxed) ? null : text;
 }
+
+/** Why `typed` could not be the text of the title (at most `MAX_TITLE_LINES` lines), in the engine's words; `null` when it
+ *  can. A title with a box has one line, whatever is typed. */
+export const plainTitleRefusal = (o: { bg?: string | null }, typed: string): string | null =>
+	titleHasBox(o) ? null : titleLinesRefusal(titleLinesText(typed), false);
 
 /** Whether a preset draws a subtitle (its listing, else what kerf-core's presets take: all but Word pop). */
 export function presetTakesSubtitle(kind: SvgPresetKind, info: SvgPresetInfo | undefined): boolean {

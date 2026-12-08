@@ -233,8 +233,12 @@ describe('SliderRow', () => {
 		expect(pickers.filter((tag) => tag.includes('patchTitle(e.currentTarget'))).toHaveLength(1);
 		expect(pickers.filter((tag) => tag.includes('patchSvg('))).toHaveLength(1);
 		expect(inspector).not.toMatch(/updateOverlay\(o\.id/);
-		// the text, the swatch, the colour's hex, its opacity, the font and Bold
-		expect(inspector.match(/patchTitle\(e\.currentTarget/g)?.length).toBe(6);
+		// the text (an input for a title with a box, a textarea of lines for one with none), the swatch, the colour's hex, its
+		// opacity, the font and Bold
+		expect(inspector.match(/patchTitle\(e\.currentTarget/g)?.length).toBe(7);
+		const lines = /<textarea\s+rows=\{Math\.min\(MAX_TITLE_LINES[\s\S]*?<\/textarea>/.exec(inspector)![0];
+		for (const hook of ['onfocus={noteFocus}', 'oninput={noteTyped}', 'oncompositionend={noteTyped}', 'patchTitle(e.currentTarget'])
+			expect(lines, hook).toContain(hook);
 		for (const helper of ['setVideoFxParam', 'setAudioFxParam'])
 			expect(inspector, helper).toMatch(new RegExp(`function ${helper}\\([^)]*at: Edit[^)]*\\) \\{\\s*const c = clipOf\\(at\\)`));
 		expect(inspector).toContain('onParam: (i: number, key: string, value: unknown, at: Edit)');

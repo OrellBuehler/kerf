@@ -32,7 +32,8 @@
 	import { MAX_GAIN } from '#lib/mixer';
 	import { AUDIO_FX, VIDEO_FX } from '#lib/effect-presets';
 	import { applySvgSource, changePreset, convertToCustom, svgPresetInfos } from '#lib/title-actions';
-	import { drawnPresetLine, drawnTitleText, plainTitleEdit } from '#lib/title-editor';
+	import { BOXED_TITLE_NOTE, drawnPresetLine, plainTitleEdit, plainTitleText, titleHasBox } from '#lib/title-editor';
+	import { MAX_TITLE_LINES, splitTitleLines } from '#lib/title-lines';
 	import { copyKeyframesOf, pasteKeyframesOnto, report } from '#lib/ops';
 	import { keyframeOffer } from '#lib/keyframe-copy';
 	import { copyLook, lookSelection, pasteLook } from '#lib/look-ops';
@@ -206,7 +207,7 @@
 	 *  moved the selection and the field has been re-rendered with that clip's value. */
 	const fields = new FieldEdits<Edit>();
 	const noteFocus = (e: { currentTarget: HTMLElement }) => fields.focus(e.currentTarget, scope);
-	const noteTyped = (e: { currentTarget: HTMLInputElement }) => fields.input(e.currentTarget, e.currentTarget.value);
+	const noteTyped = (e: { currentTarget: HTMLInputElement | HTMLTextAreaElement }) => fields.input(e.currentTarget, e.currentTarget.value);
 	const endEdit = (el: HTMLInputElement | HTMLSelectElement) => fields.end(el, { scope, text: el.value });
 	const clipOf = (at: Edit): Clip | undefined => {
 		for (const t of editor.timeline.tracks) {
@@ -219,7 +220,7 @@
 	const svgOf = (at: Edit): SvgOverlay | undefined => editor.svgOverlays.find((o) => o.id === at.svgId);
 	/** Write a title field to the title it took focus on (see `fields`), with what was typed into it. */
 	function patchTitle(
-		el: HTMLInputElement | HTMLSelectElement,
+		el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
 		patch: (typed: string, title: TextOverlay) => Partial<Omit<TextOverlay, 'id' | 'keyframes'>> | null,
 		shown?: (o: TextOverlay) => string
 	) {
@@ -1164,22 +1165,44 @@
 	<InspectorSection title="Text" id="title-text" summary={timeDisplay.range(o.start, o.end)} open>
 		<label style={ROW_GRID}>
 			<span style="font-size:12px;color:var(--text-secondary)">Text</span>
-			<!-- The text as drawtext draws it: an input would drop a stored line break, and with it the word gap it is drawn as. -->
-			<input
-				type="text"
-				value={drawnTitleText(o.text)}
-				{...off}
-				onfocus={noteFocus}
-				oninput={noteTyped}
-				oncompositionend={noteTyped}
-				onchange={(e) =>
-					patchTitle(e.currentTarget, (typed, t) => {
-						const text = plainTitleEdit(t, typed);
-						return text === null ? null : { text };
-					}, (t) => drawnTitleText(t.text))}
-				style="{textCss};grid-column:2 / 5;min-width:0"
-			/>
+			<!-- A title is its lines (`title-lines.ts`): a field with several, written when it is left (Enter is a new line). A title with a
+			     box is one line, as drawtext always drew it, in an input that drops a stored break for the space it is drawn as. -->
+			{#if titleHasBox(o)}
+				<input
+					type="text"
+					value={plainTitleText(o)}
+					{...off}
+					onfocus={noteFocus}
+					oninput={noteTyped}
+					oncompositionend={noteTyped}
+					onchange={(e) =>
+						patchTitle(e.currentTarget, (typed, t) => {
+							const text = plainTitleEdit(t, typed);
+							return text === null ? null : { text };
+						}, (t) => plainTitleText(t))}
+					style="{textCss};grid-column:2 / 5;min-width:0"
+				/>
+			{:else}
+				<textarea
+					rows={Math.min(MAX_TITLE_LINES, Math.max(2, splitTitleLines(o.text).length))}
+					spellcheck="false"
+					value={plainTitleText(o)}
+					{...off}
+					onfocus={noteFocus}
+					oninput={noteTyped}
+					oncompositionend={noteTyped}
+					onchange={(e) =>
+						patchTitle(e.currentTarget, (typed, t) => {
+							const text = plainTitleEdit(t, typed);
+							return text === null ? null : { text };
+						}, (t) => plainTitleText(t))}
+					style="{textCss};grid-column:2 / 5;min-width:0;height:auto;padding:4px 8px;line-height:1.35;resize:vertical;font-family:inherit"
+				></textarea>
+			{/if}
 		</label>
+		{#if titleHasBox(o) && splitTitleLines(o.text).length > 1}
+			<div style="font-size:11px;color:var(--text-muted);line-height:1.35;margin:-2px 0 2px">{BOXED_TITLE_NOTE}</div>
+		{/if}
 		{@render timeRow('Start', o.start, editor.fps, (v, at) => {
 			const ov = overlayOf(at);
 			if (ov) void run(() => editor.retimeOverlay(ov.id, Math.min(v, Math.max(0, ov.end - MIN_TITLE)), ov.end));

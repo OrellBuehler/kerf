@@ -135,7 +135,7 @@ describe('the Inspector', () => {
 	});
 
 	test('the source box is a monospace textarea with a name', () => {
-		const area = /<textarea[\s\S]*?<\/textarea>/.exec(inspector)![0];
+		const area = (inspector.match(/<textarea[\s\S]*?<\/textarea>/g) ?? []).find((a) => a.includes('aria-label="SVG source"'))!;
 		expect(area).toContain('font-family:var(--font-mono)');
 		expect(area).toContain('aria-label="SVG source"');
 		expect(area).toContain('spellcheck="false"');
