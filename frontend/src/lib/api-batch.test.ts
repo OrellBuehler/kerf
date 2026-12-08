@@ -88,7 +88,8 @@ describe('applyEdits in the browser harness', () => {
 		const was = await head();
 		const v1 = cut.tracks[0].id;
 		const named = (extra: Record<string, unknown> = {}) => ({ tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6, ...extra } });
-		await expect(applyEdits([named()])).rejects.toThrow('op 0 (restore_source_range): invalid argument: the cut could have been made on V1 or A1');
+		await expect(applyEdits([named()])).rejects.toThrow('op 0 (restore_source_range): invalid argument: if the cut was made on A1: ');
+		await expect(applyEdits([named()])).rejects.toThrow('made on V1 it would be put back');
 		await expect(applyEdits([named({ track_id: 'nope' })])).rejects.toThrow('op 0 (restore_source_range): track not found: nope');
 		await expect(applyEdits([named({ track_id: 7 })])).rejects.toThrow('track_id');
 		expect(await getTimeline()).toEqual(cut);

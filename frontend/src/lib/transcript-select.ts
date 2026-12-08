@@ -562,6 +562,10 @@ export function restoreReason(error: unknown): string {
 	const which = /^The cut could have been made on (.+?), and the clips after it/.exec(text);
 	if (which)
 		return `Cannot tell which track this cut was made on (${which[1]}), and where the clips after it end up depends on it: undo the cut instead`;
+	// It works as a cut made on one track and not on another, and the panel has no way to say which it was.
+	const only = /^If the cut was made on (.+?): (.+) \(made on (.+?) it would be put back: name the track it was made on, or undo the cut instead\)$/s.exec(text);
+	if (only)
+		return `Cannot tell which track this cut was made on: put back as one made on ${only[3]} it works, as one made on ${only[1]} it does not (${only[2]}); undo the cut instead`;
 	if (text.startsWith('No clip ends where that range starts'))
 		return 'Restore from the first or the last cut word: a word in the middle of a cut has nothing beside it to come back to';
 	if (text.startsWith('No clip of that footage is on the timeline'))

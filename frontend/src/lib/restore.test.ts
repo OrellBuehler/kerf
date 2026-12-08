@@ -244,6 +244,55 @@ describe('the track the cut was made on', () => {
 	});
 });
 
+describe('which track it was made on, when only some of them can be restored', () => {
+	test('what works on one track only is refused with the reason of the track that fails, not "different places"', () => {
+		// A J-cut: put back as a cut made on the picture the sound is whole again; as one made on the sound, the picture's lone piece is not what it would have left.
+		const t0 = base();
+		Object.assign(t0.tracks[1].clips[0], { source_in: 4.5, source_out: 15.5, timeline_start: 0.5 });
+		const cut = ops.cutRange(structuredClone(t0), env(), 'c1', 5, 7).timeline;
+		const message = (on?: string) => {
+			try {
+				ops.restoreRange(structuredClone(cut), env(), 'a', 5, 7, on);
+				return '';
+			} catch (e) {
+				return (e as Error).message;
+			}
+		};
+		const unnamed = message();
+		expect(unnamed).toStartWith('invalid argument: if the cut was made on A1: the linked clip on V1 was not cut the way the one on A1 was');
+		expect(unnamed).toContain('made on V1 it would be put back');
+		expect(unnamed).not.toContain('different places');
+		expect(message('v1')).toBe('');
+		expect(message('a1')).toStartWith('invalid argument: the linked clip on V1 was not cut the way');
+	});
+
+	test('when none can be restored the sentence names its track, unless it does already', () => {
+		const t0 = base();
+		const cut = ops.cutRange(structuredClone(t0), env(), 'c1', 8, 11).timeline;
+		cut.tracks[0].locked = true;
+		expect(() => ops.restoreRange(structuredClone(cut), env(), 'a', 8, 11)).toThrow('invalid argument: track V1 is locked');
+		const sound = ops.cutRange(structuredClone(t0), env(), 'c1', 8, 11).timeline;
+		sound.tracks[1].locked = true;
+		expect(() => ops.restoreRange(structuredClone(sound), env(), 'a', 8, 11)).toThrow(
+			'invalid argument: if the cut was made on V1: a linked clip is on locked track A1 — unlock it first'
+		);
+	});
+
+	test('a restore every track agrees on names every clip any of them would flag, in timeline order', () => {
+		const t0 = base();
+		Object.assign(t0.tracks[1].clips[0], { source_in: 6, timeline_start: 2 });
+		const cut = ops.cutRange(structuredClone(t0), env(), 'c1', 5, 7).timeline;
+		const named = ops.restoreRange(structuredClone(cut), env(), 'a', 5, 7, 'v1');
+		const unnamed = ops.restoreRange(structuredClone(cut), env(), 'a', 5, 7);
+		expect(shape(unnamed.timeline)).toEqual(shape(named.timeline));
+		expect(named.result.edge_partners).toHaveLength(1);
+		expect(unnamed.result.edge_partners).toHaveLength(2);
+		const [pictureLane, soundLane] = unnamed.timeline.tracks.map((t) => t.clips.map((c) => c.id));
+		expect(unnamed.result.edge_partners).toEqual([pictureLane[0], soundLane[0]]);
+		expect(unnamed.result.clips.map((c) => c.id)).toEqual([pictureLane[0], soundLane[0]]);
+	});
+});
+
 describe('a partner that is not the clip it was cut with', () => {
 	const cutAt = (t0: Timeline, from: number, to: number) => ops.cutRange(structuredClone(t0), env(), 'c1', from, to).timeline;
 
@@ -303,7 +352,7 @@ describe('clips with keys', () => {
 			);
 		}
 		const head = ops.cutRange(structuredClone(t0), env(), 'c1', 5, 7).timeline;
-		expect(() => ops.restoreRange(head, env(), 'a', 5, 7, 'v1')).toThrow('the animation cannot be put back exactly');
+		expect(() => ops.restoreRange(head, env(), 'a', 5, 7, 'v1')).toThrow('restore that first (the clip before the cut keeps its animation)');
 	});
 });
 

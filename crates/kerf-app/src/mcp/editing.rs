@@ -174,7 +174,7 @@ pub(super) struct RestoreSourceRangeParams {
     #[schemars(description = "Source-time end of the span to put back (seconds)")]
     to: f64,
     #[schemars(
-        description = "UUID of the track the cut was made on — the clip you passed to cut_clip_range is on it. Everything after the cut on that track moves back, linked or not, while on the others only the linked clips do, so omitted, a restore that would end differently depending on the track (an unlinked clip after the cut on either) is refused and asks for it."
+        description = "UUID of the track the cut was made on — the clip you passed to cut_clip_range is on it. Everything after the cut on that track moves back, linked or not, while on the others only the linked clips do, so omitted, a restore that would end differently depending on the track (an unlinked clip after the cut on either) is refused and asks for it, and one that works on some tracks but not others is refused with the reason of those that do not."
     )]
     track_id: Option<String>,
     #[schemars(
@@ -531,7 +531,7 @@ impl KerfMcp {
         description = "Put a source-time range back where cut_clip_range took it out — the inverse of that cut. \
                        Pass the same from/to (or any part of the range from one end of the cut: the span next to \
                        the footage that is still there), the asset's id and the id of the track the cut was made on \
-                       (track_id; omitted, a restore the choice of track would change is refused). The two halves of \
+                       (track_id; omitted, a restore the choice of track would change, or that works on some candidate tracks only, is refused). The two halves of \
                        the cut become one clip again (or the clip beside the range grows over it), the clips after \
                        it on the named track move later by the length the range plays for, and the linked clips of \
                        the cut (a picture's detached sound) and the linked clips after it are put back with it. \

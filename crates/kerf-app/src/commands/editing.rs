@@ -807,7 +807,12 @@ mod tests {
             || json!({"tool": "restore_source_range", "args": {"asset_id": asset, "from": 4.0, "to": 6.0, "track_id": v1}});
         let unnamed = json!({"tool": "restore_source_range", "args": {"asset_id": asset, "from": 4.0, "to": 6.0}});
         let err = apply(&project, edits(json!([unnamed])), None).map(|_| ()).unwrap_err();
-        assert!(err.contains("say which track it was made on"), "{err}");
+        // The sample's picture and sound both carry the pieces, and the cut put back as one made on the sound would lay
+        // footage on the b-roll: it works as a cut made on V1 only, so the refusal names both and says which would work.
+        assert!(
+            err.contains("if the cut was made on A1:") && err.contains("made on V1 it would be put back"),
+            "{err}"
+        );
         assert_eq!((snap(&project), history(&project).len()), (cut.clone(), revisions));
         let done = apply(&project, edits(json!([restore()])), Some("Restore “the middle”")).unwrap();
         assert_eq!(history(&project).len(), revisions + 1);

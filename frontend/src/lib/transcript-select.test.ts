@@ -467,13 +467,23 @@ describe('planRestoreWords', () => {
 		expect(restoreOf([1, 2], t).refused).toBeNull();
 	});
 
-	test('a cut the panel did not make asks which track: the b-roll after it ends up elsewhere, so the reason says to undo it instead', () => {
+	test('a cut the panel did not make that works as one made on a track and not on another says so and to undo it instead', () => {
 		const t = afterCuts([[0.7, 1.9]]);
 		const p = restoreOf([1, 2], t, true, false);
 		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9 } }]);
-		expect(p.refused).toBe(
+		expect(p.refused).toMatch(
+			/^Cannot tell which track this cut was made on: put back as one made on V1 it works, as one made on A1 it does not \(the clip linked to this one would run into another clip on V1 at [0-9:.]+ that is not linked to it — move that clip first\); undo the cut instead$/
+		);
+	});
+
+	test('two tracks that both work and end up differently are asked about by name', () => {
+		const asked =
+			'op 0 (restore_source_range): invalid argument: the cut could have been made on V1 or A1, and the clips after it that are not linked to it end up in different places depending on which: say which track it was made on, or undo the cut instead';
+		expect(restoreReason(new Error(asked))).toBe(
 			'Cannot tell which track this cut was made on (V1 or A1), and where the clips after it end up depends on it: undo the cut instead'
 		);
+		// A reason that is not about the track is left as the engine says it.
+		expect(restoreReason(new Error('op 0 (restore_source_range): invalid argument: track V1 is locked'))).toBe('Track V1 is locked');
 	});
 
 	test('what the engine refuses is the reason: a locked track names itself', () => {

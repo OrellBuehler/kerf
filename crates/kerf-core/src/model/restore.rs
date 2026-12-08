@@ -20,11 +20,22 @@
 //! edge is in the middle of a cut and is refused: there is no clip to put it in.
 //!
 //! The track the pieces are on is the **named** one, and everything after the seam on it moves later
-//! by the length the range plays for. The caller names it (`track`); without a name, when more than
-//! one track carries the pieces, the restore is done on each in turn and goes through only if they all
-//! leave the timeline the same — otherwise it asks which track the cut was made on, because an
-//! unlinked clip after the cut stays where it was on every track but the named one. On every other
-//! track only what the cut moved goes back: the **linked** pieces of the same cut (the partner's two
+//! by the length the range plays for. The caller names it (`track`). Without a name, when more than
+//! one track carries the pieces, each is tried in turn on a copy:
+//!
+//! - every one can be done and they leave the timeline the same: it goes through, and the answer lists
+//!   the clips *any* of them would have flagged at an edge (which clip the cut was made on is not known);
+//! - two or more can be done and leave it differently: it asks which track the cut was made on, because an
+//!   unlinked clip after the cut stays where it was on every track but the named one — the only case that
+//!   says so;
+//! - none can: the reason is theirs (the same sentence if they agree, else the first track's, with the
+//!   track named);
+//! - some can and some cannot: it is refused with the reason of one that cannot, the track named and the
+//!   ones that can said. Nothing a track refuses on proves the cut was not made on it (it can be locked,
+//!   a half edited or a partner linked elsewhere after the cut), and what it would have left is not
+//!   known, so what the others do is not taken for it.
+//!
+//! On every other track only what the cut moved goes back: the **linked** pieces of the same cut (the partner's two
 //! halves are put together) and, through the sync lock, the linked clips after them. An unlinked clip
 //! on a partner's track stays where it was, as it did in the cut. Never rippled, whatever the ripple
 //! mode: it opens its own space, as the cut closed it.
@@ -57,10 +68,12 @@
 //! range without being part of the cut; a clip that would run into one it is not linked to; footage
 //! that does not reach; a locked track.
 //!
-//! What it cannot tell is only what the cut did not leave: a linked clip that happened to start or
-//! end exactly at the cut is treated as cut, a partner a cut swallowed whole is gone for good (so is
-//! the link of one that was alone with the clip), and a partner that was truncated inside the cut or
-//! shorter than the picture at a clip's edge stays as long as the range makes it.
+//! What it cannot tell is only what the cut did not leave. A linked clip that happened to start or end
+//! exactly at the cut is treated as cut. A partner the cut swallowed whole is gone for good, and a clip
+//! the cut left alone in its link group — the group lost the swallowed member and was dissolved: a lone
+//! survivor, or a third linked clip — is no longer linked to the named clip, so it is not grown with it
+//! and not linked to it again. A partner that was truncated inside the cut, or was shorter than the
+//! picture at a clip's edge, is grown to what the range makes of it (the edge case is reported).
 
 use super::links::{locked_partner, LinkIndex};
 use super::*;
@@ -125,6 +138,10 @@ pub struct RestorePlan {
     /// into (a linked clip wholly after the range).
     survivors: Vec<Uuid>,
     links: bool,
+    /// Set when the restore was not named on a track and every track it could have been named on leaves the timeline the
+    /// same: the clips grown at an edge that *any* of them would report. Which clip the cut was made on is not known, so
+    /// each of them may have grown by more than it had, and the answer says so for all of them, in timeline order.
+    agreed: Option<Vec<Uuid>>,
 }
 
 impl RestorePlan {
@@ -174,7 +191,8 @@ pub struct Restored {
     pub seconds: f64,
     /// The cut is closed: its two pieces are one clip again.
     pub closed: bool,
-    /// The clips it came back in, as they are now: the named track's first, then each partner's.
+    /// The clips it came back in, as they are now: the named track's first, then each partner's. A restore that was not
+    /// named on a track (every track it could have been named on gave the same timeline) lists them in timeline order.
     pub clips: Vec<Clip>,
     /// The partners that were grown at a clip's edge by the range, in step with the named clip: what a cut at an
     /// edge took from one that was shorter than the picture there, or had been trimmed, is not known, so these
@@ -248,10 +266,13 @@ fn plain(c: &Clip, track: &Track) -> Result<()> {
     )))
 }
 
-/// The refusal for animation at the start of a clip: the cut re-timed it onto what was left.
+/// The refusal for animation on the clip after the range, with nothing before it: the cut re-timed its keys onto what was
+/// left and dropped the ones before the cut, which only the clip before the cut — the head — still holds. At the front
+/// end of a larger cut that clip is next to the range, and restoring from there first works; a cut at the clip's own
+/// start has none, and only undoing it does.
 fn animation_lost(track: &Track) -> Error {
     Error::InvalidArgument(format!(
-        "the clip on {} is animated, and a cut at its start took the keys before the cut with it: the animation cannot be put back exactly, so undo the cut instead",
+        "the clip on {} is animated, and the cut re-timed its keys onto what was left and took the ones before the cut with it, so putting the range back in front of it cannot restore them exactly: if more of the cut is missing before this range, restore that first (the clip before the cut keeps its animation), otherwise undo the cut instead",
         track.name
     ))
 }
@@ -283,8 +304,8 @@ impl Timeline {
     /// Decide a restore of `[from, to]` of `asset`'s footage on this timeline, or say why it cannot be done
     /// exactly. With `links` off only the named track's pieces are put back and nothing else is looked at.
     /// `footage` is how far each asset's footage reaches. `track` names the track the cut was made on; without it,
-    /// when more than one track carries the pieces, the restore must leave the timeline the same whichever of them
-    /// it is named on, or it is refused and asks. Changes nothing.
+    /// when more than one track carries the pieces, each is tried and the restore goes through only if every one can
+    /// be done and they leave the timeline the same (the module docs say what the refusals are). Changes nothing.
     pub fn restore_plan(
         &self,
         asset: Uuid,
@@ -356,34 +377,60 @@ impl Timeline {
         if let [site] = sites.as_slice() {
             return plan_on(site);
         }
-        // Several tracks carry the pieces. The one the cut was named on is where everything after it moved by the
-        // range, linked or not; on the others only the linked clips did. If it makes no difference, no need to ask.
-        let mut first_error = None;
-        let mut done: Vec<(RestorePlan, serde_json::Value)> = Vec::new();
-        for site in &sites {
+        // Several tracks carry the pieces. The one the cut was named on is where everything after it moved by the range,
+        // linked or not; on the others only the linked clips did. So each is tried, on a copy.
+        let mut done: Vec<(usize, RestorePlan, serde_json::Value, Restored)> = Vec::new();
+        let mut failed: Vec<(usize, Error)> = Vec::new();
+        for (k, site) in sites.iter().enumerate() {
             let outcome = plan_on(site).and_then(|plan| {
                 let mut next = self.clone();
-                next.apply_restore(&plan, &mut Vec::new())?;
-                Ok((plan, serde_json::to_value(&next).unwrap_or_default()))
+                let restored = next.apply_restore(&plan, &mut Vec::new())?;
+                Ok((plan, serde_json::to_value(&next).unwrap_or_default(), restored))
             });
             match outcome {
-                Ok(d) => done.push(d),
-                Err(e) => {
-                    first_error.get_or_insert(e);
+                Ok((plan, timeline, restored)) => done.push((k, plan, timeline, restored)),
+                Err(e) => failed.push((k, e)),
+            }
+        }
+        let name = |k: usize| self.tracks[sites[k].0].name.as_str();
+        // Nothing can be done on any of them: the reason is theirs — the same one if they agree, else the first
+        // track's, with the track named (what the others say is about other tracks).
+        let Some(first) = done.first() else {
+            let (k, e) = failed.remove(0);
+            let agree = failed.iter().all(|(_, other)| other.to_string() == e.to_string());
+            return Err(if agree { e } else { as_cut_on(name(k), e, None) });
+        };
+        // Two or more can, and they leave the timeline differently: only the caller knows which. (The text is true of
+        // exactly this case, so it is given for no other.)
+        if !done.iter().all(|d| same(&d.2, &first.2)) {
+            let names: Vec<&str> = done.iter().map(|d| name(d.0)).collect();
+            return Err(Error::InvalidArgument(format!(
+                "the cut could have been made on {}, and the clips after it that are not linked to it end up in different places depending on which: say which track it was made on, or undo the cut instead",
+                names.join(" or ")
+            )));
+        }
+        // Some can and some cannot. The ones that cannot may be where the cut was made — a track can be locked, a half
+        // edited or a partner linked elsewhere after the cut, and none of that says the cut was not made there — and
+        // then what they would have left is not known, so what the others do is not taken for it: the refusal is the
+        // reason they give. (Only a restore that every track agrees on goes through unnamed.)
+        if !failed.is_empty() {
+            let (k, e) = failed.remove(0);
+            let ok: Vec<&str> = done.iter().map(|d| name(d.0)).collect();
+            return Err(as_cut_on(name(k), e, Some(&ok)));
+        }
+        // Every track agrees on the timeline, but not on which clips are the named one: the partners they report at an
+        // edge are the others', so the answer reports them all.
+        let mut flagged: Vec<Uuid> = Vec::new();
+        for (.., restored) in &done {
+            for id in &restored.edge_partners {
+                if !flagged.contains(id) {
+                    flagged.push(*id);
                 }
             }
         }
-        if done.is_empty() {
-            return Err(first_error.expect("a site was tried"));
-        }
-        if done.len() == sites.len() && done.iter().all(|(_, t)| same(t, &done[0].1)) {
-            return Ok(done.swap_remove(0).0);
-        }
-        let names: Vec<&str> = sites.iter().map(|(ti, ..)| self.tracks[*ti].name.as_str()).collect();
-        Err(Error::InvalidArgument(format!(
-            "the cut could have been made on {}, and the clips after it that are not linked to it end up in different places depending on which: say which track it was made on, or undo the cut instead",
-            names.join(" or ")
-        )))
+        let (_, mut plan, ..) = done.swap_remove(0);
+        plan.agreed = Some(flagged);
+        Ok(plan)
     }
 
     /// A restore named on the track of `site`: its pieces, and what the cut did to the tracks they are linked to.
@@ -480,6 +527,7 @@ impl Timeline {
             partners: Vec::new(),
             survivors: Vec::new(),
             links,
+            agreed: None,
         };
         if links {
             self.plan_partners(&mut plan, ti, sites)?;
@@ -786,14 +834,26 @@ impl Timeline {
                 }
             }
         }
-        let clips = grown.iter().filter_map(|id| next.clip(*id).cloned()).collect();
         // The partners that grew at an edge, as one piece: what the cut took of them there is not known.
-        let edge_partners = plan
+        let mut edge_partners: Vec<Uuid> = plan
             .partners
             .iter()
             .filter(|s| s.before.is_none() != s.after.is_none())
             .filter_map(|s| s.before.or(s.after))
             .collect();
+        if let Some(also) = &plan.agreed {
+            // Not named on a track: the named clip is whichever the cut was made on, so it is the same answer whichever
+            // track the plan happened to be built on — every clip any of them reports, in timeline order.
+            for id in also {
+                if !edge_partners.contains(id) {
+                    edge_partners.push(*id);
+                }
+            }
+            let place = |id: &Uuid| next.locate(*id);
+            edge_partners.sort_by_key(place);
+            grown.sort_by_key(place);
+        }
+        let clips = grown.iter().filter_map(|id| next.clip(*id).cloned()).collect();
         *self = next;
         Ok(Restored {
             asset_id: asset,
@@ -822,6 +882,31 @@ impl Timeline {
         let plan = self.restore_plan(asset, from, to, links, footage, track)?;
         self.apply_restore(&plan, notes)
     }
+}
+
+/// A refusal said of the restore as a cut made on `track`, when it is one of several the cut could have been made on:
+/// the reason, with the track it is for named — unless the sentence names it already; `ok` are the tracks it would be
+/// put back on, when there are some.
+fn as_cut_on(track: &str, e: Error, ok: Option<&[&str]>) -> Error {
+    match e {
+        Error::InvalidArgument(why) => Error::InvalidArgument(match ok {
+            None if names(&why, track) => why,
+            None => format!("if the cut was made on {track}: {why}"),
+            Some(ok) => format!(
+                "if the cut was made on {track}: {why} (made on {} it would be put back: name the track it was made on, or undo the cut instead)",
+                ok.join(" or ")
+            ),
+        }),
+        other => other,
+    }
+}
+
+/// Whether `text` names the track `name`: as a whole word (`V1` is not in `V10`).
+fn names(text: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric();
+    text.match_indices(name).any(|(at, hit)| {
+        !text[..at].chars().next_back().is_some_and(word) && !text[at + hit.len()..].chars().next().is_some_and(word)
+    })
 }
 
 /// The refusal for a partner at a clip's edge that is of other footage than the clip, or out of step with it.
@@ -1093,6 +1178,112 @@ mod tests {
         let err = refusal(restore_on(&mut t, s.x, 4.0, 6.0, Some(v2)));
         assert!(err.contains("V2 has no clip next to that range"), "{err}");
         assert_eq!(shape(&t), before);
+    }
+
+    /// A J-cut: the sound starts half a second before the picture, in step with it; the picture's first words are cut.
+    fn j_cut_head() -> (Timeline, Uuid) {
+        let x = Uuid::new_v4();
+        let mut t = timeline(vec![
+            v("V1", vec![clip(x, 2.0, 12.0, 0.5)]),
+            a("A1", vec![clip(x, 1.5, 12.5, 0.0)]),
+        ]);
+        let (c, p) = (id_of(&t, 0, 0), id_of(&t, 1, 0));
+        link(&mut t, &[c, p]);
+        cut(&mut t, c, 2.0, 4.0);
+        (t, x)
+    }
+
+    #[test]
+    fn a_restore_that_works_on_one_track_only_is_refused_with_the_reason_of_the_others() {
+        // The picture was cut at its head and its sound in two: put back as a cut made on the picture it is whole
+        // again, put back as one made on the sound the picture's lone piece is not what that cut would have left.
+        // The restore cannot tell, and that is not "the clips after it end up in different places": it says what
+        // fails, for which track, and which would work.
+        let (mut t, x) = j_cut_head();
+        let (v1, a1) = (t.tracks[0].id, t.tracks[1].id);
+        let before = shape(&t);
+        let err = refusal(restore_on(&mut t, x, 2.0, 4.0, None));
+        assert!(
+            err.starts_with(
+                "invalid argument: if the cut was made on A1: the linked clip on V1 was not cut the way the one on A1 was"
+            ),
+            "{err}"
+        );
+        assert!(
+            err.contains("made on V1 it would be put back") && err.contains("undo the cut instead"),
+            "{err}"
+        );
+        assert!(!err.contains("say which track") && !err.contains("different places"), "{err}");
+        assert_eq!(shape(&t), before, "nothing changed");
+        // Named, each is what it is: the one that works goes through, the other gives its own reason, unwrapped.
+        let on_a1 = refusal(restore_on(&mut t.clone(), x, 2.0, 4.0, Some(a1)));
+        assert!(
+            on_a1.starts_with("invalid argument: the linked clip on V1 was not cut the way"),
+            "{on_a1}"
+        );
+        restore_on(&mut t, x, 2.0, 4.0, Some(v1)).unwrap();
+    }
+
+    #[test]
+    fn when_no_track_can_be_restored_the_reason_is_theirs_and_names_its_track_when_they_differ() {
+        // Locked picture: named on V1 it is the track, named on A1 it is the partner — two sentences, the first track's.
+        let s = scene();
+        let mut t = s.t;
+        cut(&mut t, s.c, 4.0, 6.0);
+        t.tracks[0].locked = true;
+        let before = shape(&t);
+        let err = refusal(restore_on(&mut t, s.x, 4.0, 6.0, None));
+        assert_eq!(err, "invalid argument: track V1 is locked", "it names its track already");
+        assert_eq!(shape(&t), before);
+        // A sentence that does not name the track it is for gets it named: the sound locked, the picture the first to try.
+        let s = scene();
+        let mut t = s.t;
+        cut(&mut t, s.c, 4.0, 6.0);
+        t.tracks[1].locked = true;
+        let err = refusal(restore_on(&mut t, s.x, 4.0, 6.0, None));
+        assert_eq!(
+            err,
+            "invalid argument: if the cut was made on V1: a linked clip is on locked track A1 — unlock it first"
+        );
+        // A linked reversed clip on a third track fails the same way whichever track it is named on: that sentence, as is.
+        let s = scene();
+        let mut t = s.t;
+        let w = Uuid::new_v4();
+        t.tracks.push(a("A2", vec![clip(w, 0.0, 10.0, 0.0)]));
+        let q = t.tracks[2].clips[0].id;
+        link(&mut t, &[s.c, s.p, q]);
+        cut(&mut t, s.c, 4.0, 6.0);
+        for c in &mut t.tracks[2].clips {
+            c.speed = -1.0;
+        }
+        let err = refusal(restore_on(&mut t, s.x, 4.0, 6.0, None));
+        assert!(err.contains("A2") && !err.contains("if the cut was made on"), "{err}");
+    }
+
+    #[test]
+    fn a_restore_every_track_agrees_on_names_every_clip_any_of_them_would_flag() {
+        // A sound that starts a second after its picture, the picture cut at its head: named on either track the
+        // timeline comes out the same, and the clip that is not the named one is the one at risk — so both are listed.
+        let x = Uuid::new_v4();
+        let mut t = timeline(vec![
+            v("V1", vec![clip(x, 0.0, 10.0, 0.0)]),
+            a("A1", vec![clip(x, 1.0, 10.0, 1.0)]),
+        ]);
+        let (c, p) = (id_of(&t, 0, 0), id_of(&t, 1, 0));
+        link(&mut t, &[c, p]);
+        cut(&mut t, c, 0.0, 2.0);
+        let (v1, a1) = (t.tracks[0].id, t.tracks[1].id);
+        let (picture, sound) = (t.tracks[0].clips[0].id, t.tracks[1].clips[0].id);
+        let (mut on_v1, mut on_a1, mut unnamed) = (t.clone(), t.clone(), t.clone());
+        let r1 = restore_on(&mut on_v1, x, 0.0, 2.0, Some(v1)).unwrap();
+        let r2 = restore_on(&mut on_a1, x, 0.0, 2.0, Some(a1)).unwrap();
+        let r = restore_on(&mut unnamed, x, 0.0, 2.0, None).unwrap();
+        assert_eq!(shape(&on_v1), shape(&on_a1));
+        assert_eq!(shape(&unnamed), shape(&on_v1));
+        assert_eq!(r1.edge_partners, vec![sound]);
+        assert_eq!(r2.edge_partners, vec![picture]);
+        assert_eq!(r.edge_partners, vec![picture, sound], "both, in timeline order");
+        assert_eq!(r.clips.iter().map(|c| c.id).collect::<Vec<_>>(), vec![picture, sound]);
     }
 
     #[test]
@@ -1713,6 +1904,25 @@ mod tests {
                 "{from}..{to} did not give back the clip and its keys"
             );
         }
+    }
+
+    #[test]
+    fn the_back_of_a_larger_cut_in_an_animated_clip_says_to_restore_the_front_first_and_that_works() {
+        let (t, x, c, _) = keyed_pair();
+        let mut cut_t = t.clone();
+        cut(&mut cut_t, c, 3.0, 7.0);
+        let before = shape(&cut_t);
+        // The back of the cut has the animated tail next to it and nothing before: the head holds the keys.
+        let err = refusal(restore(&mut cut_t, x, 5.0, 7.0));
+        assert!(
+            err.contains("is animated") && err.contains("restore that first") && err.contains("otherwise undo the cut instead"),
+            "{err}"
+        );
+        assert_eq!(shape(&cut_t), before);
+        // The front comes back onto the head, which keeps its animation whole; then the rest joins the two.
+        restore(&mut cut_t, x, 3.0, 5.0).unwrap();
+        restore(&mut cut_t, x, 5.0, 7.0).unwrap();
+        assert!(identical(&cut_t, &t));
     }
 
     #[test]

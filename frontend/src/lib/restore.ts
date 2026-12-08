@@ -64,6 +64,9 @@ export interface RestorePlan {
 	/** The clips of the cut's later half that stay clips of their own and join the clip it comes back into. */
 	survivors: string[];
 	links: boolean;
+	/** Set when the restore was not named on a track and every track it could have been named on leaves the timeline the
+	 *  same: the clips grown at an edge that *any* of them would report (`RestorePlan::agreed`). */
+	agreed?: string[];
 }
 
 /** The clip that grows on the named track: what the sync lock takes as the one the edit named. */
@@ -137,10 +140,11 @@ function plain(c: Clip, track: Track) {
 		);
 }
 
-/** The refusal for animation at the start of a clip: the cut re-timed it onto what was left (`animation_lost`). */
+/** The refusal for animation on the clip after the range, with nothing before it (`animation_lost`): the cut re-timed its keys
+ *  onto what was left and dropped the ones before the cut, which only the clip before the cut still holds. */
 const animationLost = (track: Track) =>
 	invalid(
-		`the clip on ${track.name} is animated, and a cut at its start took the keys before the cut with it: the animation cannot be put back exactly, so undo the cut instead`
+		`the clip on ${track.name} is animated, and the cut re-timed its keys onto what was left and took the ones before the cut with it, so putting the range back in front of it cannot restore them exactly: if more of the cut is missing before this range, restore that first (the clip before the cut keeps its animation), otherwise undo the cut instead`
 	);
 
 /** Whether a partner's piece `p` sits where a mirrored cut leaves it next to the named clip's piece `n` (`in_step`). */
@@ -222,25 +226,65 @@ export function planRestore(
 	}
 	if (sites.length === 1) return planOn(sites[0]);
 	// Several tracks carry the pieces. The one the cut was named on is where everything after it moved by the range,
-	// linked or not; on the others only the linked clips did. If it makes no difference, no need to ask.
-	let firstError: unknown;
-	const done: { plan: RestorePlan; tracks: Track[] }[] = [];
-	for (const site of sites) {
+	// linked or not; on the others only the linked clips did. So each is tried, on a copy.
+	const done: { site: number; plan: RestorePlan; tracks: Track[]; restored: Restored }[] = [];
+	const failed: { site: number; error: unknown }[] = [];
+	sites.forEach((site, k) => {
 		try {
 			const plan = planOn(site);
 			const next = structuredClone(timeline);
-			applyRestore(next, plan, []);
-			done.push({ plan, tracks: next.tracks });
-		} catch (e) {
-			firstError ??= e;
+			const restored = applyRestore(next, plan, []);
+			done.push({ site: k, plan, tracks: next.tracks, restored });
+		} catch (error) {
+			failed.push({ site: k, error });
 		}
+	});
+	const name = (k: number) => timeline.tracks[sites[k][0]].name;
+	// Nothing can be done on any of them: the reason is theirs — the same one if they agree, else the first track's, with
+	// the track named (what the others say is about other tracks).
+	if (done.length === 0) {
+		const [{ site, error }, ...rest] = failed;
+		throw rest.every((f) => messageOf(f.error) === messageOf(error)) ? error : asCutOn(name(site), error);
 	}
-	if (done.length === 0) throw firstError;
-	if (done.length === sites.length && done.every((d) => same(d.tracks, done[0].tracks))) return done[0].plan;
-	const names = sites.map(([ti]) => timeline.tracks[ti].name);
-	throw invalid(
-		`the cut could have been made on ${names.join(' or ')}, and the clips after it that are not linked to it end up in different places depending on which: say which track it was made on, or undo the cut instead`
-	);
+	// Two or more can, and they leave the timeline differently: only the caller knows which. (The text is true of
+	// exactly this case, so it is given for no other.)
+	if (!done.every((d) => same(d.tracks, done[0].tracks)))
+		throw invalid(
+			`the cut could have been made on ${done.map((d) => name(d.site)).join(' or ')}, and the clips after it that are not linked to it end up in different places depending on which: say which track it was made on, or undo the cut instead`
+		);
+	// Some can and some cannot: what the ones that cannot would have left is not known (a track can be locked, a half edited
+	// or a partner linked elsewhere after the cut), so what the others do is not taken for it.
+	if (failed.length > 0) throw asCutOn(name(failed[0].site), failed[0].error, done.map((d) => name(d.site)));
+	// Every track agrees on the timeline, but not on which clips are the named one: the answer reports all of them.
+	const flagged: string[] = [];
+	for (const d of done) for (const id of d.restored.edge_partners) if (!flagged.includes(id)) flagged.push(id);
+	return { ...done[0].plan, agreed: flagged };
+}
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** A refusal said of the restore as a cut made on `track`, when it is one of several the cut could have been made on
+ *  (`as_cut_on`): the reason, with the track it is for named — unless the sentence names it already; `ok` are the tracks it
+ *  would be put back on, when there are some. */
+function asCutOn(track: string, e: unknown, ok?: string[]): unknown {
+	const m = messageOf(e);
+	const prefix = 'invalid argument: ';
+	if (!m.startsWith(prefix)) return e;
+	const why = m.slice(prefix.length);
+	if (!ok) return names(why, track) ? e : invalid(`if the cut was made on ${track}: ${why}`);
+	return invalid(`if the cut was made on ${track}: ${why} (made on ${ok.join(' or ')} it would be put back: name the track it was made on, or undo the cut instead)`);
+}
+
+/** Whether `text` names the track `name`: as a whole word (`V1` is not in `V10`). */
+function names(text: string, name: string): boolean {
+	const word = /[\p{L}\p{N}]/u;
+	for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+		const [before, after] = [text.slice(0, at), text.slice(at + name.length)];
+		const prev = Array.from(before).pop();
+		const next = Array.from(after)[0];
+		if (!(prev && word.test(prev)) && !(next && word.test(next))) return true;
+	}
+	return false;
 }
 
 /** A restore named on the track of `site`: its pieces, and what the cut did to the tracks they are linked to (`plan_on`). */
@@ -499,12 +543,23 @@ export function applyRestore(timeline: Timeline, plan: RestorePlan, notes: strin
 				);
 		}
 	}
+	// The partners that grew at an edge, as one piece: what the cut took of them there is not known.
+	const edge_partners = plan.partners.filter((x) => !x.before !== !x.after).map((x) => (x.before ?? x.after)!);
+	if (plan.agreed) {
+		// Not named on a track: the named clip is whichever the cut was made on, so it is the same answer whichever track the
+		// plan happened to be built on — every clip any of them reports, in timeline order.
+		for (const id of plan.agreed) if (!edge_partners.includes(id)) edge_partners.push(id);
+		const place = (id: string) => {
+			const [lane, at] = locateIndex(next, id) ?? [Infinity, Infinity];
+			return lane * 1e9 + at;
+		};
+		edge_partners.sort((p, q) => place(p) - place(q));
+		grown.sort((p, q) => place(p) - place(q));
+	}
 	const clips = grown.flatMap((id) => {
 		const c = clipById(next, id);
 		return c ? [structuredClone(c)] : [];
 	});
-	// The partners that grew at an edge, as one piece: what the cut took of them there is not known.
-	const edge_partners = plan.partners.filter((x) => !x.before !== !x.after).map((x) => (x.before ?? x.after)!);
 	timeline.tracks = next.tracks;
 	return { asset_id: asset, from: plan.from, to: plan.to, seconds: amount, closed: side === 'both', clips, edge_partners };
 }

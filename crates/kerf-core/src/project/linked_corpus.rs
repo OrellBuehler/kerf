@@ -1861,6 +1861,26 @@ fn restore_cases() -> Vec<Case> {
             restore_op(AV, 8.0, 11.0),
         ));
     }
+    {
+        // A third linked track whose clips play in reverse once the cut is made: whichever track the cut is taken to have been
+        // made on, that one is what stops it, so the refusal is the same sentence and is given as it is.
+        let mut b = base.clone();
+        let w = ids.clip(AV, 5.0, 15.0, 1.0);
+        let w2 = ids.clip(AV, 30.0, 38.0, 12.0);
+        let (first, sound) = (b.tracks[0].clips[0].id, b.tracks[1].clips[0].id);
+        let w_id = w.id;
+        b.tracks.push(lane(StreamKind::Audio, "A3", 3, vec![w, w2]));
+        link(&mut b, &mut ids, &[w_id, first, sound]);
+        let mut t = cut_by(&b, &[(first, 8.0, 11.0)]);
+        for c in &mut t.tracks[3].clips {
+            c.speed = -1.0;
+        }
+        out.push(case(
+            "restore with a linked third track that plays in reverse gives that track's reason whichever track it is taken from",
+            t,
+            restore_op(AV, 8.0, 11.0),
+        ));
+    }
     for (what, set) in [
         ("in reverse", (|c: &mut Clip| c.speed = -1.0) as fn(&mut Clip)),
         ("at another speed", |c: &mut Clip| c.speed = 2.0),
@@ -2097,6 +2117,23 @@ fn restore_cases() -> Vec<Case> {
             cut_by(&b, &[(c1, 13.0, 15.0)]),
             restore_op_on(AV, 13.0, 15.0, 0),
         ));
+        // Unnamed, it works put back as a cut made on the picture and not as one made on the sound: that is neither
+        // "the same whichever" nor "different places", and the refusal says what fails, for which track.
+        out.push(case(
+            "restore the head cut of a picture its sound leads, not naming the track, is refused with the reason of the track that fails",
+            cut_by(&b, &[(c1, 5.0, 7.0)]),
+            restore_op(AV, 5.0, 7.0),
+        ));
+        out.push(case(
+            "restore the tail cut of a picture its sound trails, not naming the track, is refused with the reason of the track that fails",
+            cut_by(&b, &[(c1, 13.0, 15.0)]),
+            restore_op(AV, 13.0, 15.0),
+        ));
+        out.push(case(
+            "restore the head cut of a picture its sound leads, named on the sound, is refused with the sound's own reason",
+            cut_by(&b, &[(c1, 5.0, 7.0)]),
+            restore_op_on(AV, 5.0, 7.0, 1),
+        ));
         let sound = b.tracks[1].clips[0].id;
         let mut t = cut_by(&b, &[(c1, 5.0, 7.0)]);
         let head = t.tracks[1]
@@ -2156,6 +2193,16 @@ fn restore_cases() -> Vec<Case> {
             "restore the head cut of a keyed clip is refused: the cut took the keys before it",
             cut_by(&b, &[(c1, 5.0, 7.0)]),
             restore_op(AV, 5.0, 7.0),
+        ));
+        out.push(case(
+            "restore the back of a larger cut of a keyed clip is refused and says to restore the front first",
+            cut_by(&b, &[(c1, 8.0, 12.0)]),
+            restore_op_on(AV, 10.0, 12.0, 0),
+        ));
+        out.push(case(
+            "restore the front of a larger cut of a keyed clip, which keeps its animation, comes back",
+            cut_by(&b, &[(c1, 8.0, 12.0)]),
+            restore_op_on(AV, 8.0, 10.0, 0),
         ));
         let mut t = cut_by(&b, &[(c1, 9.0, 11.0)]);
         let tail = t.tracks[0]
