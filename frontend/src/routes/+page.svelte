@@ -664,6 +664,10 @@
 		'edit.lift': () => void liftMarked(),
 		'edit.extract': () => void extractMarked(),
 		'edit.rippleDeleteGap': () => void closeGap(),
+		'edit.restoreWords': () => {
+			if (!ui.restoreTranscriptWords) return false;
+			ui.restoreTranscriptWords();
+		},
 		'edit.delete': () => deleteKey(false),
 		'edit.rippleDelete': () => deleteKey(true),
 		// Split-and-remove at the playhead; the backend follows ripple mode. Both say

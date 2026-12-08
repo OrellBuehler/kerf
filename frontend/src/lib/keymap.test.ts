@@ -1061,6 +1061,7 @@ describe('keys that act once per press', () => {
 			'edit.extract',
 			'edit.delete',
 			'edit.rippleDelete',
+			'edit.restoreWords',
 			'edit.trimStart',
 			'edit.trimEnd',
 			'edit.rippleTrimStart',

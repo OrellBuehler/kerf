@@ -1661,14 +1661,23 @@ timeline change on 2,000 lines over 600 linked pairs, now a few ms (`a long tran
 **What is gone is struck through word by word** (`goneTokens`: no clip of the asset shows more than `SHOWN_EPS` = 1e-6 s of it
 — `clipShowing` holds the same — because a linked partner's piece comes out of a cut at `0.30000000000000004` or
 `4.899999999999999`, and with "any overlap" the last cut word stayed unstruck and read "1 word · 0.0 s").
-Cut words stay struck through and inert: the cut's toast has Undo (`undoAction`, acting only while the cut is the newest edit),
-and a struck line's tooltip says what was cut comes back with Undo, the key read from the registry. **Restoring a cut from the
-transcript is deliberately not offered.** The one way the page has, a rippling `trim` of the piece before the cut, is not the cut
-undone: its ripple moves clips the cut left standing on the partners' tracks, and the sync lock moves clips on other tracks and can
-shorten a linked sound there (`settle_followers`), which no trim gives back. A version that offered it under ever tighter rules
-kept being found wrong by independent probes on the real engine (341 of 6,105 offers at the last). It needs a kerf-core op,
-roughly `restore_source_range(asset_id, from, to)`: re-insert the span into the piece it was cut from, rippling only what the
-original cut closed.
+Cut words stay struck through; the cut's toast has Undo (`undoAction`, acting only while the cut is the newest edit), and a struck line's tooltip says Restore puts it back (and Undo, right after the cut), the key read from the registry.
+**Restoring a cut from the transcript is the kerf-core op `restore_source_range(asset_id, from, to)`, never a trim.** A rippling
+`trim` of the piece before the cut is not the cut undone: its ripple moves clips the cut left standing on the partners' tracks, and
+the sync lock moves clips on other tracks and can shorten a linked sound there (`settle_followers`), which no trim gives back — a
+version that offered it under ever tighter rules was found wrong by independent probes on the real engine (341 of 6,105 offers at
+the last), so the page offers the real inverse and only that. `planRestoreWords` (`transcript-select.ts`) takes each run of selected
+*cut* words (a word still on the timeline ends a run), subtracts the footage some clip still shows (the pauses a cut left either side
+stay) and makes one `restore_source_range` op per stretch that is missing, earliest first: ONE `applyEdits` revision, `Restore “…”`.
+With a timeline it **tries every op on a copy of the cut, in order, through the TS mirror** (`restore.ts`, `restoreRange`: the same
+refusals as the engine's, the corpus replays them), so the Restore button (selection bar), a struck line's ↺ and the menu row are
+off with the engine's own sentence as the reason, not after a failed click. That costs a few whole-edit clones per op, so the panel
+asks only about a *settled* selection (150 ms after it stops changing, never mid-drag) and only up to `LIVE_RESTORE_CHECKS` = 24 ops;
+a larger one is checked by the edit itself, whose refusal the toast says. A stretch in the **middle** of a cut has no footage beside
+it and is refused (the reason is rewritten to "restore from the first or the last cut word"). `edit.restoreWords` (registry, `Mod+Alt+Backspace`, `edits: 'cut'`)
+runs it from the list; from the timeline the page's handler calls `ui.restoreTranscriptWords`, which the mounted panel sets (the
+selection is drawn there), and answers `false` without a panel. The panel's right-click menu (`transcript-menu.ts`: Cut, Restore,
+Copy text, each off with a reason, held for a proposal on screen) takes the word under the pointer first when it is outside the selection.
 The filter
 (`filterTranscript`) is `search_transcripts`' phrase match and folding (`transcript-search.ts`'s `matches`, its last word a
 prefix so it narrows while typing): it narrows the lines and underlines the words. A line still resolves to the clip showing most

@@ -292,6 +292,9 @@ class EditorUi {
 	 *  timeline seconds. `cut` is that the selection is about to be (or has been) removed there; a span with `cut: false`
 	 *  is another place the same footage plays. Published by the transcript panel; the timeline only draws it. */
 	transcriptSpans = $state<readonly TranscriptSpan[]>([]);
+	/** Put the transcript's selected words back (`edit.restoreWords`): set while the Transcript panel is mounted, so the
+	 *  key reaches it from the timeline too, where the selection is drawn; `null` without the panel. */
+	restoreTranscriptWords: (() => void) | null = null;
 	/** A clip the keyboard has moved the selection to: the timeline scrolls it into view (and moves its own focus
 	 *  along when it holds it). **One shot**: the timeline that handles it clears it, and one nobody handled (the
 	 *  timeline is closed, or in another window) lapses after `REVEAL_MS` — a request that stayed would be replayed by

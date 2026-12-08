@@ -859,10 +859,14 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `MAX_EDITS` ops or a locked track is refused before asking (`not "the sound first"`).
 - Gone = no clip shows more than `SHOWN_EPS` (1e-6 s) of a piece, in `goneTokens` and `clipShowing` alike: a cut leaves float
   slivers (`SHOWN_EPS`). Clip lookups read one `indexClips` per timeline (`a long transcript`).
-- Cut words stay struck and inert; the cut's toast has Undo, a struck line's tooltip says Undo brings it back (key from the
-  registry). Restoring from the transcript is deliberately not offered: a rippling trim is not the cut undone (the sync lock can
-  shorten linked sounds on other tracks); it needs a kerf-core `restore_source_range(asset_id, from, to)`
+- Cut words stay struck; the cut's toast has Undo. Restore is the kerf-core `restore_source_range`, never a trim (a rippling trim
+  is not the cut undone, the sync lock shortens linked sounds): `planRestoreWords` makes one op per stretch of the selection's
+  *cut* words that no clip shows, ONE `applyEdits` revision; a middle-of-a-cut stretch has nothing beside it and is refused
   (`Restoring a cut from the`).
+- The Restore button, a struck line's ↺ and the menu row are off with the engine's own sentence: every op is tried on a copy
+  through the TS mirror `restore.ts` (corpus-replayed), only for a settled selection (150 ms) of at most `LIVE_RESTORE_CHECKS`
+  (24) ops, since each is a whole-edit clone; `edit.restoreWords` (`Mod+Alt+Backspace`) is the list's key and, from the
+  timeline, `ui.restoreTranscriptWords` (`tries every op on a copy of the cut`).
 - The filter is `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip
   showing most of its cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads
   as cut`).

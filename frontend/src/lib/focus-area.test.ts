@@ -308,6 +308,7 @@ describe('every action decides whether it edits the cut', () => {
 			'edit.extract',
 			'edit.delete',
 			'edit.rippleDelete',
+			'edit.restoreWords',
 			'edit.trimStart',
 			'edit.trimEnd',
 			'edit.rippleTrimStart',
