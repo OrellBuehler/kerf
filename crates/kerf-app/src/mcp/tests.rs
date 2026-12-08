@@ -697,6 +697,18 @@ fn restore_source_range_puts_a_cut_back_as_one_staged_step() {
         .restore_source_range(p(serde_json::json!({ "asset_id": "not an id", "from": 4.0, "to": 6.0 })))
         .unwrap_err();
     assert!(bad.message.contains("asset_id"), "{}", bad.message);
+    let no_track = server
+        .restore_source_range(p(
+            serde_json::json!({ "asset_id": asset, "from": 4.0, "to": 6.0, "track_id": "not an id" }),
+        ))
+        .unwrap_err();
+    assert!(no_track.message.contains("track_id"), "{}", no_track.message);
+    let elsewhere = server
+        .restore_source_range(p(serde_json::json!({
+            "asset_id": asset, "from": 4.0, "to": 6.0, "track_id": uuid::Uuid::new_v4().to_string()
+        })))
+        .unwrap_err();
+    assert!(elsewhere.message.contains("track not found"), "{}", elsewhere.message);
     assert_eq!(lane(&shared), [(0.0, 0.0, 4.0), (4.0, 6.0, 10.0)]);
 
     let back = answer(
@@ -713,6 +725,7 @@ fn restore_source_range_puts_a_cut_back_as_one_staged_step() {
         (Some(2.0), Some(true), Some(1)),
         "{back}"
     );
+    assert_eq!(back["edge_partners"], serde_json::json!([]), "{back}");
     assert_eq!(lane(&shared), [(0.0, 0.0, 10.0)]);
     let user = crate::lock_user(&shared);
     assert_eq!(

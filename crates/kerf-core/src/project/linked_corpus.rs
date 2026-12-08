@@ -1735,6 +1735,13 @@ fn restore_op(asset: u128, from: f64, to: f64) -> Value {
     json!({"kind": "restore_source_range", "asset_id": uid(asset), "from": from, "to": to})
 }
 
+/// [`restore_op`] naming the track the cut was made on: lane `lane` of the case's timeline (0 is V1, 1 is A1).
+fn restore_op_on(asset: u128, from: f64, to: f64, lane: u128) -> Value {
+    let mut op = restore_op(asset, from, to);
+    op["track_id"] = json!(uid(0x10 + lane));
+    op
+}
+
 /// Two shots of the `AV` asset on V1, each with its sound on A1 (linked), and a music bed on A2 that is linked to
 /// nothing: `[c1 source 5..15 at 1, c2 source 30..38 at 12]`.
 fn restore_base() -> (Timeline, Ids, [Uuid; 4]) {
@@ -1776,7 +1783,7 @@ fn restore_cases() -> Vec<Case> {
         case(
             "restore with the links off puts back the named track alone",
             whole.clone(),
-            restore_op(AV, 8.0, 11.0),
+            restore_op_on(AV, 8.0, 11.0, 0),
         ),
         false,
         false,
@@ -1953,7 +1960,7 @@ fn restore_cases() -> Vec<Case> {
     }
     {
         // The sound was cut at another stretch than the picture: not what this cut was.
-        let mut t = whole;
+        let mut t = whole.clone();
         t.tracks[1]
             .clips
             .iter_mut()
@@ -1976,6 +1983,191 @@ fn restore_cases() -> Vec<Case> {
             "restore moves the linked shots after the cut and leaves the unlinked bed where it was",
             t,
             restore_op(AV, 8.0, 11.0),
+        ));
+    }
+    // ---- the track the cut was named on ----
+    {
+        // An unlinked clip follows the cut on V1. Named on the sound the cut left it where it was; named on the
+        // picture it moved up with everything else: the restore cannot tell, and says so unless it is told.
+        let mut b = base.clone();
+        let w = ids.clip(VID, 0.0, 2.0, 30.0);
+        b.tracks[0].clips.push(w);
+        let sound = b.tracks[1].clips[0].id;
+        let t = cut_by(&b, &[(sound, 8.0, 11.0)]);
+        out.push(case(
+            "restore a cut made on the sound asks which track when an unlinked clip follows it on V1",
+            t.clone(),
+            restore_op(AV, 8.0, 11.0),
+        ));
+        out.push(case(
+            "restore a cut made on the sound, named on the sound, is the cut undone",
+            t.clone(),
+            restore_op_on(AV, 8.0, 11.0, 1),
+        ));
+        out.push(case(
+            "restore a cut made on the sound, named on the picture, moves the unlinked clip too",
+            t,
+            restore_op_on(AV, 8.0, 11.0, 0),
+        ));
+        let t = cut_by(&b, &[(c1, 8.0, 11.0)]);
+        out.push(case(
+            "restore a cut made on the picture, named on the picture, is the cut undone",
+            t,
+            restore_op_on(AV, 8.0, 11.0, 0),
+        ));
+    }
+    out.push(case("restore on a track that is not there is refused", whole.clone(), {
+        let mut op = restore_op(AV, 8.0, 11.0);
+        op["track_id"] = json!(uid(0x99));
+        op
+    }));
+    out.push(case(
+        "restore on a track with no clip at the range is refused",
+        whole.clone(),
+        restore_op_on(AV, 8.0, 11.0, 2),
+    ));
+
+    // ---- a cut at a clip's edge: the range comes back on the partners of the same footage, and they are reported ----
+    {
+        // The sound starts a second after the picture and ends with it.
+        let mut b = base.clone();
+        b.tracks[1].clips[0].source_in = 6.0;
+        b.tracks[1].clips[0].timeline_start = 2.0;
+        out.push(case(
+            "restore the tail cut of a picture whose sound starts later grows the sound at the cut and reports it",
+            cut_by(&b, &[(c1, 13.0, 15.0)]),
+            restore_op(AV, 13.0, 15.0),
+        ));
+        out.push(case(
+            "restore the head cut of a picture whose sound starts later reports the sound",
+            cut_by(&b, &[(c1, 5.0, 7.0)]),
+            restore_op(AV, 5.0, 7.0),
+        ));
+        out.push(case(
+            "restore a cut in the middle of a picture whose sound starts later is exact",
+            cut_by(&b, &[(c1, 9.0, 11.0)]),
+            restore_op(AV, 9.0, 11.0),
+        ));
+        // The sound ends before the picture.
+        let mut b = base.clone();
+        b.tracks[1].clips[0].source_out = 13.0;
+        out.push(case(
+            "restore the tail cut of a picture whose sound ends earlier reports the sound",
+            cut_by(&b, &[(c1, 12.0, 15.0)]),
+            restore_op(AV, 12.0, 15.0),
+        ));
+    }
+    {
+        // A sound that is not in step with the picture, or is of other footage, is refused at an edge and exact inside.
+        let mut b = base.clone();
+        b.tracks[1].clips[0].source_in = 25.0;
+        b.tracks[1].clips[0].source_out = 34.5;
+        out.push(case(
+            "restore the head cut of a picture whose sound is out of step is refused",
+            cut_by(&b, &[(c1, 5.0, 7.0)]),
+            restore_op(AV, 5.0, 7.0),
+        ));
+        out.push(case(
+            "restore a cut in the middle of a picture whose sound is out of step is exact",
+            cut_by(&b, &[(c1, 9.0, 11.0)]),
+            restore_op(AV, 9.0, 11.0),
+        ));
+        let mut b = base.clone();
+        b.tracks[1].clips[0].asset_id = uid(MUS);
+        out.push(case(
+            "restore the tail cut of a picture whose sound is other footage is refused",
+            cut_by(&b, &[(c1, 13.0, 15.0)]),
+            restore_op(AV, 13.0, 15.0),
+        ));
+    }
+    {
+        // A J-cut: the sound leads the picture by half a second and trails it by as much. A cut at the picture's
+        // edge cuts the sound in two, and restore puts the sound's own halves together.
+        let mut b = base.clone();
+        b.tracks[1].clips[0].source_in = 4.5;
+        b.tracks[1].clips[0].source_out = 15.5;
+        b.tracks[1].clips[0].timeline_start = 0.5;
+        out.push(case(
+            "restore the head cut of a picture its sound leads puts the sound together too",
+            cut_by(&b, &[(c1, 5.0, 7.0)]),
+            restore_op_on(AV, 5.0, 7.0, 0),
+        ));
+        out.push(case(
+            "restore the tail cut of a picture its sound trails puts the sound together too",
+            cut_by(&b, &[(c1, 13.0, 15.0)]),
+            restore_op_on(AV, 13.0, 15.0, 0),
+        ));
+        let sound = b.tracks[1].clips[0].id;
+        let mut t = cut_by(&b, &[(c1, 5.0, 7.0)]);
+        let head = t.tracks[1]
+            .clips
+            .iter()
+            .find(|c| c.id == sound)
+            .expect("the sound's first half")
+            .id;
+        let q = ids.clip(MUS, 0.0, 1.0, 20.0);
+        let q_id = q.id;
+        t.tracks[2].clips.push(q);
+        link(&mut t, &mut ids, &[head, q_id]);
+        out.push(case(
+            "restore the head cut of a picture its sound leads is refused when the sound's other half is linked elsewhere",
+            t,
+            restore_op_on(AV, 5.0, 7.0, 0),
+        ));
+    }
+
+    // ---- animation: keys before, inside and after the range ----
+    {
+        let mut b = base.clone();
+        b.tracks[0].clips[0].keyframes = [1.0, 5.0, 9.0]
+            .iter()
+            .map(|t| {
+                Keyframe::from_transform(
+                    *t,
+                    &crate::Transform {
+                        scale: 1.0 + t / 10.0,
+                        pos_x: *t / 20.0,
+                        ..crate::Transform::default()
+                    },
+                )
+            })
+            .collect();
+        b.tracks[1].clips[0].channels = vec![PropertyTrack {
+            prop: Property::Volume,
+            keys: vec![PropertyKey::new(2.0, 0.5), PropertyKey::new(7.0, 1.0)],
+        }];
+        for (what, from, to) in [
+            ("a keyed clip cut after its first key", 7.0, 9.0),
+            ("a keyed clip cut over its middle key", 9.0, 11.0),
+            ("a keyed clip cut before its last key", 6.0, 7.5),
+        ] {
+            out.push(case(
+                &format!("restore {what} gives back every key"),
+                cut_by(&b, &[(c1, from, to)]),
+                restore_op(AV, from, to),
+            ));
+        }
+        out.push(case(
+            "restore the tail cut of a keyed clip gives back its keys",
+            cut_by(&b, &[(c1, 13.0, 15.0)]),
+            restore_op(AV, 13.0, 15.0),
+        ));
+        out.push(case(
+            "restore the head cut of a keyed clip is refused: the cut took the keys before it",
+            cut_by(&b, &[(c1, 5.0, 7.0)]),
+            restore_op(AV, 5.0, 7.0),
+        ));
+        let mut t = cut_by(&b, &[(c1, 9.0, 11.0)]);
+        let tail = t.tracks[0]
+            .clips
+            .iter_mut()
+            .find(|c| c.source_in > 10.0 && c.source_in < 12.0)
+            .expect("a piece");
+        tail.keyframes[0].pos_x += 5.0;
+        out.push(case(
+            "restore between pieces whose animation is not what the cut made of it is refused",
+            t,
+            restore_op(AV, 9.0, 11.0),
         ));
     }
     out
@@ -2009,12 +2201,16 @@ fn restore_random_cases() -> Vec<Case> {
         };
         let before = cut_by(&t0, &[(c.id, from, to)]);
         let part = round3(from + (to - from) * (0.3 + rng.unit() * 0.4));
-        let (name, op) = match (seed / 12) % 4 {
+        let (name, mut op) = match (seed / 12) % 4 {
             0 => ("the whole range", restore_op(AV, from, to)),
             1 => ("the front of it", restore_op(AV, from, part)),
             2 => ("the back of it", restore_op(AV, part, to)),
             _ => ("a range that is still shown", restore_op(AV, round3(from - 0.5), part)),
         };
+        // The cut was named on the picture: a third of the cases say so, the rest leave the restore to ask.
+        if (seed / 48) % 3 == 0 {
+            op["track_id"] = json!(uid(0x10));
+        }
         out.push(Case {
             name: format!("restore {name} of a cut on {kind} (seed {seed})"),
             ripple: rng.below(2) == 0,
@@ -2172,8 +2368,14 @@ fn apply(p: &Project, op: &Value) -> Result<Value> {
             }))
         }
         "restore_source_range" => {
-            let done = p.restore_source_range(uuid_of(&op["asset_id"]), f("from"), f("to"))?;
-            Ok(json!({"seconds": done.seconds, "closed": done.closed, "clips": done.clips.len()}))
+            let track = op.get("track_id").map(uuid_of);
+            let done = p.restore_source_range(uuid_of(&op["asset_id"]), f("from"), f("to"), track)?;
+            Ok(json!({
+                "seconds": done.seconds,
+                "closed": done.closed,
+                "clips": done.clips.len(),
+                "edge_partners": done.edge_partners.len(),
+            }))
         }
         "ripple_delete_gap" => {
             let done = p.ripple_delete_gap(uuid_of(&op["track_id"]), f("at"))?;

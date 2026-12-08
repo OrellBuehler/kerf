@@ -146,7 +146,8 @@ pub(crate) fn cut_clip_range(
 }
 
 /// Put a source range back where `cut_clip_range` took it out: the cut's two halves become one clip again, the
-/// clips after it move later, and the linked clips come back with it unless `link` is `false`. Refuses what it
+/// clips after it move later, and the linked clips come back with it unless `link` is `false`. `track_id` is the
+/// track the cut was made on; without it a restore the choice of track would change is refused. Refuses what it
 /// cannot put back exactly.
 #[tauri::command(async)]
 pub(crate) fn restore_source_range(
@@ -154,12 +155,14 @@ pub(crate) fn restore_source_range(
     asset_id: String,
     from: f64,
     to: f64,
+    track_id: Option<String>,
     link: Option<bool>,
 ) -> CmdResult<Timeline> {
     let asset = id(&asset_id, "asset_id")?;
+    let track = track_id.as_deref().map(|t| id(t, "track_id")).transpose()?;
     let project = state.project();
     project
-        .with_links(link, |p| p.restore_source_range(asset, from, to))
+        .with_links(link, |p| p.restore_source_range(asset, from, to, track))
         .map_err(|e| e.to_string())?;
     project.timeline().map_err(|e| e.to_string())
 }
@@ -799,7 +802,13 @@ mod tests {
         let cut = snap(&project);
         assert_ne!(cut, before);
         let revisions = history(&project).len();
-        let restore = || json!({"tool": "restore_source_range", "args": {"asset_id": asset, "from": 4.0, "to": 6.0}});
+        let v1 = project.lock().unwrap().timeline().unwrap().tracks[0].id;
+        let restore =
+            || json!({"tool": "restore_source_range", "args": {"asset_id": asset, "from": 4.0, "to": 6.0, "track_id": v1}});
+        let unnamed = json!({"tool": "restore_source_range", "args": {"asset_id": asset, "from": 4.0, "to": 6.0}});
+        let err = apply(&project, edits(json!([unnamed])), None).map(|_| ()).unwrap_err();
+        assert!(err.contains("say which track it was made on"), "{err}");
+        assert_eq!((snap(&project), history(&project).len()), (cut.clone(), revisions));
         let done = apply(&project, edits(json!([restore()])), Some("Restore “the middle”")).unwrap();
         assert_eq!(history(&project).len(), revisions + 1);
         assert_eq!(done.label.as_deref(), Some("Restore “the middle”"));
@@ -807,6 +816,7 @@ mod tests {
             (done.results[0]["seconds"].as_f64(), done.results[0]["closed"].as_bool()),
             (Some(2.0), Some(true))
         );
+        assert_eq!(done.results[0]["edge_partners"], json!([]));
         assert_eq!(snap(&project), before, "cut then restore is the cut it came from");
         project.lock().unwrap().undo().unwrap();
         assert_eq!(snap(&project), cut);

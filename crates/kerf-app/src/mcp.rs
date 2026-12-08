@@ -1293,8 +1293,10 @@ const EDITING_GUIDE: &str = "How to edit with Kerf. The user queues editing task
              source_start/source_end. Cut words with cut_clip_range on that clip \
              and those source times (or split_at at the timeline bounds and \
              ripple_delete the piece), then read it again — later lines move. \
-             Put cut words back with restore_source_range (the asset and the same \
-             source times), which undoes the cut exactly, linked sound included. \
+             Put cut words back with restore_source_range (the asset, the same \
+             source times and the track the cut was made on), which puts the range back \
+             on the clip and its linked sound; a partner that was shorter at the cut's \
+             end comes back longer than it was and is listed in `edge_partners`. \
              The project may be in ripple mode, so check get_ripple_mode before you trim, \
              remove or retime: with it on, trim / set_speed / set_speed_ramp / remove / \
              split_remove(_clips) / add_clip_to_timeline onto footage / \
