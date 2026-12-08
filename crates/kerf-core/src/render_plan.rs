@@ -251,6 +251,11 @@ fn shrinks_past_limit(from: u32, to: u32) -> bool {
 /// the decode (`kerf_gpu::source::MAX_SIDE` is this).
 pub const MAX_COPY_SIDE: u32 = 8192;
 
+/// The longest side of a texture every device has (WebGPU's default `max_texture_dimension_2d`): the compositor holds each stage of a layer's
+/// geometry in one, so the plan refuses a layer one of whose stages is over it (a stretch can take a stage far past it: a 1080p Contain
+/// picture at a width factor of 4.5 is 8640 px wide); a device's own smaller limit is still the draw's to refuse.
+pub const MAX_TEXTURE_SIDE: u32 = 8192;
+
 /// The storage buffer every device has (WebGPU's default limit, 128 MiB): the per-pixel placement table of a frame over it
 /// (`cw * ch * 4` bytes) is refused by the plan whatever the device, and one over a device's own smaller limit by the draw.
 pub const MAX_TABLE_BYTES: u64 = 128 << 20;
@@ -1384,6 +1389,24 @@ impl RenderPlan {
                         ),
                     ));
                 }
+            }
+            // Every stage of the layer's geometry (and the layer it is composed on) is a texture of the compositor's, which no device
+            // makes larger than `MAX_TEXTURE_SIDE`: a zoom or a stretch can take a stage far past it, which the draw refuses on this device's
+            // limit and the plan, here, on the one every device has.
+            let biggest = geom
+                .stages
+                .iter()
+                .flat_map(|s| [s.src.w, s.src.h, s.keep.w, s.keep.h, s.scaled.0, s.scaled.1])
+                .chain([geom.layer.0, geom.layer.1])
+                .max()
+                .unwrap_or(0);
+            if biggest > MAX_TEXTURE_SIDE {
+                reasons.push(Unsupported::Geometry(
+                    n,
+                    format!(
+                        "a stage of the layer's geometry {biggest} px on a side (the compositor's textures are at most {MAX_TEXTURE_SIDE} px, the limit every device has)"
+                    ),
+                ));
             }
             // A 10-bit delivery builds each clip's picture in 10 bits ahead of the 8 the `overlay` composes in: drawn for the plain fit only.
             if self.ten_bit_layout().is_some_and(|l| caps.ten_bit.contains(l.kind())) {

@@ -3665,6 +3665,59 @@ mod tests {
         }
     }
 
+    /// A stage of a layer's geometry is a texture of the compositor's, which no device makes larger than 8192 px a side: a stretch
+    /// (or a zoom) that takes a stage past it is refused by the plan (`Geometry`), in a still and in an export frame, where the draw
+    /// would only have refused it on the device's own limit. A stage of exactly 8192 is drawn.
+    #[test]
+    fn a_stage_over_the_texture_limit_every_device_has_is_refused_by_the_plan() {
+        let a = asset();
+        let assets = [a.clone()];
+        let contain = ExportOptions {
+            resolution: Some((1920, 1080)),
+            fit: Fit::Contain,
+            ..opts(30.0)
+        };
+        let caps = GpuCaps {
+            motion: true,
+            ..GpuCaps::A0
+        };
+        for mode in [PlanMode::Still, PlanMode::Motion] {
+            for (scale_x, scale_y, side) in [
+                (4.5, 1.0, Some(8640)),
+                (4.27, 1.0, Some(8198)),
+                (1.0, 8.0, Some(8640)),
+                (4.26, 1.0, None),
+                (1.0, 7.5, None),
+                (2.0, 2.0, None),
+            ] {
+                let mut c = make_clip(a.id, 0.0, 4.0, 0.0);
+                c.transform.scale_x = scale_x;
+                c.transform.scale_y = scale_y;
+                let plan = planner(&single(vec![c]), &assets, mode, &contain).at_frame(15).unwrap();
+                let why = plan.reasons(&caps, plan.size(u32::MAX));
+                let over = why.iter().find_map(|u| match u {
+                    Unsupported::Geometry(_, m) if m.contains("the compositor's textures") => Some(m.clone()),
+                    _ => None,
+                });
+                match side {
+                    Some(side) => {
+                        let m = over.unwrap_or_else(|| panic!("{mode:?} {scale_x}x{scale_y}: {why:?}"));
+                        assert!(m.contains(&format!("{side} px")), "{mode:?} {scale_x}x{scale_y}: {m}");
+                    }
+                    None => assert!(over.is_none(), "{mode:?} {scale_x}x{scale_y}: {why:?}"),
+                }
+            }
+            // Exactly the limit is drawn: 1920 x 4.2666... truncates to 8192.
+            let mut c = make_clip(a.id, 0.0, 4.0, 0.0);
+            c.transform.scale_x = 8192.0 / 1920.0 + 1e-6;
+            let plan = planner(&single(vec![c]), &assets, mode, &contain).at_frame(15).unwrap();
+            let geometry = plan.layer_geometry(&plan.layers[0], plan.size(u32::MAX)).unwrap();
+            assert_eq!(geometry.picture.0, 8192, "{mode:?}");
+            let why = plan.reasons(&caps, plan.size(u32::MAX));
+            assert!(!has(&why, |u| matches!(u, Unsupported::Geometry(..))), "{mode:?}: {why:?}");
+        }
+    }
+
     #[test]
     fn curves_wheels_and_a_lut_are_refused_whatever_the_caps() {
         use crate::model::{ClipLut, CurvePoint, Curves, Grade, Wheel, Wheels};
