@@ -5,6 +5,8 @@
 // position, at a pitch Kerf sets itself (FFmpeg's own line pitch differs between builds). A title with a box stays one
 // line: its breaks are the spaces they always were.
 
+import { validColor } from './title-color';
+
 /** Most lines a title draws (`MAX_TITLE_LINES`): an edit of more is refused, a stored one folds into the last line. */
 export const MAX_TITLE_LINES = 8;
 
@@ -13,6 +15,10 @@ export const LINE_PITCH_EM = 1.2;
 
 /** How far below the middle of a line's slot its baseline sits, in font sizes (`LINE_BASELINE_EM`). */
 export const LINE_BASELINE_EM = 0.35;
+
+/** Whether a title with this `bg` is drawn with a box (`TextOverlay::draws_box`): it has one, in a colour FFmpeg reads. One it
+ *  cannot read is no box (`drawtext` is never given it), so a title with one is as many lines as its text says. */
+export const titleDrawsBox = (bg: string | null | undefined): boolean => !!bg && validColor(bg);
 
 /** Which slot of a title of several lines a line is: `index` of `count` (blank lines in the middle count, draw nothing). */
 export interface TextLine {

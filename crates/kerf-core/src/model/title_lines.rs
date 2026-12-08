@@ -351,6 +351,18 @@ mod tests {
             "w1\n\nw2\n\nw3\n\nw4\n\nw5\n\nw6",
             "50% off\nit's \"quoted\"",
             "\u{65e5}\u{672c}\u{8a9e}\n\u{fc}n\u{ef}",
+            // Blank by Rust's `char::is_whitespace`, which the page's `WHITE` set must be: NBSP, ideographic space and the
+            // rest of Unicode's `White_Space`...
+            "a\n\u{a0}\nb",
+            "a\n\u{3000}\nb",
+            "\u{a0}\u{3000}\nx\n\u{2007}\u{202f}\u{205f}\u{1680}",
+            "x\u{85}\ny\u{2000}\u{200a}",
+            // ...and what looks blank and is not: a zero-width no-break space or space is a line that draws nothing visible.
+            "a\n\u{feff}\nb",
+            "\u{feff}\nx",
+            "\u{200b}\nx\n\u{180e}",
+            // The fold of more than eight lines trims each tail line with the same set.
+            "1\u{a0}\n\u{3000}2\n3\n4\n5\n6\n7\n8\n\u{a0}9\u{3000}\n\u{feff}10\n\u{2003}",
         ];
         let line = |l: Option<TextLine>| match l {
             Some(l) => serde_json::json!({ "index": l.index, "count": l.count }),
@@ -396,9 +408,44 @@ mod tests {
             .into_iter()
             .map(|(frame_h, size)| serde_json::json!({ "frame_h": frame_h, "size": size, "px": text_px(frame_h, size) }))
             .collect();
+        // Whether a `bg` is a box: only a colour the engine reads is. A title of several lines with one it cannot read is
+        // still several lines.
+        let boxes: Vec<serde_json::Value> = [
+            "",
+            "black",
+            "black@0.5",
+            "#112233",
+            "0x00ff00@0.25",
+            "bad:colour",
+            "not a colour",
+            "black@2",
+            "black@",
+            "#12345",
+            "Black",
+            " black",
+            "red,blue",
+        ]
+        .into_iter()
+        .map(|bg| {
+            let mut o = TextOverlay::new("Name\nRole", 0.0, 1.0);
+            o.bg = Some(bg.to_string());
+            let check = match o.check_lines() {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(Error::InvalidArgument(why)) => serde_json::json!({ "err": why }),
+                Err(e) => serde_json::json!({ "err": e.to_string() }),
+            };
+            serde_json::json!({
+                "bg": bg,
+                "draws_box": o.draws_box(),
+                "draws": drawn(&o.text, o.draws_box()),
+                "check": check,
+            })
+        })
+        .collect();
         serde_json::json!({
             "about": "Written by kerf-core (model/title_lines.rs); replayed by title-lines-corpus.test.ts. Regenerate: KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- title_lines_corpus",
             "max_lines": MAX_TITLE_LINES,
+            "boxes": boxes,
             "texts": texts,
             "baselines": baselines,
             "sizes": sizes,

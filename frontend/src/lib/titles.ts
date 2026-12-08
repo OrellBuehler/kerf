@@ -1,4 +1,4 @@
-import { lineOffset, textPx, titleDraws } from './title-lines';
+import { lineOffset, textPx, titleDraws, titleDrawsBox } from './title-lines';
 import type { TextKeyframe, TextOverlay } from './types';
 
 /** Shortest a title may be made by dragging or typing its edges, seconds. */
@@ -111,7 +111,7 @@ export function linesBox(
 	frameH: number | undefined,
 	measure: MeasureInk = measureInk
 ): { top: number; height: number; lines: LineInk[] } | null {
-	const draws = titleDraws(o.text, !!o.bg);
+	const draws = titleDraws(o.text, titleDrawsBox(o.bg));
 	if (!draws[0]?.line) return null;
 	const px = textPx(frameH && frameH > 0 ? frameH : DEFAULT_FRAME_H, o.size);
 	const family = titleFamily(o);
@@ -177,7 +177,7 @@ export function sampleOverlay(o: TextOverlay, t: number): { x: number; y: number
 
 /** Padding the engine's text box adds around the line, as a fraction of frame height. */
 export function boxPadding(o: TextOverlay, frameH?: number): number {
-	return o.bg ? BOX_BORDER_PX / (frameH && frameH > 0 ? frameH : DEFAULT_FRAME_H) : 0;
+	return titleDrawsBox(o.bg) ? BOX_BORDER_PX / (frameH && frameH > 0 ? frameH : DEFAULT_FRAME_H) : 0;
 }
 
 /** The centre of a title after the pointer travelled `dx`, `dy` pixels across a `w` x `h` frame. */

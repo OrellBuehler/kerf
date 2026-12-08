@@ -619,7 +619,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   lines (`title-lines.ts`, a port of `model/title_lines.rs` replayed against the engine's corpus): the field is a `<textarea>`, Enter
   writes and Shift+Enter starts a line, and the page's box is the lines' ink at the engine's baselines (`linesBox`); the Inspector's
   Text is a `<textarea>` too. **A title with a box stays one line** (an `<input>`, a note, and the engine refuses a box and a
-  second line together, the harness too); a preset with a subtitle (not Word pop) gets two lines, text then subtitle, placed where
+  second line together, the harness too; a box is a `bg` the engine reads, `titleDrawsBox`: an unreadable colour is no box); a preset with a subtitle (not Word pop) gets two lines, text then subtitle, placed where
   the preset draws its text (`presetTextAnchor`), one `update_svg_overlay` with every parameter; custom / template titles have no
   field (`A title is typed where it is drawn`).
 - A keyframed title follows the Transform convention: moving keys the position at the playhead

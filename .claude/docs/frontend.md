@@ -1063,7 +1063,7 @@ middle of its slot), at most 8 (`MAX_TITLE_LINES`; more are refused in the engin
 blank line between two holding its place and the blank edges drawing nothing. So the field of a title with no box is a `<textarea>` (sized by a hidden
 copy of its text, lines centred) in which **Enter writes and Shift+Enter starts a line** (`onFieldKey`: `many`), and its box in the page
 (`linesBox`, in `titles.ts`) is the lines' ink where the engine puts their baselines, not a box centred on the position. **A title with a box stays one
-line, as it always was** (`titleHasBox`: any `bg`; the engine reads the colour and treats one it cannot read as no box, where the page is stricter): its
+line, as it always was** (`titleHasBox`: a `bg` in a colour the engine reads, `titleDrawsBox` = `TextOverlay::draws_box` through `validColor`; one it cannot read is no box, so such a title is as many lines as its text says, in the page as in the render; the corpus pins both directions, `boxes`): its
 field is one `<input>`, a pasted break the space the render draws (`plainTitleEdit`, whose test reads `text.rs`), with a note under it that a title
 with a box has one line (`BOXED_TITLE_NOTE`). The engine refuses an edit that combines a box with more than one line (`check_lines`: "a title with a
 box is one line: clear its box (bg) to put the text on several lines"), the Inspector's Text row says so for a boxed title that already has several lines,

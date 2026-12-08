@@ -14,7 +14,7 @@
 //  - a custom or template title's text is in its source or its template's controls (the Inspector): no field here.
 
 import { takesParam } from './svg-titles';
-import { titleDraws, titleLinesRefusal } from './title-lines';
+import { titleDraws, titleDrawsBox, titleLinesRefusal } from './title-lines';
 import type { SvgOverlay, SvgOverlayPatch, SvgPresetInfo, SvgPresetKind, TextOverlay } from './types';
 
 /** What the field under a plain title says about its lines. */
@@ -44,9 +44,8 @@ export const titleLinesText = (text: string): string => text.replace(BREAK, '\n'
 /** What of a plain title the field reads: its text, and whether it has a box. */
 export type PlainTitle = Pick<TextOverlay, 'text'> & { bg?: string | null };
 
-/** A title has a box when one is set (the engine reads the colour: one it cannot read is no box, and the page, which does
- *  not know every name FFmpeg does, takes it for one). */
-export const titleHasBox = (o: { bg?: string | null }): boolean => !!o.bg;
+/** A title has a box when one is set in a colour the engine reads (`TextOverlay::draws_box`): one it cannot read is no box. */
+export const titleHasBox = (o: { bg?: string | null }): boolean => titleDrawsBox(o.bg);
 
 /** The text a plain title's field opens on, and what it holds when it is left. */
 export const plainTitleText = (o: PlainTitle): string => (titleHasBox(o) ? drawnTitleText(o.text) : titleLinesText(o.text));
