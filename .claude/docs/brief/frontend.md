@@ -630,7 +630,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   rotation unkeyed) or stretch one axis (Ctrl / ⌘ + drag, plain where an edge cannot crop) (`where the export puts it`).
 - A stretched picture is placed with its stretch: `placementOf` (`clip-placement.ts`: `fitOrder` = `Clip::fit_order`, and a
   moving stretch's frame, `stretchFrameOf` = `engine::stretch_frame`, the clip on its own) goes to the geometry; an unstretched
-  clip gets `STILL` (fit then zoom) as before. Its box is a snap target with a motion path, the click area is the box (a squashed
+  clip gets `STILL` (fit then zoom) as before, but an animated one is never padded to the frame (`sampledKeys` = `Keyed::SAMPLED`,
+  `Clip::is_animated`: a letterboxed picture at an identity pose is its fitted box). Its box is a snap target with a motion path, the click area is the box (a squashed
   picture only; `hitBox` is gone); the ghost is placed as the clip the edit leaves (`ghostGeometry`, `posedClip` via
   `poseTransform`, the legacy bundle included); gestures snap against the box pressed; move, corner and knob never write the stretch (an
   edge does, below); a held one crops in place (`cropPose` stretch-aware), a moving one not (`croppable`) (`A stretched picture is placed with its stretch`).
@@ -695,12 +696,15 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   side on screen) softens along its axis; snapping as the handles';
   one write on release: static `set_mask` for unkeyed numbers, keys at `keyTime` for keyed ones, both as one `apply_edits`;
   Escape / cancel / lost capture / blur / unmount abandon (`beginDrag`, `MaskGesture`); title boxes > mask handles > transform
-  handles, only the puck / edges / knob take the pointer; a stretched clip is placed (`maskFrame` = `mask_box`: held, the
-  stretched picture; moving, the whole masked picture times the factor; a moving one skips the zoom rule, being `Fitted`); refused
-  with a note (`maskRefusal`): a letterboxed clip whose transform is
-  animated (no renderer pads it, the still included since it followed the export; only the page's geometry still does,
-  `placementOf` giving it `STILL`, until `Keyed::SAMPLED` is ported; `transformAnimated` pinned to `Clip::is_animated`) and a
-  same-shape Fill & crop picture held zoomed in (`coverOverflows` reads the crop alone);
+  handles, only the puck / edges / knob take the pointer; every clip is placed as the scrubbed still places it (`maskGeometry` =
+  `stillPlacementOf`: the sampled pose, `sampledKeys`, `fitOrder`, a moving stretch's frame; `maskFrame` = `LayerGeometry::mask_box`:
+  a held stretch, the stretched picture; a moving one, the whole masked picture times the factor, skipping the zoom rule, being
+  `Fitted`), so a clip whose transform is animated (`transformAnimated` pinned to `Clip::is_animated`) is cut on its fitted picture
+  even at an identity pose, where an unanimated letterboxed one is the padded layer (`The sampled order`; replayed over
+  `fixtures/sampled-placement-corpus.json`, `sampled-placement.test.ts`); not modelled and not refused: the sub-pixel `perspective`
+  of a moving zoom or position (about 2 px, as the transform handles); refused with a note (`maskRefusal`, `MASK_REFUSED_ZOOMED`)
+  only a same-shape Fill & crop picture held zoomed in (`FitOrder::Uncropped`, the `bound_crop` window is not worked out;
+  `coverOverflows` reads the crop alone);
   page overlays for `routePreview` (`Mask handles in the Preview`).
 
 ## Delivery frame, export dialog, platform check
@@ -1538,7 +1542,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 - Transform handles: not done are a box on a moving stretch's odd-height picture, an edge stretch on touch or a pen (no modifier to hold;
   the rows are the way), a live GPU picture during the drag (A3), and
-  every clip in its fit order with reachable handles (an unstretched zoomed Fill & crop clip's box is the window; it jumps to the
+  every clip in its fit order with reachable handles (`placementOf` as `stillPlacementOf`, which the mask handles already use; an unstretched zoomed Fill & crop clip's box is the window; it jumps to the
   cover once a stretch is held, which is why such a clip has no stretch edge, `stretchReach`). That package's acceptance
   list: no snap rounding noise (100 % detent writes nothing; PiP back writes nothing), crop handle stays mounted past the frame,
   no corners stacked on the centre (d0 near 0), clips just off the frame grabbable, full-frame knob and stem unchanged; plus the

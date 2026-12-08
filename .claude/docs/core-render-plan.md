@@ -763,7 +763,10 @@
     (`LayerGeometry` lives in kerf-core as `layer_geometry.rs` for this reason; the frontend's port,
     `layer-geometry.ts`, places the Preview's transform handles and replays `layer_geometry/corpus.rs`'s
     `fixtures/layer-geometry-corpus.json` — regenerate with `KERF_BLESS_CORPUS=1 cargo test -p kerf-core
-    --no-default-features -- layer_geometry_corpus` after an intended rounding change): a
+    --no-default-features -- layer_geometry_corpus` after an intended rounding change, which also rewrites
+    `layer_geometry/sampled_corpus.rs`'s `fixtures/sampled-placement-corpus.json`: animated clips placed by the planner, the
+    `Keyed::SAMPLED` placement the page's mask handles replay, and a check that the planner keys a layer exactly when
+    `Clip::is_animated`): a
     translucent layer of odd size (with the cap `translucent_odd` it is drawn but for the cases above), **resizing a picture that is not planar 8-bit
     4:2:0 (`yuv420p` / `yuvj420p`)** (any scale stage that changes its size, in either direction; 10-bit 4:2:0 and gray included: FFmpeg scales 10 bits and
     dithers once at the end, off by one in Y, U and V on 6.1.1, and a gray luma in `gray`, up to 10 levels off over half the plane on 9.0.2 — `FormatResize`; not a layer whose fit picture FFmpeg makes, which the compositor does not resize: `fits_by_ffmpeg`, `yuvj420p` / `rgb24` only, and the scaler-approximate and odd-pad refusals still apply to it) —

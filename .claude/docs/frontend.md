@@ -1082,7 +1082,7 @@ crop) has no box. **A stretched picture is placed with its stretch** (Scale X / 
 a zoom in under Contain is the fit's own `scale`, a Cover picture with more to show is not cut first, so a squash under Cover is the
 whole cover squashed) and, for a stretch that moves, the frame the still draws it on (`stretchFrameOf` = `engine::stretch_frame`, the clip
 on its own) — so the box is the stretched picture where the file draws it, at the playhead's factor for a moving one (`pictureBox`
-reads `LayerGeometry.stretch`). **An unstretched clip keeps the fit-then-zoom box** (`STILL`), exactly as before the stretch. A
+reads `LayerGeometry.stretch`). **An unstretched clip keeps the fit-then-zoom box** (`STILL`), exactly as before the stretch, but for one whose transform is animated, which is never padded to the frame (`sampledKeys` = `Keyed::SAMPLED`): a letterboxed picture at a pose that samples to the identity is its fitted box, where the file draws it, not the whole canvas. A
 stretched picture is a snap target, has a motion path, and the click area is the box (`topLayerAt`: a squashed picture is found on
 itself only, a click beside it reaches the clip below; the old `hitBox` that grew the unstretched box is gone). A gesture's ghost is
 placed as the clip the edit would leave (`ghostGeometry`, `posedClip`: `poseTransform` on a copy, so a number keyed in the legacy
@@ -1159,7 +1159,7 @@ Not done: a box on a moving stretch's odd-height picture
 are their way), a live GPU picture during the drag (A3), and **every clip in its fit order with its handles in reach**: an
 unstretched clip's box is still fit-then-zoom, so a zoomed Fill & crop clip's box is the frame's window where the still draws the
 whole cover, and it jumps to the cover once a stretch is held on it; a box larger than the frame can put handles off the panel. A
-package that places every clip in its order (`placementOf` with `fitOrder` for all) and keeps the handles reachable must pass, besides
+package that places every clip in its order (`placementOf` as `stillPlacementOf`, which the mask handles already use) and keeps the handles reachable must pass, besides
 `transform-handles.test.ts`' "gestures on an ordinary clip write what they always did": (1) snapping against a whole-pixel ghost
 box must not write rounding noise (a full-frame Contain clip released in the 100 % detent writes nothing, not 1.0008; a centred PiP
 dragged away and back writes nothing, not `{pos_x: 0.0008, pos_y: 0.0016}`; an unchanged edit writes no revision and no key); (2) a
@@ -1277,20 +1277,11 @@ holds still is drawn before the mask is cut, so the frame is the stretched pictu
 picture stretched about its frame's centre, so the frame is that whole picture times the factor, `maskFrame` = `LayerGeometry::mask_box`:
 the box, and on an odd picture one pixel times the factor past its right / bottom edge, which `pad` covers or copies after the mask —
 `video_chain.rs`, `still_graph.rs`; a bun test pins the order; rendered within the `geq`'s pixel-index edges, 1.3 px. A moving stretch is
-`Fitted`, so the zoom rule below skips it; a held one is refused by that rule exactly where `fit_order` makes it `Uncropped`.) (1) a
-**letterboxed layer whose transform
-is animated** (a transform number keyed, the stretch's included, or moved by a behaviour, `Clip::is_animated` = `transformAnimated`,
-pinned by a bun test reading `clip.rs` / `channels.rs`) whose pose at the
-playhead is the identity: no renderer pads such a clip (the export's `geom_identity = t.is_identity() && !anim`, and since the
-still followed it, the scrubbed still and the plan's still mode too, `Keyed::SAMPLED`; `engine-cli.md`, "The still pads a clip as
-the export does"), so its mask is cut on the fitted picture; the refusal stands only because the **page's** geometry still pads it
-(`layersAt` resolves through `placementOf`, which gives an unstretched clip `STILL`, no `keyframed`: a letterboxed identity pose is
-padded), until a `Keyed::SAMPLED` placement is ported there (the transform handles box such a layer as the whole canvas meanwhile; its note, `MASK_REFUSED_ANIMATED`,
-says the Preview does not place that mask yet); (2) a Fill & crop picture of the frame's own shape held
-zoomed in (`FitOrder::Uncropped`: the cover is cut to a window around the overlay's reach, `bound_crop`, before the mask is laid
-over it; `coverOverflows` and `heldScale` ported, `coverOverflows` reading the crop alone as `cover_overflows` does, the stretch
-neutral). The handles count as page overlays for `routePreview`. Besides the geometry
-(`pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`isStretched`, `heldScale`, `coverOverflows`, `transformAnimated`).
+`Fitted`, so the zoom rule below skips it; a held one is refused by that rule exactly where `fit_order` makes it `Uncropped`.) **A clip whose transform is animated is placed** (a transform number keyed, the stretch's included, or moved by a behaviour, `Clip::is_animated` = `transformAnimated`, pinned by a bun test reading `clip.rs` / `channels.rs`): no renderer pads it (the export's `geom_identity = t.is_identity() && !anim`, and the scrubbed still and the plan's still mode follow it, `Keyed::SAMPLED`; `engine-cli.md`, "The still pads a clip as the export does"), so its mask is cut on the fitted picture even where its pose samples to the identity, where the unanimated clip's is the padded layer (720x540 in 640x360: mask `x` 0.5, width 0.5 is 200..440 of the row, 160..480 padded; 1440x1080 in 1920x1080: 600..1320, 480..1440 padded).
+
+**The sampled order** (`Keyed::SAMPLED`, all four of scale / rotation / rotates / opacity false): the planner keys a layer only for an animated clip, `Keyed { opacity: keyed opacity, ..SAMPLED }`, and the still resolves it as every clip it draws: the pose sampled at `t - timeline_start` (clamped at 0, `transformAt` with the behaviours), crop, the fit's `scale`, then no `pad` / matte (it stays the picture), the clip's zoom as a static `scale` in its `fit_order`, the moving stretch's frame, a static `rotate` (the tight box of the turned picture, not the keyed `hypot` one), and the overlay at `(frame - layer)/2 + pos * frame` truncated and rounded to even. The page ports it as `stillPlacementOf` (`clip-placement.ts`: `sampledKeys`, `fitOrder`, `stretchFrameOf`) and the mask reads it through `maskGeometry`, whatever the clip, so `maskFrame` is the engine's `LayerGeometry::mask_box` for every clip, a `Folded` one included (under the old fit-then-zoom its frame was up to 2 px off). The Rust side writes `fixtures/sampled-placement-corpus.json` (`layer_geometry/sampled_corpus.rs`: ~620 planner-placed clips, hand-made and seeded random, keyed zoom / position / rotation / opacity, the legacy bundle, behaviours, crop, a held and a moving stretch, odd sizes, several canvases, `Contain` / `Cover` / `Blur`; it asserts the planner keys a layer exactly when `is_animated`) and `sampled-placement.test.ts` replays it: the pose, the keyed numbers, the order, the layer's box and the mask's. Mutating it (no `SAMPLED`, no order) fails 511 and 93 of the cases. **Not placed, not refused:** a zoom or a position that moves is drawn by the engine through a sub-pixel `perspective` on a canvas-sized frame (`Placed`); the page's integer geometry is within about 2 px of it, the tolerance the transform handles have.
+
+**Refused, still** (`maskRefusal`, `MASK_REFUSED_ZOOMED`): a Fill & crop picture of the frame's own shape held zoomed in (`FitOrder::Uncropped`: the cover is cut to a window around the overlay's reach, `bound_crop`, before the mask is laid over it, which the page does not work out; `coverOverflows` and `heldScale` ported, `coverOverflows` reading the crop alone as `cover_overflows` does, the stretch neutral). The refusal is exactly `fit_order == Uncropped` over the corpus (a bun test), so there is no other. An unknown pixel format with a crop that rounds differently across chroma grids is refused by the engine and placed on 4:2:0 here, as the transform handles do. The handles count as page overlays for `routePreview`. Besides the geometry (`maskGeometry`, `pictureBox`, `resolveLayer`), `maskRefusal` reads the transform (`isStretched`, `heldScale`, `coverOverflows`).
 
 
 **The delivery frame has a frame rate** (`Delivery.fps`, optional, 1..240): what exports, the playback and the stills default
