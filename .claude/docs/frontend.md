@@ -1681,7 +1681,9 @@ two revisions a human edit apart, which is the only way an undo's number gets re
 user's own or an agent's, or an undo ends the memory; a redo brings the very same revision back, and the memo with it. The panel's
 own cut or restore re-stamps what is still true and drops the rest (a memo stamped before an edit that was not the panel's). The
 clock is the only thing the stamp trusts: two revisions recorded in the same instant would alias (the browser harness stamps in ms). A cut the panel did not make, whose track matters (an unlinked clip after it), is refused by the engine and
-the sentence is rewritten (`restoreReason`): "cannot tell which track this cut was made on (V1 or A1) … undo the cut instead".
+the sentence is rewritten (`restoreReason`): "cannot tell which track this cut was made on (V1 or A1) … undo the cut instead" when two
+tracks both work and differ, and "… put back as one made on V1 it works, as one made on A1 it does not (<reason>); undo the cut instead"
+when only some work (the engine's `if the cut was made on A1: … (made on V1 it would be put back: name the track …)`).
 When a restore grew a linked clip at the cut's edge (`edge_partners` in an op's answer, read from `AppliedEdits.results`), the toast
 says so once: the clip grew by the same amount, which may be more than it had. `edit.restoreWords` (registry, `Mod+Shift+Backspace`, `edits: 'cut'`;
 not `Mod+Alt+Backspace`, which is Ctrl+Alt+Backspace on Linux, the X server's zap on some desktops, and AltGr on Windows keyboards that have
