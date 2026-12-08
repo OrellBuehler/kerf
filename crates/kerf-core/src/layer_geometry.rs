@@ -919,6 +919,9 @@ impl LayerGeometry {
 mod corpus;
 
 #[cfg(test)]
+mod sampled_corpus;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
