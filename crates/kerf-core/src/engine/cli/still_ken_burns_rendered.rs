@@ -21,8 +21,8 @@ use std::path::Path;
 
 use super::still_compare::{distance, export_frame, graph_of, off_where, scratch, still_frame};
 use super::*;
-use crate::engine::test_support::{image_stream, make_clip, test_asset, timeline_of, video_track, StatusBounded};
-use crate::model::{Asset, Clip, Delivery, Easing, Keyframe, PropertyKey};
+use crate::engine::test_support::{image_stream, make_clip, moving_copy_in, test_asset, timeline_of, video_track, StatusBounded};
+use crate::model::{Asset, Clip, Delivery, Easing, Keyframe, PropertyKey, Transition, TransitionKind};
 
 const FPS: f64 = 25.0;
 const FRAME: (u32, u32) = (640, 360);
@@ -75,6 +75,9 @@ struct Case {
     /// Where the clip starts on the timeline.
     start: f64,
     edit: fn(&mut Clip),
+    /// A crossfade of this length into a clip right after, under which the move plays on (the graph-only test reads it; the rendered
+    /// ones are not given a case that has one).
+    transition: Option<f64>,
 }
 
 fn cases() -> Vec<Case> {
@@ -83,24 +86,28 @@ fn cases() -> Vec<Case> {
             name: "zoom-in-pan",
             fit: Fit::Cover,
             start: 0.0,
+            transition: None,
             edit: |c| c.keyframes = vec![key(0.0, 1.10, 0.02, 0.0), key(SECS, 1.17, -0.02, 0.0)],
         },
         Case {
             name: "zoom-out-pan",
             fit: Fit::Cover,
             start: 0.0,
+            transition: None,
             edit: |c| c.keyframes = vec![key(0.0, 1.25, 0.0, -0.02), key(SECS, 1.05, 0.0, 0.02)],
         },
         Case {
             name: "held-zoom-pan",
             fit: Fit::Cover,
             start: 0.0,
+            transition: None,
             edit: |c| c.keyframes = vec![key(0.0, 1.12, -0.025, 0.0), key(SECS, 1.12, 0.025, 0.0)],
         },
         Case {
             name: "crop-in",
             fit: Fit::Cover,
             start: 0.0,
+            transition: None,
             edit: |c| {
                 c.set_property_keys(Property::CropZoom, vec![eased(0.0, 1.06), eased(SECS, 1.14)]);
                 c.set_property_keys(Property::CropX, vec![eased(0.0, -0.4), eased(SECS, 0.4)]);
@@ -110,6 +117,7 @@ fn cases() -> Vec<Case> {
             name: "late-start",
             fit: Fit::Cover,
             start: 2.0,
+            transition: None,
             edit: |c| c.keyframes = vec![key(0.0, 1.10, 0.02, 0.0), key(SECS, 1.30, -0.02, 0.01)],
         },
         Case {
@@ -117,7 +125,35 @@ fn cases() -> Vec<Case> {
             name: "contain-zoomed",
             fit: Fit::Contain,
             start: 0.0,
+            transition: None,
             edit: |c| c.keyframes = vec![key(0.0, 1.30, 0.0, 0.0), key(SECS, 1.45, 0.0, 0.0)],
+        },
+        Case {
+            name: "sped-up",
+            fit: Fit::Cover,
+            start: 0.0,
+            transition: None,
+            edit: |c| {
+                c.keyframes = vec![key(0.0, 1.10, 0.02, 0.0), key(SECS / 2.0, 1.17, -0.02, 0.0)];
+                c.speed = 2.0;
+            },
+        },
+        Case {
+            name: "reversed",
+            fit: Fit::Cover,
+            start: 0.0,
+            transition: None,
+            edit: |c| {
+                c.keyframes = vec![key(0.0, 1.25, 0.0, -0.02), key(SECS, 1.05, 0.0, 0.02)];
+                c.speed = -1.0;
+            },
+        },
+        Case {
+            name: "crossfade-tail",
+            fit: Fit::Cover,
+            start: 0.0,
+            transition: Some(1.0),
+            edit: |c| c.keyframes = vec![key(0.0, 1.25, 0.0, -0.02), key(SECS, 1.05, 0.0, 0.02)],
         },
     ]
 }
@@ -243,16 +279,6 @@ fn a_still_of_a_ken_burns_move_at_a_previews_size_is_the_exports_frame_at_that_r
     );
 }
 
-/// The copy a moving still's graph makes of the picture: the `scale` and the `crop` of the window, as one text.
-fn copy_in(graph: &str) -> String {
-    let flags = ":flags=lanczos,crop=";
-    let at = graph.find(flags).expect("a moving still's copy");
-    let start = graph[..at].rfind("scale=").expect("its scale");
-    let rest = &graph[at + flags.len()..];
-    let end = at + flags.len() + rest.find([',', ';', '[']).unwrap_or(rest.len());
-    graph[start..end].to_string()
-}
-
 #[test]
 fn the_still_makes_the_copy_the_export_makes_at_every_moment_of_the_clip() {
     let mut photo = test_asset(vec![image_stream(2400, 1600)]);
@@ -264,7 +290,18 @@ fn the_still_makes_the_copy_the_export_makes_at_every_moment_of_the_clip() {
             let size = (FRAME.0 / scale, FRAME.1 / scale);
             let mut clip = make_clip(photo.id, 0.0, SECS, case.start);
             (case.edit)(&mut clip);
-            let mut tl = timeline_of(vec![video_track(vec![clip])]);
+            // Where the move is on screen: its own length, and the tail it keeps under the clip that replaces it.
+            let on_screen = clip.duration() + case.transition.unwrap_or(0.0);
+            let mut clips = vec![clip];
+            if let Some(duration) = case.transition {
+                let mut next = make_clip(photo.id, 0.0, 1.0, clips[0].timeline_end());
+                next.transition_in = Some(Transition {
+                    kind: TransitionKind::Crossfade,
+                    duration,
+                });
+                clips.push(next);
+            }
+            let mut tl = timeline_of(vec![video_track(clips)]);
             tl.format = Some(Delivery::new(size.0, size.1, case.fit));
             let opts = ExportOptions {
                 resolution: Some(size),
@@ -273,17 +310,17 @@ fn the_still_makes_the_copy_the_export_makes_at_every_moment_of_the_clip() {
                 ..ExportOptions::default()
             };
             let assets = std::slice::from_ref(&photo);
-            let export = copy_in(&graph_of(&build_export_args(&tl, assets, "unused.mkv", &opts).unwrap()));
+            let export = moving_copy_in(&graph_of(&build_export_args(&tl, assets, "unused.mkv", &opts).unwrap()));
             let mut delivery = tl;
             delivery.format = Some(Delivery::new(FRAME.0, FRAME.1, case.fit));
             let delivery_opts = ExportOptions {
                 resolution: Some(FRAME),
                 ..opts
             };
-            let moments = [0.0, SECS / 4.0, SECS / 2.0, SECS - 1.0 / FPS].map(|t| t + case.start);
+            let moments = [0.0, on_screen / 4.0, on_screen / 2.0, on_screen - 1.0 / FPS].map(|t| t + case.start);
             for t in moments {
                 let args = build_still_args(&delivery, assets, &delivery_opts, t, size.0, None, &StillOutput::RgbPipe).unwrap();
-                assert_eq!(copy_in(&graph_of(&args)), export, "{} at {size:?}, {t}s", case.name);
+                assert_eq!(moving_copy_in(&graph_of(&args)), export, "{} at {size:?}, {t}s", case.name);
             }
         }
     }

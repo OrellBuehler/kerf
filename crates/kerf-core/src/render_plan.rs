@@ -864,13 +864,11 @@ pub struct PlanLayer {
 }
 
 /// The route a moving still takes through the graph ([`crate::still_motion`]): the numbers that make its scaled copy
-/// and its `perspective`, as the export (the clip's frames) or the FFmpeg still (this instant) write them.
-#[derive(Debug, Clone, PartialEq)]
+/// (made for every frame of the clip, in the export and in the FFmpeg still alike) and the `perspective` of this frame.
+#[derive(Clone, PartialEq)]
 pub struct StillLayer {
     /// What does not change over the clip: the picture, the fit, the static crop.
     pub stat: crate::still_motion::StillStatic,
-    /// The clip's numbers at this instant (the zoom, the position, the crop's window).
-    pub sample: crate::still_motion::StillSample,
     /// The numbers `perspective`'s expressions evaluate to at this frame.
     pub pose: crate::still_motion::StillPose,
     /// The clip's numbers at every frame it is drawn on, which the export's scaled copy is made for (its greatest magnification, the
@@ -885,6 +883,28 @@ pub struct StillLayer {
     pub export: Option<crate::still_motion::StillMotion>,
     /// `export` is the clip's own (an export frame's plan), not one made for a render.
     pub clip_wide: bool,
+}
+
+/// The numbers of up to thousands of frames would drown an assertion message: the count and the ends.
+impl std::fmt::Debug for StillLayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StillLayer")
+            .field("stat", &self.stat)
+            .field("pose", &self.pose)
+            .field(
+                "samples",
+                &format_args!(
+                    "{} (first {:?}, last {:?})",
+                    self.samples.len(),
+                    self.samples.first(),
+                    self.samples.last()
+                ),
+            )
+            .field("flags", &self.flags)
+            .field("export", &self.export)
+            .field("clip_wide", &self.clip_wide)
+            .finish()
+    }
 }
 
 impl StillLayer {

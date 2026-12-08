@@ -176,9 +176,14 @@ pub(super) fn build_still_args_rendered(
         let still_motion = flat
             .and_then(|flat| still_moves_for(clip, assets, &fmt, &fx[flat]))
             .and_then(|(stat, samples)| {
-                // (Judged at the delivery's frame, as the export judges it.)
-                StillMotion::build(&stat, (fmt.width, fmt.height), &samples)?;
-                StillMotion::build(&stat, (ow, oh), &samples)
+                // The export takes this route only where its copy can be made at the delivery's frame; the still's canvas is
+                // then asked for the same, and is the same copy where it is the delivery's own size.
+                let at_delivery = StillMotion::build(&stat, (fmt.width, fmt.height), &samples)?;
+                if (ow, oh) == (fmt.width, fmt.height) {
+                    Some(at_delivery)
+                } else {
+                    StillMotion::build(&stat, (ow, oh), &samples)
+                }
             })
             .map(|m| format!("{},{}", m.once(&canvas.sf), m.at(clip, ac.local_time)));
         let tf = ac.transform();
