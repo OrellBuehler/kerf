@@ -1197,7 +1197,7 @@ fn checker_ml_stills_delivery_shapes_and_preview_sizes() {
         ("16x9 720", src720(), None, 720.0),
         ("16x9 1080", big.clone(), None, 1080.0),
         ("9x16 640", p.clone(), None, 640.0),
-        ("1x1 480", sq.clone(), None, 480.0),
+        ("1x1 480", sq, None, 480.0),
         (
             "cover 9x16 from 16x9",
             a.clone(),
@@ -1218,7 +1218,7 @@ fn checker_ml_stills_delivery_shapes_and_preview_sizes() {
         ),
         (
             "contain 9x16 from 16x9",
-            a.clone(),
+            a,
             Some(Delivery::new(360, 640, Fit::Contain)),
             640.0,
         ),
@@ -1226,7 +1226,7 @@ fn checker_ml_stills_delivery_shapes_and_preview_sizes() {
     for (name, asset, format, h) in shapes {
         for size in [0.045, 0.0625, 0.081] {
             let tl = with_text(
-                timeline(vec![vec![clip(&asset, 0.0, 0.5, 0.0)]], format.clone()),
+                timeline(vec![vec![clip(&asset, 0.0, 0.5, 0.0)]], format),
                 vec![title(text, 0.0, 2.0, (h * size).round(), h, (0.4137, 0.5821))],
             );
             cases.push(stills(
@@ -1420,7 +1420,7 @@ fn checker_ml_stills_titles_over_fades_dissolves_tracks_and_each_other() {
             "second track",
             (
                 with_text(timeline(vec![vec![base], vec![over]], None), vec![t3(0.0, 2.0, (0.55, 0.62))]),
-                vec![a.clone(), c.clone()],
+                vec![a, c],
             ),
             &[0.4],
         ));
@@ -1636,7 +1636,7 @@ fn checker_ml_stills_a_title_over_a_gap_is_blended_in_rgb() {
         let reference = common::ffmpeg(&["-i", png.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
         let _ = std::fs::remove_file(&png);
         let (frame, _) = compositor().render_plan(&plan, size).expect("GPU render");
-        let got: Vec<u8> = frame.data.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let got: Vec<u8> = frame.data.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
         let differing = reference.iter().zip(&got).filter(|(a, b)| a != b).count();
         let lit = reference.iter().filter(|v| **v != 0).count();
         eprintln!("ML gap t={t}: {} samples differ of {}, ink {lit}", differing, reference.len());
@@ -1690,8 +1690,8 @@ fn checker_ml_export_static_and_enable_window() {
             (o.bold, o.color) = (true, "yellow@0.9".into());
             o
         }),
-        ("edge top", title(text, 0.4, 0.9, 30.0, 360.0, (0.5, 0.0)).clone()),
-        ("edge right", title(text, 0.4, 0.9, 30.0, 360.0, (1.0, 0.5)).clone()),
+        ("edge top", title(text, 0.4, 0.9, 30.0, 360.0, (0.5, 0.0))),
+        ("edge right", title(text, 0.4, 0.9, 30.0, 360.0, (1.0, 0.5))),
     ] {
         let edge = name.starts_with("edge");
         cases.push(exports(
@@ -1705,13 +1705,7 @@ fn checker_ml_export_static_and_enable_window() {
     // Boxed: one flattened line.
     let mut boxed = title("Name\nRole", 0.4, 0.9, 24.0, 360.0, (0.5, 0.5));
     boxed.bg = Some("black@0.5".into());
-    cases.push(exports(
-        "ml/xs",
-        "boxed",
-        plain(vec![boxed]),
-        looked.clone(),
-        Some(on.clone()),
-    ));
+    cases.push(exports("ml/xs", "boxed", plain(vec![boxed]), looked, Some(on)));
     // Two titles of lines at once with different windows.
     let mut b = title("Front\nof it\nall", 0.6, 1.4, 22.0, 360.0, (0.62, 0.45));
     b.color = "yellow@0.8".into();
@@ -1928,7 +1922,7 @@ fn checker_ml_export_over_fades_dissolves_dips_and_the_second_track() {
             "second track",
             (
                 with_text(timeline(vec![vec![base], vec![over]], None), vec![t3((0.55, 0.62))]),
-                vec![a.clone(), hd.clone()],
+                vec![a.clone(), hd],
             ),
             vec![0, 10, 20, 29, 30, 31, 40, 55],
             Some(0..60),
@@ -1944,7 +1938,7 @@ fn checker_ml_export_over_fades_dissolves_dips_and_the_second_track() {
                 "gap",
                 (
                     with_text(timeline(vec![vec![first, second]], None), vec![t3((0.41, 0.58))]),
-                    vec![a.clone()],
+                    vec![a],
                 ),
                 vec![0, 10, 14, 15, 20, 29, 30, 35, 44],
                 Some(0..45),
