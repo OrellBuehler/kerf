@@ -1494,7 +1494,7 @@ fn a_title_is_several_lines_or_has_a_box_and_never_both() {
     assert!(edit_overlay(&project, boxed.id, Some("Name\nRole"), Some(""), None).is_ok());
     assert!(edit_overlay(&project, boxed.id, Some("Name\n"), Some("black@0.5"), None).is_ok());
     // More lines than a title draws are refused, wherever they are written.
-    let nine = vec!["x"; crate::MAX_TITLE_LINES + 1].join("\n");
+    let nine = ["x"; crate::MAX_TITLE_LINES + 1].join("\n");
     let why = words(edit_overlay(&project, o.id, Some(&nine), None, None));
     assert!(why.contains("at most 8 lines"), "{why}");
     assert!(project

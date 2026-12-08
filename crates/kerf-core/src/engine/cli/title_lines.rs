@@ -296,7 +296,7 @@ fn title_lines_sit_on_the_baselines_the_numbers_say_at_the_pitch_whatever_the_bu
             let text = vec!["HHHH"; n as usize].join("\n");
             let o = made(&text, 0.12);
             let tl = cut(&bg, vec![o.clone()]);
-            let frame = still_at(&tl, &[bg.clone()], canvas, 1.0);
+            let frame = still_at(&tl, std::slice::from_ref(&bg), canvas, 1.0);
             let found = bands(&frame, w, h);
             assert_eq!(found.len(), n as usize, "{n} lines at {w}x{h}: {found:?}");
             let px = crate::text_px(f64::from(h), o.size);

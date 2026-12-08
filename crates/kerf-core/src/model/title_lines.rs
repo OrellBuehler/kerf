@@ -314,10 +314,10 @@ mod tests {
         o.bg = Some("not a colour".into());
         assert!(o.check_lines().is_ok(), "a box FFmpeg cannot read is not drawn");
         o.bg = None;
-        o.text = vec!["x"; MAX_TITLE_LINES + 1].join("\n");
+        o.text = ["x"; MAX_TITLE_LINES + 1].join("\n");
         let why = o.check_lines().unwrap_err().to_string();
         assert!(why.contains("at most 8 lines"), "{why}");
-        o.text = vec!["x"; MAX_TITLE_LINES].join("\n") + "\n\n";
+        o.text = ["x"; MAX_TITLE_LINES].join("\n") + "\n\n";
         assert!(o.check_lines().is_ok(), "the blank edges are not lines");
     }
 
