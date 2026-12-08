@@ -8,10 +8,12 @@
 //! * **A failure is remembered**, with a backoff ([`FAILURE_BACKOFF`]): a file FFmpeg could not make the copy of is not tried again for every
 //!   frame that asks, and says the same thing meanwhile.
 //! * **A caller that cannot wait is not made to** ([`Wait::Never`]): the copy is made on a thread of its own (one at a time) and the caller
-//!   is told `Busy` until it is there, which is how a drag over a still plan is served. A still plan's copy is made for the instant (the FFmpeg
-//!   still sizes it by the zoom it shows then: `StillMotion::build` over one sample), so every instant of a drag asks for another one, and a
-//!   drag cannot be served by spawning a child per position; an export frame's copy is the clip's own, made for all its frames, and the feeder
-//!   and [`crate::prepare`] have it ready before the clip is on screen.
+//!   is told `Busy` until it is there, which is how a drag over a still plan is served. A still plan's copy is made for the clip's greatest
+//!   zoom over every frame of it, at the size the plan renders at (`StillLayer::samples`: the export of that size makes the same one, and the
+//!   FFmpeg still draws from it), so scrubbing along a clip finds one copy whatever the instant. Editing the clip's own keys (its zoom,
+//!   position or crop) can change it, and then every position of that drag asks for another, which cannot be served by spawning a child per
+//!   position. An export frame's copy is the same made at the delivery's frame; the feeder and [`crate::prepare`] have it ready before the
+//!   clip is on screen.
 
 use std::collections::HashMap;
 use std::path::Path;

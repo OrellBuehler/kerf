@@ -33,7 +33,7 @@ pub(super) fn build_still_args(
 /// canvas (`ow` x `oh`: the export's aspect capped to `max_width`, even). A region zoom composites a
 /// canvas wide enough that the region alone is `max_width` — the delivery frame caps it, so a zoom
 /// never upscales. The builder and whatever draws the still's titles first both ask this.
-fn still_canvas(
+pub(super) fn still_canvas(
     timeline: &Timeline,
     assets: &[Asset],
     opts: &ExportOptions,
@@ -169,18 +169,21 @@ pub(super) fn build_still_args_rendered(
     for (n, layer) in active.iter().enumerate() {
         let (ac, clip) = (&layer.active, layer.active.clip);
         let flat = clips.iter().position(|c| std::ptr::eq(*c, clip));
-        // A still the export draws through `still_motion` is drawn through it here, at this moment.
+        // A still the export draws through `still_motion` is drawn through it here, at this moment: the picture scaled once
+        // for the greatest magnification of **every** frame of the clip, as the export's copy is (for this canvas), and the
+        // pose of this moment drawn out of it. A copy made for this moment alone is another resample (tens of levels off a
+        // busy picture).
         let still_motion = flat
-            .and_then(|flat| still_motion_for(clip, assets, &fmt, &fx[flat]))
-            .and_then(|_| {
-                StillMotion::new(
-                    clip,
-                    still_motion::displayed(asset_of(clip.asset_id)),
-                    (fmt.width, fmt.height),
-                    (ow, oh),
-                    fmt.fit,
-                    &[ac.local_time],
-                )
+            .and_then(|flat| still_moves_for(clip, assets, &fmt, &fx[flat]))
+            .and_then(|(stat, samples)| {
+                // The export takes this route only where its copy can be made at the delivery's frame; the still's canvas is
+                // then asked for the same, and is the same copy where it is the delivery's own size.
+                let at_delivery = StillMotion::build(&stat, (fmt.width, fmt.height), &samples)?;
+                if (ow, oh) == (fmt.width, fmt.height) {
+                    Some(at_delivery)
+                } else {
+                    StillMotion::build(&stat, (ow, oh), &samples)
+                }
             })
             .map(|m| format!("{},{}", m.once(&canvas.sf), m.at(clip, ac.local_time)));
         let tf = ac.transform();
@@ -208,13 +211,15 @@ pub(super) fn build_still_args_rendered(
             ),
         );
         // The window the export keeps of an uncropped cover, on this canvas: every length of it (the margin too) scaled
-        // with the canvas, so a mask or a vignette laid over it is laid over the part of the picture the file's is.
+        // with the canvas, so a mask or a vignette laid over it is laid over the part of the picture the file's is; a
+        // blur reads a wider one first (`still_window`).
         let bound = flat.filter(|_| order == FitOrder::Uncropped).map(|flat| {
-            bound_crop(
+            still_window(
                 (ow, oh),
+                fmt.width,
                 pan_reach(clip, &ClipTiming::new(clip, &fx[flat])),
                 turned(clip),
-                bound_margin(&clip.effects) * f64::from(ow) / f64::from(fmt.width),
+                &clip.effects,
             )
         });
         chains.push(format!(
@@ -240,7 +245,7 @@ pub(super) fn build_still_args_rendered(
                 clip.is_animated(),
                 clip.property_keys(Property::Opacity).iter().any(|k| k.value < 1.0),
                 order,
-                bound.as_deref(),
+                bound.as_ref(),
                 &layer.fades,
                 layer.label_bt709,
                 (fmt.fit == Fit::Blur
@@ -352,8 +357,9 @@ pub(super) struct StillCanvas {
 ///
 /// `order` is [`Clip::fit_order`] (the identity of a clip that is not animated is `Fitted`): a zoom
 /// in under Contain is taken in the fit's own `scale`, as the export's chain takes it. `bound` is the
-/// export's centred `crop` of an [`FitOrder::Uncropped`] picture on this canvas ([`bound_crop`]): a mask
-/// or a vignette is laid over the window the file lays it over.
+/// export's centred `crop` of an [`FitOrder::Uncropped`] picture on this canvas ([`still_window`]): a mask
+/// or a vignette is laid over the window the file lays it over, and a blur reads the margin the export
+/// has at this resolution before the crop to that window.
 ///
 /// `fades` are the clip's fades still changing the picture at the still's frame
 /// ([`still_fx`]): where the export's chain applies its `fade` steps, after the rotation and
@@ -397,7 +403,7 @@ fn still_clip_chain_graded(
     animated: bool,
     opacity_keyed: bool,
     order: FitOrder,
-    bound: Option<&str>,
+    bound: Option<&StillWindow>,
     fades: &StillFades,
     label_bt709: bool,
     blur_label: Option<&str>,
@@ -483,7 +489,7 @@ fn still_clip_chain_graded(
             Fit::Cover if order == FitOrder::Uncropped => {
                 p.push(fit_scale(ow, oh, tf.scale, "increase", false, sf));
                 stretched(&mut p);
-                p.extend(bound.map(str::to_string));
+                p.extend(bound.map(|b| b.first.clone()));
             }
             Fit::Cover => {
                 p.push(format!("scale={ow}:{oh}:force_original_aspect_ratio=increase{sf}"));
@@ -521,10 +527,13 @@ fn still_clip_chain_graded(
         p.push(eq_filter(color));
     }
     p.extend(grade);
-    for e in effects {
+    let after_blur = bound.and_then(|b| b.after.as_ref());
+    for (i, e) in effects.iter().enumerate() {
         if let Some(f) = video_effect_filter(e) {
             p.push(f);
         }
+        // The window the mask and the vignette are laid over, once the last blur has read the wider one.
+        p.extend(after_blur.filter(|(at, _)| *at == i).map(|(_, crop)| crop.clone()));
     }
     if needs_alpha {
         p.push("format=yuva420p".to_string());
@@ -617,11 +626,12 @@ pub(super) fn still_clip_chain(
         } else {
             Rotated::No
         };
-        bound_crop(
+        still_window(
             (canvas.w, canvas.h),
+            canvas.w,
             (tf.pos_x.abs(), tf.pos_y.abs()),
             rotation,
-            bound_margin(effects),
+            effects,
         )
     });
     still_clip_chain_graded(
@@ -638,7 +648,7 @@ pub(super) fn still_clip_chain(
         false,
         false,
         order,
-        bound.as_deref(),
+        bound.as_ref(),
         fades,
         label_bt709,
         Some("bf0"),

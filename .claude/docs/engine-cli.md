@@ -704,14 +704,35 @@ so the feature is **only** activated through these forwards — which is what ma
   blur**: a hard mask on a same-shape cover zoomed to 2 under a blur of sigma 4 and 10, and a title at sigma 6, cut within 1.4 px of
   the export's on both axes at half and a third (`a_blurred_masked_cover_keeps_its_mask_where_the_export_cuts_it_at_a_previews_size`).
   Keeping the blur's three sigma unscaled instead (`8 * s + 3 sigma`) was tried and reverted: it moved that mask 3.5 to 11.4 px (at
-  1920: sigma 10 at 640 from 153..488 to 143..498). **Known remaining difference, with a blur:** the still blurs its smaller picture
-  with the clip's own sigma (`video_effect_filter` does not scale it) while its window's margin is scaled, so near the canvas edge
-  the blur reads the window's clamped edge: a band up to about 51 px wide at a third of the width for sigma 10, 12 levels at most
-  (measured at 1920; 49 px, 15 levels on a busy 640 x 360 picture). **The follow-up, measured in a scratch copy:** crop wide for
-  the blur's reach first (margin `8 * s + 3 sigma`), and push a second `bound_crop` with the export-proportional margin after the
-  last blur and before `format` / the chroma key / the mask; a vignette after a blur needs the second crop right after the last
-  blur. The mask's cuts were within 1.3 px and the blur band 2 to 3 px at 640. Leave the second crop out where the two windows are
-  equal, so the delivery's size and every unblurred still keep their argv byte for byte. **A title** is ordered as a picture of the frame's shape (`rf.is_some() ||
+  1920: sigma 10 at 640 from 153..488 to 143..498). **With a blur the still cuts the window twice** (`still_window`, `placement.rs`). The still blurs its smaller picture with the clip's
+  own sigma (`video_effect_filter` does not scale it) while its window's margin is scaled, so near the canvas edge the blur read the
+  window's clamped edge: a band up to about 51 px wide at a third of the width for sigma 10, 12 levels at most (measured at 1920; 49 px,
+  15 levels on a busy 640 x 360 picture). The first crop is now the margin the export has at this resolution (`bound_margin` unscaled:
+  the export's own text at the still's resolution), then the blur, then the export-proportional `bound_crop` right after the **last**
+  blur and ahead of `format` / the chroma key / the mask, so a mask or a vignette after it is laid over the proportional window. The
+  crop keeps the picture's four-pixel lattice, so on an even picture the second lands where the one proportional crop did. On an odd one
+  (a 4:3 picture's `scale=640*1.23:360*1.23:force_original_aspect_ratio=increase` is 787 wide) the 4:2:0 `crop` rounds the width and
+  height down to even, the second starts from the first's lattice, and the window is the one crop's or a step (4 px) wider, never
+  narrower (787: the export's 672 leaves 674, then 651 leaves 654; the one crop 650, a pixel under its need): the picture does not see
+  it (the canvas is cut from the window's centre), a mask laid over it sees half a step at most (a unit test over 700 picture widths).
+  One crop, as before, where nothing blurs, at the delivery's own size (the two are one text) and where a vignette comes
+  before the blur (it would be laid over the wide window). **Measured** (`still_blur_bound_rendered.rs`, `#[ignore]`d: a busy and a flat
+  picture at 1920x1080 and 640x360, zoomed to 2 under Cover, sigma 4, 6 and 10, a pan, still widths from the delivery's own down to a
+  sixth, under rect, ellipse, feathered, inverted and inverted-feathered masks), the blurred still against the export rendered at the
+  still's own resolution: 11 to 29 levels off at preview widths with one window (0 at the delivery's), **0 on 9.0.2 at every size**,
+  whole frame and wherever a mask keeps the picture; where it hides it the still is black; the mask's edges are where they were, at most
+  1.9 px off the export at the delivery's size scaled (1.9 with one window too; the 3.5 to 11.4 px of the widened one is gone). **On 4.4.2**
+  the same cases are 2 levels worst, mean up to 0.49, **as at the delivery's size before the change**: the still's `scale`, `gblur` and
+  `overlay` negotiate `yuva420p` where the export's chain is held to `yuv420p` by its trailing `format`, and a `format=yuv420p` right
+  behind the blur makes the still exact there (measured by hand); the tests hold 4.4 to 2 levels / mean 0.6 and 9.0 to 1 / 0.1
+  (`ffmpeg_major`). Left: that `format` in the still moves every still's argv. **Odd sizes** (three more `#[ignore]`d cases: a 1600x1200 picture
+  at zoom 1.23 and 1.37 of a 1080p delivery, widths 1920 / 960 / 640 / 320, and at 1.23 of a 640x360 delivery, widths 640 / 320 / 213,
+  sigma 2.5; the picture comes out 787 wide at a third of 1.23): the whole frame against the export at the still's resolution is 0
+  levels off on 9.0.2 at every size with the two crops, the one proportional crop the still had before 4 to 15 (up to 10 at a third,
+  13 to 15 at a sixth); on 4.4.2 the 2-level floor with two crops, 5 to 15 with one; the mask's edges are at most 1.5 px off the
+  export's, scaled, with either. The kept pixels of a mask are not held there: under a mask the export itself puts a busy odd picture a
+  pixel off the unmasked one (24 to 39 levels, at the delivery's own width too, where the still's graph is the export's text). The GPU
+  refuses an `Uncropped` cover (`FoldedFit`), so it draws none of these. **A title** is ordered as a picture of the frame's shape (`rf.is_some() ||
   clip.is_generated()`, as `video_chain.rs` does): the still read the size of an asset a title has none of (unknown, "hangs
   over"), so a title zoomed in under Cover was cropped to the frame and enlarged (its mask on the whole enlarged frame: 246 levels)
   and one zoomed out or moved got a window the export lacks. Golden: structural
@@ -764,9 +785,8 @@ so the feature is **only** activated through these forwards — which is what ma
   the still, which writes no `rotate` at 0, does not draw (a sway at its zero: 173 levels worst, mean 0.42). The playback
   stream's window margin is the export's, unscaled at the stream's preview size (`video_chain.rs` `bound_margin` via
   `preview_stream.rs`), so pausing can move a mask edge by a few preview pixels against playback (3 px at 640 wide, 7 with a
-  blur of sigma 4): scaling it would move the preview-stream golden. Two older ones, found in review and not changed here: a
-  moving still image (Ken Burns) is 21 to 50 levels off the export (the still scales its picture's copy for its own moment, the
-  export for the clip's greatest zoom), and a static opacity on a clip whose position moves is 9 to 12 levels off.
+  blur of sigma 4): scaling it would move the preview-stream golden. An older one, found in review and not changed here: a
+  static opacity on a clip whose position moves is 9 to 12 levels off (a moving still image, 21 to 50 levels off, is fixed: `A moving still`).
   **The shape itself is a property of the project**, not of one render:
   `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`) is the frame the cut
   is being made *for*. `export_format` applies it between the footage-derived
@@ -1750,11 +1770,17 @@ so the feature is **only** activated through these forwards — which is what ma
   `perspective` (`sense=source`, bilinear, `eval=frame`, its time from `in` behind a pinned `fps` as a keyed
   crop's) mapping the frame onto the window of the fit, `transform_at`'s zoom and position and `crop_window_at`,
   then `crop=W:H:0:0`: the frame comes out whole and is overlaid at the corner (a slide or push still moves it).
-  The scrubbed still runs the same filters with the numbers of its moment (`StillMotion::at`), the input gets
+  The scrubbed still runs the same filters with the numbers of its moment (`StillMotion::at`) **out of the export's copy**: scaled
+  once for the greatest magnification of every frame of the clip (`still_moves_for`, the samples the export judges, at the
+  still's own canvas), not for the moment alone (another size, so another Lanczos resample: 42 to 116 levels off the export's
+  frame on a busy 2400x1600 picture at 640x360 and at half of it, exact only where the moment is the clip's greatest zoom; both builds),
+  the input gets
   `-framerate` alone, a part reads it from its start (`restartable`), and the GPU compositor draws it from the copy
   FFmpeg makes (`gpu.md`, "Moving stills"; the pure model is `kerf_core::still_motion`: `StillStatic` / `StillSample` /
-  `StillMotion::build` / `corners`, which this file's `StillMotion::new` wraps for the clip, and `cli::StillRoutes`,
-  which the planner asks per clip; the text builders here are unchanged). **Eligibility** (`still_motion_for`, judged at the delivery frame over every
+  `StillMotion::build` / `corners` (`StillMotion::new` wraps them for a clip in tests; the engine and the planner build from
+  `still_moves_for`'s statics and samples), and `cli::StillRoutes`,
+  which the planner asks per clip; the text builders here are unchanged). The playback stream and a range export build their copy over the slice they
+  render (the clip they are handed is the slice), so a zoom-out's copy there can differ from the paused still's (pre-existing). **Eligibility** (`still_motion_for`, judged at the delivery frame over every
   frame of the clip and the curves' points): an image, no rotation (static or keyed), mask, reframe, HDR,
   blur / sharpen / vignette, a known size, the crop never wider than the picture, and the picture covering the
   whole frame at every frame under the clip's own fit order (Cover's frame crop when `Fitted`); anything else,
@@ -1769,6 +1795,15 @@ so the feature is **only** activated through these forwards — which is what ma
   Golden: the appended `ken-burns` family (`ken_burns_for`), `ken-burns`, `still-ken-burns`,
   `preview-ken-burns`, `ken-burns-scaled-once`; the decode-once hold moved every case with a still in the
   export, preview and parts files, and seven still cases that draw a moving still.
+  The still's copy for every frame of the clip (above) re-blessed `still.txt` alone: 51 of 10800 still cases in 12 of 108 blocks,
+  exactly the structural `still-ken-burns-clip-copy` (a moving still whose copy for its canvas differs from the one its moment alone
+  would make; the rest of `still-ken-burns`, 3616 cases, kept its argv: the copy for its moment was already the clip's);
+  no export, preview or parts digest moved. `still_ken_burns_rendered.rs` (`#[ignore]`d) holds the still to the export's frame k, the
+  frames compared pixel by pixel as `rgb24`, at the delivery's size and at half of it against the export rendered at that resolution:
+  six moves (zoom in / out + pan, held zoom + pan, animated crop, a late start, Contain zoomed to cover), 40 frames, worst 0 on
+  9.0.2 and 4.4.2 (116 before, mean 2.6). A pure test in the same file (`the_still_makes_the_copy_the_export_makes_at_every_moment_of_the_clip`) holds the copy's text
+  (`scale=Q:flags=lanczos,crop=..`) equal to the export's at that resolution at four moments of each move (it fails on the moment-only copy). `RenderPlan::for_render` / `StillLayer::geometry` build the GPU's copy over
+  `StillLayer::samples` the same way, so the compositor draws from the copy the export makes (`gpu.md`).
   **A keyed volume** is `asetnsamples=n=128:p=0,volume='…':eval=frame` placed *after* `atempo`, so its `t`
   is the clip's own playing time (checked at speed 0.5 / 2, reversed, late on the timeline, range
   export). `volume` holds one gain for a whole frame and decoders hand over 1024 samples (21 ms) — a fade
