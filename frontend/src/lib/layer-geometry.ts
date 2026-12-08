@@ -91,6 +91,11 @@ export interface Placement {
 
 export const STILL: Placement = { keyframed: null, offset: [0, 0] };
 
+/** `Keyed::SAMPLED`: a keyframed clip in a still. Every number is sampled at the playhead and drawn as a static one (one
+ *  `scale`, the tight `rotw` box) and, as in the export, the clip is never padded to the frame, whatever the moment samples
+ *  to: a pose that samples to the identity is centred bare. A keyed opacity stays keyed (`clip-placement.ts`' `sampledKeys`). */
+export const SAMPLED: Keyed = { scale: false, rotation: false, rotates: false, opacity: false };
+
 export const TINY_SCALE = 0.01;
 
 /** `Magnification::MAX`: the zoom, a breath per behaviour (`MAX_BEHAVIORS`), the stretch's reach. */

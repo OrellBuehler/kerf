@@ -7,6 +7,11 @@
  * stretched picture; one that moves is drawn after it, the masked picture stretched about its frame's centre, so the
  * fractions land on that picture as drawn (`LayerGeometry::mask_box`).
  *
+ * The frame is placed as the scrubbed still places the clip (`maskGeometry`, `stillPlacementOf`): the pose at the playhead,
+ * the clip's fit order, a moving stretch's frame and, for a clip whose transform is animated, `Keyed::SAMPLED` — never
+ * padded to the frame, whatever the pose samples to, so a letterboxed clip that is keyed sits on its fitted picture even at a
+ * moment its pose is the identity, where an unanimated one is the padded layer.
+ *
  * Where the export and the paused preview cut a mask on different pictures, or the page cannot work out the one the
  * export uses, no handle is drawn (`maskRefusal`): a handle must never write fractions of a box the export does not use.
  *
@@ -14,10 +19,10 @@
  * write (a key at the playhead for a keyed number, the static mask otherwise, `maskWrite`) are here, the pointer plumbing
  * is `MaskHandles.svelte`'s. */
 
-import { coverOverflows, heldScale } from './clip-placement';
-import { isKeyed, propertyKeys, stretchMoves, transformAnimated, upsertKey, MAX_MASK_SIZE, MIN_MASK_SIZE } from './channels';
+import { coverOverflows, heldScale, stillPlacementOf } from './clip-placement';
+import { isKeyed, propertyKeys, stretchMoves, upsertKey, MAX_MASK_SIZE, MIN_MASK_SIZE } from './channels';
 import type { LayerGeometry } from './layer-geometry';
-import { nearestSnap, pictureBox, toLocal, type Box, type Canvas } from './transform-handles';
+import { geometryOf, nearestSnap, pictureBox, toLocal, type Box, type Canvas, type Layer } from './transform-handles';
 import { DEFAULT_MASK, type Clip, type Mask, type Property, type PropertyTrack } from './types';
 
 export { coverOverflows, heldScale };
@@ -33,10 +38,18 @@ export const MASK_PROPERTY: Record<MaskNumber, Property> = {
 	feather: 'mask_feather'
 };
 
+/** The geometry a clip's mask is cut on, at the playhead: the picture placed as the scrubbed still places it
+ *  (`stillPlacementOf`: the pose with the behaviours on top, `Keyed::SAMPLED` for an animated clip, the clip's fit order, a
+ *  moving stretch's frame), which is the planner's own placement of the layer. Null only where nothing is drawn (an empty crop).
+ *  Apart from the transform handles' box (`Layer.geometry`), which keeps an unstretched clip's fit-then-zoom. */
+export function maskGeometry(layer: Pick<Layer, 'clip' | 'src' | 'grid' | 'pose'>, canvas: Canvas): LayerGeometry | null {
+	return geometryOf(layer.src, layer.grid, canvas, layer.pose, stillPlacementOf(layer.clip, layer.src, canvas));
+}
+
 /** The frame a mask's fractions are of, on the canvas: the picture as the mask filter gets it. A letterboxed identity
  *  layer is padded to the whole canvas first (`letterbox_pad` before the `geq`), so its frame is the layer; any other
- *  is the picture, turned with it. (A letterboxed layer whose transform is animated is padded by no renderer, only by
- *  the page's own geometry, `placementOf`'s `STILL`: `maskRefusal` keeps the handles off it.) */
+ *  is the picture, turned with it. (A clip whose transform is animated is never padded, in the export or the still:
+ *  `Keyed::SAMPLED` has no matte, so its frame is its fitted picture even where its pose is the identity.) */
 export function maskFrame(g: LayerGeometry): Box {
 	if (g.matte) return { cx: g.origin[0] + g.layer[0] / 2, cy: g.origin[1] + g.layer[1] / 2, w: g.layer[0], h: g.layer[1], angle: 0 };
 	const b = pictureBox(g);
@@ -51,17 +64,15 @@ export function maskFrame(g: LayerGeometry): Box {
 	return { cx: b.cx + dx * c - dy * s, cy: b.cy + dx * s + dy * c, w: g.picture[0] * fx, h: g.picture[1] * fy, angle: b.angle };
 }
 
-/** Why the handles cannot be drawn on this clip's mask, or `null` when they can (then edited in the Inspector):
- *  - a letterboxed layer (`g.matte`, the pose at the playhead the identity) whose transform is animated
- *    (`Clip::is_animated`: a number of the transform keyed or moved by a behaviour): the export never pads a clip whose
- *    transform is animated (`geom_identity = t.is_identity() && !anim`, `video_chain.rs`) and cuts its mask on the
- *    fitted picture, and so do the scrubbed still and the plan's still mode (`still_graph.rs`, `Keyed::SAMPLED`). Only
- *    the page's own geometry (`placementOf`'s `STILL`) still pads a pose that samples to the identity, so a handle
- *    would sit on a padded frame the mask is not cut on;
- *  - a Fill & crop picture of the frame's own shape held zoomed in, cut to a window around the overlay's reach before
- *    the mask is laid over it (`FitOrder::Uncropped`, `bound_crop`), a window the page does not work out. */
-export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Canvas, g?: Pick<LayerGeometry, 'matte'>): string | null {
-	if (g?.matte && transformAnimated(clip)) return MASK_REFUSED_ANIMATED;
+/** Why the handles cannot be drawn on this clip's mask, or `null` when they can (then edited in the Inspector): a Fill & crop
+ *  picture of the frame's own shape held zoomed in, cut to a window around the overlay's reach before the mask is laid over
+ *  it (`FitOrder::Uncropped`, `bound_crop`), a window the page does not work out. That is `fit_order`'s `Uncropped` for a clip
+ *  with a mask, exactly (a bun test holds the two together over the planner's corpus); every other order the geometry places.
+ *
+ *  (A letterboxed clip whose transform is animated used to be refused here: no renderer pads it, the export's
+ *  `geom_identity = t.is_identity() && !anim` and the still's `Keyed::SAMPLED` leave it bare, and the page's geometry alone
+ *  padded a pose that samples to the identity. `maskGeometry` places it as the still does now.) */
+export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Canvas): string | null {
 	// (A stretch that moves is `Fitted` whatever its zoom: cut on the frame-shaped picture, never on the window. A held one
 	// reveals as a zoom does, which under a mask is `Uncropped` exactly where the rule below says.)
 	if (canvas.fit !== 'cover' || stretchMoves(clip)) return null;
@@ -71,8 +82,6 @@ export function maskRefusal(clip: Clip, src: [number, number] | null, canvas: Ca
 	return MASK_REFUSED_ZOOMED;
 }
 
-export const MASK_REFUSED_ANIMATED =
-	'This clip does not fill the frame and its transform is animated, so its mask is cut on the picture alone, which the Preview does not place for it yet: set the mask in the Inspector.';
 export const MASK_REFUSED_ZOOMED =
 	'This clip is zoomed in under Fill & crop, where its mask is cut on a window the Preview does not place: set the mask in the Inspector.';
 
