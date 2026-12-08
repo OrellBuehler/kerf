@@ -307,6 +307,24 @@
   (review round 1; `engine-cli.md`, "The frame is bounded"): the unblessed run reported the export, still, preview and parts argv moved
   in blocks `["104", "105", "106", "107"]` and no other, and `git diff` of the four files is 16 insertions, 16 deletions, all on those
   lines. The needle of `stretch-box-wide` became `pad=w='iw+4*ceil(max(0,min(iw*` (162 cases); the other counts did not move.
+- **Multi-line titles** (`lines_for`, `engine-cli.md`, "A plain title is one `drawtext` per line"), **appended, nothing re-blessed**: the 400 cases
+  after the stretch ones (`LINES_FIRST`, blocks 108–111, dice on `10 << 40` seeded by the case and the title) draw from the same generator and
+  give every title they hold (and one or two more where there were none) a text of one to ten lines from fourteen (every kind of break, a blank
+  line between two, blank edges, exactly the cap and one past it, a break plus only controls, `Solo\n`), placed inside the cut, a sixth with a box
+  (which keeps it one line), a sixth with a box FFmpeg cannot read (no box), a quarter keyed; the first still and the preview are in the middle of the
+  first title with several lines (`lines_still`, no dice). **Proof that nothing else moved:** `KERF_GOLDEN_CASES` on the base commit (`c1aa8f09`) and on the
+  change agree on all 10800 per-case digests (export, still and preview: 0 differing lines), and `git diff` of the four digest files is **16 insertions,
+  0 deletions**. **Making that true took one change to the generator, not to a builder**: a title with no box draws each line of its own now, so the two
+  texts of `overlay` that held breaks (`two\nlines`, and the CR / CRLF / U+2028 / U+2029 one; 789 cases, 860 overlays, in every block) are written in the
+  generator as the spaces they were drawn as when the title has no box (`draws_box`), and a boxed one keeps them (it is still one line, and
+  `overlay-linebreak` keeps pinning that). The second text keeps one control character `drawtext` drops (invisible in the argv): a caption's size for a
+  delivery frame is fitted on the length of the raw text (`fit_size`, a CRLF counts two) and **without it two export digests moved** (cases 6464 and
+  6498, block 64: `fontsize=68` against 70) — found by running both commits' `KERF_GOLDEN_CASES` against each other. Families by needle
+  `title-lines`, `still-title-lines`, `preview-title-lines` (`-ascent)`, a line placed by its baseline: 252 / 363 / 250 cases) and `title-lines-keyed`
+  (`-ascent)'`, the quoted expression repeated per line: 148), and structural `title-lines-blank` (an interior blank line: 23), `title-lines-folded`
+  (past the cap: 24), `title-lines-trimmed` (a break at either end of two or more lines: 29), `title-lines-breaks` (CR / U+2028 / U+2029 between lines:
+  25) and `title-lines-boxed` (a boxed title with a break, one line: 433, 334 of them older cases, so this one is not "none of the first 10800"). The stretch
+  ranges (`case`, `sample_timelines`) now end at `LINES_FIRST`.
 - **The still draws a keyed clip at the identity pose and an uncropped cover as the export does** (`engine-cli.md`, "The still pads a
   clip as the export does", "bounds an `Uncropped` picture"): **`still.txt` alone re-blessed**, export / preview / parts byte-identical per
   case (`KERF_GOLDEN_CASES` on the commit before and after: 0 / 0 export / preview cases moved, the bless rewrote the other three

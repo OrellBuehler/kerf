@@ -483,7 +483,7 @@ jobs:
             --skip checker_sp_stills
       # The export's frames against the compositor's: a named handful (fade
       # arithmetic, an export frame with no transition, clip fades, a keyed pose, a keyed opacity under a mask and over a chroma key, a translucent layer of odd size,
-      # the blurred fill behind a converted dissolving clip).
+      # the blurred fill behind a converted dissolving clip, a title of several lines).
       - name: Run the motion parity subset
         run: |
           cargo test -p kerf-gpu --no-default-features --locked --test motion_parity -- --ignored --exact \
@@ -495,7 +495,8 @@ jobs:
             a_keyed_opacity_over_a_chroma_key_is_the_geq_product_on_a_knife_edge \
             odd_translucent_layers_are_drawn_as_the_export_draws_them \
             a_blurred_fill_behind_a_converted_dissolving_clip_is_the_exports \
-            a_yuv444_clip_the_fit_resizes_is_drawn_from_its_full_resolution_chroma_in_an_export
+            a_yuv444_clip_the_fit_resizes_is_drawn_from_its_full_resolution_chroma_in_an_export \
+            a_title_of_several_lines_is_drawn_as_the_export_draws_it
       # The held per-axis stretch against both FFmpegs (the `--skip checker_sp_stills` above would leave its cases out, and the motion subset names none
       # of them): the plan's refusals and the draw. FFmpeg 6.1 is on the system leg and was never available to where the cases were written, so this is
       # where it judges them. By name (`--exact`; a name another target does not hold runs nothing there): the stills of a Contain, Blur and

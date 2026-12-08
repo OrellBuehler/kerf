@@ -1,6 +1,7 @@
 //! Text drawn by `drawtext`: its escaping, its look and the filters of an overlay.
 
 use super::*;
+use crate::model::{line_offset, text_px, title_draws, TextLine};
 
 /// Escape a value for a single-quoted `drawtext` option inside a filtergraph passed as one argv
 /// argument. The value is read by **three parsers, innermost first**, and each has its own escape:
@@ -22,8 +23,10 @@ use super::*;
 /// renders each against the literal text on whichever FFmpeg runs it.
 ///
 /// A line break (LF, CR, CRLF as one, the Unicode line and paragraph separators) collapses to a
-/// space: the overlays are one line, and FFmpeg's `drawtext` would otherwise start another one at a
-/// CR as well as at an LF. Control characters other than tab are dropped: a NUL cannot be passed in an
+/// space: **a `drawtext` draws one line**, and FFmpeg's would otherwise start another one at a CR as well
+/// as at an LF, laying it out per build. A title of several lines is split first ([`title_draws`]) and each
+/// line is its own `drawtext`; a title with a box keeps one line, its breaks the spaces drawn here.
+/// Control characters other than tab are dropped: a NUL cannot be passed in an
 /// argv at all ("nul byte found in provided data" — every preview and export would fail to spawn until
 /// the title was found and deleted) and the rest (ESC, the C1 block) draw as nothing useful.
 fn escape_drawtext(s: &str, expansion: bool) -> String {
@@ -153,7 +156,7 @@ impl TextLook<'_> {
     /// [`TextLook::options`] with the colours of the glyphs, the border and the box named: the
     /// rasteriser draws each part white and the others invisible.
     fn options_coloured(&self, frame_h: f64, font: &str, border: &str, boxed: Option<&str>) -> Vec<String> {
-        let fontsize = (frame_h * self.size).round().max(1.0);
+        let fontsize = text_px(frame_h, self.size);
         let mut parts = vec![
             format!("text='{}'", escape_drawtext_text(self.text)),
             format!("fontsize={}", fnum(fontsize)),
@@ -178,13 +181,13 @@ impl TextLook<'_> {
     }
 }
 
-/// `drawtext` options for an overlay of the timeline (see [`TextLook::options`]). The font is the
-/// family it names if that is installed, else the shipped default (`crate::fonts`); a bold
-/// request the face cannot satisfy is a same-colour border.
-fn drawtext_common(o: &TextOverlay, frame_h: f64) -> Vec<String> {
+/// `drawtext` options for the line `text` of an overlay of the timeline (see [`TextLook::options`]). The font is
+/// the family it names if that is installed, else the shipped default (`crate::fonts`); a bold request the face
+/// cannot satisfy is a same-colour border.
+fn drawtext_common(o: &TextOverlay, frame_h: f64, text: &str) -> Vec<String> {
     let font = crate::fonts::resolve_text_font(o.font.as_deref(), o.bold);
     TextLook {
-        text: &o.text,
+        text,
         size: o.size,
         color: safe_color(&o.color, "white"),
         bg: o.bg.as_deref().filter(|bg| valid_color(bg)),
@@ -194,43 +197,87 @@ fn drawtext_common(o: &TextOverlay, frame_h: f64) -> Vec<String> {
     .options(frame_h)
 }
 
-/// The export-path `drawtext` for an overlay: `enable`-gated to its lifetime,
-/// with per-frame position / alpha expressions when it is animated.
-pub(super) fn drawtext_export(o: &TextOverlay, fmt: &ExportFormat) -> String {
-    let mut parts = drawtext_common(o, fmt.height as f64);
-    if o.keyframes.is_empty() {
-        parts.push(format!("x=(w*{}-text_w/2)", fnum(o.pos_x)));
-        parts.push(format!("y=(h*{}-text_h/2)", fnum(o.pos_y)));
+/// The `y` of a line of a title: the baseline of `line` is [`line_offset`] pixels below `py` (a number, or a
+/// parenthesised expression of the keyed position) of the frame, and `ascent` is the distance from the top
+/// the text is placed by to its baseline on every build (measured on 4.4 and 9.0: a line's baseline lands on
+/// the expression's value whatever its glyphs). A title of one line is `y=(h*py-text_h/2)` as it always was.
+fn line_y(py: &str, line: TextLine, px: f64) -> String {
+    let off = line_offset(line, px);
+    let sign = if off == 0.0 {
+        String::new()
+    } else if off > 0.0 {
+        format!("+{}", fnum(off))
     } else {
-        let xs: Vec<(f64, f64)> = o.keyframes.iter().map(|k| (k.time, k.pos_x)).collect();
-        let ys: Vec<(f64, f64)> = o.keyframes.iter().map(|k| (k.time, k.pos_y)).collect();
-        let al: Vec<(f64, f64)> = o.keyframes.iter().map(|k| (k.time, k.opacity)).collect();
-        // Quoted: a piecewise expression contains commas, and an unquoted comma
-        // ends the filter as far as the graph parser is concerned.
-        parts.push(format!("x='(w*({})-text_w/2)'", keyframe_expr(&xs, "t", o.start)));
-        parts.push(format!("y='(h*({})-text_h/2)'", keyframe_expr(&ys, "t", o.start)));
-        parts.push(format!("alpha='{}'", keyframe_expr(&al, "t", o.start)));
-    }
-    parts.push(format!("enable='between(t,{},{})'", fnum(o.start), fnum(o.end)));
-    format!("drawtext={}", parts.join(":"))
+        fnum(off)
+    };
+    format!("(h*{py}{sign}-ascent)")
+}
+
+/// The export-path `drawtext` for an overlay: `enable`-gated to its lifetime,
+/// with per-frame position / alpha expressions when it is animated. A title of several lines is a chain of
+/// them, one per line, in one filter chain.
+pub(super) fn drawtext_export(o: &TextOverlay, fmt: &ExportFormat) -> String {
+    let frame_h = fmt.height as f64;
+    title_draws(&o.text, o.draws_box())
+        .iter()
+        .map(|draw| {
+            let mut parts = drawtext_common(o, frame_h, &draw.text);
+            let px = text_px(frame_h, o.size);
+            if o.keyframes.is_empty() {
+                parts.push(format!("x=(w*{}-text_w/2)", fnum(o.pos_x)));
+                parts.push(match draw.line {
+                    Some(line) => format!("y={}", line_y(&fnum(o.pos_y), line, px)),
+                    None => format!("y=(h*{}-text_h/2)", fnum(o.pos_y)),
+                });
+            } else {
+                let xs: Vec<(f64, f64)> = o.keyframes.iter().map(|k| (k.time, k.pos_x)).collect();
+                let ys: Vec<(f64, f64)> = o.keyframes.iter().map(|k| (k.time, k.pos_y)).collect();
+                let al: Vec<(f64, f64)> = o.keyframes.iter().map(|k| (k.time, k.opacity)).collect();
+                // Quoted: a piecewise expression contains commas, and an unquoted comma
+                // ends the filter as far as the graph parser is concerned.
+                parts.push(format!("x='(w*({})-text_w/2)'", keyframe_expr(&xs, "t", o.start)));
+                let y = keyframe_expr(&ys, "t", o.start);
+                parts.push(match draw.line {
+                    Some(line) => format!("y='{}'", line_y(&format!("({y})"), line, px)),
+                    None => format!("y='(h*({y})-text_h/2)'"),
+                });
+                parts.push(format!("alpha='{}'", keyframe_expr(&al, "t", o.start)));
+            }
+            parts.push(format!("enable='between(t,{},{})'", fnum(o.start), fnum(o.end)));
+            format!("drawtext={}", parts.join(":"))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The still-path `drawtext` for an overlay active at time `t`: position / alpha
-/// sampled to constants (the still pipeline has no timeline clock), no `enable`.
+/// sampled to constants (the still pipeline has no timeline clock), no `enable`. A title of several lines
+/// is a chain of them.
 pub(super) fn drawtext_still(o: &TextOverlay, frame_h: u32, t: f64) -> String {
-    let mut parts = drawtext_common(o, frame_h as f64);
-    let (px, py, op) = o.sample(t);
-    parts.push(format!("x=(w*{}-text_w/2)", fnum(px)));
-    parts.push(format!("y=(h*{}-text_h/2)", fnum(py)));
-    if op < 1.0 {
-        parts.push(format!("alpha={}", fnum(op)));
-    }
-    format!("drawtext={}", parts.join(":"))
+    let (px_, py, op) = o.sample(t);
+    let px = text_px(f64::from(frame_h), o.size);
+    title_draws(&o.text, o.draws_box())
+        .iter()
+        .map(|draw| {
+            let mut parts = drawtext_common(o, f64::from(frame_h), &draw.text);
+            parts.push(format!("x=(w*{}-text_w/2)", fnum(px_)));
+            parts.push(match draw.line {
+                Some(line) => format!("y={}", line_y(&fnum(py), line, px)),
+                None => format!("y=(h*{}-text_h/2)", fnum(py)),
+            });
+            if op < 1.0 {
+                parts.push(format!("alpha={}", fnum(op)));
+            }
+            format!("drawtext={}", parts.join(":"))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The `drawtext` the still draws for `t`, which is what a plan's overlay stands for: the same
 /// options, position and opacity as [`drawtext_still`], taken from the plan's own resolved fields
-/// instead of the timeline's (a test holds the two equal).
+/// instead of the timeline's (a test holds the two equal). A plan holds a line of a title of several
+/// as a text of its own (`PlanText::line`): this is that one line's `drawtext`.
 pub fn text_still_filter(t: &crate::render_plan::PlanText, frame_h: u32) -> String {
     let mut parts = TextLook {
         text: &t.text,
@@ -242,11 +289,19 @@ pub fn text_still_filter(t: &crate::render_plan::PlanText, frame_h: u32) -> Stri
     }
     .options(f64::from(frame_h));
     parts.push(format!("x=(w*{}-text_w/2)", fnum(t.pos.0)));
-    parts.push(format!("y=(h*{}-text_h/2)", fnum(t.pos.1)));
+    parts.push(plan_y(t, frame_h));
     if t.alpha < 1.0 {
         parts.push(format!("alpha={}", fnum(t.alpha)));
     }
     format!("drawtext={}", parts.join(":"))
+}
+
+/// The `y=` option a plan's text is placed by: its line's baseline, or the ink-centred `y` of a title of one.
+fn plan_y(t: &crate::render_plan::PlanText, frame_h: u32) -> String {
+    match t.line {
+        Some(line) => format!("y={}", line_y(&fnum(t.pos.1), line, text_px(f64::from(frame_h), t.size))),
+        None => format!("y=(h*{}-text_h/2)", fnum(t.pos.1)),
+    }
 }
 
 /// One piece of an overlay's `drawtext`, drawn on its own: a string of it, in colours of the caller's
@@ -350,7 +405,7 @@ pub fn text_raster_graph(t: &crate::render_plan::PlanText, size: (u32, u32)) -> 
         font_file: t.font_file.as_deref(),
         border: t.synthetic_bold,
     };
-    let at = format!("x=(w*{}-text_w/2):y=(h*{}-text_h/2)", fnum(t.pos.0), fnum(t.pos.1));
+    let at = format!("x=(w*{}-text_w/2):{}", fnum(t.pos.0), plan_y(t, h));
     let mut parts = vec![TextPart::Glyphs];
     if t.bg.is_some() {
         parts.push(TextPart::Box);

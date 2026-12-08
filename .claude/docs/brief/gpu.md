@@ -377,6 +377,9 @@ real filter on every build, not assumed from a version number.
   clips bitmaps to the box), placement (`x64`, phase `((x64+pen64) >> 4) & 3`, baseline phases tried likeliest
   first), and PROOF: the sequence blended onto black must equal FFmpeg's picture sample for sample, else
   `GpuError::Unsupported`. (`(4) **proof**`)
+- A line of a title of several is its own `PlanText` (`line: Some(TextLine)`): `sequence()` places it at `h*py + line_offset - ascent`
+  (`drawtext`'s `ascent` from that line's measure; a one-line title keeps `h*py - text_h/2`) and proves its bitmaps against FFmpeg's picture of
+  that line as for any text; no new refusal. (`A line of a title of several is drawn the same way`)
 - `text::model()` probes layout (Shaped via `width64`, Legacy via `text_w`, else `None`) and colour conversion
   (`Build { layout, colour }`); `prepare(plan)` asks it ahead; `caps.text` only for a known build, else every
   text frame is FFmpeg's. 4.4.2 converts colour in fixed point (`RGB_TO_Y_CCIR`, BT.601 whatever the tag; a

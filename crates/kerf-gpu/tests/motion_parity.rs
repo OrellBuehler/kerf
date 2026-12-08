@@ -1524,6 +1524,49 @@ fn text_whose_bitmaps_share_samples_in_an_export_frame() {
 
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_title_of_several_lines_is_drawn_as_the_export_draws_it() {
+    // A title with a line break is one `drawtext` per line on Kerf's own baselines (`title_lines.rs`), and the export repeats
+    // the quoted position expressions on every line: the export's own planes held to the compositor's, over a fade, sliding and
+    // fading, with a blank line kept between two, and a title with a box (the one line it always was).
+    let m = media();
+    let one = std::slice::from_ref(&m.testsrc);
+    let base = || {
+        let mut c = clip(&m.testsrc, 0.0, 2.0, 0.0);
+        c.fade_in = 0.4;
+        c.fade_out = 0.4;
+        timeline(vec![vec![c]], None)
+    };
+    let key = |time: f64, pos_y: f64, opacity: f64| kerf_core::TextKeyframe {
+        time,
+        pos_x: 0.5,
+        pos_y,
+        opacity,
+    };
+    let mut tl = base();
+    let mut o = kerf_core::TextOverlay::new("Name\nRole", 0.2, 1.8);
+    (o.size, o.pos_x, o.pos_y) = (0.08, 0.4137, 0.5821);
+    tl.overlays.push(o);
+    run("text/lines, two over a fade", &tl, one, 30.0, 2.0);
+    let mut tl = base();
+    let mut o = kerf_core::TextOverlay::new("Sliding\nin\nnow", 0.1, 1.9);
+    o.size = 0.06;
+    o.keyframes = vec![key(0.0, 0.9, 0.0), key(0.5, 0.6, 1.0), key(1.7, 0.5, 1.0)];
+    tl.overlays.push(o);
+    run("text/lines, three sliding and fading", &tl, one, 30.0, 2.0);
+    let mut tl = base();
+    let mut o = kerf_core::TextOverlay::new("Top\n\nBottom", 0.2, 1.8);
+    (o.size, o.pos_y) = (0.07, 0.4);
+    tl.overlays.push(o);
+    run("text/lines, a blank line between", &tl, one, 30.0, 2.0);
+    let mut tl = base();
+    let mut o = kerf_core::TextOverlay::new("Name\nRole", 0.2, 1.8);
+    (o.size, o.bg) = (0.08, Some("black@0.5".into()));
+    tl.overlays.push(o);
+    run("text/lines, a box is the one line", &tl, one, 30.0, 2.0);
+}
+
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn keyframed_position_and_rotation_in_an_export_frame() {
     let m = media();
     let key = |time: f64, pos_x: f64, rotation: f64| kerf_core::Keyframe {

@@ -206,6 +206,7 @@ import { claudeCodeCommand, clientUrl, genericJsonConfig } from './mcp-connect';
 import { fileTooLarge, importCaptionsInto, MAX_CAPTION_FILE_BYTES, parseFormat, resolveBase } from './caption-import';
 import { baseName, CAPTION_EXTENSIONS } from './caption-import-ui';
 import { easingProblem, insertKeyframe } from './easing';
+import { titleDrawsBox, titleLinesRefusal } from './title-lines';
 import {
 	channelOf,
 	clearTransformAnimation,
@@ -4594,6 +4595,8 @@ export async function removeMarker(markerId: string): Promise<Timeline> {
 
 export async function addOverlay(text: string, start: number, end: number): Promise<Timeline> {
 	if (!inTauri()) {
+		const why = titleLinesRefusal(text, false);
+		if (why) throw new Error(`invalid argument: ${why}`);
 		(devTimeline.overlays ??= []).push({
 			id: uid(),
 			text,
@@ -4619,6 +4622,11 @@ export async function updateOverlay(
 	if (!inTauri()) {
 		const o = devTimeline.overlays?.find((ov) => ov.id === overlayId);
 		if (o) {
+			// The engine's refusal (`check_lines`): at most eight lines, and one line when the title has a box.
+			if (patch.text !== undefined || patch.bg !== undefined) {
+				const why = titleLinesRefusal(patch.text ?? o.text, titleDrawsBox(patch.bg === undefined ? o.bg : patch.bg));
+				if (why) throw new Error(`invalid argument: ${why}`);
+			}
 			Object.assign(o, patch);
 			if (patch.bg === '') o.bg = null;
 			if (patch.font === '') o.font = null;

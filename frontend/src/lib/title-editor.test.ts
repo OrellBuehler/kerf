@@ -7,6 +7,9 @@ import {
 	drawnTitleText,
 	fitLines,
 	plainTitleEdit,
+	plainTitleRefusal,
+	plainTitleText,
+	titleLinesText,
 	presetEdit,
 	presetLines,
 	presetTakesSubtitle,
@@ -25,29 +28,34 @@ const info = (kind: SvgPresetKind, subtitle: boolean): SvgPresetInfo => ({
 });
 const engine = (path: string) => readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src', path), 'utf8');
 
-describe('a plain title is one line, as drawtext draws it', () => {
+const BOX = 'black@0.5';
+
+describe('a plain title with a box is one line, as drawtext draws it', () => {
 	test('a break is the space the render draws; the same text writes nothing', () => {
-		expect(plainTitleEdit({ text: 'Name — Role' }, 'Ada Lovelace')).toBe('Ada Lovelace');
-		expect(plainTitleEdit({ text: 'x' }, 'Ada\nLovelace\r\nEngineer Poet')).toBe('Ada Lovelace Engineer Poet');
-		expect(plainTitleEdit({ text: 'Same' }, 'Same')).toBeNull();
-		expect(plainTitleEdit({ text: 'a b' }, 'a\nb')).toBeNull();
+		expect(plainTitleEdit({ text: 'Name — Role', bg: BOX }, 'Ada Lovelace')).toBe('Ada Lovelace');
+		expect(plainTitleEdit({ text: 'x', bg: BOX }, 'Ada\nLovelace\r\nEngineer Poet')).toBe('Ada Lovelace Engineer Poet');
+		expect(plainTitleEdit({ text: 'Same', bg: BOX }, 'Same')).toBeNull();
+		expect(plainTitleEdit({ text: 'a b', bg: BOX }, 'a\nb')).toBeNull();
+		expect(plainTitleRefusal({ bg: BOX }, 'a\nb\nc')).toBeNull();
 	});
 
 	test('a stored break opens as the space it is drawn as, and nothing typed writes nothing', () => {
-		// An agent writes `Name\nRole` through add_text_overlay; drawtext draws "Jane Doe CEO".
+		// An agent writes `Name\nRole` and a caption has a box: drawtext draws "Jane Doe CEO".
 		for (const [stored, drawn] of [
 			['Jane Doe\nCEO', 'Jane Doe CEO'],
 			['Jane Doe\r\nCEO', 'Jane Doe CEO'],
 			['Jane Doe\rCEO', 'Jane Doe CEO'],
-			['Jane Doe CEO', 'Jane Doe CEO'],
+			['Jane Doe CEO', 'Jane Doe CEO'],
 			['a\n\nb', 'a  b']
 		]) {
 			expect(drawnTitleText(stored)).toBe(drawn);
+			expect(plainTitleText({ text: stored, bg: BOX })).toBe(drawn);
 			// The field opens on that and writes nothing when it is left as it was …
-			expect(plainTitleEdit({ text: stored }, drawnTitleText(stored))).toBeNull();
+			expect(plainTitleEdit({ text: stored, bg: BOX }, plainTitleText({ text: stored, bg: BOX }))).toBeNull();
 		}
 		// … and an edit keeps the word gap the break was drawn as.
-		expect(plainTitleEdit({ text: 'Jane Doe\nCEO' }, `${drawnTitleText('Jane Doe\nCEO')}, Acme`)).toBe('Jane Doe CEO, Acme');
+		const boxed = { text: 'Jane Doe\nCEO', bg: BOX };
+		expect(plainTitleEdit(boxed, `${plainTitleText(boxed)}, Acme`)).toBe('Jane Doe CEO, Acme');
 	});
 
 	test('the other control characters are dropped, the tab kept, as clean_drawtext does', () => {
@@ -71,6 +79,31 @@ describe('a plain title is one line, as drawtext draws it', () => {
 	test('the engine says so: a line break in a text overlay collapses to a space', () => {
 		// The rule this mirrors, read from the engine so the two cannot drift apart unnoticed.
 		expect(engine('engine/cli/text.rs')).toContain("'\\n' | '\\r' | '\\u{2028}' | '\\u{2029}' => clean.push(' ')");
+	});
+});
+
+describe('a plain title with no box is its lines', () => {
+	test('its field opens on the stored text with every break a line feed', () => {
+		expect(plainTitleText({ text: 'Name\r\nRole\rCompany\u2028x' })).toBe('Name\nRole\nCompany\nx');
+		expect(titleLinesText('a\u0007b\tc\u0085')).toBe('ab\tc');
+		expect(plainTitleText({ text: 'One line' })).toBe('One line');
+	});
+
+	test('what is typed is written as lines, and what draws the same writes nothing', () => {
+		expect(plainTitleEdit({ text: 'Name' }, 'Name\nRole')).toBe('Name\nRole');
+		expect(plainTitleEdit({ text: 'Name\nRole' }, 'Name\r\nRole')).toBeNull();
+		expect(plainTitleEdit({ text: 'Name\nRole' }, 'Name\nRole\n')).toBeNull();
+		expect(plainTitleEdit({ text: 'Name\nRole' }, 'Name Role')).toBe('Name Role');
+		expect(plainTitleEdit({ text: 'Name\nRole' }, 'Name\n\nRole')).toBe('Name\n\nRole');
+		const stored = { text: 'Jane Doe\nCEO' };
+		expect(plainTitleEdit(stored, plainTitleText(stored))).toBeNull();
+		expect(plainTitleEdit(stored, 'Jane Doe\nCEO!')).toBe('Jane Doe\nCEO!');
+	});
+
+	test('more lines than a title draws are refused in the engine`s words', () => {
+		expect(plainTitleRefusal({}, Array(8).fill('x').join('\n'))).toBeNull();
+		expect(plainTitleRefusal({}, Array(8).fill('x').join('\n') + '\n\n')).toBeNull();
+		expect(plainTitleRefusal({}, Array(9).fill('x').join('\n'))).toBe('a title has at most 8 lines; this one has 9');
 	});
 });
 
@@ -175,23 +208,34 @@ describe('the Inspector`s title fields show the text as drawn too', () => {
 	const inspector = readFileSync(join(import.meta.dir, 'components/editor/Inspector.svelte'), 'utf8');
 
 	test('a plain title`s Text and a preset`s Text and Subtitle open on the drawn text, not the stored one', () => {
-		expect(inspector).toContain('value={drawnTitleText(o.text)}');
+		// A title with a box is an input of one line, with no box a field of lines: neither opens on the stored text, which an
+		// `<input>` would take the line break out of ("Jane DoeCEO" on any edit).
+		expect(inspector).toContain('value={plainTitleText(o)}');
 		expect(inspector).toContain('value={drawnPresetLine(preset.params.text)}');
 		expect(inspector).toContain("value={drawnPresetLine(preset.params.subtitle ?? '')}");
-		// An `<input>` deletes a line break: the stored text there wrote "Jane DoeCEO" on any edit.
 		expect(inspector).not.toContain('value={o.text}');
 		expect(inspector).not.toContain('value={preset.params.text}');
 	});
 
+	test('a title with no box is a field of several lines, written when it is left', () => {
+		expect(inspector).toMatch(/\{#if titleHasBox\(o\)\}\s*<input/);
+		expect(inspector).toMatch(/\{:else\}\s*<textarea/);
+		expect(inspector).toContain('MAX_TITLE_LINES');
+	});
+
 	test('and compare against it: a field left drawing what the title draws writes nothing', () => {
 		expect(inspector).toContain('const text = plainTitleEdit(t, typed);');
-		expect(inspector).toContain('(t) => drawnTitleText(t.text)');
+		expect(inspector).toContain('(t) => plainTitleText(t)');
 		expect(inspector).toMatch(/drawnPresetLine\(typed\) === drawnPresetLine\(t\.preset\?\.params\.text \?\? ''\) \? null/);
 		// What that field holds for a stored break, and what an edit of it writes.
 		const stored = { text: 'Jane Doe\nCEO' };
-		expect(drawnTitleText(stored.text)).toBe('Jane Doe CEO');
-		expect(plainTitleEdit(stored, 'Jane Doe CEO')).toBeNull();
-		expect(plainTitleEdit(stored, 'Jane Doe CEO!')).toBe('Jane Doe CEO!');
+		expect(plainTitleText(stored)).toBe('Jane Doe\nCEO');
+		expect(plainTitleEdit(stored, 'Jane Doe\nCEO')).toBeNull();
+		expect(plainTitleEdit(stored, 'Jane Doe\nCEO!')).toBe('Jane Doe\nCEO!');
+		const boxed = { text: 'Jane Doe\nCEO', bg: 'black@0.5' };
+		expect(plainTitleText(boxed)).toBe('Jane Doe CEO');
+		expect(plainTitleEdit(boxed, 'Jane Doe CEO')).toBeNull();
+		expect(plainTitleEdit(boxed, 'Jane Doe CEO!')).toBe('Jane Doe CEO!');
 		expect(drawnPresetLine('Jane Doe\nCEO')).toBe('Jane Doe CEO');
 	});
 });

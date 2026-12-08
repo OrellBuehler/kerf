@@ -139,14 +139,15 @@
 		closeImport(true);
 	}
 
-	/** What each plain style looks like and where it goes: the buttons draw no preview of their own. A plain title is one
-	 *  line (drawtext draws a line break as a space), which the lower third's hint says, with the way to two lines. */
+	/** What each plain style looks like and where it goes: the buttons draw no preview of their own. A plain title with no
+	 *  box is as many lines as it has line breaks; one with a box (the lower third, the caption) is one line, which the lower
+	 *  third's hint says, with the way to two lines. */
 	const STYLE_HINTS: Record<string, string> = {
-		title: 'Large bold words a little above the middle of the frame, fading in and out. One line.',
+		title: 'Large bold words a little above the middle of the frame, fading in and out. Several lines with Shift+Enter in the Preview.',
 		lower_third: 'A name in a dark box at the bottom left, fading in and out. One line: for a name over a role, use the animated Lower third.',
 		caption: 'A line at the bottom in a dark box, like a subtitle. One line.'
 	};
-	const TEXT_HINT = 'Plain words near the bottom of the frame, in the font Kerf ships. One line.';
+	const TEXT_HINT = 'Plain words near the bottom of the frame, in the font Kerf ships. Several lines with Shift+Enter in the Preview.';
 
 	const fieldLabel = 'font-size:12px;color:var(--text-muted)';
 </script>

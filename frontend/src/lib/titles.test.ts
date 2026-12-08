@@ -8,6 +8,7 @@ import {
 	inkBox,
 	inkFromContext,
 	isVisibleAt,
+	linesBox,
 	packRows,
 	sampleOverlay,
 	scaledSize,
@@ -266,9 +267,52 @@ describe('the title box in the preview', () => {
 	test('is sized by its line height, so the box padding adds to the ink as boxborderw does', async () => {
 		const { readFileSync } = await import('node:fs');
 		const src = readFileSync(new URL('./components/editor/Preview.svelte', import.meta.url), 'utf8');
-		const style = src.slice(src.indexOf('\t\t\t\t\t\t\t\tdata-title-box\n'), src.indexOf('</span>', src.indexOf('\t\t\t\t\t\t\t\tdata-title-box\n')));
-		expect(style).toContain('line-height:{ink.height}');
+		const at = src.indexOf('\t\t\t\t\t\t\t\tdata-title-box\n');
+		// The box's own tag (a title of several lines sizes its box by the lines it holds, each of its own height).
+		const style = src.slice(at, src.indexOf('\n\t\t\t\t\t\t\t>\n', at));
+		expect(style).toContain("line-height:{lines ? 'normal' : ink.height}");
 		expect(style).not.toMatch(/[;"]height:/);
+	});
+});
+
+describe('the handle of a title of several lines', () => {
+	// An ink as the canvas measures it: 0.7 em above the baseline, 0.2 below, the font's 0.9 / 0.25.
+	const measure = () => ({ ascent: 0.7, descent: 0.2, fontAscent: 0.9, fontDescent: 0.25 });
+	const frameH = 1080;
+
+	test('is none for a title of one line, with a box, or of text with no break', () => {
+		for (const o of [overlay({ text: 'One' }), overlay({ text: 'Name\nRole', bg: 'black@0.5' }), overlay({ text: 'Solo\n' })]) {
+			expect(linesBox(o, frameH, measure)).toBeNull();
+		}
+	});
+
+	test('puts each line on the engine`s baseline: the position plus `line_offset`, less the ink above it', () => {
+		const o = overlay({ text: 'Name\nRole', size: 0.06 });
+		const box = linesBox(o, frameH, measure)!;
+		// px 65, pitch 78: baselines at -16.25 and +61.75 px, in em of 65.
+		expect(box.lines.map((l) => l.text)).toEqual(['Name', 'Role']);
+		expect(box.lines[0].top).toBeCloseTo(-16.25 / 65 - 0.7, 10);
+		expect(box.lines[1].top).toBeCloseTo(61.75 / 65 - 0.7, 10);
+		expect(box.lines[0].height).toBeCloseTo(0.9, 10);
+		// The block runs from the first line's top to the last line's bottom.
+		expect(box.top).toBe(box.lines[0].top);
+		expect(box.top + box.height).toBeCloseTo(box.lines[1].top + box.lines[1].height, 10);
+		// Glyphs sit where a line box of the ink's height puts the ink's middle, moved to the font's.
+		expect(box.lines[0].shift).toBeCloseTo((0.7 - 0.2) / 2 - (0.9 - 0.25) / 2, 10);
+	});
+
+	test('keeps the place of a blank line and measures the lines that are drawn', () => {
+		const seen: string[] = [];
+		const box = linesBox(overlay({ text: 'Top\n\nBottom', size: 0.06 }), frameH, (text) => (seen.push(text), measure()))!;
+		expect(seen).toEqual(['Top', 'Bottom']);
+		// Three slots: the lines are one slot and a gap apart, the pitch being 78 px.
+		expect((box.lines[1].top - box.lines[0].top) * 65).toBeCloseTo(2 * 78, 6);
+	});
+
+	test('falls back to a guessed ink when the text cannot be measured', () => {
+		const box = linesBox(overlay({ text: 'A\nB' }), undefined, () => null)!;
+		expect(box.lines.length).toBe(2);
+		expect(box.height).toBeGreaterThan(0);
 	});
 });
 

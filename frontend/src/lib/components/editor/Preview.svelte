@@ -64,7 +64,7 @@
 	import { timelineToSource } from '#lib/speed-ramp';
 	import type { PreviewDraft, SvgOverlay, TextOverlay } from '#lib/types';
 	import { dragRect, rectOf, rectPatch, roundRect, svgDisplayName, svgFrame, type Rect, type RectHandle } from '#lib/svg-titles';
-	import { boxPadding, containRect, dragPosition, inkBox, isVisibleAt, sampleOverlay, scaledSize, titleFamily } from '#lib/titles';
+	import { boxPadding, containRect, dragPosition, inkBox, isVisibleAt, linesBox, sampleOverlay, scaledSize, titleFamily } from '#lib/titles';
 	import { tip } from '#lib/tip';
 	import { draftHolds, draftTouches, titleMoveDraft, titleSizeDraft } from '#lib/preview-draft';
 	import { offPlayheadChip, offPlayheadLine } from '#lib/off-playhead';
@@ -74,15 +74,19 @@
 	import { titleName, titleOf } from '#lib/title-clips';
 	import { svgPresetInfos } from '#lib/title-actions';
 	import {
+		BOXED_TITLE_NOTE,
 		PLAIN_TITLE_NOTE,
 		artworkPoint,
 		drawnTitleText,
 		fitLines,
 		plainTitleEdit,
+		plainTitleRefusal,
+		plainTitleText,
 		presetEdit,
 		presetLines,
 		presetText,
-		presetTextAnchor
+		presetTextAnchor,
+		titleHasBox
 	} from '#lib/title-editor';
 	import type { SvgPresetInfo } from '#lib/types';
 
@@ -818,14 +822,14 @@
 	// ---- titles: typed where they are drawn ----------------------------------------------------------
 	//
 	// A double-click on a title's box (or Enter on the selected box) opens a field over it (`title-editor.ts` says what it
-	// may hold: a plain title is one line, as drawtext draws it; an animated preset title its text and, where it draws
+	// may hold: a plain title its lines, or one line when it has a box; an animated preset title its text and, where it draws
 	// one, a subtitle). Keys typed there are the field's (the page leaves a text field alone: Space types a space, the
 	// undo key undoes typing). It writes ONE edit when it is left — Enter, or focus going elsewhere in the window — and
 	// none on Escape. A window that loses focus keeps the field open. Only while the box is on screen: paused, no proposal
 	// previewed; the field goes, unwritten, with its box.
 	/** `from` is what the field opened on (the text as it is drawn); `refused` the engine's reason the last try to leave
 	 *  it could not be written — the field stays open with what was typed. */
-	type TextEdit = { kind: 'title' | 'svg'; id: string; lines: 1 | 2; value: string; from: string; refused: string | null };
+	type TextEdit = { kind: 'title' | 'svg'; id: string; lines: 1 | 2; many?: boolean; value: string; from: string; refused: string | null };
 	let textEdit = $state<TextEdit | null>(null);
 	/** What each preset takes (`list_svg_presets`, read once): whether its field has a second line. */
 	let presetInfos = $state<SvgPresetInfo[] | null>(null);
@@ -842,9 +846,9 @@
 	function openTitleEditor(o: TextOverlay) {
 		if (textEdit || tdrag || sdrag || ui.playing || holdForPreview()) return;
 		editor.selectOverlay(o.id);
-		// The text as drawtext draws it: a stored break (an agent's `Name\nRole`) is the space it is drawn as.
-		const value = drawnTitleText(o.text);
-		textEdit = { kind: 'title', id: o.id, lines: 1, value, from: value, refused: null };
+		// The text as it is drawn: the lines of a title with no box (an agent's `Name\nRole`), the one line of one with a box.
+		const value = plainTitleText(o);
+		textEdit = { kind: 'title', id: o.id, lines: 1, many: !titleHasBox(o), value, from: value, refused: null };
 	}
 	function openSvgEditor(o: SvgOverlay) {
 		const lines = svgLines(o);
@@ -870,8 +874,11 @@
 		if (t.value === t.from) return null;
 		if (t.kind === 'title') {
 			const o = editor.overlays.find((x) => x.id === t.id);
-			const text = o ? plainTitleEdit(o, t.value) : null;
-			return o && text !== null ? { run: () => editor.updateOverlay(o.id, { text }) } : null;
+			if (!o) return null;
+			const text = plainTitleEdit(o, t.value);
+			if (text === null) return null;
+			const refused = plainTitleRefusal(o, t.value);
+			return refused ? { refused } : { run: () => editor.updateOverlay(o.id, { text }) };
 		}
 		const o = editor.svgOverlays.find((x) => x.id === t.id);
 		const got = o ? presetEdit(o, t.value, t.lines) : null;
@@ -904,7 +911,8 @@
 	function onFieldInput(e: Event) {
 		const el = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
 		if (!textEdit) return;
-		const value = fitLines(el.value, textEdit.lines);
+		// A title with no box holds its lines; the others are folded where they were pasted.
+		const value = textEdit.many ? el.value : fitLines(el.value, textEdit.lines);
 		if (value !== el.value) {
 			// A paste of more lines than the field has: folded where it was put, the caret after it.
 			const at = el.selectionStart ?? value.length;
@@ -922,8 +930,9 @@
 			e.stopPropagation();
 			void closeTextEdit(false, true);
 		} else if (e.key === 'Enter') {
-			// A second line is typed with Enter while there is room for one; otherwise Enter keeps what was typed.
-			const room = t.lines === 2 && !t.value.includes('\n') && !(e.ctrlKey || e.metaKey);
+			// A second line is typed with Enter while there is room for one (a title's with Shift+Enter, its field being all
+			// lines); otherwise Enter keeps what was typed.
+			const room = t.many ? e.shiftKey : t.lines === 2 && !t.value.includes('\n') && !(e.ctrlKey || e.metaKey);
 			if (room) return;
 			e.preventDefault();
 			void closeTextEdit(true, true);
@@ -1720,37 +1729,52 @@
 							{@const selected = editor.selectedOverlayId === o.id}
 							{@const pad = boxPadding(o, delivery?.height) * 100}
 							{@const ink = inkBox(o)}
+							{@const lines = linesBox({ ...o, size: live?.size ?? o.size }, delivery?.height)}
 							{#if textEdit?.kind === 'title' && textEdit.id === o.id}
-								<!-- The title's words, typed where it is drawn: one line, in its font and size, over its place. -->
+								<!-- The title's words, typed where it is drawn: its lines (one when it has a box), in its font and size, over its
+								     place. The field is as big as the widest line and the lines it has: a hidden copy of the text gives it its size. -->
 								<div
 									data-title-editor
 									data-overlay-id={o.id}
-									style="position:absolute;left:{pose.x * 100}%;top:{pose.y * 100}%;transform:translate(-50%,-50%);padding:{Math.max(pad, 0.5)}cqh;font-size:{o.size * 100}cqh;line-height:1.25;font-weight:{o.bold ? 700 : 400};font-family:{titleFamily(o)};white-space:pre;pointer-events:auto;outline:1.5px solid var(--kerf-400);outline-offset:0;border-radius:2px;background:color-mix(in srgb,var(--scrim) 72%,transparent)"
+									style="position:absolute;left:{pose.x * 100}%;top:{pose.y * 100}%;transform:translate(-50%,-50%);padding:{Math.max(pad, 0.5)}cqh;font-size:{o.size * 100}cqh;line-height:{textEdit.many ? 1.2 : 1.25};font-weight:{o.bold ? 700 : 400};font-family:{titleFamily(o)};white-space:pre;pointer-events:auto;outline:1.5px solid var(--kerf-400);outline-offset:0;border-radius:2px;background:color-mix(in srgb,var(--scrim) 72%,transparent)"
 								>
-									<span style="position:relative;display:inline-block;min-width:1ch">
-										<span aria-hidden="true" style="visibility:hidden;padding-right:0.1em">{textEdit.value || ' '}</span>
-										<input
-											type="text"
-											aria-label="Title text"
-											spellcheck="false"
-											value={textEdit.value}
-											{@attach focusField}
-											oninput={onFieldInput}
-											onkeydown={onFieldKey}
-											onblur={onFieldBlur}
-											style="position:absolute;inset:0;width:100%;box-sizing:border-box;margin:0;padding:0;border:0;background:transparent;font:inherit;color:{ghostColor(o.color)}"
-										/>
+									<span style="position:relative;display:inline-block;min-width:1ch;text-align:{textEdit.many ? 'center' : 'start'}">
+										<span aria-hidden="true" style="visibility:hidden;padding-right:0.1em">{textEdit.value || ' '}{textEdit.many ? '\n' : ''}</span>
+										{#if textEdit.many}
+											<textarea
+												aria-label="Title text"
+												spellcheck="false"
+												value={textEdit.value}
+												{@attach focusField}
+												oninput={onFieldInput}
+												onkeydown={onFieldKey}
+												onblur={onFieldBlur}
+												style="position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;margin:0;padding:0;border:0;resize:none;overflow:hidden;background:transparent;font:inherit;line-height:inherit;text-align:center;white-space:pre;color:{ghostColor(o.color)}"
+											></textarea>
+										{:else}
+											<input
+												type="text"
+												aria-label="Title text"
+												spellcheck="false"
+												value={textEdit.value}
+												{@attach focusField}
+												oninput={onFieldInput}
+												onkeydown={onFieldKey}
+												onblur={onFieldBlur}
+												style="position:absolute;inset:0;width:100%;box-sizing:border-box;margin:0;padding:0;border:0;background:transparent;font:inherit;color:{ghostColor(o.color)}"
+											/>
+										{/if}
 									</span>
-									<span class="edit-note" data-refused={textEdit.refused ? '' : undefined}>{fieldNote(textEdit, PLAIN_TITLE_NOTE)}</span>
+									<span class="edit-note" data-refused={textEdit.refused ? '' : undefined}>{fieldNote(textEdit, textEdit.many ? PLAIN_TITLE_NOTE : BOXED_TITLE_NOTE)}</span>
 								</div>
 							{:else}
 							<div
 								role="button"
 								tabindex={selected ? 0 : -1}
-								aria-label="Title “{o.text}”{selected ? ': Enter to type its text' : ''}"
+								aria-label="Title “{drawnTitleText(o.text)}”{selected ? ': Enter to type its text' : ''}"
 								data-title-box
 								data-overlay-id={o.id}
-								use:tip={selected ? 'Double-click to type the text; drag to move the title, a corner to resize it' : `Select “${o.text}”`}
+								use:tip={selected ? 'Double-click to type the text; drag to move the title, a corner to resize it' : `Select “${drawnTitleText(o.text)}”`}
 								ondblclick={() => openTitleEditor(o)}
 								onkeydown={(e) => onBoxKey(e, () => openTitleEditor(o))}
 								onpointerdown={(e) => onTitleDown(e, o, 'move')}
@@ -1758,9 +1782,17 @@
 								onpointerup={onTitleUp}
 								onpointercancel={cancelTitleDrag}
 								onlostpointercapture={onTitleLostCapture}
-								style="position:absolute;left:{(live?.x ?? pose.x) * 100}%;top:{(live?.y ?? pose.y) * 100}%;transform:translate(-50%,-50%);padding:{pad}cqh;font-size:{(live?.size ?? o.size) * 100}cqh;line-height:{ink.height};font-weight:{o.bold ? 700 : 400};font-family:{titleFamily(o)};white-space:nowrap;color:{live?.moved && !draftDrawn ? ghostColor(o.color) : 'transparent'};pointer-events:auto;touch-action:none;cursor:{live ? 'grabbing' : 'move'};user-select:none;outline:{selected ? '1.5px solid var(--kerf-400)' : '1px dashed color-mix(in srgb,var(--text-on-video) 35%,transparent)'};outline-offset:0;background:{live?.moved ? 'color-mix(in srgb,var(--scrim) 25%,transparent)' : 'transparent'}"
+								style="position:absolute;left:{(live?.x ?? pose.x) * 100}%;top:{lines ? `calc(${(live?.y ?? pose.y) * 100}% + ${lines.top * (live?.size ?? o.size) * 100}cqh)` : `${(live?.y ?? pose.y) * 100}%`};transform:{lines ? 'translateX(-50%)' : 'translate(-50%,-50%)'};padding:{pad}cqh;font-size:{(live?.size ?? o.size) * 100}cqh;line-height:{lines ? 'normal' : ink.height};font-weight:{o.bold ? 700 : 400};font-family:{titleFamily(o)};white-space:nowrap;color:{live?.moved && !draftDrawn ? ghostColor(o.color) : 'transparent'};pointer-events:auto;touch-action:none;cursor:{live ? 'grabbing' : 'move'};user-select:none;outline:{selected ? '1.5px solid var(--kerf-400)' : '1px dashed color-mix(in srgb,var(--text-on-video) 35%,transparent)'};outline-offset:0;background:{live?.moved ? 'color-mix(in srgb,var(--scrim) 25%,transparent)' : 'transparent'}"
 							>
-								<span style="position:relative;top:{ink.shift}em">{o.text}</span>
+								{#if lines}
+									<!-- Several lines: each is its ink where the engine puts its baseline, centred on the title's position. -->
+									{#each lines.lines as l, i (i)}
+										{@const above = i > 0 ? lines.lines[i - 1].top + lines.lines[i - 1].height : lines.top}
+										<div style="height:{l.height}em;margin-top:{l.top - above}em;line-height:{l.height};text-align:center"><span style="position:relative;top:{l.shift}em">{l.text}</span></div>
+									{/each}
+								{:else}
+									<span style="position:relative;top:{ink.shift}em">{o.text}</span>
+								{/if}
 								{#if selected}
 									{#each HANDLES as h (h.at)}
 										<span

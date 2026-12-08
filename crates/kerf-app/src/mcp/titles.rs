@@ -4,7 +4,9 @@ use super::*;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub(super) struct AddOverlayParams {
-    #[schemars(description = "The text to display")]
+    #[schemars(
+        description = "The text to display. A line break (\\n) starts a new line, centred under the one above: up to 8 lines, a blank line holds its place, more are folded into the last. A title with a box (bg) is one line only"
+    )]
     text: String,
     #[schemars(description = "When the overlay appears, in timeline seconds")]
     start: f64,
@@ -16,7 +18,9 @@ pub(super) struct AddOverlayParams {
 pub(super) struct UpdateOverlayParams {
     #[schemars(description = "UUID of the overlay")]
     overlay_id: String,
-    #[schemars(description = "New text; omit to leave unchanged")]
+    #[schemars(
+        description = "New text; a line break (\\n) starts a new line (up to 8, centred; a title with a box (bg) stays one line, so a box and a second line are refused together); omit to leave unchanged"
+    )]
     text: Option<String>,
     #[schemars(description = "New start time (seconds); omit to leave unchanged")]
     start: Option<f64>,
@@ -338,7 +342,7 @@ impl KerfMcp {
     }
 
     #[tool(
-        description = "Add a text overlay (title / lower-third / caption / watermark) drawn over the composited picture between start and end (timeline seconds). Returns the overlay; style or animate it with update_overlay / set_overlay_keyframes."
+        description = "Add a text overlay (title / lower-third / caption / watermark) drawn over the composited picture between start and end (timeline seconds). A line break (\\n) in the text makes several centred lines (up to 8). Returns the overlay; style or animate it with update_overlay / set_overlay_keyframes."
     )]
     fn add_overlay(&self, Parameters(p): Parameters<AddOverlayParams>) -> Result<String, McpError> {
         self.edit(|project| Self::add_overlay_op(project, p))
@@ -350,7 +354,7 @@ impl KerfMcp {
     }
 
     #[tool(
-        description = "Update a text overlay's text, timing, position (pos_x / pos_y as 0–1 frame fractions), size (font height fraction), color, box background (bg, empty string clears), font (system font family from list_fonts, empty string clears) or bold. Omit a field to leave it unchanged."
+        description = "Update a text overlay's text, timing, position (pos_x / pos_y as 0–1 frame fractions), size (font height fraction), color, box background (bg, empty string clears), font (system font family from list_fonts, empty string clears) or bold. A title is several centred lines (a line break, \\n, in the text; up to 8) or has a box, never both: giving a box to a multi-line title, or a second line to a boxed one, is refused. Omit a field to leave it unchanged."
     )]
     fn update_overlay(&self, Parameters(p): Parameters<UpdateOverlayParams>) -> Result<String, McpError> {
         self.edit(|project| Self::update_overlay_op(project, p))

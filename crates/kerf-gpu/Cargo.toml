@@ -183,6 +183,11 @@ path = "tests/checker_merge_cut.rs"
 required-features = ["local-suites"]
 
 [[test]]
+name = "checker_ml"
+path = "tests/checker_ml.rs"
+required-features = ["local-suites"]
+
+[[test]]
 name = "checker_mo_plane"
 path = "tests/checker_mo_plane.rs"
 required-features = ["local-suites"]

@@ -203,6 +203,7 @@ impl Case {
             bg: self.bg.clone(),
             font_file: self.font.clone(),
             synthetic_bold: self.bold,
+            line: None,
         }
     }
 }
@@ -1223,6 +1224,7 @@ fn checker_d_the_colour_model_the_build_has_is_drawtexts_for_thousands_of_colour
                 bg: None,
                 font_file: kerf_core::fonts::default_font_file(false),
                 synthetic_bold: false,
+                line: None,
             };
             let draws: Vec<String> = chunk
                 .iter()
