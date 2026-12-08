@@ -407,7 +407,7 @@ fn the_window_kept_of_an_uncropped_picture_follows_the_pan_the_turn_and_the_blur
 }
 
 #[test]
-fn the_still_cuts_a_blurred_window_twice_where_its_canvas_is_smaller_than_the_deliverys() {
+fn the_still_cuts_a_blurred_window_twice_where_its_canvas_is_smaller_than_the_delivery() {
     let text = |w: u32, h: u32| format!("crop=w='iw-4*floor(max(0,iw-{w})/4)':h='ih-4*floor(max(0,ih-{h})/4)'");
     let blur = |sigma| VideoEffect::Blur { sigma };
     let window = |canvas: (u32, u32), delivery: u32, effects: &[VideoEffect]| {
