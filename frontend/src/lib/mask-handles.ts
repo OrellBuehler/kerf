@@ -1,8 +1,9 @@
 /* The Preview's mask handles — pure. A clip's mask is a shape in fractions of the picture its chain hands the mask's
  * `geq` (`video_chain.rs`, `still_graph.rs`): after the crop, the fit and the clip's own zoom, before the rotation. So
- * the frame the fractions are of is the picture box the transform handles draw (`pictureBox`, turned with the picture),
- * except for a letterboxed layer with an unanimated identity transform, whose picture is padded to the whole canvas
- * before the mask is cut (the layer, `maskFrame`). A moved, scaled, cropped or turned clip carries its mask with it.
+ * the frame the fractions are of is the picture box of the still's placement (`pictureBox` of `maskGeometry`, turned with the
+ * picture: the transform handles' box, `Layer.box`, except for an unstretched clip in its `Folded` order, where theirs is
+ * fit-then-zoom), except for a letterboxed layer with an unanimated identity transform, whose picture is padded to the
+ * whole canvas before the mask is cut (the layer, `maskFrame`). A moved, scaled, cropped or turned clip carries its mask with it.
  * A stretch is the picture's own: one that holds still is cut on (the `scale` comes before the `geq`), so the frame is the
  * stretched picture; one that moves is drawn after it, the masked picture stretched about its frame's centre, so the
  * fractions land on that picture as drawn (`LayerGeometry::mask_box`).

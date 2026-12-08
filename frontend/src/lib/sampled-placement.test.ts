@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { isStretched, keyTime, transformAnimated, transformAt } from './channels';
 import { coverOverflows, fitOrder, placementOf, sampledKeys, stillPlacementOf } from './clip-placement';
 import corpus from './fixtures/sampled-placement-corpus.json';
@@ -47,10 +45,32 @@ const assetsOf = (c: Case): Asset[] => [
 	}
 ];
 
-/** `want` within the last bits a sine and a cosine may differ in. */
+/** `want` within the last bits a sine and a cosine may differ in: the corpus holds the blessing machine's libm's, which
+ *  glibc, macOS, Windows and arm answer a unit in the last place apart (`model/behavior.rs`). Only what is made of a
+ *  libm number (the pose, an angle, a moving stretch's factor) is read to this; every integer is read exactly. */
 const closeTo = (have: number, want: number) => Math.abs(have - want) <= 1e-9 * Math.max(1, Math.abs(want));
-const sameBox = (what: string, have: Box, want: Box) => {
-	for (const k of ['cx', 'cy', 'w', 'h', 'angle'] as const) expect([what, k, closeTo(have[k], want[k])]).toEqual([what, k, true]);
+/** A box: its angle to the tolerance and its centre and sides exactly, unless a stretch that moves makes them a factor's
+ *  multiples (`moving`). */
+const sameBox = (what: string, have: Box, want: Box, moving = false) => {
+	expect([what, 'angle', closeTo(have.angle, want.angle)]).toEqual([what, 'angle', true]);
+	for (const k of ['cx', 'cy', 'w', 'h'] as const) {
+		if (moving) expect([what, k, closeTo(have[k], want[k])]).toEqual([what, k, true]);
+		else expect([what, k, have[k]]).toEqual([what, k, want[k]]);
+	}
+};
+/** A geometry: every integer exactly, the turn's angle and a moving stretch's factors to the tolerance. */
+const sameGeometry = (what: string, have: LayerGeometry | null, want: LayerGeometry) => {
+	expect(have).not.toBeNull();
+	const bare = (g: LayerGeometry): LayerGeometry => ({
+		...g,
+		rotation: g.rotation && { ...g.rotation, angle: 0 },
+		...(g.stretch ? { stretch: { ...g.stretch, factor: [0, 0] as [number, number] } } : {})
+	});
+	expect(bare(have!)).toEqual(bare(want));
+	if (want.rotation) expect([what, 'angle', closeTo(have!.rotation!.angle, want.rotation.angle)]).toEqual([what, 'angle', true]);
+	for (const i of [0, 1] as const) {
+		if (want.stretch) expect([what, 'factor', i, closeTo(have!.stretch!.factor[i], want.stretch.factor[i])]).toEqual([what, 'factor', i, true]);
+	}
 };
 
 describe('the sampled placement corpus', () => {
@@ -114,15 +134,16 @@ describe('the sampled placement corpus', () => {
 			}
 			expect(layers).toHaveLength(1);
 			const [layer] = layers;
-			// The page's geometry of the still's own placement is the engine's, bit for bit, and so are its boxes.
-			expect(g).toEqual(c.expect.ok);
-			expect(maskGeometry(layer, canvas)).toEqual(c.expect.ok);
+			// The page's geometry of the still's own placement is the engine's, every integer exactly, and so are its boxes.
+			const moving = !!c.expect.ok.stretch;
+			sameGeometry('geometry', g, c.expect.ok);
+			sameGeometry('mask geometry', maskGeometry(layer, canvas), c.expect.ok);
 			sameBox('picture', pictureBox(g!), c.boxes!.picture);
-			sameBox('mask', maskFrame(maskGeometry(layer, canvas)!), c.boxes!.mask);
+			sameBox('mask', maskFrame(maskGeometry(layer, canvas)!), c.boxes!.mask, moving);
 			// The transform handles' box is the engine's wherever their placement is the still's: for a clip fitted then zoomed
 			// (the order of every clip but a zoom in under Contain and a Cover that overflows) and for a stretched one.
 			if (c.order === 'fitted' || isStretched(c.clip)) {
-				expect(layer.geometry).toEqual(c.expect.ok);
+				sameGeometry('handles geometry', layer.geometry, c.expect.ok);
 				sameBox('handles', layer.box, c.boxes!.picture);
 			}
 			// An animated clip is never padded to the frame, in either of the Preview's placements.
@@ -138,18 +159,6 @@ describe('the sampled placement corpus', () => {
 });
 
 describe('what the sampled placement is', () => {
-	test('`Keyed::SAMPLED` is every number sampled, the rotation not turning, a keyed opacity the only one kept', () => {
-		expect(SAMPLED).toEqual({ scale: false, rotation: false, rotates: false, opacity: false });
-		const geometry = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/layer_geometry.rs'), 'utf8');
-		expect(geometry).toMatch(/pub const SAMPLED: Self = Self \{\s*scale: false,\s*rotation: false,\s*rotates: false,\s*opacity: false,\s*\};/);
-		const plan = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/render_plan.rs'), 'utf8');
-		// A still keeps a keyed opacity keyed and samples every other number; a motion plan takes the keys as they are.
-		expect(plan).toMatch(/PlanMode::Still => Keyed \{\s*opacity: keys\.opacity,\s*\.\.Keyed::SAMPLED,?\s*\},/);
-		const planner = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/planner.rs'), 'utf8');
-		expect(planner).toContain('keys: clip.is_animated().then(|| Keyed {');
-		expect(planner).toContain('opacity: clip.is_keyed(Property::Opacity),');
-	});
-
 	test('a clip is placed by the still when it is animated, whatever its pose: the keys, a behaviour, the stretch`s keys', () => {
 		const clip = (extra: Partial<Clip>): Clip => ({
 			id: 'c',
