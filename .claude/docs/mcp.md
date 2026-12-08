@@ -232,13 +232,13 @@ same source times (or any part of the range from one end of the cut) put back wh
 clip again, the clips after it moved later, and a picture's detached sound and the linked clips after it with them
 (`Project::restore_source_range`, `core-model.md`). **`track_id` is the track the cut was made on** (the clip given to
 `cut_clip_range` is on it): everything after the cut on that track moves back, linked or not, while on the others only the linked
-clips do, so without it a restore the choice would change (an unlinked clip after the cut) is refused and asks for it; the tool
+clips do, so without it every candidate track is tried: all the same → it goes through; two or more that work and differ (an unlinked clip after the cut) → refused and asks for it; some that fail → refused with the reason of one that does, the track named (`if the cut was made on A1: …`), since no refusal proves the cut was not made there; the tool
 used to take the first track by order, and restored a cut made on the sound as if made on the picture. It is exact for a cut in
 the middle of a clip; at a clip's **edge** it puts the range back on the clip and its linked partners of the same footage, so a
 partner that was shorter there or trimmed inside the range grows by more than it had — the description says so and the answer lists
 them in `edge_partners` (ids). A partner of other footage or out of step is refused, and a linked clip the cut swallowed, a sound
-the sync lock shortened and a lone survivor are not known and do not come back. It refuses, changing nothing, what it cannot put
-back: the range still shown, nothing beside it, reversed / retimed clips, animation a cut at a clip's start dropped keys of, halves that
+the sync lock shortened and a clip the cut left alone in its dissolved link group are not known: they are not grown and not re-linked. It refuses, changing nothing, what it cannot put
+back: the range still shown, nothing beside it, reversed / retimed clips, animation the cut dropped keys of (the back of a larger cut: restore its front first), halves that
 differ, a partner cut another way, a locked track, a clip it would land on. `link: false` puts back the named track's pieces alone.
 Answers `{asset_id, from, to, seconds, closed, clips, edge_partners}` (`seconds` it plays for, `closed` when the cut is whole again).
 Annotated like `cut_clip_range` (an edit, `Core`), `edit()`-staged for an agent, batchable in `apply_edits`, no `ripple` (`restore_source_range` in

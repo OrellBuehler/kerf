@@ -349,18 +349,23 @@ Stabilization; Animated SVG overlays; Generated clips; Asset tags; Thumbnails; `
 - `Timeline::restore_plan(asset, from, to, links, footage, track)` decides and refuses, `apply_restore` writes on a copy; `Project::restore_source_range`
   is ONE `edit_named_exact` revision, never rippled (`**Restoring a cut range**`). It is the inverse of the transcript's cut,
   not a trim: a rippling trim moves clips the cut left and the sync lock can shorten linked sounds (`341 of 6,105 offers wrong`).
-- Restore is told the track the cut was made on (`track`); without it, a restore the choice of track would change is refused and
-  asks for it (the first track by order restored a cut made on the sound as if made on the picture, and answered Ok: `Without track`).
+- Restore is told the track the cut was made on (`track`); without it every candidate is tried on a copy: all agree → it goes
+  through (edge partners of any listed); two or more succeed differently → "say which track" (only then); some fail → refused with
+  the reason of a failing one, track named, nothing a track refuses on proves the cut was not made there; all fail → their reason
+  (the first's, track named, when they differ). The first track by order restored a cut made on the sound as if made on the picture
+  and answered Ok (`Without track`).
 - Restore is exact only for what a cut leaves: the middle of a clip. At a clip's edge the range comes back on the clip and its
   same-footage partners in step with it, so a partner that was shorter or truncated there grows by more than it had, and is listed in
   `Restored.edge_partners`; another footage or offset is refused (`What it is exact about`). Never claim "leaves the timeline as it
-  was" unconditionally: a swallowed partner, a sound the lock trimmed and a lone survivor's dissolved link are not known (`What it cannot know`).
+  was" unconditionally: a swallowed partner, a sound the lock trimmed and a clip the cut left alone in its dissolved link group (neither grown nor re-linked) are not known (`What it cannot know`).
 - A J/L sound cut in two at the picture's edge is put together again (`other_half`); a keyed clip is restored when `tail_of`
-  (the cut's own `rebase_animation`) explains the tail, and a cut at a clip's start, which dropped keys, is refused (`animation_lost`).
+  (the cut's own `rebase_animation`) explains the tail, and the animated clip after the range with nothing before it (the back of a larger cut, a cut at the clip's start: the keys before
+  the cut are gone) is refused with "restore the front first" (`animation_lost`).
 - The range must be MISSING (no clip shows more than `SHOWN` 1e-6 s) and touch footage still there: the clip ending at `from` grows
   to `to`, the one starting at `to` grows back, both side by side (1 ms) become one clip; the middle of a larger cut is refused
   (`A range touching neither edge`).
-- Named track = first in order with the pieces; later clips on it move by what the range plays for; partners: the linked pieces
+- Named track = `track` (the track the cut was made on); unnamed: planned on every candidate track, and it goes through only if every
+  one can and they leave the same timeline (`Without track`). Later clips on the named track move by what the range plays for; partners: the linked pieces
   of the same cut grow by the same length in their own source time, linked clips after them follow through the sync lock;
   unlinked clips on partner tracks stay (`Other tracks get only what the cut took`).
 - `anchors()` = the grown clip + the linked clips after a closed cut, so `run_edit`'s conform pass does not undo the merge
