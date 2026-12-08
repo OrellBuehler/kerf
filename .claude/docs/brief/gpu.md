@@ -361,7 +361,9 @@ real filter on every build, not assumed from a version number.
   white on a resized layer). One that moves (padded frame + `perspective` per frame) is refused on every frame
   (`Unsupported::Stretch`). A stretched Cover picture that hangs over the frame (`Uncropped`, `RenderPlan::stretch_uncovers`)
   is drawn for a clip that is nothing else and refused for an odd side that does not hang over the frame (`bound_crop`'s `crop`
-  rounds it down) or any other `Uncropped`; FFmpeg 6.1 not run. (`**A held per-axis stretch is drawn; one that moves is FFmpeg's**`)
+  rounds it down) or any other `Uncropped`. A Motion plan carries the graph's held stretch (`Clip::held_stretch`), not the sampled pose;
+  a stage over 8192 px a side is `Geometry`. FFmpeg 6.1 is judged by CI's stretch step only (named cases; not run locally). The grade, blend, zoom
+  and position exclusions measured exact on 9.0.2 and stay refused until 6.1 has: a later widening. (`**A held per-axis stretch is drawn; one that moves is FFmpeg's**`)
 
 ## Text
 
@@ -1026,7 +1028,8 @@ real filter on every build, not assumed from a version number.
   grade --test text --test blend_kernels --test delivery10_parity -- --ignored`, then named `motion_parity`
   cases with `--exact`); the full set took hours and hit the 30-minute timeout. A NEW TEST FILE RUNS IN CI ONLY
   ONCE IT IS ADDED to that list in `.github/workflows/ci.yml`; heavy sweeps are `--skip`ped by name
-  (`checker_mt_stills`, `checker_mt2`, `checker_mo_stills`, some `checker_bl_stills_*`; see `build-and-ci.md`).
+  (`checker_mt_stills`, `checker_mt2`, `checker_mo_stills`, some `checker_bl_stills_*`; see `build-and-ci.md`); the
+  stretch's named cases run in their own step (the `checker_sp_stills` prefix is skipped in the fast set).
   (`**What CI runs**`)
 - EVERY VISUAL CHANGE STILL GETS ITS PARITY CASE IN THE FAST SET (`parity.rs` for a still, `compositor.rs` for a
   pass): a case only in `motion_parity.rs` or `checker_*` is not run by CI. A green CI proves the fast set; a
