@@ -9,6 +9,8 @@ import {
 	moveSelection,
 	planCut,
 	planRestoreWords,
+	cutTrack,
+	rememberCuts,
 	restoreReason,
 	LIVE_RESTORE_CHECKS,
 	onTimeline,
@@ -122,9 +124,9 @@ describe('listIntent', () => {
 	});
 
 	test('restore is whatever key the restore action is bound to', () => {
-		expect(listIntent(key('Backspace', { ctrlKey: true, altKey: true }), 'edit.restoreWords')).toEqual({ kind: 'restore' });
+		expect(listIntent(key('Backspace', { ctrlKey: true, shiftKey: true }), 'edit.restoreWords')).toEqual({ kind: 'restore' });
 		expect(listIntent(key('r'), 'edit.restoreWords')).toEqual({ kind: 'restore' });
-		expect(listIntent(key('Backspace', { ctrlKey: true, altKey: true }), null)).toBeNull();
+		expect(listIntent(key('Backspace', { ctrlKey: true, shiftKey: true }), null)).toBeNull();
 	});
 
 	test('the rest is the page’s: Space still plays', () => {
@@ -398,23 +400,32 @@ describe('planRestoreWords', () => {
 		}
 		return t;
 	}
-	const restoreOf = (picked: number[], t: Timeline, check = true) => {
+	/** What the panel asks, the cut having been made on V1 (the panel's memory of it) unless `named` is `false`. */
+	const restoreOf = (picked: number[], t: Timeline, check = true, named = true) => {
 		const idx = indexClips('a', t.tracks);
-		return planRestoreWords(layout, picked, goneTokens(layout, idx), idx, 'a', check ? { timeline: t, footage: FOOTAGE } : undefined);
+		return planRestoreWords(
+			layout,
+			picked,
+			goneTokens(layout, idx),
+			idx,
+			'a',
+			check ? { timeline: t, footage: FOOTAGE } : undefined,
+			named ? () => 'v1' : undefined
+		);
 	};
 
 	test('the words of a cut are one op for the stretch they took, and putting it back is the timeline before the cut', () => {
 		const before = tl(linked());
 		const t = afterCuts([[0.7, 1.9]]);
 		const p = restoreOf([1, 2], t);
-		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9 } }]);
+		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1' } }]);
 		expect(p.words).toBe(2);
 		expect(p.seconds).toBeCloseTo(1.2, 9);
 		expect(p.label).toBe('Restore “there, friend.”');
 		expect(p.refused).toBeNull();
 		expect(p.checked).toBe(true);
 		expect(p.tooMany).toBe(false);
-		const back = restoreRange(t, { ripple: false, links: true, footage: FOOTAGE, hasAudio: () => true }, 'a', 0.7, 1.9).timeline;
+		const back = restoreRange(t, { ripple: false, links: true, footage: FOOTAGE, hasAudio: () => true }, 'a', 0.7, 1.9, 'v1').timeline;
 		expect(back.tracks.map((x) => x.clips.map((c) => [c.timeline_start, c.source_in, c.source_out]))).toEqual(
 			before.tracks.map((x) => x.clips.map((c) => [c.timeline_start, c.source_in, c.source_out]))
 		);
@@ -423,7 +434,7 @@ describe('planRestoreWords', () => {
 	test('only the cut words of a selection count: the ones still on the timeline are not put back twice', () => {
 		const t = afterCuts([[0.7, 1.9]]);
 		const p = restoreOf([0, 1, 2, 3], t);
-		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9 } }]);
+		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1' } }]);
 		expect(p.words).toBe(2);
 		expect(p.refused).toBeNull();
 		const none = restoreOf([0, 3], t);
@@ -453,6 +464,15 @@ describe('planRestoreWords', () => {
 		expect(p.refused).toBe('Restore from the first or the last cut word: a word in the middle of a cut has nothing beside it to come back to');
 		expect(restoreOf([0, 1], t).refused).toBeNull();
 		expect(restoreOf([1, 2], t).refused).toBeNull();
+	});
+
+	test('a cut the panel did not make asks which track: the b-roll after it ends up elsewhere, so the reason says to undo it instead', () => {
+		const t = afterCuts([[0.7, 1.9]]);
+		const p = restoreOf([1, 2], t, true, false);
+		expect(p.ops).toEqual([{ tool: 'restore_source_range', args: { asset_id: 'a', from: 0.7, to: 1.9 } }]);
+		expect(p.refused).toBe(
+			'Cannot tell which track this cut was made on (V1 or A1), and where the clips after it end up depends on it: undo the cut instead'
+		);
 	});
 
 	test('what the engine refuses is the reason: a locked track names itself', () => {
@@ -485,6 +505,55 @@ describe('planRestoreWords', () => {
 		expect(restoreReason(new Error('op 0 (restore_source_range): invalid argument: no clip of that footage is on the timeline, so there is nothing to put the range back next to'))).toBe(
 			'None of this footage is on the timeline, so there is nothing to put the words back next to'
 		);
+	});
+});
+
+describe('the track a cut was made on', () => {
+	const cuts = [{ from: 0.7, to: 1.9, track_id: 'v1' }];
+
+	test('the cut plan says the track of the clip each op names, in the ops order', () => {
+		const tracks = linked();
+		const p = cutOf([1, 2], tracks);
+		expect(p.ops).toHaveLength(1);
+		expect(p.cuts).toEqual([{ from: 0.7, to: 1.9, track_id: 'v1' }]);
+		const both = cutOf([0, 1, 2, 4], tracks);
+		expect(both.cuts.map((c) => [c.from, c.to])).toEqual(both.ops.map((o) => [o.args!.from as number, o.args!.to as number]));
+	});
+
+	test('it is known while the revision the cut left is the current one, for the footage it took and a part of it', () => {
+		const memos = rememberCuts([], 4, 5, 'a', cuts);
+		expect(memos).toEqual([{ asset_id: 'a', from: 0.7, to: 1.9, track_id: 'v1', seq: 5 }]);
+		expect(cutTrack(memos, 5, 'a', 0.7, 1.9)).toBe('v1');
+		expect(cutTrack(memos, 5, 'a', 0.7, 1.2)).toBe('v1');
+		expect(cutTrack(memos, 5, 'a', 1.9, 2.5)).toBeUndefined();
+		expect(cutTrack(memos, 5, 'b', 0.7, 1.9)).toBeUndefined();
+	});
+
+	test('an edit that was not the panel own — or an undo — ends it, and a redo gives it back', () => {
+		const memos = rememberCuts([], 4, 5, 'a', cuts);
+		expect(cutTrack(memos, 6, 'a', 0.7, 1.9)).toBeUndefined();
+		expect(cutTrack(memos, 4, 'a', 0.7, 1.9)).toBeUndefined();
+		expect(cutTrack(memos, 5, 'a', 0.7, 1.9)).toBe('v1');
+		expect(cutTrack(memos, null, 'a', 0.7, 1.9)).toBeUndefined();
+	});
+
+	test('the panel own next edit keeps what is still true, drops what an outside edit made stale, and a re-cut replaces', () => {
+		const first = rememberCuts([], 1, 2, 'a', cuts);
+		const second = rememberCuts(first, 2, 3, 'a', [{ from: 5, to: 6, track_id: 'a1' }]);
+		expect(second.map((m) => [m.from, m.track_id, m.seq])).toEqual([
+			[0.7, 'v1', 3],
+			[5, 'a1', 3]
+		]);
+		// Somebody edited between (the project went 3 → 4 outside the panel): the older memos are not carried on.
+		const third = rememberCuts(second, 4, 5, 'a', [{ from: 8, to: 9, track_id: 'v1' }]);
+		expect(third.map((m) => [m.from, m.seq])).toEqual([[8, 5]]);
+		// A new cut over footage an older memo covers replaces it.
+		const again = rememberCuts(second, 3, 4, 'a', [{ from: 0.8, to: 1.0, track_id: 'a1' }]);
+		expect(again.map((m) => [m.from, m.track_id])).toEqual([
+			[5, 'a1'],
+			[0.8, 'a1']
+		]);
+		expect(rememberCuts(second, 3, null, 'a', [])).toEqual([]);
 	});
 });
 
