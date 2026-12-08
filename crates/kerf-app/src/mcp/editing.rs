@@ -166,6 +166,20 @@ pub(super) struct TrackIdParams {
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub(super) struct RestoreSourceRangeParams {
+    #[schemars(description = "UUID of the asset whose footage to put back (a transcript line's asset_id)")]
+    asset_id: String,
+    #[schemars(description = "Source-time start of the span to put back (seconds, as cut_clip_range took it)")]
+    from: f64,
+    #[schemars(description = "Source-time end of the span to put back (seconds)")]
+    to: f64,
+    #[schemars(
+        description = "Linked-clip override for this call. Omitted, the linked clips of the cut come back with it — a picture's detached sound is put back the same stretch, and the linked clips after it follow. false puts back only the first track's pieces and ignores links, which can leave a picture and its sound out of sync."
+    )]
+    link: Option<bool>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub(super) struct CutClipRangeParams {
     #[schemars(description = "UUID of the clip to cut")]
     clip_id: String,
@@ -497,7 +511,7 @@ impl KerfMcp {
                        sentence from the cut, or a word's (get_transcript, get_cut_transcript, find_filler_words) to delete one word. Linked clips lose the same stretch of timeline (a picture's \
                        detached sound is cut with it); pass link=false to cut only this clip."
     )]
-    fn cut_clip_range(&self, Parameters(p): Parameters<CutClipRangeParams>) -> Result<String, McpError> {
+    pub(super) fn cut_clip_range(&self, Parameters(p): Parameters<CutClipRangeParams>) -> Result<String, McpError> {
         self.edit(|project| Self::cut_clip_range_op(project, p))
     }
 
@@ -507,6 +521,34 @@ impl KerfMcp {
             .with_links(p.link, |project| project.cut_clip_range(clip_id, p.from, p.to))
             .map_err(core_err)?;
         json(&pieces)
+    }
+
+    #[tool(
+        description = "Put a source-time range back where cut_clip_range took it out — the inverse of that cut. \
+                       Pass the same from/to (or any part of the range from one end of the cut: the span next to \
+                       the footage that is still there) and the asset's id; the two halves of the cut become one \
+                       clip again (or the clip beside the range grows over it), the clips after it on the track \
+                       move later by the length the range plays for, and a picture's detached sound and the \
+                       linked clips after it are put back with it, so cutting then restoring leaves the timeline \
+                       as it was. Never ripples. Errors, changing nothing, when it cannot be put back exactly: \
+                       the range is still on the timeline (even in part), no clip of the asset ends where it \
+                       starts or begins where it ends (a range in the middle of a cut — put back the end next to \
+                       the footage first), the clips are reversed, at another speed, ramped or animated, the two \
+                       halves differ (volume, effects) or carry a fade or transition at the cut, a linked clip \
+                       was not cut the same way or would land on another clip, the footage does not reach, or a \
+                       track is locked. Replies with what came back: `seconds` it plays for, `closed` when the \
+                       cut is whole again, and the `clips` it came back in."
+    )]
+    pub(super) fn restore_source_range(&self, Parameters(p): Parameters<RestoreSourceRangeParams>) -> Result<String, McpError> {
+        self.edit(|project| Self::restore_source_range_op(project, p))
+    }
+
+    pub(super) fn restore_source_range_op(project: &Project, p: RestoreSourceRangeParams) -> Result<String, McpError> {
+        let asset_id = parse_arg("asset_id", &p.asset_id)?;
+        let restored = project
+            .with_links(p.link, |project| project.restore_source_range(asset_id, p.from, p.to))
+            .map_err(core_err)?;
+        json(&restored)
     }
 
     #[tool(

@@ -240,7 +240,7 @@ Now ask the agent to work on the project you have open — _"skim the interview 
 the dead air, and drop in captions."_ It will claim a task, use the tools below, and hand
 back a reviewable result.
 
-### The tools (211)
+### The tools (212)
 
 <details>
 <summary><b>See / analyze</b></summary>
@@ -267,7 +267,7 @@ one: cuts, titles, drops, markers) ·
 
 `cut_clip` · `add_clip_to_timeline` · `split_at` · `split_remove` · `split_remove_clips` · `split_all_tracks` (cut every track at one time) · `lift_range` (take a range off, leave the gap) · `extract_range` (take it off and close the gap) · `ripple_delete_gap` · `trim` · `roll_edit` ·
 `slip_clip` · `slide_clip` · `reorder` · `move_clip` ·
-`remove` · `ripple_delete` · `cut_clip_range` · `duplicate_clips` · `set_clip_enabled` ·
+`remove` · `ripple_delete` · `cut_clip_range` · `restore_source_range` (put a cut range back, the inverse of `cut_clip_range`) · `duplicate_clips` · `set_clip_enabled` ·
 `add_track` · `remove_track` · `set_track_duck` · `set_track_muted` · `set_track_solo` ·
 `set_track_locked` · `add_marker` · `update_marker` · `remove_marker` · `remove_silence` ·
 `snap_to_beats` · `sync_clips_by_audio` · `smart_crop` · `extract_audio` · `concatenate` · `edit_asset_tags` (label assets, e.g. `location: Cumbuco`) · `assemble_by_tag` (a cut grouped by a label, one titled section per value) · `move_clips` · `remove_clips` ·

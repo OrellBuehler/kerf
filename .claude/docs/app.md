@@ -242,7 +242,8 @@ holding the timeline: 50 pairs, release 0.73 s → 0.37 s and 0.13 s → 0.06 s,
 (4000 clips), release 8.4 s → 4.4 s and 2.7 s → 1.4 s, debug 81 s → 37 s and 26 s → 12 s — what is left is the edit itself
 (the sync lock and ripple clone and walk the cut for every op), so 300 linked cuts on a cut of 4000 clips reach the 4 s
 deadline in a release build; one op that fails undoes the rest and the error names it, `op 3 (trim): …`), `ripple_delete`, `cut_clip_range` (remove a **source-time** span from a clip and
-ripple closed — the transcript-editing primitive), `add_track`, `remove_track`,
+ripple closed — the transcript-editing primitive), `restore_source_range` (its inverse: `{asset_id, from, to, link?}` puts a cut range back,
+the two halves one clip again, linked sound and later clips in step; refuses what it cannot put back exactly, `core-model.md`), `add_track`, `remove_track`,
 `set_track_duck`, `set_track_volume` / `set_track_pan`, `set_master_volume` /
 `set_master_limiter` / `set_master_duck` (`depthDb?`) / `set_master_true_peak` (`enabled`; the master bus; each returns the
 `Timeline`), `plan_music_fit` (`clipId`, `target?` → `MusicFit`), `fit_music` (`clipId`,
@@ -356,7 +357,7 @@ plan last measured applies `AppState.last_sync` instead of decoding again — "M
 `detach_audio` / `reattach_audio` / `reattach_audio_clips` / `link_clips` / `unlink_clips`, `concatenate` — each
 returns the refreshed `Timeline`; every edit that carries linked clips takes an optional
 `link` (`false` edits the named clips alone: `trim_clip`, `move_clip(s)`, `split_clip`,
-`remove_clip(s)`, `ripple_delete`, `cut_clip_range`, `set_speed`, `set_speed_ramp`, `roll_edit`, `slip_clip`,
+`remove_clip(s)`, `ripple_delete`, `cut_clip_range`, `restore_source_range`, `set_speed`, `set_speed_ramp`, `roll_edit`, `slip_clip`,
 `slide_clip`, `split_remove(_clips)`, via `with_links`)), media (`get_frame` → base64 PNG data URL,
 `get_waveform_range` → a source-seconds window as min/max peaks per channel,
 `get_filmstrip` → an asset's thumbnail strip, the `Filmstrip` JSON with each sheet's
@@ -574,7 +575,7 @@ comes back `ForbiddenUrl` and the "Release notes" button silently does nothing.
 `fit_music`, `set_track_volume`, `set_track_pan`, `set_master_volume`, `set_master_limiter`, `set_master_true_peak`,
 `set_master_duck`, `sync_clips_by_audio`, `cancel_audio_sync`;
 *timeline* `get_timeline`, `get_ripple_mode`, `set_ripple_mode`, `cut_clip`, `add_clip`, `split_clip`, `trim_clip`,
-`reorder_clip`, `move_clip`, `move_clips`, `ripple_delete`, `cut_clip_range`, `roll_edit`, `slip_clip`, `slide_clip`,
+`reorder_clip`, `move_clip`, `move_clips`, `ripple_delete`, `cut_clip_range`, `restore_source_range`, `roll_edit`, `slip_clip`, `slide_clip`,
 `split_remove`, `split_remove_clips`, `split_all_tracks`, `lift_range`, `extract_range`, `ripple_delete_gap`, `apply_edits`, `insert_clips`, `duplicate_clips`, `remove_clip`, `remove_clips`, `add_track`,
 `remove_track`, `set_track_duck`, `set_track_muted`, `set_track_solo`, `set_track_locked`, `set_clip_enabled`,
 `set_delivery_format`, `concatenate`, `remove_silence`, `snap_to_beats`, `smart_crop`, `cancel_smart_crop`;

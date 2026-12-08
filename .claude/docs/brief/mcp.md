@@ -144,7 +144,7 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
 - Edits that follow the mode (`trim`, `set_speed`, `set_speed_ramp`, `remove`, `remove_clips`, `add_clip_to_timeline`,
   `split_at`, `split_remove`, voiceover / music placement) take optional `ripple` = `project.with_ripple(p.ripple, …)`
   around the core call; descriptions say the push can be skipped (`the push can be skipped`).
-- Ops that decide their own layout (`ripple_delete`, `cut_clip_range`, `snap_to_beats`, `move_clip(s)`, `roll_edit`,
+- Ops that decide their own layout (`ripple_delete`, `cut_clip_range`, `restore_source_range`, `snap_to_beats`, `move_clip(s)`, `roll_edit`,
   `slip_clip`, `slide_clip`, `reorder`, `duplicate_clips`, `split_all_tracks`, `lift_range`, `extract_range`,
   `ripple_delete_gap`) take no `ripple`; pinned by
   `ripple_is_an_optional_argument_on_exactly_the_edits_that_follow_the_mode` (`decide their own layout`).

@@ -145,6 +145,25 @@ pub(crate) fn cut_clip_range(
     project.timeline().map_err(|e| e.to_string())
 }
 
+/// Put a source range back where `cut_clip_range` took it out: the cut's two halves become one clip again, the
+/// clips after it move later, and the linked clips come back with it unless `link` is `false`. Refuses what it
+/// cannot put back exactly.
+#[tauri::command(async)]
+pub(crate) fn restore_source_range(
+    state: State<'_, AppState>,
+    asset_id: String,
+    from: f64,
+    to: f64,
+    link: Option<bool>,
+) -> CmdResult<Timeline> {
+    let asset = id(&asset_id, "asset_id")?;
+    let project = state.project();
+    project
+        .with_links(link, |p| p.restore_source_range(asset, from, to))
+        .map_err(|e| e.to_string())?;
+    project.timeline().map_err(|e| e.to_string())
+}
+
 /// Roll the cut between two adjacent clips of one track: `clip_a`'s end and
 /// `clip_b`'s start move together by `delta` seconds (positive is later), clamped
 /// to each clip's footage and a 0.05 s floor. Never ripples. The cuts of linked
@@ -766,6 +785,41 @@ mod tests {
         // `args` is a map when it is given: `null` is none, here as in the page's harness.
         assert!(serde_json::from_value::<Vec<EditOp>>(json!([{"tool": "trim", "args": null}])).is_err());
         assert_eq!((snap(&project), history(&project).len()), (before, revisions));
+    }
+
+    #[test]
+    fn a_restore_is_one_step_that_puts_a_cut_back_and_a_refused_one_records_nothing() {
+        let (project, ids) = sample();
+        let c1 = ids[0].parse().unwrap();
+        let asset = project.lock().unwrap().timeline().unwrap().clip(c1).unwrap().asset_id;
+        let sound = project.lock().unwrap().timeline().unwrap().tracks[1].clips[0].id;
+        project.lock().unwrap().link_clips(&[c1, sound]).unwrap();
+        let before = snap(&project);
+        project.lock().unwrap().cut_clip_range(c1, 4.0, 6.0).unwrap();
+        let cut = snap(&project);
+        assert_ne!(cut, before);
+        let revisions = history(&project).len();
+        let restore = || json!({"tool": "restore_source_range", "args": {"asset_id": asset, "from": 4.0, "to": 6.0}});
+        let done = apply(&project, edits(json!([restore()])), Some("Restore “the middle”")).unwrap();
+        assert_eq!(history(&project).len(), revisions + 1);
+        assert_eq!(done.label.as_deref(), Some("Restore “the middle”"));
+        assert_eq!(
+            (done.results[0]["seconds"].as_f64(), done.results[0]["closed"].as_bool()),
+            (Some(2.0), Some(true))
+        );
+        assert_eq!(snap(&project), before, "cut then restore is the cut it came from");
+        project.lock().unwrap().undo().unwrap();
+        assert_eq!(snap(&project), cut);
+
+        let revisions = history(&project).len();
+        let err = apply(&project, edits(json!([restore(), restore()])), None)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(
+            err.starts_with("op 1 (restore_source_range): invalid argument: V1 still shows part of that range"),
+            "{err}"
+        );
+        assert_eq!((snap(&project), history(&project).len()), (cut, revisions));
     }
 
     #[test]

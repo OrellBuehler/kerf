@@ -224,10 +224,18 @@ the overlap.
 (`with_links` over `with_ripple`; batchable): keys are clip-local *timeline* seconds, speeds `0.01..=100` magnitudes (direction stays the
 clip's sign), empty `keys` clears (an error when there is no ramp), the core refuses more than 16 keys and two at one time. Its description
 carries the slow-mo example; `set_speed` replaces a ramp; `get_timeline_state` shows `speed_ramp` on the clip.
-The ops that decide their own layout (`ripple_delete`, `cut_clip_range`,
+The ops that decide their own layout (`ripple_delete`, `cut_clip_range`, `restore_source_range`,
 `snap_to_beats`, `move_clip`, `move_clips`, `roll_edit`, `slip_clip`, `slide_clip`,
 `reorder`, `duplicate_clips`, `split_all_tracks`, `lift_range`, `extract_range`, `ripple_delete_gap`) take none, which `ripple_is_an_optional_argument_on_exactly_the_edits_that_follow_the_mode`
-pins against the generated schemas. **Linked A/V over MCP**: `detach_audio` / `reattach_audio` (`clip_id`; detach answers
+pins against the generated schemas. **`restore_source_range { asset_id, from, to, link? }`** is the inverse of `cut_clip_range`: the
+same source times (or any part of the range from one end of the cut) put back where the cut took them, the cut's two halves one
+clip again, the clips after it moved later, and a picture's detached sound and the linked clips after it with them — cutting then
+restoring leaves the timeline as it was (`Project::restore_source_range`, `core-model.md`: it refuses, changing nothing, what it
+cannot put back exactly — the range still shown, nothing beside it, reversed / retimed / animated clips, halves that differ, a
+partner cut another way, a locked track, a clip it would land on). `link: false` puts back the first track's pieces alone. Answers
+`{asset_id, from, to, seconds, closed, clips}` (`seconds` it plays for, `closed` when the cut is whole again). Annotated like
+`cut_clip_range` (an edit, `Core`), `edit()`-staged for an agent, batchable in `apply_edits`, no `ripple` (`restore_source_range` in
+`link_is_an_optional_argument_on_exactly_the_edits_that_carry_linked_clips`). **Linked A/V over MCP**: `detach_audio` / `reattach_audio` (`clip_id`; detach answers
 `{clip, track_id, created_track}`), `detach_audio_clips` (`clip_ids`; one revision, answers
 `{detached, skipped}` with a reason per skipped clip), `reattach_audio_clips` (`clip_ids`; one revision, all or
 nothing, answers the pictures), and `set_volume` / `set_fade` / `set_clip_enabled` say a picture whose sound was
@@ -997,7 +1005,7 @@ Every tool, by purpose (a test pins that this list names each registered tool, a
 - **Looking and measuring**: `get_editing_guide`, `timeline_summary`, `get_timeline_state`, `get_editor_context`, `get_scopes`, `skim_asset`, `get_frame`, `preview_timeline`, `skim_timeline`,
   `get_waveform`, `get_waveform_range`, `get_energy`, `get_levels`, `get_band_balance`, `platform_check`, `review_cut`.
 - **Editing the cut**: `cut_clip`, `add_clip_to_timeline`, `split_at`, `trim`, `reorder`, `move_clip`, `move_clips`,
-  `ripple_delete`, `cut_clip_range`, `roll_edit`, `slip_clip`, `slide_clip`, `split_remove`, `split_remove_clips`, `split_all_tracks`,
+  `ripple_delete`, `cut_clip_range`, `restore_source_range`, `roll_edit`, `slip_clip`, `slide_clip`, `split_remove`, `split_remove_clips`, `split_all_tracks`,
   `lift_range`, `extract_range`, `ripple_delete_gap`, `remove`,
   `remove_clips`, `duplicate_clips`, `concatenate`, `assemble_by_tag`, `remove_silence`, `snap_to_beats`, `sync_clips_by_audio`, `smart_crop`, `add_track`,
   `remove_track`, `get_ripple_mode`, `set_ripple_mode`, `apply_edits`.

@@ -652,6 +652,79 @@ fn a_sliver_refuses_the_range_and_the_error_gives_the_range_that_works() {
     assert_eq!(cut["cuts"].as_array().unwrap().len(), 1);
 }
 
+/// A restore is the inverse of `cut_clip_range` and stages like it: one step of the proposal, the user's cut untouched,
+/// the webview told, and a refusal stages nothing and is the caller's mistake.
+#[test]
+fn restore_source_range_puts_a_cut_back_as_one_staged_step() {
+    use rmcp::model::ErrorCode;
+    let (server, shared) = headless_server();
+    let (asset, clip) = {
+        let project = shared.lock().unwrap();
+        let a = footage(&project, "a.mp4", 30.0, "2026-01-01T00:00:00Z");
+        project.cut_clip(a.id, 0.0, 10.0).unwrap();
+        (
+            a.id.to_string(),
+            project.timeline().unwrap().tracks[0].clips[0].id.to_string(),
+        )
+    };
+    fn p<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Parameters<T> {
+        Parameters(serde_json::from_value(v).unwrap())
+    }
+    let lane = |shared: &std::sync::Mutex<kerf_core::Project>| -> Vec<(f64, f64, f64)> {
+        let user = crate::lock_user(shared);
+        user.staged_timeline().unwrap().unwrap().tracks[0]
+            .clips
+            .iter()
+            .map(|c| (c.timeline_start, c.source_in, c.source_out))
+            .collect()
+    };
+
+    let cut = answer(
+        server
+            .cut_clip_range(p(serde_json::json!({ "clip_id": clip, "from": 4.0, "to": 6.0 })))
+            .unwrap(),
+    );
+    assert_eq!(cut.as_array().unwrap().len(), 2, "{cut}");
+    assert_eq!(lane(&shared), [(0.0, 0.0, 4.0), (4.0, 6.0, 10.0)]);
+
+    // Putting back what is still shown, or the middle of what was cut, is refused and stages nothing.
+    let shown = server
+        .restore_source_range(p(serde_json::json!({ "asset_id": asset, "from": 1.0, "to": 2.0 })))
+        .unwrap_err();
+    assert_eq!(shown.code, ErrorCode::INVALID_PARAMS);
+    assert!(shown.message.contains("still shows part of that range"), "{}", shown.message);
+    let bad = server
+        .restore_source_range(p(serde_json::json!({ "asset_id": "not an id", "from": 4.0, "to": 6.0 })))
+        .unwrap_err();
+    assert!(bad.message.contains("asset_id"), "{}", bad.message);
+    assert_eq!(lane(&shared), [(0.0, 0.0, 4.0), (4.0, 6.0, 10.0)]);
+
+    let back = answer(
+        server
+            .restore_source_range(p(serde_json::json!({ "asset_id": asset, "from": 4.0, "to": 6.0 })))
+            .unwrap(),
+    );
+    assert_eq!(
+        (
+            back["seconds"].as_f64(),
+            back["closed"].as_bool(),
+            back["clips"].as_array().map(Vec::len)
+        ),
+        (Some(2.0), Some(true), Some(1)),
+        "{back}"
+    );
+    assert_eq!(lane(&shared), [(0.0, 0.0, 10.0)]);
+    let user = crate::lock_user(&shared);
+    assert_eq!(
+        user.timeline().unwrap().tracks[0].clips.len(),
+        1,
+        "the user's cut is not touched"
+    );
+    let staged = user.staged().unwrap().expect("the first edit opened a proposal");
+    assert_eq!(staged.edits.len(), 2, "{:?}", staged.edits);
+    assert_eq!(staged.edits[1], "Restore range");
+}
+
 /// Each range edit is one step of the agent's proposal and the webview is told after each; a refusal
 /// stages nothing and says why as the caller's mistake. The user's cut is untouched throughout.
 #[test]
@@ -1000,6 +1073,7 @@ fn ripple_is_an_optional_argument_on_exactly_the_edits_that_follow_the_mode() {
     for name in [
         "ripple_delete",
         "cut_clip_range",
+        "restore_source_range",
         "snap_to_beats",
         "move_clip",
         "move_clips",
@@ -1062,6 +1136,7 @@ fn link_is_an_optional_argument_on_exactly_the_edits_that_carry_linked_clips() {
         "remove_clips",
         "ripple_delete",
         "cut_clip_range",
+        "restore_source_range",
         "set_speed",
         "set_speed_ramp",
         "roll_edit",

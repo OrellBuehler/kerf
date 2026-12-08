@@ -69,7 +69,7 @@ pub struct ApplyEditsParams {
 #[serde(deny_unknown_fields)]
 pub struct EditOp {
     /// The edit tool to run, one of: cut_clip, add_clip_to_timeline, split_at, trim, reorder, move_clip,
-    /// move_clips, ripple_delete, cut_clip_range, roll_edit, slip_clip, slide_clip, split_remove,
+    /// move_clips, ripple_delete, cut_clip_range, restore_source_range, roll_edit, slip_clip, slide_clip, split_remove,
     /// split_remove_clips, split_all_tracks, lift_range, extract_range, ripple_delete_gap, remove, remove_clips, duplicate_clips, concatenate, remove_silence, snap_to_beats,
     /// add_track, remove_track, extract_audio, add_asset_audio, detach_audio, detach_audio_clips,
     /// reattach_audio, reattach_audio_clips, link_clips, unlink_clips, set_volume, set_fade, set_speed,
@@ -118,6 +118,7 @@ batchable! {
     move_clips => KerfMcp::move_clips_op,
     ripple_delete => KerfMcp::ripple_delete_op,
     cut_clip_range => KerfMcp::cut_clip_range_op,
+    restore_source_range => KerfMcp::restore_source_range_op,
     roll_edit => KerfMcp::roll_edit_op,
     slip_clip => KerfMcp::slip_clip_op,
     slide_clip => KerfMcp::slide_clip_op,
