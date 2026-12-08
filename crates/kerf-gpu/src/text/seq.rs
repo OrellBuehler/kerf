@@ -1108,9 +1108,15 @@ pub(super) fn sequence(t: &PlanText, size: (u32, u32), ink: &[u8]) -> Result<Vec
     let at = Where {
         w,
         h,
-        // The expressions the graph gives `drawtext`, evaluated in doubles as `av_expr` does.
+        // The expressions the graph gives `drawtext`, evaluated in doubles as `av_expr` does. A line of a title
+        // of several is placed by its baseline: `(h*py+offset-ascent)`, the offset being the engine's own.
         x: f64::from(w) * t.pos.0 - f64::from(m.text_w) / 2.0,
-        y: f64::from(h) * t.pos.1 - f64::from(m.text_h) / 2.0,
+        y: match t.line {
+            Some(line) => {
+                f64::from(h) * t.pos.1 + kerf_core::line_offset(line, f64::from(font_px(t, size.1))) - f64::from(m.ascent)
+            }
+            None => f64::from(h) * t.pos.1 - f64::from(m.text_h) / 2.0,
+        },
         boxed: t.bg.is_some(),
     };
     let visible: Vec<&Unit> = m.units.iter().filter(|u| !u.text.chars().all(blank)).collect();

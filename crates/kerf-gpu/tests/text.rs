@@ -553,3 +553,25 @@ fn a_border_on_an_rgb_picture_is_blended_per_sample_in_all_three_channels() {
         assert_eq!(wrong, 0, "channel {c}: {wrong} samples differ from drawtext's");
     }
 }
+
+#[test]
+#[ignore = "needs ffmpeg"]
+fn every_line_of_a_title_is_blended_where_the_engines_baseline_puts_it() {
+    // A line of a title of several is a text of its own whose `y` is its baseline (`(h*py+offset-ascent)`): the
+    // rasteriser draws it by the same expression, so the masks land where `drawtext` puts them, at every slot of every
+    // count and a fractional position.
+    for count in [2u32, 3, 8] {
+        for index in 0..count {
+            for size in [0.04, 0.06] {
+                let mut t = overlay("Ay gjpq Hello");
+                (t.size, t.pos) = (size, (0.4137, 0.5821));
+                t.line = Some(kerf_core::TextLine { index, count });
+                check(&format!("line {index} of {count}, size {size}"), Tag::None, &t);
+            }
+        }
+    }
+    let mut boxed_look = overlay("Name");
+    boxed_look.line = Some(kerf_core::TextLine { index: 1, count: 2 });
+    boxed_look.color = "yellow@0.9".into();
+    check("a line in a translucent colour, bt709 picture", Tag::Bt709, &boxed_look);
+}
