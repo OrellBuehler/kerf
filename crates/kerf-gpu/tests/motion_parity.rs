@@ -29259,3 +29259,757 @@ fn a_stretch_that_moves_is_refused_and_ffmpegs() {
         &stretch_refused(),
     );
 }
+
+// ---- checker/sx: a held per-axis stretch in an export, adversarially --------------------------------------------------------------
+
+/// A lossless `yuv420p` picture of `w`x`h`, made once, 2 s long (an odd side is cut from the next even size with `crop ... exact=1`): the test
+/// card, or per-sample noise in all three planes. Untagged.
+fn sx_m_asset(w: u32, h: u32, noise: bool) -> Asset {
+    static MADE: OnceLock<Mutex<BTreeMap<(u32, u32, bool), Asset>>> = OnceLock::new();
+    let made = MADE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let mut made = made.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(a) = made.get(&(w, h, noise)) {
+        return a.clone();
+    }
+    let dir = common::media_dir("motion-media-sx");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(format!("{}-{w}x{h}.mkv", if noise { "noise" } else { "card" }));
+    let (ew, eh) = (w + (w & 1), h + (h & 1));
+    let untagged = "setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown";
+    let source = if noise {
+        format!("nullsrc=size={ew}x{eh}:rate=30:duration=2,format=yuv420p,geq=lum='random(1)*255':cb='random(2)*255':cr='random(3)*255'")
+    } else {
+        format!("testsrc2=size={ew}x{eh}:rate=30:duration=2")
+    };
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("{source},crop=w={w}:h={h}:x=0:y=0:exact=1,{untagged}"),
+        "-c:v",
+        "ffv1",
+        "-pix_fmt",
+        "yuv420p",
+        p.to_str().unwrap(),
+    ]);
+    let a = probed(&p);
+    assert_eq!((a.streams[0].width, a.streams[0].height), (Some(w), Some(h)), "{}", a.path);
+    made.insert((w, h, noise), a.clone());
+    a
+}
+
+struct SxMRng(u64);
+
+impl SxMRng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+
+    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+        of[(self.next() % of.len() as u64) as usize]
+    }
+}
+
+fn sx_m_set(sx: f64, sy: f64) -> impl Fn(&mut Clip) {
+    move |c: &mut Clip| {
+        c.transform.scale_x = sx;
+        c.transform.scale_y = sy;
+    }
+}
+
+/// What a case expects of the frames the plan is asked about.
+#[derive(Clone, Copy, PartialEq)]
+enum SxWant {
+    /// Every frame is drawn, and exact.
+    Drawn,
+    /// Each frame is drawn exactly or refused; a refusal is only counted.
+    ExactOrRefused,
+    /// Some frames are refused for a stretch that moves; any frame drawn is exact.
+    Moving,
+}
+
+/// The cases of an export against the exact comparator, refusals counted: `KERF_SX_ANYWAY=1` (with a build that does not refuse what
+/// `KERF_ANYWAY` names) draws the refused frames too and says how many are exact.
+#[derive(Default)]
+struct SxM {
+    failed: Vec<String>,
+    wider: Vec<String>,
+    drawn: usize,
+    refused: usize,
+}
+
+impl SxM {
+    fn case(&mut self, case: &str, tl: &Timeline, assets: &[Asset], fps: f64, secs: f64, want: SxWant) -> (usize, usize) {
+        if let Ok(only) = std::env::var("KERF_SP_CASES") {
+            if !only.split(';').any(|p| case.contains(p)) {
+                return (0, 0);
+            }
+        }
+        let anyway = std::env::var_os("KERF_SX_ANYWAY").is_some();
+        let slug: String = case
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let opts = at_fps(fps);
+        let played = export(&format!("sx-{slug}"), tl, assets, &opts);
+        let frames = upto(secs, fps);
+        assert!(
+            played.count() as u64 >= frames.end,
+            "{case}: the export has {} frames",
+            played.count()
+        );
+        let planner = Planner::new(tl, assets, &opts, PlanRequest::motion(policy())).expect("planner");
+        let size = (played.w as u32, played.h as u32);
+        let mut motion = MotionFrames::new(frame_source());
+        let (mut drawn_n, mut refused_n, mut anyway_exact, mut anyway_differ, mut anyway_err) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut reasons: std::collections::BTreeSet<String> = Default::default();
+        let mut bad: Vec<String> = Vec::new();
+        let mut moving_refused = 0;
+        for k in frames {
+            let plan = planner.at_frame(k).expect("plan");
+            assert_eq!((plan.canvas.width, plan.canvas.height), (played.w as u32, played.h as u32));
+            let why = plan.reasons(&compositor().caps(), size);
+            let refused = !why.is_empty();
+            if refused {
+                refused_n += 1;
+                for w in &why {
+                    let d = format!("{w:?}");
+                    let name = d.split(['(', ' ']).next().unwrap_or("").to_string();
+                    reasons.insert(match w {
+                        Unsupported::Geometry(..) => {
+                            format!("{name}: {}", w.to_string().chars().skip(20).take(70).collect::<String>())
+                        }
+                        _ => name,
+                    });
+                    if matches!(w, Unsupported::Stretch(..)) {
+                        moving_refused += 1;
+                    }
+                }
+                if want == SxWant::Drawn {
+                    bad.push(format!("frame {k}: refused {why:?}"));
+                }
+                if !anyway {
+                    continue;
+                }
+            }
+            let plan = plan.for_decode(&compositor().caps(), size);
+            let picture = motion.frames(&plan).unwrap_or_else(|e| panic!("{case}: frame {k}: {e}"));
+            let drawn = match compositor().composite_yuv_counted(&plan, &picture, motion.counts(), size) {
+                Ok(d) => d,
+                Err(e) if refused => {
+                    anyway_err += 1;
+                    let _ = e;
+                    continue;
+                }
+                Err(e) => panic!("{case}: frame {k}: {e}"),
+            };
+            let (want_p, got_p) = (played.planes(k as usize), planes_of(&drawn));
+            let mut differs = None;
+            for (i, name) in ["Y", "U", "V"].into_iter().enumerate() {
+                let s = PlaneStats::of(want_p[i], got_p[i]);
+                if s.differing > 0 && differs.is_none() {
+                    let w = if i == 0 { played.w } else { played.w / 2 };
+                    let at = want_p[i].iter().zip(got_p[i]).position(|(a, b)| a != b).unwrap_or(0);
+                    differs = Some(format!(
+                        "frame {k} plane {name}: {} differing, max {}, first ({}, {})",
+                        s.differing,
+                        s.max,
+                        at % w,
+                        at / w
+                    ));
+                }
+            }
+            if refused {
+                if differs.is_some() {
+                    anyway_differ += 1;
+                } else {
+                    anyway_exact += 1;
+                }
+            } else {
+                drawn_n += 1;
+                if let Some(d) = differs {
+                    if bad.is_empty() {
+                        montage(case, k, &played, &plan, &picture, motion.counts());
+                    }
+                    bad.push(d);
+                }
+            }
+        }
+        let anyway_note = if anyway && refused_n > 0 {
+            format!(" | drawn anyway: {anyway_exact} exact, {anyway_differ} differ, {anyway_err} not drawn")
+        } else {
+            String::new()
+        };
+        eprintln!("{case:<72} drawn {drawn_n:>3} refused {refused_n:>3} {reasons:?}{anyway_note}");
+        if bad.is_empty() && want == SxWant::Moving && moving_refused == 0 {
+            bad.push("no frame was refused for a stretch that moves".to_string());
+        }
+        if anyway && refused_n > 0 && anyway_differ == 0 && anyway_err == 0 {
+            self.wider.push(format!(
+                "{case}: {refused_n} refused frames ({reasons:?}) are all exact drawn anyway"
+            ));
+        }
+        if !bad.is_empty() {
+            self.failed.push(format!(
+                "{case}: {} frames: {}",
+                bad.len(),
+                bad[..bad.len().min(3)].join("; ")
+            ));
+        }
+        self.drawn += drawn_n;
+        self.refused += refused_n;
+        (drawn_n, refused_n)
+    }
+
+    fn finish(&self, what: &str) {
+        eprintln!(
+            "{what}: {} frames drawn, {} refused, {} wider than needed",
+            self.drawn,
+            self.refused,
+            self.wider.len()
+        );
+        for w in &self.wider {
+            eprintln!("WIDER THAN NEEDED: {w}");
+        }
+        for f in &self.failed {
+            eprintln!("FAILED: {f}");
+        }
+        if std::env::var_os("KERF_PARITY_EXPLORE").is_none() {
+            assert!(
+                self.failed.is_empty(),
+                "{what}: {} cases differ from the export: {:#?}",
+                self.failed.len(),
+                self.failed
+            );
+        }
+    }
+}
+
+/// A keyed stretch whose keys differ by less than the tolerance (`Clip::stretch_moves`, 1e-9) is held: the export's chain is built from the
+/// FIRST key's value, the plan samples the keys at each frame, and a value a hair either side of the factor that makes `iw*sx` a whole number
+/// truncates to one pixel more or one less. Every frame drawn is the export's, or the frame is refused.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sx_motion_a_keyed_stretch_inside_the_tolerance_is_what_the_graph_holds() {
+    use kerf_core::{Property, PropertyKey};
+    let m = media();
+    let assets = [m.bars.clone(), m.testsrc.clone()];
+    let mut run = SxM::default();
+    let on_top = |d: Option<Delivery>, edit: &dyn Fn(&mut Clip)| {
+        let mut c = clip(&m.testsrc, 0.5, 1.5, 0.0);
+        edit(&mut c);
+        timeline(vec![vec![clip(&m.bars, 0.5, 1.5, 0.0)], vec![c]], d)
+    };
+    let wide = Some(Delivery::new(640, 360, Fit::Contain));
+    let keyed = |p: Property, a: f64, b: f64| {
+        move |c: &mut Clip| c.set_property_keys(p, vec![PropertyKey::new(0.0, a), PropertyKey::new(1.0, b)])
+    };
+    // 640 * 0.5 = 320 and 360 * 0.75 = 270 whole: a hair below the factor is a pixel fewer in the graph's truncation.
+    for (n, p, a, b) in [
+        ("x starts below 0.5, ends above", Property::ScaleX, 0.5 - 1e-10, 0.5 + 8e-10),
+        ("x starts above 0.5, ends below", Property::ScaleX, 0.5 + 8e-10, 0.5 - 1e-10),
+        ("x starts on 0.5, ends below", Property::ScaleX, 0.5, 0.5 - 9e-10),
+        ("x starts on 0.5, ends above", Property::ScaleX, 0.5, 0.5 + 9e-10),
+        (
+            "y starts below 0.75, ends above",
+            Property::ScaleY,
+            0.75 - 1e-10,
+            0.75 + 8e-10,
+        ),
+        (
+            "y starts above 0.75, ends below",
+            Property::ScaleY,
+            0.75 + 8e-10,
+            0.75 - 1e-10,
+        ),
+        ("x 1e-9 apart", Property::ScaleX, 0.5, 0.5 + 1e-9),
+        ("x 2e-9 apart (it moves)", Property::ScaleX, 0.5, 0.5 + 2e-9),
+        (
+            "x starts at 1, drifts 5e-10 (a stretch that is none)",
+            Property::ScaleX,
+            1.0,
+            1.0 + 5e-10,
+        ),
+        ("x starts at 1 and ends below", Property::ScaleX, 1.0, 1.0 - 5e-10),
+    ] {
+        for (shape, d) in [
+            ("the frame of the source", None),
+            ("a 640x360 contain", wide),
+            ("a 360x640 cover", Some(Delivery::new(360, 640, Fit::Cover))),
+        ] {
+            let sy = |c: &mut Clip| {
+                keyed(p, a, b)(c);
+                if p == Property::ScaleX {
+                    c.transform.scale_y = 1.0;
+                }
+            };
+            run.case(
+                &format!("sx/keyed in tolerance/{n}/{shape}"),
+                &on_top(d, &sy),
+                &assets,
+                30.0,
+                1.0,
+                SxWant::ExactOrRefused,
+            );
+        }
+    }
+    // Both axes keyed, one starting below and the other above.
+    run.case(
+        "sx/keyed in tolerance/x below, y above/a 640x360 contain",
+        &on_top(wide, &|c| {
+            keyed(Property::ScaleX, 0.5 - 1e-10, 0.5 + 8e-10)(c);
+            keyed(Property::ScaleY, 0.75 + 8e-10, 0.75 - 1e-10)(c);
+        }),
+        &assets,
+        30.0,
+        1.0,
+        SxWant::ExactOrRefused,
+    );
+    // A keyed stretch whose keys are all the same value is as a static one: the same pixels as the static factor.
+    run.case(
+        "sx/keyed in tolerance/three equal keys",
+        &on_top(wide, &|c| {
+            c.set_property_keys(
+                Property::ScaleX,
+                vec![
+                    PropertyKey::new(0.0, 0.7),
+                    PropertyKey::new(0.4, 0.7),
+                    PropertyKey::new(1.0, 0.7),
+                ],
+            );
+        }),
+        &assets,
+        30.0,
+        1.0,
+        SxWant::Drawn,
+    );
+    run.finish("sx keyed in tolerance");
+}
+
+/// A stretch that moves is refused on every frame, the frame its keys sample to (1, 1) included, and every frame is FFmpeg's.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sx_motion_a_stretch_that_moves_is_refused_on_every_frame_even_where_it_samples_to_one() {
+    use kerf_core::{Property, PropertyKey};
+    let m = media();
+    let assets = [m.bars.clone(), m.testsrc.clone()];
+    let mut run = SxM::default();
+    let on_top = |d: Option<Delivery>, edit: &dyn Fn(&mut Clip)| {
+        let mut c = clip(&m.testsrc, 0.5, 1.5, 0.0);
+        edit(&mut c);
+        timeline(vec![vec![clip(&m.bars, 0.5, 1.5, 0.0)], vec![c]], d)
+    };
+    let wide = Some(Delivery::new(640, 360, Fit::Contain));
+    for (shape, d) in [
+        ("the frame of the source", None),
+        ("a 640x360 contain", wide),
+        ("a 360x640 cover", Some(Delivery::new(360, 640, Fit::Cover))),
+        ("a 360x640 blur", Some(Delivery::new(360, 640, Fit::Blur))),
+    ] {
+        // 0.5 -> 1.5 passes 1.0 at 0.5 s, which is frame 15 at 30 fps; the other axis does the same the other way: frame 15 samples (1, 1).
+        run.case(
+            &format!("sx/moving/{shape}/both axes pass through 1 at once"),
+            &on_top(d, &|c| {
+                c.set_property_keys(Property::ScaleX, vec![PropertyKey::new(0.0, 0.5), PropertyKey::new(1.0, 1.5)]);
+                c.set_property_keys(Property::ScaleY, vec![PropertyKey::new(0.0, 1.5), PropertyKey::new(1.0, 0.5)]);
+            }),
+            &assets,
+            30.0,
+            1.0,
+            SxWant::Moving,
+        );
+        // Keys that leave 1 and come back to it: a stretch that moves, 1 at both ends.
+        run.case(
+            &format!("sx/moving/{shape}/out and back to 1"),
+            &on_top(d, &|c| {
+                c.set_property_keys(
+                    Property::ScaleX,
+                    vec![
+                        PropertyKey::new(0.0, 1.0),
+                        PropertyKey::new(0.5, 0.6),
+                        PropertyKey::new(1.0, 1.0),
+                    ],
+                );
+            }),
+            &assets,
+            30.0,
+            1.0,
+            SxWant::Moving,
+        );
+        // Barely moving (just over the tolerance), with the zoom keyed as well.
+        run.case(
+            &format!("sx/moving/{shape}/just over the tolerance with a keyed zoom"),
+            &on_top(d, &|c| {
+                c.set_property_keys(
+                    Property::ScaleX,
+                    vec![PropertyKey::new(0.0, 0.8), PropertyKey::new(1.0, 0.8 + 3e-9)],
+                );
+                c.set_property_keys(Property::Scale, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(1.0, 1.2)]);
+            }),
+            &assets,
+            30.0,
+            1.0,
+            SxWant::Moving,
+        );
+    }
+    run.finish("sx moving");
+}
+
+/// A stretched Cover whose picture hangs over the frame, in an export: a seeded sweep over odd and even sources, frames of every shape and
+/// factors that land on and either side of a whole pixel. Each frame is drawn exactly or refused (`Geometry` for an odd side the export's
+/// `crop` rounds down, `FoldedFit` for what else is on the clip, `Shrink` for a steep resample), never drawn wrong.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sx_motion_a_seeded_sweep_of_stretched_pictures_over_every_frame_shape() {
+    let m = media();
+    let mut run = SxM::default();
+    let mut rng = SxMRng(0x5eed_5eed_0003);
+    let frames = [
+        Delivery::new(640, 360, Fit::Cover),
+        Delivery::new(360, 640, Fit::Cover),
+        Delivery::new(480, 480, Fit::Cover),
+        Delivery::new(320, 240, Fit::Cover),
+        Delivery::new(640, 360, Fit::Contain),
+        Delivery::new(360, 640, Fit::Contain),
+        Delivery::new(480, 480, Fit::Contain),
+        Delivery::new(360, 640, Fit::Blur),
+        Delivery::new(480, 270, Fit::Contain),
+    ];
+    let pictures = [
+        (640u32, 360u32, false),
+        (360, 640, false),
+        (203, 360, false),
+        (361, 203, false),
+        (200, 200, true),
+        (321, 641, false),
+    ];
+    let factors = [
+        0.5, 0.75, 1.5, 1.25, 2.0, 0.7734, 0.5028, 1.0, 0.9999, 1.0001, 0.3, 1.9, 0.62, 1.37,
+    ];
+    let mut tried = 0;
+    while tried < 70 {
+        let (pw, ph, noise) = rng.pick(&pictures);
+        let d = rng.pick(&frames);
+        let (sx, sy) = (rng.pick(&factors), rng.pick(&factors));
+        if sx == 1.0 && sy == 1.0 {
+            continue;
+        }
+        tried += 1;
+        let top = sx_m_asset(pw, ph, noise);
+        let under = clip(&m.bars, 0.5, 1.5, 0.0);
+        let mut c = clip(&top, 0.5, 1.5, 0.0);
+        sx_m_set(sx, sy)(&mut c);
+        let assets = [m.bars.clone(), top.clone()];
+        let tl = timeline(vec![vec![under], vec![c]], Some(d));
+        let fit = format!("{:?}", d.fit);
+        run.case(
+            &format!(
+                "sx/sweep/{pw}x{ph}{} in {}x{} {fit} x{sx} y{sy}",
+                if noise { " noise" } else { "" },
+                d.width,
+                d.height
+            ),
+            &tl,
+            &assets,
+            30.0,
+            0.4,
+            SxWant::ExactOrRefused,
+        );
+    }
+    run.finish("sx sweep");
+    assert!(run.drawn > 100, "the sweep drew {} frames", run.drawn);
+}
+
+fn sx_m_key(c: &mut Clip, p: kerf_core::Property, keys: &[(f64, f64)]) {
+    c.set_property_keys(p, keys.iter().map(|&(t, v)| kerf_core::PropertyKey::new(t, v)).collect());
+}
+
+/// A held stretch beside everything else a layer carries, in an export: a fade, a translucent layer, a mask, an effect, a blend, a turn, a keyed
+/// zoom and position, a keyed colour, a retime, a still image, a 25 fps source, a stretched layer under another, a transition out of and into
+/// a stretched clip. Each frame is drawn exactly or refused; the counts say how much of each is drawn.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sx_motion_a_held_stretch_beside_each_thing_a_layer_carries() {
+    use kerf_core::Property as P;
+    let m = media();
+    let assets = [
+        m.bars.clone(),
+        m.testsrc.clone(),
+        m.image.clone(),
+        m.testsrc25.clone(),
+        m.portrait.clone(),
+    ];
+    let mut run = SxM::default();
+    let wide = Delivery::new(640, 360, Fit::Contain);
+    let tall = Delivery::new(360, 640, Fit::Cover);
+    let blur = Delivery::new(360, 640, Fit::Blur);
+    type Edit<'a> = &'a dyn Fn(&mut Clip);
+    let cases: Vec<(&str, Edit)> = vec![
+        ("nothing else", &|_| {}),
+        ("a fade in", &|c| c.fade_in = 0.5),
+        ("a fade out", &|c| c.fade_out = 0.5),
+        ("opacity 0.6", &|c| c.transform.opacity = 0.6),
+        ("opacity 0.999", &|c| c.transform.opacity = 0.999),
+        ("a keyed opacity", &|c| sx_m_key(c, P::Opacity, &[(0.0, 0.4), (1.0, 1.0)])),
+        ("a rect mask", &|c| {
+            c.mask = Some(mask_of(kerf_core::MaskShape::Rect, 0.0, false))
+        }),
+        ("a feathered ellipse mask", &|c| {
+            c.mask = Some(mask_of(kerf_core::MaskShape::Ellipse, 0.2, false))
+        }),
+        ("an inverted mask", &|c| {
+            c.mask = Some(mask_of(kerf_core::MaskShape::Ellipse, 0.0, true))
+        }),
+        ("blur", &|c| c.effects = vec![kerf_core::VideoEffect::Blur { sigma: 3.0 }]),
+        ("sharpen", &|c| {
+            c.effects = vec![kerf_core::VideoEffect::Sharpen { amount: 1.0 }]
+        }),
+        ("grayscale", &|c| c.effects = vec![kerf_core::VideoEffect::Grayscale]),
+        ("invert", &|c| c.effects = vec![kerf_core::VideoEffect::Invert]),
+        ("vignette", &|c| c.effects = vec![kerf_core::VideoEffect::Vignette]),
+        ("a multiply blend", &|c| c.blend_mode = kerf_core::BlendMode::Multiply),
+        ("a screen blend", &|c| c.blend_mode = kerf_core::BlendMode::Screen),
+        ("a turn of 90", &|c| c.transform.rotation = 90.0),
+        ("a turn of 180", &|c| c.transform.rotation = 180.0),
+        ("a turn of 270", &|c| c.transform.rotation = 270.0),
+        ("a turn of 33", &|c| c.transform.rotation = 33.0),
+        ("a zoom out", &|c| c.transform.scale = 0.8),
+        ("a zoom in", &|c| c.transform.scale = 1.3),
+        ("a position", &|c| {
+            c.transform.scale = 0.7;
+            c.transform.pos_x = 0.2;
+            c.transform.pos_y = -0.15;
+        }),
+        ("a keyed zoom", &|c| sx_m_key(c, P::Scale, &[(0.0, 1.0), (1.0, 1.3)])),
+        ("a keyed position", &|c| {
+            c.transform.scale = 0.7;
+            sx_m_key(c, P::PosX, &[(0.0, -0.2), (1.0, 0.2)]);
+        }),
+        ("a keyed colour", &|c| sx_m_key(c, P::Brightness, &[(0.0, -0.1), (1.0, 0.2)])),
+        ("a static colour", &|c| {
+            c.color.contrast = 1.3;
+            c.color.saturation = 0.6;
+        }),
+        ("double speed", &|c| c.speed = 2.0),
+        ("half speed", &|c| c.speed = 0.5),
+        ("reversed", &|c| c.speed = -1.0),
+        ("a crop", &|c| {
+            c.transform.crop_left = 0.1;
+            c.transform.crop_right = 0.15;
+        }),
+        ("a held key on the stretch itself", &|c| {
+            sx_m_key(c, P::ScaleX, &[(0.0, c.transform.scale_x), (1.0, c.transform.scale_x)])
+        }),
+        ("breathe", &|c| {
+            c.behaviors = vec![kerf_core::Behavior::Breathe {
+                amount: 0.1,
+                speed: 1.0,
+                phase: 0.0,
+            }]
+        }),
+        ("drift", &|c| {
+            c.behaviors = vec![kerf_core::Behavior::Drift {
+                speed: 0.1,
+                angle: 30.0,
+                phase: 0.0,
+            }]
+        }),
+    ];
+    for (shape, d) in [
+        ("a 640x360 contain", wide),
+        ("a 360x640 cover", tall),
+        ("a 360x640 blur", blur),
+    ] {
+        for (n, edit) in &cases {
+            for (sn, sx, sy) in [("x1.4 y0.8", 1.4, 0.8), ("x0.7734 y0.5028", 0.7734, 0.5028)] {
+                let mut c = clip(&m.testsrc, 0.5, 1.5, 0.0);
+                sx_m_set(sx, sy)(&mut c);
+                edit(&mut c);
+                let tl = timeline(vec![vec![clip(&m.bars, 0.5, 1.5, 0.0)], vec![c]], Some(d));
+                run.case(
+                    &format!("sx/beside/{shape}/{n}/{sn}"),
+                    &tl,
+                    &assets,
+                    30.0,
+                    1.0,
+                    SxWant::ExactOrRefused,
+                );
+            }
+        }
+    }
+    run.finish("sx beside");
+}
+
+/// A held stretch on every kind of source the export reads: 10-bit, 4:4:4, 4:2:2, gray, an RGB still, full-range JPEG, and each matrix tag, alone and
+/// over bars, in a landscape contain, a portrait cover and a blur. Drawn exactly or refused (a matrix or range FFmpeg 9 treats differently is refused
+/// by the plan, whatever the stretch).
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sx_motion_a_held_stretch_on_each_pixel_format_matrix_and_range() {
+    let v = variants();
+    let m = media();
+    let mut run = SxM::default();
+    let shapes = [
+        ("a 640x360 contain", Delivery::new(640, 360, Fit::Contain)),
+        ("a 360x640 cover", Delivery::new(360, 640, Fit::Cover)),
+        ("a 360x640 blur", Delivery::new(360, 640, Fit::Blur)),
+    ];
+    for (name, a) in [
+        ("10-bit", &v.tenbit),
+        ("10-bit full range", &v.tenbit_pc),
+        ("4:4:4", &v.yuv444),
+        ("4:2:2", &v.yuv422),
+        ("gray", &v.gray),
+        ("rgb png", &v.rgb_png),
+        ("mjpeg", &v.mjpeg),
+        ("jpeg still", &v.jpeg),
+        ("bt709 bars", &v.bars709),
+        ("bt709 test card", &v.testsrc709),
+        ("smpte170m", &v.testsrc170m),
+        ("bt470bg", &v.testsrc470bg),
+    ] {
+        let (lo, hi) = if a.streams[0].image { (0.0, 1.0) } else { (0.5, 1.5) };
+        let assets = [m.bars.clone(), a.clone()];
+        for (shape, d) in shapes {
+            for (sn, sx, sy) in [("x1.4 y0.8", 1.4, 0.8), ("x0.7734 y0.5028", 0.7734, 0.5028)] {
+                let mut top = clip(a, lo, hi, 0.0);
+                sx_m_set(sx, sy)(&mut top);
+                let alone = timeline(vec![vec![top.clone()]], Some(d));
+                run.case(
+                    &format!("sx/formats/{name}/{shape}/alone/{sn}"),
+                    &alone,
+                    &assets[1..],
+                    30.0,
+                    1.0,
+                    SxWant::ExactOrRefused,
+                );
+                let over = timeline(vec![vec![clip(&m.bars, 0.5, 1.5, 0.0)], vec![top]], Some(d));
+                run.case(
+                    &format!("sx/formats/{name}/{shape}/over bars/{sn}"),
+                    &over,
+                    &assets,
+                    30.0,
+                    1.0,
+                    SxWant::ExactOrRefused,
+                );
+            }
+        }
+    }
+    run.finish("sx formats");
+}
+
+/// A stretched clip out of, into and between transitions of every kind, two stretched layers (the one under the other, a Cover over a Contain),
+/// and a picture that is itself turned by a display matrix.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sx_motion_a_stretched_clip_in_each_transition_and_two_stretched_layers() {
+    let m = media();
+    let mut run = SxM::default();
+    let assets = [m.bars.clone(), m.testsrc.clone(), m.portrait.clone()];
+    let kinds = [
+        TransitionKind::Crossfade,
+        TransitionKind::DipToBlack,
+        TransitionKind::DipToWhite,
+        TransitionKind::SlideLeft,
+        TransitionKind::SlideRight,
+        TransitionKind::SlideUp,
+        TransitionKind::SlideDown,
+        TransitionKind::PushLeft,
+        TransitionKind::PushRight,
+        TransitionKind::PushUp,
+        TransitionKind::PushDown,
+    ];
+    let shapes = [
+        ("source frame", None),
+        ("a 640x360 contain", Some(Delivery::new(640, 360, Fit::Contain))),
+        ("a 360x640 cover", Some(Delivery::new(360, 640, Fit::Cover))),
+    ];
+    for kind in kinds {
+        for (shape, d) in shapes {
+            for (who, out_sx, in_sx) in [("outgoing", 1.4, 1.0), ("incoming", 1.0, 0.6), ("both", 0.7734, 1.3)] {
+                let (mut tl, a) = pair(m, Some(kind), 0.6, 1.0);
+                tl.format = d;
+                {
+                    let clips = &mut tl.tracks[0].clips;
+                    clips[0].transform.scale_x = out_sx;
+                    if who != "incoming" {
+                        clips[0].transform.scale_y = 0.8;
+                    }
+                    clips[1].transform.scale_x = in_sx;
+                    if who != "outgoing" {
+                        clips[1].transform.scale_y = 1.2;
+                    }
+                }
+                run.case(
+                    &format!("sx/transition/{}/{shape}/{who} stretched", kind.as_str()),
+                    &tl,
+                    &a,
+                    30.0,
+                    2.0,
+                    SxWant::ExactOrRefused,
+                );
+            }
+        }
+    }
+    // Two stretched layers: a Cover over a Contain's stretch, and the other way about.
+    for (shape, d) in shapes {
+        for (n, top_f, under_f) in [
+            ("both wider", (1.4, 1.0), (1.3, 1.0)),
+            ("top squashed over a taller under", (0.7734, 0.5028), (1.0, 1.4)),
+            ("odd over odd", (0.7734, 0.5028), (0.6211, 0.8888)),
+        ] {
+            let mut under = clip(&m.bars, 0.5, 1.5, 0.0);
+            sx_m_set(under_f.0, under_f.1)(&mut under);
+            let mut top = clip(&m.testsrc, 0.5, 1.5, 0.0);
+            sx_m_set(top_f.0, top_f.1)(&mut top);
+            top.transform.opacity = 0.7;
+            let tl = timeline(vec![vec![under], vec![top]], d);
+            run.case(
+                &format!("sx/two layers/{shape}/{n} (top translucent)"),
+                &tl,
+                &assets,
+                30.0,
+                1.0,
+                SxWant::ExactOrRefused,
+            );
+            let mut under = clip(&m.bars, 0.5, 1.5, 0.0);
+            sx_m_set(under_f.0, under_f.1)(&mut under);
+            let mut top = clip(&m.portrait, 0.5, 1.5, 0.0);
+            sx_m_set(top_f.0, top_f.1)(&mut top);
+            let tl = timeline(vec![vec![under], vec![top]], d);
+            run.case(
+                &format!("sx/two layers/{shape}/{n} (portrait on top)"),
+                &tl,
+                &assets,
+                30.0,
+                1.0,
+                SxWant::ExactOrRefused,
+            );
+        }
+    }
+    // Phone footage with a display matrix, stretched, in each shape.
+    let dir = common::media_dir("motion-media-bf2");
+    for degrees in [90, 180, 270] {
+        let stored = (320u32, 180u32);
+        let a = bf2::rotated(&dir, stored, "cube", "bt709", degrees, 30, 4);
+        let assets = [m.bars.clone(), a.clone()];
+        for (shape, d) in shapes {
+            for (sn, sx, sy) in [("x1.4 y0.8", 1.4, 0.8), ("x0.7734 y0.5028", 0.7734, 0.5028)] {
+                let mut top = clip(&a, 0.5, 1.5, 0.0);
+                sx_m_set(sx, sy)(&mut top);
+                let tl = timeline(vec![vec![clip(&m.bars, 0.5, 1.5, 0.0)], vec![top]], d);
+                run.case(
+                    &format!("sx/display matrix/turned {degrees}/{shape}/{sn}"),
+                    &tl,
+                    &assets,
+                    30.0,
+                    1.0,
+                    SxWant::ExactOrRefused,
+                );
+            }
+        }
+    }
+    run.finish("sx transitions, layers and a display matrix");
+}
