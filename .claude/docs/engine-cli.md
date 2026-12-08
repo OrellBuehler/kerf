@@ -1790,7 +1790,8 @@ so the feature is **only** activated through these forwards — which is what ma
   no export, preview or parts digest moved. `still_ken_burns_rendered.rs` (`#[ignore]`d) holds the still to the export's frame k, the
   frames compared pixel by pixel as `rgb24`, at the delivery's size and at half of it against the export rendered at that resolution:
   six moves (zoom in / out + pan, held zoom + pan, animated crop, a late start, Contain zoomed to cover), 40 frames, worst 0 on
-  9.0.2 and 4.4.2 (116 before, mean 2.6). `RenderPlan::for_render` / `StillLayer::geometry` build the GPU's copy over
+  9.0.2 and 4.4.2 (116 before, mean 2.6). A pure test in the same file (`the_still_makes_the_copy_the_export_makes_at_every_moment_of_the_clip`) holds the copy's text
+  (`scale=Q:flags=lanczos,crop=..`) equal to the export's at that resolution at four moments of each move (it fails on the moment-only copy). `RenderPlan::for_render` / `StillLayer::geometry` build the GPU's copy over
   `StillLayer::samples` the same way, so the compositor draws from the copy the export makes (`gpu.md`).
   **A keyed volume** is `asetnsamples=n=128:p=0,volume='…':eval=frame` placed *after* `atempo`, so its `t`
   is the clip's own playing time (checked at speed 0.5 / 2, reversed, late on the timeline, range

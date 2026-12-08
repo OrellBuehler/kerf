@@ -14,7 +14,8 @@
 //! `KERF_STILL_VERBOSE=1` prints every frame, `KERF_STILL_GRAPHS=1` also the export's and the still's graphs.
 //!
 //! `cargo test -p kerf-core --no-default-features -- --ignored still_ken_burns_rendered`
-//! (`KERF_FFMPEG` / `KERF_FFPROBE` pick the build).
+//! (`KERF_FFMPEG` / `KERF_FFPROBE` pick the build). The one test that is not `#[ignore]`d reads the graphs only: the copy the still
+//! makes is the export's text, at every moment.
 
 use std::path::Path;
 
@@ -240,4 +241,50 @@ fn a_still_of_a_ken_burns_move_at_a_previews_size_is_the_exports_frame_at_that_r
         &["zoom-in-pan", "zoom-out-pan", "crop-in", "late-start"],
         &[2],
     );
+}
+
+/// The copy a moving still's graph makes of the picture: the `scale` and the `crop` of the window, as one text.
+fn copy_in(graph: &str) -> String {
+    let flags = ":flags=lanczos,crop=";
+    let at = graph.find(flags).expect("a moving still's copy");
+    let start = graph[..at].rfind("scale=").expect("its scale");
+    let rest = &graph[at + flags.len()..];
+    let end = at + flags.len() + rest.find([',', ';', '[']).unwrap_or(rest.len());
+    graph[start..end].to_string()
+}
+
+#[test]
+fn the_still_makes_the_copy_the_export_makes_at_every_moment_of_the_clip() {
+    let mut photo = test_asset(vec![image_stream(2400, 1600)]);
+    photo.path = "/nowhere/photo.png".into();
+    photo.name = "photo.png".into();
+    photo.duration = 0.04;
+    for case in cases() {
+        for scale in [1, 2] {
+            let size = (FRAME.0 / scale, FRAME.1 / scale);
+            let mut clip = make_clip(photo.id, 0.0, SECS, case.start);
+            (case.edit)(&mut clip);
+            let mut tl = timeline_of(vec![video_track(vec![clip])]);
+            tl.format = Some(Delivery::new(size.0, size.1, case.fit));
+            let opts = ExportOptions {
+                resolution: Some(size),
+                fps: Some(FPS),
+                fit: case.fit,
+                ..ExportOptions::default()
+            };
+            let assets = std::slice::from_ref(&photo);
+            let export = copy_in(&graph_of(&build_export_args(&tl, assets, "unused.mkv", &opts).unwrap()));
+            let mut delivery = tl;
+            delivery.format = Some(Delivery::new(FRAME.0, FRAME.1, case.fit));
+            let delivery_opts = ExportOptions {
+                resolution: Some(FRAME),
+                ..opts
+            };
+            let moments = [0.0, SECS / 4.0, SECS / 2.0, SECS - 1.0 / FPS].map(|t| t + case.start);
+            for t in moments {
+                let args = build_still_args(&delivery, assets, &delivery_opts, t, size.0, None, &StillOutput::RgbPipe).unwrap();
+                assert_eq!(copy_in(&graph_of(&args)), export, "{} at {size:?}, {t}s", case.name);
+            }
+        }
+    }
 }
