@@ -27,21 +27,21 @@ const RANDOM_CASES: usize = 400;
 const BLUR_EVERY: usize = 8;
 
 /// xorshift64*: the corpus must not move between runs.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
         self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 
-    fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
+    pub(super) fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
         xs[self.below(xs.len() as u64) as usize]
     }
 
@@ -52,13 +52,13 @@ impl Rng {
     }
 }
 
-struct Case {
-    src: (u32, u32),
-    canvas: (u32, u32),
-    fit: Fit,
-    tf: Transform,
-    sub: Option<Subsampling>,
-    placement: Placement,
+pub(super) struct Case {
+    pub(super) src: (u32, u32),
+    pub(super) canvas: (u32, u32),
+    pub(super) fit: Fit,
+    pub(super) tf: Transform,
+    pub(super) sub: Option<Subsampling>,
+    pub(super) placement: Placement,
 }
 
 fn rect(r: Rect) -> Value {
@@ -89,7 +89,7 @@ fn geometry(g: &LayerGeometry) -> Value {
     v
 }
 
-fn order_json(o: FitOrder) -> &'static str {
+pub(super) fn order_json(o: FitOrder) -> &'static str {
     match o {
         FitOrder::Fitted => "fitted",
         FitOrder::Folded => "folded",
@@ -835,21 +835,21 @@ fn stretch_frames() -> Value {
     json!(cases)
 }
 
-fn resolved(c: &Case) -> Result<LayerGeometry, GeometryError> {
+pub(super) fn resolved(c: &Case) -> Result<LayerGeometry, GeometryError> {
     match c.sub {
         Some(sub) => LayerGeometry::resolve_with(c.src, c.canvas, c.fit, &c.tf, sub, c.placement),
         None => LayerGeometry::resolve_any_grid_with(c.src, c.canvas, c.fit, &c.tf, c.placement),
     }
 }
 
-fn answer(c: &Case) -> Value {
+pub(super) fn answer(c: &Case) -> Value {
     match resolved(c) {
         Ok(g) => json!({ "ok": geometry(&g) }),
         Err(e) => json!({ "err": e.0 }),
     }
 }
 
-fn picture_box_json(b: PictureBox) -> Value {
+pub(super) fn picture_box_json(b: PictureBox) -> Value {
     json!({ "cx": b.cx, "cy": b.cy, "w": b.w, "h": b.h, "angle": b.angle })
 }
 

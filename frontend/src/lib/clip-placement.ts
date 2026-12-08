@@ -1,11 +1,16 @@
 /* What the Preview has to know of a clip to place its picture as the scrubbed still does, beyond the pose at the
- * playhead: the order its chain fits and zooms in (`Clip::fit_order`) and, for a stretch that moves, the frame the
- * stretch is drawn on (`engine::cli::stretch_frame`, the clip on its own). Faithful ports of kerf-core: the frame is
- * replayed over the corpus kerf-core writes (`stretch_frames` in `fixtures/layer-geometry-corpus.json`,
- * `layer-geometry.test.ts`), the order's clauses are pinned against the Rust (`clip-placement.test.ts`).
+ * playhead: whether the clip is keyed (`Keyed::SAMPLED`: a clip whose transform is animated is never padded to the
+ * frame, whatever its pose samples to), the order its chain fits and zooms in (`Clip::fit_order`) and, for a stretch that
+ * moves, the frame the stretch is drawn on (`engine::cli::stretch_frame`, the clip on its own). Faithful ports of
+ * kerf-core: the frame is replayed over the corpus kerf-core writes (`stretch_frames` in
+ * `fixtures/layer-geometry-corpus.json`, `layer-geometry.test.ts`), the order's clauses are pinned against the Rust
+ * (`clip-placement.test.ts`), and `stillPlacementOf` over the clips the planner places (`fixtures/sampled-placement-corpus.json`,
+ * `sampled-placement.test.ts`: its pose, keyed numbers, order and the boxes of the geometry they make).
  *
- * The Preview hands them to the geometry only for a stretched clip (`placementOf`): every other clip keeps the box it
- * always had (fit then zoom), which the plan's render and the corpus's earlier cases are held to. */
+ * Two placements. `stillPlacementOf` is the still's own, whatever the clip: it is what a mask is cut on (`maskGeometry`).
+ * `placementOf` is what the transform handles' box is drawn from, and keeps the box it always had (fit then zoom) for a
+ * clip that is not stretched, which the plan's render and the corpus's earlier cases are held to; it is the still's for a
+ * stretched one, and for an animated one it takes from the still only that the clip is never padded to the frame. */
 
 import { liveBehaviors, sanitized, isNeutral } from './behaviors';
 import {
@@ -23,7 +28,7 @@ import {
 	transformAnimated,
 	zoomAnimated
 } from './channels';
-import { isIdentity, magnification, resolveLayer, STILL, YUV420, type FitOrder, type Placement, type StretchFrame } from './layer-geometry';
+import { isIdentity, magnification, resolveLayer, SAMPLED, STILL, YUV420, type FitOrder, type Keyed, type Placement, type StretchFrame } from './layer-geometry';
 import { clipDuration, DEFAULT_TRANSFORM, type Clip, type Fit } from './types';
 
 /** `cover_overflows`: whether the cover of `src` (cropped as `tf` crops it) hangs over a `frame` by two pixels or more.
@@ -137,14 +142,33 @@ export function stretchFrameOf(clip: Clip, canvas: [number, number]): StretchFra
 	return { most: [axis(reach('scale_x')), axis(reach('scale_y'))], cap: windowNeed(canvas, pan, turn, FRAME_MARGIN) };
 }
 
-/** How the scrubbed still places `clip`'s picture beyond its pose, for the geometry: a stretched clip's fit order and,
- *  when its stretch moves, its frame; every other clip the plain still (`STILL`, fit then zoom, as it always was). */
-export function placementOf(clip: Clip, src: [number, number], canvas: { width: number; height: number; fit: Fit }): Placement {
-	if (!isStretched(clip)) return STILL;
+/** The numbers a still gives a clip's layer as keyed (`RenderPlan::placement` in a still): none for a clip whose transform
+ *  is not animated (`Clip::is_animated`), else `Keyed::SAMPLED`, every number sampled at the playhead and drawn as a static one
+ *  and the clip never padded to the frame, with a keyed opacity kept keyed (the still runs the export's `geq` alpha). */
+export function sampledKeys(clip: Clip): Keyed | null {
+	return transformAnimated(clip) ? { ...SAMPLED, opacity: isKeyed(clip, 'opacity') } : null;
+}
+
+/** How the scrubbed still places `clip`'s picture beyond its pose, whatever the clip: its keyed numbers (`sampledKeys`), the
+ *  order its chain fits and zooms in (`fitOrder`) and, when its stretch moves, the frame it is drawn on. The planner's and
+ *  the still graph's own placement (`stretch_rendered.rs`' `geometry_at`), which a mask is cut on. (Not the sub-pixel
+ *  `perspective` a moving zoom or position ends in: the geometry's integer box is the page's, as for the transform handles.) */
+export function stillPlacementOf(clip: Clip, src: [number, number], canvas: { width: number; height: number; fit: Fit }): Placement {
 	const frame: [number, number] = [canvas.width, canvas.height];
 	return {
 		...STILL,
+		keyframed: sampledKeys(clip),
 		order: fitOrder(clip, canvas.fit, coverOverflows(src, frame, clip.transform)),
 		stretch: stretchMoves(clip) ? stretchFrameOf(clip, frame) : null
 	};
+}
+
+/** How the scrubbed still places `clip`'s picture for the transform handles' box: the still's own for a stretched clip (its
+ *  fit order and, when its stretch moves, its frame); for every other clip the plain still (`STILL`, fit then zoom, as it
+ *  always was), but for an animated one, which is never padded to the frame (`sampledKeys`): a letterboxed picture whose pose
+ *  samples to the identity is drawn bare, where the file draws it. */
+export function placementOf(clip: Clip, src: [number, number], canvas: { width: number; height: number; fit: Fit }): Placement {
+	if (isStretched(clip)) return stillPlacementOf(clip, src, canvas);
+	const keyframed = sampledKeys(clip);
+	return keyframed ? { ...STILL, keyframed } : STILL;
 }

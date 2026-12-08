@@ -736,6 +736,30 @@ What the parity harness forced, all recorded in `kerf-gpu`'s docs and shaders:
   (`parity.rs`, `motion_parity.rs`) were edited and compile but not run. Drawing a folded layer needs a one-stage
   `LayerGeometry` (`scaled` = the folded box, `keep` = the centred window a Cover clip keeps), the TS port and corpus
   following, and a parity case per shape on both FFmpegs.
+  **A held per-axis stretch is drawn; one that moves is FFmpeg's** (`Transform::scale_x` / `scale_y`, `Unsupported::Stretch`, `core-render-plan.md`).
+  FFmpeg's chain for a held one is the zoom's `scale` with a factor per side (`iw*z*sx:ih*z*sy`, truncated), its own stage after a one-stage fit and
+  ahead of the placement, a rotation, the grade, the mask and the opacity; `LayerGeometry` already had it as a second `ScaleStage`, and the
+  compositor's scaler draws it like any resample (swscale's tables, a single-tap axis through `yuv2plane1`), so **no pass was added: the plan's refusal
+  was lifted and parity cases hold it**. What the resample cannot be is refused as for any other (`FormatResize`: a stretched still image, 4:4:4, 4:2:2,
+  10-bit or gray picture, which FFmpeg resizes in its own format; `Shrink`; `ScalerApproximate`; a dip to white on a layer the scaler now resizes;
+  a translucent odd layer), each shown by a refused case. Measured on 9.0.2, zero differing samples in the planes, the PNG and the display
+  (`checker_sp_stills_a_held_stretch_*`): Contain, Blur and a same-shape Cover in 640x360, 360x640 and 480x480 frames, over a track and over black, for X alone,
+  Y alone and both (0.5 to 1.5, an odd result 0.7734 / 0.5028), of a pillar, a letterbox and an odd-width picture (77 stills); beside a crop, a held zoom out and a
+  position, quarter turns, a mask, each effect, an eq, a fade, an opacity (an odd result too), a key, a blend, a retimed clip, keyed-and-held values, a moving zoom
+  or position (the stretch is a stage ahead of the placement), factors from 0.02 to 10, each named scaler, a BT.709 and a BT.2020 stack, two stretched layers
+  and every transition (71 stills; a dip to white is refused for the resized layer); and every frame of 57 export cases (`motion_parity.rs`, 30 or 60 frames each: Y and UV 0 differing, 99.0 dB). **A Cover
+  picture that hangs over the frame** is the export's `Uncropped` order (one `scale` to the cover of the frame, then the stretch's stage, then `bound_crop`'s
+  `crop`): drawn for a clip that is nothing else (`RenderPlan::stretch_uncovers`; 46 stills and 4 export cases exact), refused for an odd picture side that does not hang over the
+  frame (the `crop` rounds it down to the 4:2:0 grid: a row or column the compositor's picture keeps) and for an opacity below 1, an effect, a turn, a zoom, a key
+  or a position (`FoldedFit`). A sweep of 156 (3 Cover frames x 4 pictures x 13 stretches) drew 123 exact and refused 33; with the odd-side rule bypassed the
+  33 differed (one row to tens of thousands of samples) and the 123 did not. **A stretch that moves** (a transparent padded frame and a bilinear
+  `perspective` per frame) is refused on every frame (`Stretch`), also where it samples to 1, 1. **Not run locally**: FFmpeg 6.1 (`FixedBt601`) was not available where this
+  was written; the cases hold on the pinned 9.0.2, and the BT.709 / BT.2020 stacks are drawn or refused by the policy's own rule. CI's step "Run the stretch
+  parity cases" (`build-and-ci.md`) holds eight of them to the system FFmpeg 6.1 as well (the stills' `checker_sp_stills` prefix is otherwise skipped there).
+  **A Motion plan carries the graph's held stretch, not the sampled pose** (`Clip::held_stretch`, the first key: keys within `stretch_moves`' tolerance are held, and a
+  sample a hair under an integer side truncated a pixel away, 138 to 203 levels off, `checker_sx_motion_a_keyed_stretch_inside_the_tolerance_*`); a still's graph samples the pose,
+  so its plan does. **A stage over 8192 px on a side is refused by the plan** (`Geometry`, `MAX_TEXTURE_SIDE`): the draw did refuse it on the device's own limit, after the plan had said yes.
+  Of the Cover clause's exclusions the grade, blend, zoom and position ones measured exact on 9.0.2 and stay refused until 6.1 has judged them: a possible later widening.
 
 **Text: FFmpeg rasterises, the compositor blends** (`text.rs`, `text/seq.rs`, `shaders/text.wgsl`, `GpuCaps::text`).
 
@@ -1762,7 +1786,7 @@ The full set took hours on a runner and the job hit its 30-minute timeout. One `
 --test convert --test coverage --test cursor --test frame_source_fake --test prefetch --test playback --test grade --test text --test blend_kernels
 --test delivery10_parity -- --ignored` (12.5 minutes on 6.1.1, the slower build, 9.5 on 9.0.2; `parity` is two thirds of it; the scaled cascade's cases add, measured as CPU time on a loaded four-core machine, about 70 s on 9.0.2 for the four `checker_mx_*` stills of `parity.rs` and 17 s for `convert`'s two ffmpeg-and-pass cases, and on 6.1.1 8 s for `convert` and nothing for the stills, which return at once where nothing is converted), and the blend coverage's eight new stills cases (`blend_modes_on_a_translucent_or_resized_layer_...` and its three siblings, and the checker's four `checker_bl_stills_*`, one of which, the fades and dissolve sweep, is a third of it) cost, as CPU time with each case's start-up in it, about 13 minutes on 9.0.2 and 20 on 6.1.1 (a matrix×blend case of them: 66 s and 129 s); **the job skips seven of the nine** (the eight and the SVG title over a blend, `--skip`s in `ci.yml`, `build-and-ci.md`) and keeps `blend_modes_on_a_translucent_or_resized_layer_...` and the matrix×blend case, about 2.5 and 5.1 CPU-minutes, then `--test motion_parity -- --ignored --exact` with
 `fade_arithmetic_is_ffmpegs`, `export_frames_are_drawn_without_a_transition`, `clip_fades_are_drawn_as_the_export_draws_them`,
-`keyframed_position_and_rotation_in_an_export_frame`, `a_keyed_opacity_under_a_mask_is_the_geq_product_on_a_knife_edge` and `a_keyed_opacity_over_a_chroma_key_is_the_geq_product_on_a_knife_edge`. Not in it: the `checker_*` suites, the rest of `motion_parity`, `blur_slices`, `blur_model`, `bench*`,
+`keyframed_position_and_rotation_in_an_export_frame`, `a_keyed_opacity_under_a_mask_is_the_geq_product_on_a_knife_edge` and `a_keyed_opacity_over_a_chroma_key_is_the_geq_product_on_a_knife_edge`; a third step, **Run the stretch parity cases**, names eight stretch cases of `parity.rs` and `motion_parity.rs` (about 4 CPU-minutes on 9.0.2: the held stretch's stills, whose `checker_sp_stills` prefix the fast set skips, the export's few shapes, a stretch that moves refused, and the keys inside `stretch_moves`' tolerance), which the system FFmpeg 6.1 leg is the first to judge. Not in it: the `checker_*` suites, the rest of `motion_parity`, `blur_slices`, `blur_model`, `bench*`,
 `frame_source` (one decode case is 60-100 s), `fate_corpus`, and the single-purpose files; `cursor_fake` and `hostile_input` have no ignored test and run
 in the `build` job's `cargo test --workspace`. A new test file runs in CI only once it is added to the list in `.github/workflows/ci.yml`. The letterbox's cases (above) add to the fast set three tests of `parity.rs`
 (`effects_on_a_letterbox_are_drawn_as_the_still_draws_them`, `a_grade_on_a_letterbox_is_drawn_as_the_still_draws_it`, `what_a_letterbox_leaves_to_ffmpeg_is_refused`: about 40 CPU-seconds on 6.1.1 and 30 on 9.0.2 beyond the

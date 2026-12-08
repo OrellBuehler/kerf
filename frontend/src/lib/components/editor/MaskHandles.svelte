@@ -16,6 +16,7 @@
 		featherKnob,
 		featherMask,
 		maskFrame,
+		maskGeometry,
 		maskReadout,
 		maskRefusal,
 		maskWrite,
@@ -64,8 +65,10 @@
 	const lockedTrack = (clipId: string) => editor.timeline.tracks.some((t) => t.locked && t.clips.some((c) => c.id === clipId));
 	/** The selected picture under the playhead, when it has a mask and is not on a locked track. */
 	const layer = $derived(layers.find((l) => l.clip.id === editor.selectedClipId && !!l.clip.mask && !lockedTrack(l.clip.id)) ?? null);
-	const refusal = $derived(layer ? maskRefusal(layer.clip, layer.src, canvas, layer.geometry) : null);
-	const frame = $derived(layer && !refusal ? maskFrame(layer.geometry) : null);
+	const refusal = $derived(layer ? maskRefusal(layer.clip, layer.src, canvas) : null);
+	/** The picture the mask is cut on, placed as the scrubbed still places the clip (`maskGeometry`), not the transform box's. */
+	const geometry = $derived(layer && !refusal ? maskGeometry(layer, canvas) : null);
+	const frame = $derived(geometry ? maskFrame(geometry) : null);
 	/** The mask at the playhead: every keyed number its curve there. */
 	const here = $derived(layer ? (maskAt(layer.clip, layer.local) ?? null) : null);
 

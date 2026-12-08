@@ -937,10 +937,12 @@ pub enum Unsupported {
     /// order (the detail says what): FFmpeg applies those to the picture at its fit size and
     /// magnifies the result.
     ZoomBehind(LayerRef, &'static str),
-    /// The clip's width and height are scaled apart (a stretch, [`crate::model::Transform::scale_x`] / `scale_y`):
-    /// FFmpeg draws it in the zoom's `scale` (one that holds still) or on a frame of its own through a `perspective`
-    /// (one that moves), and no compositor pass draws either, whatever the caps.
-    Stretch(LayerRef),
+    /// The clip's width and height are scaled apart (a stretch, [`crate::model::Transform::scale_x`] / `scale_y`) in a
+    /// way no compositor pass draws (the detail says which). A stretch that holds still is the zoom's own `scale` with a
+    /// factor per side, which the compositor draws as a stage of the geometry (and is refused only where the rest of the
+    /// layer is: [`Unsupported::FoldedFit`], [`Unsupported::FormatResize`]); one that moves is drawn by FFmpeg on a frame
+    /// of its own through a per-frame `perspective`, whatever the caps.
+    Stretch(LayerRef, &'static str),
     /// The picture is taken from the source in **one** resample to the frame times the clip's zoom
     /// (the detail says which case: [`crate::model::FitOrder`]), where the compositor fits the
     /// picture to the frame and scales that in a second stage.
@@ -1036,7 +1038,7 @@ impl Unsupported {
             | Self::PlacedFormat(l, _)
             | Self::Behavior(l)
             | Self::ZoomBehind(l, _)
-            | Self::Stretch(l)
+            | Self::Stretch(l, _)
             | Self::FoldedFit(l, _)
             | Self::MixedMatricesWith(l, _)
             | Self::ScalerApproximate(l)
@@ -1128,7 +1130,7 @@ impl Unsupported {
             | Self::PlacedFormat(..)
             | Self::Behavior(_)
             | Self::ZoomBehind(..)
-            | Self::Stretch(_)
+            | Self::Stretch(..)
             | Self::FoldedFit(..)
             | Self::MatrixUnknown(_)
             | Self::MixedMatricesWith(..)
@@ -1190,7 +1192,7 @@ impl Unsupported {
             Self::PlacedFormat(..) => "placed_format",
             Self::Behavior(_) => "behavior",
             Self::ZoomBehind(..) => "zoom_behind",
-            Self::Stretch(_) => "stretch",
+            Self::Stretch(..) => "stretch",
             Self::FoldedFit(..) => "folded_fit",
             Self::Text => "text",
             Self::TextWithoutFont => "text_without_font",
@@ -1335,10 +1337,7 @@ impl fmt::Display for Unsupported {
                 f,
                 "{l}: a moving zoom or position with {what} ahead of it (FFmpeg applies it at the fit size and places the result)"
             ),
-            Self::Stretch(l) => write!(
-                f,
-                "{l}: a non-uniform scale (FFmpeg stretches the picture's width and height apart, which the compositor does not draw)"
-            ),
+            Self::Stretch(l, what) => write!(f, "{l}: a non-uniform scale {what}"),
             Self::FoldedFit(l, what) => write!(
                 f,
                 "{l}: {what} (FFmpeg takes the picture from the source in one resample, to the frame times the zoom; the compositor fits it to the frame and scales that)"
