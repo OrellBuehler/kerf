@@ -356,6 +356,14 @@ real filter on every build, not assumed from a version number.
 - A zoom in under Contain, and a Cover clip that zooms or pans over a hanging cover, FOLD into one `scale` (fit
   then zoom is no longer FFmpeg's graph): refused (`Unsupported::FoldedFit`); zooms out and scale 1 unchanged.
   (`**That geometry is fit, then zoom, and FFmpeg's graph no longer is for a zoom in**`)
+- A held per-axis stretch (`scale_x` / `scale_y`) is the zoom's `scale` with a factor per side, a second `ScaleStage` of the
+  geometry: drawn by the scaler with no new pass, judged as any resample (`FormatResize`, `Shrink`, `ScalerApproximate`, dip to
+  white on a resized layer). One that moves (padded frame + `perspective` per frame) is refused on every frame
+  (`Unsupported::Stretch`). A stretched Cover picture that hangs over the frame (`Uncropped`, `RenderPlan::stretch_uncovers`)
+  is drawn for a clip that is nothing else and refused for an odd side that does not hang over the frame (`bound_crop`'s `crop`
+  rounds it down) or any other `Uncropped`. A Motion plan carries the graph's held stretch (`Clip::held_stretch`), not the sampled pose;
+  a stage over 8192 px a side is `Geometry`. FFmpeg 6.1 is judged by CI's stretch step only (named cases; not run locally). The grade, blend, zoom
+  and position exclusions measured exact on 9.0.2 and stay refused until 6.1 has: a later widening. (`**A held per-axis stretch is drawn; one that moves is FFmpeg's**`)
 
 ## Text
 
@@ -1023,7 +1031,8 @@ real filter on every build, not assumed from a version number.
   grade --test text --test blend_kernels --test delivery10_parity -- --ignored`, then named `motion_parity`
   cases with `--exact`); the full set took hours and hit the 30-minute timeout. A NEW TEST FILE RUNS IN CI ONLY
   ONCE IT IS ADDED to that list in `.github/workflows/ci.yml`; heavy sweeps are `--skip`ped by name
-  (`checker_mt_stills`, `checker_mt2`, `checker_mo_stills`, some `checker_bl_stills_*`; see `build-and-ci.md`).
+  (`checker_mt_stills`, `checker_mt2`, `checker_mo_stills`, some `checker_bl_stills_*`; see `build-and-ci.md`); the
+  stretch's named cases run in their own step (the `checker_sp_stills` prefix is skipped in the fast set).
   (`**What CI runs**`)
 - EVERY VISUAL CHANGE STILL GETS ITS PARITY CASE IN THE FAST SET (`parity.rs` for a still, `compositor.rs` for a
   pass): a case only in `motion_parity.rs` or `checker_*` is not run by CI. A green CI proves the fast set; a
@@ -1063,7 +1072,7 @@ real filter on every build, not assumed from a version number.
 - Assets stored before schema v10 have no range flag: a pre-v10 `pc` `yuv420p` file is still drawn wrong
   (vignette, chroma key). (`**Gap, narrower:**`)
 - Folded fit (`FoldedFit`) layers need a one-stage `LayerGeometry` + TS port + corpus + parity cases to be
-  drawn; the adapter suites for it were edited but not run where written.
+  drawn, bar the stretched Cover clip (above); the adapter suites for it were edited but not run where written.
   (`Drawing a folded layer needs a one-stage`)
 - Present-mode / drag-time behaviour on a real GPU and a real GPU's grade / key cost are unmeasured.
   (`A real GPU is unmeasured`)

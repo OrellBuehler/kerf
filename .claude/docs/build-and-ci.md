@@ -142,7 +142,12 @@ blurred-fill cases kept above are 3% of its CPU time); `parity` is 90% of it; th
 `export_frames_are_drawn_without_a_transition`, `clip_fades_are_drawn_as_the_export_draws_them`,
 `keyframed_position_and_rotation_in_an_export_frame`, `a_keyed_opacity_under_a_mask_is_the_geq_product_on_a_knife_edge`,
 `a_keyed_opacity_over_a_chroma_key_is_the_geq_product_on_a_knife_edge`, `odd_translucent_layers_are_drawn_as_the_export_draws_them`, `a_blurred_fill_behind_a_converted_dissolving_clip_is_the_exports`,
-`a_yuv444_clip_the_fit_resizes_is_drawn_from_its_full_resolution_chroma_in_an_export`). Left out: the independent `checker_*` suites,
+`a_yuv444_clip_the_fit_resizes_is_drawn_from_its_full_resolution_chroma_in_an_export`), then a third, **Run the stretch parity cases**
+(`--test parity --test motion_parity -- --ignored --exact`, eight named cases, 143 s wall and 228 CPU-s on 9.0.2: the held per-axis stretch's stills
+`checker_sp_stills_a_held_stretch_*`, `checker_sp_stills_a_stretched_cover_that_hangs_over_the_frame_*`, `checker_sp_stills_what_stays_ffmpegs_beside_a_stretch_is_refused` and the
+checker's keys inside `stretch_moves`' tolerance, plus `motion_parity`'s `a_held_stretch_in_the_shapes_ci_holds_to_both_ffmpegs`, `a_stretch_that_moves_is_refused_and_ffmpegs` and the checker's keyed one;
+the stills carry the `checker_sp_stills` prefix the fast set `--skip`s, so they are named here; **the system FFmpeg 6.1 leg is the first to judge a stretch**, the cases having been
+written where only 9.0.2 was). Left out: the independent `checker_*` suites,
 the rest of `motion_parity`, `blur_slices` / `blur_model`, `bench*`, `frame_source` (one decode case
 is 60-100 s), `fate_corpus` (needs a network) and the other single-purpose files; `cursor_fake` and
 `hostile_input` have no ignored test and run in the `build` job's `cargo test --workspace`. **The files no CI job

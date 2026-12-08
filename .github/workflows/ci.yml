@@ -496,6 +496,24 @@ jobs:
             odd_translucent_layers_are_drawn_as_the_export_draws_them \
             a_blurred_fill_behind_a_converted_dissolving_clip_is_the_exports \
             a_yuv444_clip_the_fit_resizes_is_drawn_from_its_full_resolution_chroma_in_an_export
+      # The held per-axis stretch against both FFmpegs (the `--skip checker_sp_stills` above would leave its cases out, and the motion subset names none
+      # of them): the plan's refusals and the draw. FFmpeg 6.1 is on the system leg and was never available to where the cases were written, so this is
+      # where it judges them. By name (`--exact`; a name another target does not hold runs nothing there): the stills of a Contain, Blur and
+      # same-shape Cover frame, a stretched Cover that hangs over the frame (an odd side refused), a stretch beside each other part of a layer, what stays
+      # FFmpeg's beside it, and keys inside `stretch_moves`' tolerance of each other, which the graph holds at the first key's value; the export's few
+      # shapes (`a_held_stretch_in_the_shapes_ci_holds_to_both_ffmpegs`, the full 57 is a local run), the keys inside the tolerance, and a stretch
+      # that moves, refused. About 4 CPU-minutes on 9.0.2.
+      - name: Run the stretch parity cases
+        run: |
+          cargo test -p kerf-gpu --no-default-features --locked --no-fail-fast --test parity --test motion_parity -- --ignored --exact \
+            checker_sp_stills_a_held_stretch_is_drawn_exactly_in_contain_blur_and_a_same_shape_cover \
+            checker_sp_stills_a_held_stretch_beside_the_rest_of_the_layer_is_drawn_exactly \
+            checker_sp_stills_a_stretched_cover_that_hangs_over_the_frame_is_drawn_exactly_or_refused_for_an_odd_side \
+            checker_sp_stills_what_stays_ffmpegs_beside_a_stretch_is_refused \
+            checker_sp_stills_sx_a_keyed_stretch_inside_the_tolerance_is_what_the_graph_holds \
+            a_held_stretch_in_the_shapes_ci_holds_to_both_ffmpegs \
+            a_stretch_that_moves_is_refused_and_ffmpegs \
+            checker_sx_motion_a_keyed_stretch_inside_the_tolerance_is_what_the_graph_holds
       # A failing case leaves its reference / GPU / diff images behind.
       - name: Keep the images of a failed comparison
         if: failure()

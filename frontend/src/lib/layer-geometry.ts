@@ -83,13 +83,19 @@ export interface Keyed {
 export interface Placement {
 	keyframed: Keyed | null;
 	offset: [number, number];
-	/** `Placement::order` (absent: fitted, every caller's but the Preview's for a stretched clip, `placementOf`). */
+	/** `Placement::order` (absent: fitted, every caller's but the Preview's: the mask's frame for every clip, `stillPlacementOf`,
+	 *  and the transform handles' box for a stretched one, `placementOf`). */
 	order?: FitOrder;
 	/** `Placement::stretch`: the frame of a stretch that moves (absent: the pose's stretch holds still). */
 	stretch?: StretchFrame | null;
 }
 
 export const STILL: Placement = { keyframed: null, offset: [0, 0] };
+
+/** `Keyed::SAMPLED`: a keyframed clip in a still. Every number is sampled at the playhead and drawn as a static one (one
+ *  `scale`, the tight `rotw` box) and, as in the export, the clip is never padded to the frame, whatever the moment samples
+ *  to: a pose that samples to the identity is centred bare. A keyed opacity stays keyed (`clip-placement.ts`' `sampledKeys`). */
+export const SAMPLED: Keyed = { scale: false, rotation: false, rotates: false, opacity: false };
 
 export const TINY_SCALE = 0.01;
 

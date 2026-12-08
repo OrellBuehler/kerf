@@ -4,8 +4,10 @@
  * edge the file has. Gestures work in canvas pixels and answer the transform numbers they change;
  * snapping, the 90° detent and the Shift constraints are here, the pointer plumbing is
  * `TransformHandles.svelte`'s. One edit is written per gesture, on release (`set_transform_at`). A stretched picture
- * (Scale X / Scale Y) is placed with its stretch (`placementOf`: its fit order, and the frame a moving one is drawn on);
- * move, corner scale, turn and crop never write it, an edge held with the primary modifier (or an edge that cannot crop)
+ * (Scale X / Scale Y) is placed with its stretch (`placementOf`: its fit order, and the frame a moving one is drawn on), and a
+ * clip whose transform is animated is never padded to the frame, as the export and the still draw it (`sampledKeys`); every
+ * other clip's box is fit-then-zoom. (The mask handles' frame is the still's whole placement, `maskGeometry`, not this box.)
+ * Move, corner scale, turn and crop never write the stretch, an edge held with the primary modifier (or an edge that cannot crop)
  * writes it and nothing else (`stretchPose`). The one picture placed without a box is a moving stretch's of odd height
  * (`Layer.unplaced`), whose last row the export draws or covers as its other filters fall.
  *
@@ -86,7 +88,8 @@ export interface Layer {
 	geometry: LayerGeometry;
 	box: Box;
 	/** How the still places the picture beyond its pose (`placementOf`): a stretched clip's fit order and the frame a
-	 *  moving stretch is drawn on; the plain still for every other clip. */
+	 *  moving stretch is drawn on; the plain still for every other clip, but never padded to the frame where its transform is
+	 *  animated (`sampledKeys`). The mask handles place the clip by `stillPlacementOf` instead. */
 	placement: Placement;
 	/** A stretch that moves on a picture of odd height: `pad` copies the last row onto the stretch's frame or covers it
 	 *  as the clip's other filters fall (a plain chain keeps it, a colour correction, a mask or an opacity covers it; a

@@ -9,6 +9,7 @@ import {
 	heldScale,
 	maskBox,
 	maskFrame,
+	maskGeometry,
 	maskReadout,
 	maskRefusal,
 	maskWrite,
@@ -16,14 +17,16 @@ import {
 	shapeDistance,
 	toFraction,
 	MaskGesture,
-	MASK_REFUSED_ANIMATED,
 	MASK_REFUSED_ZOOMED,
 	featherKnobOffset,
 	type MaskSnap
 } from './mask-handles';
-import { STRETCH_PROPERTIES, TRANSFORM_PROPERTIES, transformAnimated } from './channels';
-import { geometryOf, layersAt, pictureBox, type Canvas } from './transform-handles';
-import { DEFAULT_MASK, DEFAULT_TRANSFORM, type Asset, type Clip, type Mask, type Timeline, type Transform } from './types';
+import { maskAt, STRETCH_PROPERTIES, TRANSFORM_PROPERTIES, transformAnimated } from './channels';
+import { beginDrag, type DragEnv } from './drag';
+import { fitOrder, stillPlacementOf } from './clip-placement';
+import { isIdentity } from './layer-geometry';
+import { geometryOf, layersAt, pictureBox, type Box, type Canvas, type Layer } from './transform-handles';
+import { DEFAULT_MASK, DEFAULT_TRANSFORM, type Asset, type Clip, type Mask, type Property, type Timeline, type Transform } from './types';
 
 const tf = (t: Partial<Transform> = {}): Transform => ({ ...DEFAULT_TRANSFORM, ...t });
 const mask = (m: Partial<Mask> = {}): Mask => ({ ...DEFAULT_MASK, ...m });
@@ -266,25 +269,242 @@ describe('what is written', () => {
 	});
 });
 
-describe('where the handles are refused', () => {
-	const cover: Canvas = { width: 1920, height: 1080, fit: 'cover' };
-
-	test("a letterboxed clip whose transform is animated: every renderer cuts its mask on the picture, the page's geometry pads it", () => {
-		// 1440×1080 in a 1920×1080 Contain frame, opacity keyed, at a pose that samples to the identity.
-		const g = geometryOf([1440, 1080], [1, 1], W169, tf())!;
-		expect(g.matte).toBe(true);
-		const keyed = clip({ mask: mask(), channels: [{ prop: 'opacity', keys: [{ time: 0, value: 1 }, { time: 4, value: 1 }] }] });
-		expect(maskRefusal(keyed, [1440, 1080], W169, g)).toBe(MASK_REFUSED_ANIMATED);
-		// A behaviour animates it too (`is_driven`).
-		const swaying = clip({ mask: mask(), behaviors: [{ kind: 'sway', amount: 0.2, speed: 1 }] as Clip['behaviors'] });
-		expect(maskRefusal(swaying, [1440, 1080], W169, g)).toBe(MASK_REFUSED_ANIMATED);
-		// Unanimated, the export pads it as the still does: drawn.
-		expect(maskRefusal(clip({ mask: mask() }), [1440, 1080], W169, g)).toBeNull();
-		// A picture that fills the frame is not padded by either: drawn, animated or not.
-		const full = geometryOf([1920, 1080], [1, 1], W169, tf())!;
-		expect(full.matte).toBe(false);
-		expect(maskRefusal(keyed, [1920, 1080], W169, full)).toBeNull();
+describe('a mask on a clip whose transform is animated is cut on its fitted picture, never the padded frame', () => {
+	// The engine pads a letterboxed clip to the whole frame only when its transform is the identity and not animated
+	// (`geom_identity = t.is_identity() && !anim`); the scrubbed still follows it (`Keyed::SAMPLED`), and so does the page's
+	// geometry now (`stillPlacementOf`). Its kerf-core numbers are replayed over the planner's corpus in
+	// `sampled-placement.test.ts`; these are the named cases, with the numbers the engine measured.
+	const asset = (w: number, h: number, pix_fmt = 'yuv420p'): Asset => ({
+		id: 'a',
+		path: '/a.mp4',
+		name: 'a.mp4',
+		duration: 60,
+		imported_at: '',
+		streams: [{ index: 0, kind: 'video', codec: 'h264', width: w, height: h, pix_fmt }]
 	});
+	const layerOf = (c: Clip, src: [number, number], canvas: Canvas, time: number): Layer => {
+		const timeline: Timeline = { tracks: [{ id: 'v1', kind: 'video', name: 'V1', clips: [c] }], format: canvas };
+		return layersAt(timeline, [asset(src[0], src[1])], canvas, time)[0];
+	};
+	const frameOf = (l: Layer, canvas: Canvas) => maskFrame(maskGeometry(l, canvas)!);
+	const key = (prop: Property, ...values: number[]) => ({ prop, keys: values.map((value, i) => ({ time: (i * 4) / Math.max(values.length - 1, 1), value })) });
+	/** The row of pixels between a mask's left and right edges on the canvas, as the engine measures it (its `geq` reads pixel indices). */
+	const across = (frame: Box, m: Mask) => {
+		const b = maskBox(frame, m);
+		return [b.cx - b.w / 2, b.cx + b.w / 2];
+	};
+
+	test('720x540 in 640x360, opacity keyed, at the identity: the mask is cut at 200..440 of the row, where the export cuts it', () => {
+		// `still_pad_rendered.rs`, measured on 9.0.2: the default hard mask cut the export's middle row at 200..441 and the
+		// still's, padded, at 160..481 (1920 wide: 600..1323 against 480..1443); the still follows the export now.
+		const c640: Canvas = { width: 640, height: 360, fit: 'contain' };
+		const keyed = clip({ mask: mask(), channels: [key('opacity', 1, 1)] });
+		const l = layerOf(keyed, [720, 540], c640, 3);
+		expect(l.pose).toEqual(tf());
+		expect(maskGeometry(l, c640)!.matte).toBe(false);
+		expect(frameOf(l, c640)).toEqual({ cx: 320, cy: 180, w: 480, h: 360, angle: 0 });
+		expect(across(frameOf(l, c640), mask())).toEqual([200, 440]);
+		expect(maskRefusal(keyed, [720, 540], c640)).toBeNull();
+		// 1920 wide (a 1440x1080 picture of the same shape).
+		const l2 = layerOf(keyed, [1440, 1080], W169, 3);
+		expect(frameOf(l2, W169)).toEqual({ cx: 960, cy: 540, w: 1440, h: 1080, angle: 0 });
+		expect(across(frameOf(l2, W169), mask())).toEqual([600, 1320]);
+		// The same clip unanimated is the padded layer: the whole frame.
+		const plain = layerOf(clip({ mask: mask() }), [720, 540], c640, 3);
+		expect(maskGeometry(plain, c640)!.matte).toBe(true);
+		expect(across(frameOf(plain, c640), mask())).toEqual([160, 480]);
+		expect(across(frameOf(layerOf(clip({ mask: mask() }), [1440, 1080], W169, 3), W169), mask())).toEqual([480, 1440]);
+	});
+
+	test('whatever animates it: a number keyed (or a behaviour) is the fitted picture, at the moment it rests', () => {
+		const rest: [string, Partial<Clip>][] = [
+			['opacity', { channels: [key('opacity', 1, 0.5)] }],
+			['position', { channels: [key('pos_x', 0, 0.2)] }],
+			['a zoom that pushes in', { channels: [key('scale', 1, 1.5)] }],
+			['a rotation', { channels: [key('rotation', 0, 45)] }],
+			['the stretch', { channels: [key('scale_x', 1, 1.5)] }],
+			['the legacy bundle', { keyframes: [{ time: 0, scale: 1, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1 }, { time: 4, scale: 1.5, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1 }] }],
+			['a sway', { behaviors: [{ kind: 'sway', amount: 6, speed: 0.5, phase: 0 }] as Clip['behaviors'] }]
+		];
+		for (const [what, extra] of rest) {
+			const c = clip({ mask: mask(), ...extra });
+			expect(transformAnimated(c)).toBe(true);
+			for (const src of [[1440, 1080], [720, 540], [1080, 1920]] as [number, number][]) {
+				const l = layerOf(c, src, W169, 0);
+				const g = maskGeometry(l, W169)!;
+				expect([what, src, g.matte]).toEqual([what, src, false]);
+				expect([what, src, maskRefusal(c, src, W169)]).toEqual([what, src, null]);
+				// The picture as the fit draws it, centred, and not the frame.
+				const [w, h] = g.picture;
+				expect([w, h]).not.toEqual([1920, 1080]);
+				expect(frameOf(l, W169)).toMatchObject({ w: g.stretch ? g.stretch.size[0] : w, h: g.stretch ? g.stretch.size[1] : h });
+			}
+		}
+	});
+
+	test('the frame follows the sampled pose; only a pose that samples to the identity is where the padded layer would be', () => {
+		// Each case: a clip, the moments to ask at. The geometry is the same clip unkeyed at that pose (same order, same
+		// stretch) everywhere but at the identity, where the unkeyed one is the matte and this is the bare picture.
+		const cases: [string, Partial<Clip>, [number, number], Canvas][] = [
+			['keyed zoom', { channels: [key('scale', 0.5, 1, 1.5, 2)] }, [1440, 1080], W169],
+			['keyed position', { channels: [key('pos_x', -0.2, 0, 0.3), key('pos_y', 0, 0.1, 0)] }, [720, 540], { width: 640, height: 360, fit: 'contain' }],
+			['rotation', { channels: [key('rotation', 0, 30, 90)] }, [1440, 1080], W169],
+			['crop and a keyed zoom', { transform: tf({ crop_left: 0.1, crop_right: 0.05, crop_top: 0.02 }), channels: [key('scale', 1, 1.2)] }, [1440, 1080], W169],
+			['a stretch held, the position keyed', { transform: tf({ scale_x: 1.4, scale_y: 0.9 }), channels: [key('pos_x', 0, 0.1)] }, [1440, 1080], W169],
+			['a stretch that moves', { channels: [key('scale_x', 1, 1.5, 0.7)] }, [1440, 1080], W169],
+			['odd sizes', { channels: [key('pos_x', 0, 0.1), key('opacity', 1, 0.5)] }, [203, 360], { width: 640, height: 360, fit: 'contain' }],
+			['odd sizes, tall frame', { channels: [key('scale', 1, 0.7)] }, [641, 361], { width: 360, height: 640, fit: 'contain' }],
+			['a blurred fill', { channels: [key('pos_x', 0, 0.2)] }, [1440, 1080], { ...W169, fit: 'blur' }],
+			['a Fill & crop frame', { channels: [key('pos_y', 0, 0.2)] }, [1440, 1080], { ...W169, fit: 'cover' }],
+			['a preview size', { channels: [key('scale', 1, 1.3)] }, [1440, 1080], { width: 960, height: 540, fit: 'contain' }],
+			['a preview size, odd', { channels: [key('rotation', 0, 15)] }, [1999, 1001], { width: 480, height: 270, fit: 'contain' }]
+		];
+		let rested = 0;
+		for (const [what, extra, src, canvas] of cases) {
+			const c = clip({ mask: mask(), ...extra });
+			for (const time of [0, 0.7, 1, 2, 3.3, 4]) {
+				const l = layerOf(c, src, canvas, time === 4 ? 3.999 : time);
+				const g = maskGeometry(l, canvas)!;
+				const unkeyed = geometryOf(l.src, l.grid, canvas, l.pose, { ...stillPlacementOf(c, l.src, canvas), keyframed: null })!;
+				const at = `${what} at ${time}`;
+				expect([at, g.matte]).toEqual([at, false]);
+				const bare = { ...g, opacity: 0, translucent: false };
+				const same = { ...unkeyed, opacity: 0, translucent: false };
+				if (isIdentity(l.pose) && unkeyed.matte) {
+					rested++;
+					// The padded layer is the whole frame, the bare picture is what the fit made of the picture.
+					expect([at, maskFrame(unkeyed)]).toEqual([at, { cx: canvas.width / 2, cy: canvas.height / 2, w: canvas.width, h: canvas.height, angle: 0 }]);
+					expect(g.picture).toEqual(unkeyed.picture);
+					expect(frameOf(l, canvas).w).toBeLessThan(canvas.width + 1);
+				} else expect([at, bare]).toEqual([at, same]);
+				// And the handles' box is that picture where the transform handles place it the same way.
+				if (!transformAnimated(c) || fitOrder(c, canvas.fit, coverOverflows(src, [canvas.width, canvas.height], c.transform)) === 'fitted') {
+					expect([at, l.box]).toEqual([at, pictureBox(g)]);
+				}
+			}
+		}
+		expect(rested).toBeGreaterThan(0);
+	});
+
+	test('odd sizes: the bare picture keeps its odd side, which `pad` drops from the padded layer', () => {
+		const c640: Canvas = { width: 640, height: 360, fit: 'contain' };
+		const keyed = clip({ mask: mask(), channels: [key('opacity', 1, 1)] });
+		// 203x360 in 640x360: the picture is 203 wide, centred at an even offset (218): its centre is at 319.5.
+		expect(frameOf(layerOf(keyed, [203, 360], c640, 1), c640)).toEqual({ cx: 319.5, cy: 180, w: 203, h: 360, angle: 0 });
+		// The same picture unanimated is padded: its mask is of the whole frame, and its drawn box is 202 wide.
+		const plain = layerOf(clip({ mask: mask() }), [203, 360], c640, 1);
+		expect(plain.box).toEqual({ cx: 319, cy: 180, w: 202, h: 360, angle: 0 });
+		expect(frameOf(plain, c640)).toEqual({ cx: 320, cy: 180, w: 640, h: 360, angle: 0 });
+	});
+
+	test('what a gesture writes on such a clip with a mask keyed too: one edit, a key at the playhead and the rest static', () => {
+		const keyed = clip({
+			mask: mask(),
+			channels: [key('opacity', 1, 1), { prop: 'mask_x', keys: [{ time: 0, value: 0.4 }, { time: 4, value: 0.6 }] }]
+		});
+		const l = layerOf(keyed, [1440, 1080], W169, 2);
+		const here = maskAt(l.clip, l.local)!;
+		expect(here.x).toBeCloseTo(0.5, 12);
+		const f = frameOf(l, W169);
+		expect(f).toEqual({ cx: 960, cy: 540, w: 1440, h: 1080, angle: 0 });
+		// The puck is at the frame's middle; the pointer takes it 144 px right and 108 px down on the canvas.
+		const from = toFraction(f, 960, 540);
+		const to = toFraction(f, 960 + 144, 540 + 108);
+		const drafts: (Partial<Mask> | null)[] = [];
+		const gesture = new MaskGesture(l.clip, here, l.local, (d) => drafts.push(d));
+		gesture.update(moveMask(here, to[0] - from[0], to[1] - from[1], off).patch);
+		// The keyed number is not drafted (its keys, not the static mask, are drawn).
+		expect(drafts).toEqual([null]);
+		const w = gesture.release();
+		expect(w?.tracks).toEqual([{ prop: 'mask_x', keys: [{ time: 0, value: 0.4 }, { time: 2, value: 0.6 }, { time: 4, value: 0.6 }] }]);
+		expect(w?.mask).toEqual({ ...mask(), y: 0.6 });
+		expect(w?.statics).toEqual({ y: 0.6 });
+		expect(gesture.release()).toBeNull();
+	});
+
+	// The page's own wiring of a mask gesture (`MaskHandles.svelte`'s `begin`): `beginDrag` over a `MaskGesture`.
+	class Target extends EventTarget {
+		listeners = 0;
+		addEventListener(type: string, cb: EventListenerOrEventListenerObject | null, opts?: boolean | AddEventListenerOptions) {
+			this.listeners++;
+			super.addEventListener(type, cb, opts);
+		}
+		removeEventListener(type: string, cb: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) {
+			this.listeners--;
+			super.removeEventListener(type, cb, opts);
+		}
+		setPointerCapture() {}
+		releasePointerCapture() {}
+	}
+	function rig() {
+		const keyed = clip({
+			mask: mask(),
+			channels: [key('opacity', 1, 1), { prop: 'mask_x', keys: [{ time: 0, value: 0.4 }, { time: 4, value: 0.6 }] }]
+		});
+		const l = layerOf(keyed, [1440, 1080], W169, 2);
+		const here = maskAt(l.clip, l.local)!;
+		const f = frameOf(l, W169);
+		const el = new Target();
+		const win = new Target();
+		const writes: (ReturnType<MaskGesture['release']>)[] = [];
+		const drafts: (Partial<Mask> | null)[] = [];
+		const gesture = new MaskGesture(l.clip, here, l.local, (d) => drafts.push(d));
+		const from = toFraction(f, 960, 540);
+		const down = new Event('pointerdown') as unknown as PointerEvent;
+		Object.assign(down, { pointerId: 3, button: 0 });
+		Object.defineProperty(down, 'currentTarget', { value: el });
+		beginDrag(
+			down,
+			{
+				move(ev) {
+					const p = toFraction(f, ev.clientX, ev.clientY);
+					gesture.update(moveMask(here, p[0] - from[0], p[1] - from[1], off).patch);
+				},
+				commit: () => writes.push(gesture.release()),
+				abandon: () => gesture.abandon()
+			},
+			{ window: win } as unknown as DragEnv
+		);
+		const fire = (target: Target, type: string, fields: Record<string, unknown> = {}) =>
+			target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId: 3, buttons: 1, ...fields }));
+		return { el, win, writes, drafts, gesture, fire };
+	}
+
+	test('released: one write, once, however the pointer comes up after', () => {
+		const r = rig();
+		r.fire(r.el, 'pointermove', { clientX: 1000, clientY: 560 });
+		r.fire(r.el, 'pointermove', { clientX: 1104, clientY: 648 });
+		r.fire(r.el, 'pointerup', { clientX: 1104, clientY: 648 });
+		r.fire(r.el, 'lostpointercapture');
+		r.fire(r.el, 'pointerup', { clientX: 5, clientY: 5 });
+		expect(r.writes).toHaveLength(1);
+		expect(r.writes[0]?.tracks).toHaveLength(1);
+		expect(r.writes[0]?.mask).not.toBeNull();
+		expect([r.el.listeners, r.win.listeners]).toEqual([0, 0]);
+	});
+
+	test('Escape, a cancelled pointer, a lost capture and a blur give the gesture up: nothing is written, the draft is cleared', () => {
+		const ways: [string, (r: ReturnType<typeof rig>) => void][] = [
+			['Escape', (r) => r.win.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }))],
+			['pointercancel', (r) => r.fire(r.el, 'pointercancel')],
+			['a lost capture', (r) => r.fire(r.el, 'lostpointercapture')],
+			['a blur', (r) => r.win.dispatchEvent(new Event('blur'))]
+		];
+		for (const [what, way] of ways) {
+			const r = rig();
+			r.fire(r.el, 'pointermove', { clientX: 1100, clientY: 600 });
+			way(r);
+			expect([what, r.writes.length, r.gesture.ended, r.drafts.at(-1)]).toEqual([what, 0, true, null]);
+			expect([what, r.el.listeners, r.win.listeners]).toEqual([what, 0, 0]);
+			// The release that comes after it writes nothing.
+			r.fire(r.el, 'pointerup', { clientX: 1100, clientY: 600 });
+			expect([what, r.writes.length, r.gesture.release()]).toEqual([what, 0, null]);
+		}
+	});
+});
+
+describe('where the handles are still refused', () => {
+	const cover: Canvas = { width: 1920, height: 1080, fit: 'cover' };
 
 	test('the engine pads only an unanimated identity layer before the mask (the reason above)', () => {
 		const chain = readFileSync(join(import.meta.dir, '../../../crates/kerf-core/src/engine/cli/video_chain.rs'), 'utf8');
@@ -322,7 +542,7 @@ describe('where the handles are refused', () => {
 			streams: [{ index: 0, kind: 'video', codec: 'h264', width: 1920, height: 1080, pix_fmt: 'yuv420p' }]
 		};
 		const at = (c: Clip, canvas = W169) => layersAt({ tracks: [{ id: 'v1', kind: 'video', name: 'V1', clips: [c] }] }, [asset], canvas, 1)[0];
-		for (const canvas of [W169, cover]) expect(maskRefusal(held, [1920, 1080], canvas, at(held, canvas).geometry)).toBeNull();
+		for (const canvas of [W169, cover]) expect(maskRefusal(held, [1920, 1080], canvas)).toBeNull();
 		// Held: the `scale` with the stretch comes before the `geq`, so the frame is the stretched picture (1440x432), turned.
 		const h = at(held);
 		expect(maskFrame(h.geometry)).toEqual(h.box);
@@ -331,7 +551,7 @@ describe('where the handles are refused', () => {
 		const keyed = (values: number[]) =>
 			at(clip({ mask: mask(), channels: [{ prop: 'scale_y', keys: values.map((value, i) => ({ time: i * 2, value })) }] }), W169);
 		const m = keyed([0.5, 1.5]);
-		expect(maskRefusal(m.clip, [1920, 1080], W169, m.geometry)).toBeNull();
+		expect(maskRefusal(m.clip, [1920, 1080], W169)).toBeNull();
 		expect(maskFrame(m.geometry)).toEqual(m.box);
 		expect([m.box.w, m.box.h]).toEqual([1920, 1080]);
 		// An odd picture: `pad` covers its last row and column after the mask, which the frame keeps: one pixel of the
@@ -352,9 +572,9 @@ describe('where the handles are refused', () => {
 		near(f.cy + f.h / 2, o.box.cy + o.box.h / 2 + fy);
 		near(f.h, 961 * fy);
 		expect(fx).toBe(1);
-		// Keys at 1 throughout draw no stretch: drawn, as an animated transform (refused only where letterboxed).
-		expect(maskRefusal(keyed([1, 1]).clip, [1920, 1080], W169, geometryOf([1920, 1080], [1, 1], W169, tf())!)).toBeNull();
-		expect(maskRefusal(keyed([1, 1]).clip, [1440, 1080], W169, geometryOf([1440, 1080], [1, 1], W169, tf())!)).toBe(MASK_REFUSED_ANIMATED);
+		// Keys at 1 throughout draw no stretch: drawn, as an animated transform, letterboxed or not.
+		expect(maskRefusal(keyed([1, 1]).clip, [1920, 1080], W169)).toBeNull();
+		expect(maskRefusal(keyed([1, 1]).clip, [1440, 1080], W169)).toBeNull();
 	});
 
 	test('the engine cuts the mask after a stretch that holds still and before one that moves', () => {
