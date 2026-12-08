@@ -324,9 +324,16 @@ thumbnails.
   export) and bounds an `Uncropped` picture with the export's window on its own canvas (every length, the blur's margin too,
   times canvas / frame): a mask or vignette is laid over that window, and unbounded a same-shape cover zoomed to 2 had its mask
   over the whole frame. At a preview's size a mask edge is within 1 px at half the width, 2.0 px at a third, with or without a
-  blur. Known left: the still's blur is unscaled while the margin is, so a blurred clip shows a band at the canvas edge (up to
-  ~51 px at a third for sigma 10, 12 levels); an unscaled `8 * s + 3 sigma` margin moved the mask 3.5 to 11.4 px and was reverted;
-  the follow-up is a wide crop for the blur then a second, proportional `bound_crop` after the last blur (`The follow-up`).
+  blur. With a blur the window is cut twice (`still_window`: the margin the export has
+  at this resolution, the blur, then the proportional `bound_crop` right after the last blur, before `format` / key / mask; one crop where
+  nothing blurs, at the delivery's size, or a vignette comes before the blur): the still's blur is unscaled while the margin is, so one
+  window left a band at the canvas edge (up to ~51 px at a third, sigma 10, 11-29 levels); an unscaled `8 * s + 3 sigma` single margin moved
+  the mask 3.5 to 11.4 px and was reverted. Now 0 levels on 9.0.2 at every size and mask, mask edges <= 1.9 px as before; 4.4.2 holds a 2-level
+  floor (the still negotiates `yuva420p`, the export `yuv420p`). The two crops compose exactly on an even picture; on an odd one (787 wide
+  at a third of zoom 1.23) the 4:2:0 `crop` rounds down to even and the window is the one crop's or 4 px wider, never narrower (invisible to the
+  picture, half a step on a mask): 0 levels on 9.0.2 against the one crop's 4-15, 2 on 4.4.2 against 5-15; the kept pixels of a mask are not
+  held on odd sizes (the export puts them a pixel off the unmasked picture itself). `still_blur_bound_rendered`, golden `still-blur-window-twice`
+  (`With a blur the still cuts the window twice`, `Odd sizes`).
   Golden `zoom-folded`,
   `cover-uncropped` and `still-` / `preview-` forms (`A zoom is part of the fit`, `Folding the moving zoom`, `and bounds an`).
 - The still pads a clip as the export does: by whether the clip is animated (`Clip::is_animated`, the export's
@@ -341,8 +348,8 @@ thumbnails.
   the export's frame-time value on rare off-grid frames; `convert_refusal` refuses mixed matrices at `keyed_alpha` 255, wider than
   needed (follow-ups: `What it costs`, `One alpha level off the grid`, `GPU coverage`). Known left:
   a turning clip sampled at 0 degrees (the export's `hypot` box leaves a 2-column fringe, 173 levels worst), and the stream's
-  window margin unscaled at its preview size (a mask edge a few px off the paused still); older, unchanged: a Ken Burns still
-  21-50 levels off the export, a static opacity on a clip whose position moves 9-12 (`Known differences left`).
+  window margin unscaled at its preview size (a mask edge a few px off the paused still); older, unchanged: a static opacity on a clip
+  whose position moves 9-12 levels off (`Known differences left`).
 - The frame shape is a project property: `Timeline.format: Option<Delivery>` (`{width, height, fit, fps?}`);
   `export_format` applies it between the footage default and an explicit `opts.resolution` (the dialog's size wins);
   unset, graphs are byte-identical (`The shape itself is a property of the project`).
@@ -741,12 +748,14 @@ thumbnails.
 - Moving still (`cli/still_motion.rs`, `StillMotion`, pure): a still image whose zoom / position / animated crop moves
   (`Clip::picture_moves`) is scaled once ahead of the `loop` to the smallest size covering the greatest magnification
   (`HEADROOM` 2%), cut once, then one `perspective` per frame + `crop=W:H:0:0`; the scrubbed still uses
-  `StillMotion::at`; the input gets `-framerate` alone; a part reads it from its start (`restartable`); the GPU draws it
+  `StillMotion::at` out of the same copy: scaled for the greatest magnification of EVERY frame (`still_moves_for` samples, at its
+  canvas; made for its moment alone it was another resample, 42-116 levels off), so GPU plan `StillLayer::samples` is the same (the playback stream and a range export build their copy over the slice they render, so a zoom-out's copy there can differ from the paused still's: pre-existing); the input gets `-framerate` alone; a part reads it from its start (`restartable`); the GPU draws it
   from FFmpeg's copy (`gpu.md` "Moving stills"; `kerf_core::still_motion`, `cli::StillRoutes`). Eligibility
   (`still_motion_for`, every frame): an image, no rotation / mask / reframe / HDR / blur / sharpen / vignette, known size,
   crop never wider than the picture, the picture covering the whole frame at every frame under the clip's fit order;
-  else the general chain. Golden `ken-burns`, `still-ken-burns`, `preview-ken-burns`, `ken-burns-scaled-once`
-  (`**A moving still**`, `**Eligibility**`).
+  else the general chain. Golden `ken-burns`, `still-ken-burns`, `preview-ken-burns`, `ken-burns-scaled-once`, and
+  `still-ken-burns-clip-copy` (51 still cases moved by the all-frames copy). Held by `still_ken_burns_rendered` (`#[ignore]`d).
+  (`**A moving still**`, `**Eligibility**`, `out of the export's copy`).
 - Keyed volume = `asetnsamples=n=128:p=0,volume='..':eval=frame` after `atempo` (so `t` is the clip's playing time).
   `volume` holds one gain per frame and decoders hand over 1024 samples (a fade would step audibly); `p=0` is required
   (default pads the last frame with silence). Tests keep hold steps off the 128-sample frame grid (float rounding of

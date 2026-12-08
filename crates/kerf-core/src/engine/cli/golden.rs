@@ -164,6 +164,10 @@
 //! blurred clip's mask at a preview's size.)
 //! A keyed opacity drawn in the still with the export's `geq` (its value sampled; a `geq` at 1 too) re-blessed `still.txt` alone:
 //! 3000 cases moved, exactly the structural `still-opacity-keyed`; no export, preview or parts digest moved.
+//! The scrubbed moving still drawn from the export's copy (made for the clip's greatest zoom over every frame) re-blessed `still.txt`
+//! alone: 51 cases, exactly the structural `still-ken-burns-clip-copy`; no export, preview or parts digest moved.
+//! A blurred uncropped cover cut twice in the still (wide for the blur, the proportional window right after it) re-blessed `still.txt`
+//! alone: 42 cases, exactly the structural `still-blur-window-twice`; no export, preview or parts digest moved.
 //!
 //! **The export in parts has a file of its own** (`golden/parts.txt`, [`the_parts_argv_builders_produce_the_golden_digests`]):
 //! every case is planned with `segments::plan_export` under [`PARTS_LIMITS`] and the argv of every part and of the last pass is
@@ -2148,7 +2152,7 @@ fn lively<'a, I: Iterator<Item = &'a Clip>>(clips: &dyn Fn() -> I, kind: Behavio
 }
 
 /// The families that come from the case's structure rather than from argv text.
-const STRUCTURAL: [&str; 68] = [
+const STRUCTURAL: [&str; 70] = [
     "speed-ramp-hold",
     "speed-ramp-reversed",
     "speed-ramp-tail",
@@ -2197,6 +2201,8 @@ const STRUCTURAL: [&str; 68] = [
     "cover-uncropped",
     "preview-cover-uncropped",
     "still-cover-uncropped",
+    "still-blur-window-twice",
+    "still-ken-burns-clip-copy",
     "still-keyed-identity",
     "still-opacity-keyed",
     "behavior-sway",
@@ -2375,6 +2381,18 @@ fn any_chain_filter(graph: &str, hit: impl Fn(&[&str], usize) -> bool) -> bool {
     })
 }
 
+/// A blurred `Cover` window cut twice, as the scrubbed still cuts it at a size of its own: the centred `crop=w='iw-4*floor(`
+/// ahead of the last `gblur`, and the same kind of crop right behind it.
+fn blur_window_twice(graph: &str) -> bool {
+    any_chain_filter(graph, |f, i| {
+        f[i].starts_with("crop=w='iw-4*floor(")
+            && f[i + 1..]
+                .iter()
+                .rposition(|g| g.starts_with("gblur="))
+                .is_some_and(|j| f.get(i + j + 2).is_some_and(|next| next.starts_with("crop=w='iw-4*floor(")))
+    })
+}
+
 /// A held stretch after a zoom in folded into the fit (`zoom_folded`'s `scale`, then an uneven one).
 fn stretch_folded(graph: &str) -> bool {
     any_chain_filter(graph, |f, i| {
@@ -2523,6 +2541,28 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
             .iter()
             .any(|l| l.active.clip.property_keys(Property::Opacity).iter().any(|k| k.value < 1.0))
     });
+    // A moving still the scrubbed still draws from the copy the export makes (made for the clip's greatest zoom over every frame, at
+    // the still's canvas), a copy other than the one its own moment's zoom would have made (it made that one alone before).
+    let still_ken_burns_clip_copy = {
+        let (fmt, _, ow, oh) = still_canvas(&rendered, assets, &c.opts, c.still_width, c.region);
+        let fx = transition_fx(&rendered, assets);
+        let all: Vec<&Clip> = rendered.tracks.iter().flat_map(|t| t.clips.iter()).collect();
+        c.stills.iter().any(|(t, _)| {
+            layers(*t).iter().any(|l| {
+                let k = l.active.clip;
+                all.iter()
+                    .position(|x| std::ptr::eq(*x, k))
+                    .and_then(|i| still_moves_for(k, assets, &fmt, &fx[i]))
+                    .is_some_and(|(stat, samples)| {
+                        let copy =
+                            |s: &[crate::still_motion::StillSample]| StillMotion::build(&stat, (ow, oh), s).map(|m| m.once(""));
+                        StillMotion::build(&stat, (fmt.width, fmt.height), &samples).is_some()
+                            && copy(&samples).is_some()
+                            && copy(&samples) != copy(&[crate::still_motion::StillSample::at(k, l.active.local_time)])
+                    })
+            })
+        })
+    };
     let moving: Vec<usize> = clips()
         .filter_map(|k| k.reframe.as_ref().filter(|r| r.keyframes.len() > 1))
         .map(channels)
@@ -2626,6 +2666,8 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         (cover_uncropped(&flat[0]), "cover-uncropped"),
         (cover_uncropped(&flat[2]), "preview-cover-uncropped"),
         (cover_uncropped(&flat[1]), "still-cover-uncropped"),
+        (blur_window_twice(&flat[1]), "still-blur-window-twice"),
+        (still_ken_burns_clip_copy, "still-ken-burns-clip-copy"),
         (still_keyed_identity, "still-keyed-identity"),
         (still_opacity_keyed, "still-opacity-keyed"),
         // Live behaviours: the kind, written onto the number it moves (the text it leaves in the export), on

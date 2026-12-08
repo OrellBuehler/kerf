@@ -311,6 +311,18 @@ mod still_rendered;
 #[cfg(test)]
 mod still_pad_rendered;
 
+/// What the render tests that hold the still to the export's frame share.
+#[cfg(test)]
+mod still_compare;
+
+/// The still of a still image on a Ken Burns move, held to the export's frame (`#[ignore]`d).
+#[cfg(test)]
+mod still_ken_burns_rendered;
+
+/// The still of a blurred, zoomed `Cover` clip at preview sizes, held to the export (`#[ignore]`d).
+#[cfg(test)]
+mod still_blur_bound_rendered;
+
 /// The sound of detached / linked clips: that `extract_audio` used to double, that a
 /// detached clip's *own* chain is the chain it had, and that its **level** survives
 /// the move between a picture track's fader and an audio track's (graph level, and

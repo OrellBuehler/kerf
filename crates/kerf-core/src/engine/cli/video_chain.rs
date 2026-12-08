@@ -218,6 +218,19 @@ fn still_pictures(end: f64, fps: f64) -> u64 {
 /// still image judged at the delivery frame on every frame it is drawn on (its length and the tail
 /// a transition keeps under the next clip), the curves' own points included.
 pub(super) fn still_motion_for(clip: &Clip, assets: &[Asset], fmt: &ExportFormat, fx: &ClipFx) -> Option<StillMotion> {
+    let (stat, samples) = still_moves_for(clip, assets, fmt, fx)?;
+    StillMotion::build(&stat, (fmt.width, fmt.height), &samples)
+}
+
+/// What [`still_motion_for`] judges a moving still image by: the static part of its move and the clip's numbers at every frame
+/// it is drawn on. The export's scaled copy is made for the greatest magnification of **all** of them, so the scrubbed still
+/// builds its plan over the very same samples (at its own canvas) or draws the picture from another resample than the file's.
+pub(super) fn still_moves_for(
+    clip: &Clip,
+    assets: &[Asset],
+    fmt: &ExportFormat,
+    fx: &ClipFx,
+) -> Option<(crate::still_motion::StillStatic, Vec<crate::still_motion::StillSample>)> {
     let asset = assets.iter().find(|a| a.id == clip.asset_id);
     if !asset.is_some_and(Asset::is_image) || clip.is_generated() || fx.hdr.is_some() || !clip.picture_moves() {
         return None;
@@ -257,7 +270,12 @@ pub(super) fn still_motion_for(clip: &Clip, assets: &[Asset], fmt: &ExportFormat
         );
     }
     let frame = (fmt.width, fmt.height);
-    StillMotion::new(clip, still_motion::displayed(asset), frame, frame, fmt.fit, &times)
+    let stat = crate::still_motion::StillStatic::of_clip(clip, still_motion::displayed(asset), frame, fmt.fit)?;
+    let samples = times
+        .iter()
+        .map(|&local| crate::still_motion::StillSample::at(clip, local))
+        .collect();
+    Some((stat, samples))
 }
 
 /// The delivery frame a plan judges the clips' moving stills by: [`still_motion_for`] over the cut's own export
@@ -275,23 +293,27 @@ impl StillRoutes {
     }
 
     /// The route of `clip` if the export takes its moving still through [`StillMotion`] (the scaled copy and one
-    /// `perspective`): the static part, the plan over every frame it is drawn on, and the delivery's scaler flags.
-    pub(crate) fn of(
-        &self,
-        clip: &Clip,
-        assets: &[Asset],
-        fx: &ClipFx,
-    ) -> Option<(crate::still_motion::StillStatic, StillMotion, String)> {
-        let motion = still_motion_for(clip, assets, &self.fmt, fx)?;
-        let asset = assets.iter().find(|a| a.id == clip.asset_id);
-        let stat = crate::still_motion::StillStatic::of_clip(
-            clip,
-            still_motion::displayed(asset),
-            (self.fmt.width, self.fmt.height),
-            self.fmt.fit,
-        )?;
-        Some((stat, motion, self.fmt.scale_flags()))
+    /// `perspective`): the static part, the plan over every frame it is drawn on, the delivery's scaler flags and the
+    /// clip's numbers at every one of those frames (a still's scaled copy is made for them, at its own size).
+    pub(crate) fn of(&self, clip: &Clip, assets: &[Asset], fx: &ClipFx) -> Option<StillRoute> {
+        let (stat, samples) = still_moves_for(clip, assets, &self.fmt, fx)?;
+        let motion = StillMotion::build(&stat, (self.fmt.width, self.fmt.height), &samples)?;
+        Some(StillRoute {
+            stat,
+            motion,
+            flags: self.fmt.scale_flags(),
+            samples: samples.into(),
+        })
     }
+}
+
+/// What [`StillRoutes::of`] knows of a clip the export takes through the moving still's route.
+pub(crate) struct StillRoute {
+    pub(crate) stat: crate::still_motion::StillStatic,
+    /// The plan over every frame the clip is drawn on, at the delivery's frame.
+    pub(crate) motion: StillMotion,
+    pub(crate) flags: String,
+    pub(crate) samples: std::sync::Arc<[crate::still_motion::StillSample]>,
 }
 
 /// The video filter chain for one clip (everything between its `[i:v]` input

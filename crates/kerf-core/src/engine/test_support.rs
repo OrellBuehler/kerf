@@ -250,3 +250,14 @@ pub(crate) fn img_asset(id: Uuid) -> Asset {
 pub(crate) fn single(clips: Vec<Clip>) -> Timeline {
     timeline_of(vec![video_track(clips)])
 }
+
+/// The copy a moving still's graph makes of its picture: the `scale` and the `crop` of the window any frame reads, as one text
+/// (`scale=Q:flags=lanczos,crop=w:h:x:y`), out of an export's or a still's graph.
+pub(crate) fn moving_copy_in(graph: &str) -> String {
+    let flags = ":flags=lanczos,crop=";
+    let at = graph.find(flags).expect("a moving still's copy");
+    let start = graph[..at].rfind("scale=").expect("its scale");
+    let rest = &graph[at + flags.len()..];
+    let end = at + flags.len() + rest.find([',', ';', '[']).unwrap_or(rest.len());
+    graph[start..end].to_string()
+}

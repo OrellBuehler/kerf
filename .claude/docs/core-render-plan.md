@@ -499,7 +499,7 @@
   (`PlanLayer::still: Some(StillLayer)`, `RenderPlan::takes_still_route`; `kerf_core::still_motion`): the export's scaled copy of the
   still (`once`: `scale` to `q`, `crop` to the window any frame reads) and one `perspective` per frame, whose four corners the plan evaluates
   (`StillMotion::corners`, the expression's operation order, from `StillLayer::pose` = `property_at`). An export frame carries the clip's own
-  plan (`clip_wide`, `export`); a still plan's depends on the render size and is **worked out by `RenderPlan::for_render(size)`**: every
+  plan (`clip_wide`, `export`); a still plan's depends on the render size and is **worked out by `RenderPlan::for_render(size)`** over every frame the clip is drawn on (`StillLayer::samples`, the export's own samples: the copy is the clip's greatest magnification at that size, as the scrubbed still's is, not the moment's): every
   compositor entry point that decodes (`render_plan`, `render_plan_with`, `render_plan_texture_with`, `render_draft_texture_with`) does it
   (`for_size`: for a moving still's copy *and* for a fit picture that is missing or was made for another size), and a caller that decodes and
   composites by hand must too: `composite_*` from a plan that is not worked out is `Unsupported` ("not worked out for this render"), never a

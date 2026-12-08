@@ -1000,7 +1000,7 @@ before the zoom acts at the **fit size** and the zoom magnifies it (a blur grows
   once however many ask (the feeder, the primer, `prepare`, the frame) and nothing else is pushed out for it. An export frame's copy is the clip's own and is
   made ahead: `CursorFeed::open` makes it on the feeder's thread (a host that has the plan asks `CursorFeed::open_planned`, which makes it only for a plan the compositor draws, as `prepare` does, and answers `Opened::Skipped` for one it refuses) (a moving still has **no cursor**: the pick of a still image is decided without the
   file's frames, `Pick::select`, so the file is decoded once, for the copy) and `prepare` / `prepare_ahead` make it for the plans they are given. A still
-  plan's copy is made for the instant (the FFmpeg still sizes it by the zoom it shows then, so it is not the clip's), which a drag changes at every position:
+  plan's copy is made for the clip's greatest zoom over every frame at the render size (`StillLayer::samples`; the FFmpeg still's own since it was held to the export, so scrubbing along a clip finds the same copy), which a drag of the clip's keys changes:
   `Hint::Exact` waits for it; every other hint is not made to wait, the copy is started on a thread of its own (one at a time) and the caller is told `Busy`
   (the caller renders that frame through FFmpeg, and the next ask for it finds the copy). The source is bounded (1 to 8192 a side) before any copy path.
   **A photograph the probe saw turned, or a file replaced since** (an EXIF orientation: the stored size, a turned decode; a picture of another size): the fit of

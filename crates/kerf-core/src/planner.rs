@@ -182,6 +182,8 @@ struct PlannedStill {
     stat: StillStatic,
     export: StillMotion,
     flags: String,
+    /// The clip's numbers at every frame it is drawn on: what the scaled copy of a still is made for ([`StillLayer::samples`]).
+    samples: std::sync::Arc<[StillSample]>,
 }
 
 /// The clips of one video track sorted by start, with the running maximum of their
@@ -338,7 +340,12 @@ impl Planner {
                 .get(&clip.asset_id)
                 .filter(|a| a.is_image && !a.proxy)
                 .and_then(|_| routes.of(clip, originals, &fx))
-                .map(|(stat, export, flags)| PlannedStill { stat, export, flags });
+                .map(|route| PlannedStill {
+                    stat: route.stat,
+                    export: route.motion,
+                    flags: route.flags,
+                    samples: route.samples,
+                });
             starts.push(clip.timeline_start);
             // The engine's own conditions for a chain on an alpha plane (`video_clip_chain_stamped`: `transform_alpha`, a mask, a chroma
             // key, a crossfade, a keyed zoom or position's `placement`, a source with an alpha channel): a number keyed at 1 needs none.
@@ -910,9 +917,9 @@ impl Planner {
                     animated: planned.animated,
                     still: planned.still.as_ref().map(|p| crate::render_plan::StillLayer {
                         stat: p.stat.clone(),
-                        sample: StillSample::at(clip, local),
                         pose: StillMotion::pose_at(clip, local),
                         flags: p.flags.clone(),
+                        samples: p.samples.clone(),
                         export: motion.then(|| p.export.clone()),
                         clip_wide: motion,
                     }),
@@ -5195,6 +5202,40 @@ mod tests {
         let p = planner(&graded, std::slice::from_ref(&a), PlanMode::Motion, &opts(30.0));
         let plan = p.at_frame(10).unwrap();
         assert!(named(&plan.reasons(&caps(crate::plan_caps::StillKinds::ALL), (1920, 1080))));
+    }
+
+    #[test]
+    fn a_still_plan_makes_the_scaled_copy_the_export_makes_whatever_moment_it_is_planned_for() {
+        use crate::engine::test_support::moving_copy_in;
+        let a = photo("rgb24");
+        let assets = std::slice::from_ref(&a);
+        // A zoom out: the picture is magnified most at the first moment, so a copy made for the last one alone is another size.
+        let tl = drifting(&a, (1.2, 0.04, 0.03), (1.0, 0.0, 0.0));
+        let p = planner(&tl, assets, PlanMode::Still, &opts(30.0));
+        let copy_at = |frame: u64, size: (u32, u32)| {
+            let plan = p.at_frame(frame).unwrap().for_render(size);
+            let still = plan.layers[0].still.as_ref().expect("a moving still on the route");
+            still.once(&still.geometry(size).expect("worked out for the size"))
+        };
+        for size in [(1920, 1080), (960, 540), (640, 360)] {
+            // The export of that resolution makes this copy once, for the whole clip.
+            let mut at_size = tl.clone();
+            at_size.format = Delivery::new(size.0, size.1, Fit::Cover).with_fps(Some(30.0)).ok();
+            let export_opts = ExportOptions {
+                resolution: Some(size),
+                ..opts(30.0)
+            };
+            let export = crate::export_graph(&at_size, assets, &export_opts).unwrap().unwrap();
+            let want = moving_copy_in(&export);
+            for frame in [0, 1, 29, 58, 59] {
+                assert_eq!(copy_at(frame, size), want, "frame {frame} at {size:?}");
+            }
+        }
+        // ... and the FFmpeg still of the delivery's size, at both ends of the clip, draws from it.
+        for t in [0.0, 1.0, 1.95] {
+            let graph = crate::still_graph(&tl, assets, &opts(30.0), t).unwrap().unwrap();
+            assert_eq!(moving_copy_in(&graph), copy_at(0, (1920, 1080)), "still at {t}");
+        }
     }
 
     /// A compositor with every chain of every kind measured, and the passes a moving still is laid by.
