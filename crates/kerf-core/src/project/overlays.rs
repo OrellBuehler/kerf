@@ -171,6 +171,7 @@ impl Project {
             return Err(Error::InvalidArgument("overlay end must be after start".to_string()));
         }
         let overlay = TextOverlay::new(text, start, end);
+        overlay.check_lines()?;
         self.edit_timeline("Add text overlay", move |timeline| {
             timeline.overlays.push(overlay.clone());
             Ok(overlay)
@@ -203,6 +204,7 @@ impl Project {
         if let Some(c) = bg.as_deref().filter(|c| !c.is_empty()) {
             check_color("box color", c)?;
         }
+        let touches_lines = text.is_some() || bg.is_some();
         self.edit_timeline("Update text overlay", move |timeline| {
             let o = timeline
                 .overlays
@@ -240,6 +242,11 @@ impl Project {
                 o.bold = v;
             }
             o.check_span()?;
+            // Several lines or a box, not both (`TextOverlay::check_lines`): judged when the edit touches
+            // either, so a colour change on a title an older project holds with both is not refused for it.
+            if touches_lines {
+                o.check_lines()?;
+            }
             Ok(o.clone())
         })
     }
