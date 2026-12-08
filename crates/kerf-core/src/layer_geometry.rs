@@ -295,9 +295,11 @@ pub struct Placement {
     /// in the placement, a sub-pixel `perspective` on a canvas-sized frame ([`Placed`]).
     pub placed: Option<Placed>,
     /// The order the clip's chain fits and zooms its picture in ([`Clip::fit_order`](crate::model::Clip::fit_order)):
-    /// `Fitted`, every caller's but the Preview's for a stretched clip, is fit then zoom; `Folded` and `Uncropped` take
-    /// the zoom in the fit's own `scale` (`fit_scale`), Cover not cut to the frame, a held stretch a stage of its own
-    /// after it. (The export and the scrubbed still both cut an `Uncropped` picture to what its frames can show,
+    /// `Fitted` is fit then zoom, and what every caller passes but the Preview (a stretched clip's own order) and the
+    /// plan (`Uncropped` for the one layer [`RenderPlan::stretch_uncovers`](crate::render_plan::RenderPlan::stretch_uncovers)
+    /// names, a stretched Cover clip with nothing else on it, which it draws as the graph does; every other `Folded` or
+    /// `Uncropped` layer it refuses, `FoldedFit`); `Folded` and `Uncropped` take the zoom in the fit's own `scale`
+    /// (`fit_scale`), Cover not cut to the frame, a held stretch a stage of its own after it. (The export and the scrubbed still both cut an `Uncropped` picture to what its frames can show,
     /// `bound_crop`, the still on its own canvas; this does not model that window: it moves nothing for an upright
     /// picture and, for a turned one, the box by up to 1.5 px, the same in the export and the still, `stretch_rendered`'s
     /// `plain-uncropped-turned`.)
