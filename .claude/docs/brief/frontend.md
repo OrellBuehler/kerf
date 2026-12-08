@@ -611,15 +611,17 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - A title is typed where it is drawn (`title-editor.ts`): double-click its box or Enter on the selected box (`role="button"`, a
   click that does not drag focuses it); ONE edit when the field is left (Enter, focus elsewhere in the window), none on Escape; a
   window losing focus keeps it open; keys are the field's (Space, Delete, J/K/L, undo; a composing key is the IME's); it goes
-  unwritten with its box. It opens on the text as drawn and writes nothing if that is unchanged (`drawnTitleText`: a break the
-  space drawtext draws, other controls but the tab dropped; each preset part flattened as `clean_text` draws it, split on Rust's
-  whitespace set, not JS `\s`); the Inspector's title Text fields show and compare the same; what the engine would refuse (no
-  preset text, a line over 200 characters) keeps the field open with the reason, and a refusal from a blur takes focus back
-  unless it went to another text field. A plain title's field is one line because drawtext
-  draws one (`clean_drawtext` turns a break into a space, the GPU text path too), so the Inspector's Text stays an `<input>`; a
-  preset with a subtitle (not Word pop) gets two lines, text then subtitle, placed where the preset draws its text
-  (`presetTextAnchor`), one `update_svg_overlay` with every parameter; custom / template titles have no field
-  (`A title is typed where it is drawn`).
+  unwritten with its box. It opens on the text as drawn and writes nothing if that is unchanged (`titleLinesText`: every break a
+  line feed, other controls but the tab dropped; a title with a box `drawnTitleText`: a break the space drawtext draws; each preset
+  part flattened as `clean_text` draws it, split on Rust's whitespace set, not JS `\s`); the Inspector's title Text fields show and
+  compare the same; what the engine would refuse (no preset text, a line over 200 characters, more than 8 title lines) keeps the field
+  open with the reason, and a refusal from a blur takes focus back unless it went to another text field. A plain title is its
+  lines (`title-lines.ts`, a port of `model/title_lines.rs` replayed against the engine's corpus): the field is a `<textarea>`, Enter
+  writes and Shift+Enter starts a line, and the page's box is the lines' ink at the engine's baselines (`linesBox`); the Inspector's
+  Text is a `<textarea>` too. **A title with a box stays one line** (an `<input>`, a note, and the engine refuses a box and a
+  second line together, the harness too); a preset with a subtitle (not Word pop) gets two lines, text then subtitle, placed where
+  the preset draws its text (`presetTextAnchor`), one `update_svg_overlay` with every parameter; custom / template titles have no
+  field (`A title is typed where it is drawn`).
 - A keyframed title follows the Transform convention: moving keys the position at the playhead
   (`editor.moveOverlay`, an existing key within 20 ms is updated), because static `pos_x/pos_y` is not what an
   animated render reads; resizing always writes static `size` (`because the static`).

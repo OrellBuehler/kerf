@@ -760,7 +760,12 @@ in an invisible box with a wide margin or the hook would be cut in it and not in
 is `(int)(y*64 + offset_top64)` where `offset_top64` is the tallest glyph's top in 26.6, which only its pixel (`ascent`) is told: the (at most five) quarter-pixel
 phases it can be are tried, likeliest first, each against (4).
 (4) **proof**: the sequence blended in turn onto black must equal, sample for sample, the white-on-black picture FFmpeg drew for the same overlay at the same place
-(`text_raster_graph`'s `Glyphs` part, border visible), else the text is refused (`GpuError::Unsupported`). Nothing of the layout is trusted — a ligature the shaper forms
+(`text_raster_graph`'s `Glyphs` part, border visible), else the text is refused (`GpuError::Unsupported`). **A line of a title of several is drawn the same way**: its `PlanText` has `line: Some(TextLine)` and `sequence()` evaluates its `y` as the graph does,
+`h*py + line_offset(line, font px) - ascent` (`ascent`, `drawtext`'s own variable, from the measure of that line's text; a one-line title keeps `h*py - text_h/2`), in doubles
+in `av_expr`'s order, so the baseline phases it tries are the ones the line's baseline can have; the proof is per line, against the picture FFmpeg draws of that line alone
+(`text_raster_graph`'s `y` has the same expression), and a line it cannot reproduce is refused like any text, the title's other lines unaffected. `tests/parity.rs`
+`a_title_of_several_lines_is_drawn_as_ffmpeg_draws_it` (45 cases: every kind of break, blank lines, the cap and one past it, positions at the edges, colours, a keyed title,
+two titles, a box, the 9:16 frame) and `tests/text.rs` `every_line_of_a_title_is_blended_where_the_engines_baseline_puts_it` (every slot of 2, 3 and 8 lines) hold it, on both FFmpegs CI runs. Nothing of the layout is trusted — a ligature the shaper forms
 differently in context, a tab, a glyph that touches the edge of its dictionary cell, a font whose bitmaps do not reproduce, all end here.
 `Layers::of` flattens the sequence for the shader: per luma sample the coverage of each bitmap that touches it, in order (RGBA, four layers a pass), per chroma block each
 bitmap's own `sum >> 2`, in order; `text.wgsl` blends the layers one after the other (a bitmap's zero is `((K - 0) * d + 0) >> 24 = d`, no change), so a sample costs what it

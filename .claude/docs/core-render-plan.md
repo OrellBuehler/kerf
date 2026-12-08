@@ -658,7 +658,12 @@
     (`drawtext_common`) and the planner alike, so `PlanText.font_file` is exactly what the still / export pass as
     `fontfile=` — `TextWithoutFont` is only the case where the default could not be written. `kerf_core::text_still_filter(&PlanText, h)`
     is the `drawtext` the still draws for a plan's overlay (a test holds it byte-equal to `drawtext_still` over the
-    timeline's overlay at the same time) and `text_raster_graph` the graph the compositor rasterises it with (same options and
+    timeline's overlay at the same time). **A title of several lines is a `PlanText` per line** (`PlanText.line: Option<TextLine { index, count }>`,
+    `title_draws` in the planner): each holds one non-blank line as its `text` with its slot, a blank line in the middle holds a slot and
+    has no text, and `text_still_filter` / `text_raster_graph` place a line by its baseline (`y=(h*py+offset-ascent)`, `line_offset`) where a
+    title of one line (and a boxed one, whatever its breaks: the plan holds the text and the draw flattens it) has `line: None` and the ink-centred `y`.
+    A plan with a title of several lines is the plans of its lines: caps, `TextSequence` and the font rules judge each as before. The compositor
+    draws a line by `sequence()`, its own evaluation of the same `y`, and proves its bitmaps against FFmpeg's picture as for any text and `text_raster_graph` the graph the compositor rasterises it with (same options and
     position, white on black in `rgb24`, parts `Glyphs` — a synthetic border drawn white in it — and `Box`); `text_piece_filter` /
     `TextPiece` is one piece of the same look (a prefix of the text, one glyph unit, a box) with the caller's colours and position, and
     `text_as_drawn` the characters `drawtext` is given: what the compositor measures and takes the bitmaps apart with. Refused: `Text` (no `caps.text`: a compositor sets it only for a build whose `drawtext` it can take apart

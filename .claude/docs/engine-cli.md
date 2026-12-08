@@ -1834,6 +1834,28 @@ so the feature is **only** activated through these forwards — which is what ma
   `drawtext` render nothing while ffmpeg exits 0). **Text overlays** (`Timeline.overlays`) are
   `drawtext`'d onto the final composite (animated x/y/alpha exprs when keyframed); the
   still / preview path samples `Clip::transform_at` and draws overlays statically.
+  **A plain title is one `drawtext` per line** (`model/title_lines.rs` for the numbers, `engine/cli/text.rs` for the graph,
+  `engine/cli/title_lines.rs` for the tests). FFmpeg lays a multi-line text out per build: measured with the real binaries, the pitch of
+  a text with a line feed is the ink height of the tallest glyph run on 4.4.2 (34 px at size 48) and the font's line height on 9.0.2
+  (62 px), `text_align` is an unknown option on 4.4.2, and a CRLF is two breaks on 9.0.2. So Kerf draws the lines itself. A text with a line
+  break (LF, CR, CRLF as one, U+2028 / U+2029) is split (`title_draws`): controls but the tab dropped as `clean_drawtext` does, the blank
+  lines at either end gone (a stray final Enter moves nothing), a blank line between two **holding its slot and drawing nothing**, more than
+  `MAX_TITLE_LINES` (8) folded into the last line with spaces (the engine refuses an edit of more, `check_lines`; this guards a hand-edited
+  project). Each line is its own `drawtext`, the chain joined by `,` in one filter chain, centred by `x=(w*px-text_w/2)` and placed by its
+  **baseline**: `y=(h*py+offset-ascent)`, `ascent` being `drawtext`'s own variable (the baseline's distance below the top of what it
+  draws), which lands the baseline on the expression on 4.4.2 and 9.0.2 alike (the absolute row may still differ by a pixel between the
+  two builds, as a single-line title's does: 11 of 27 positions measured). The offset is Kerf's, from the font's pixel size only (`px = round(frame_h
+  * size)`, at least 1): pitch `round(1.2 * px)`, slot `i` of `n` at `(2i - (n-1)) * pitch / 2 + 0.35 * px`, rounded to the quarter pixel, so the
+  number prints short and every route that evaluates it gets the same one (`line_pitch`, `line_offset`). A keyed title repeats its quoted `x`,
+  `y` and `alpha` expressions per line (a balanced tree is not needed: eight copies, not a chain per item). **What stays as it was, byte for byte:** a text
+  with no break, a title with a box (a valid `bg`, `draws_box`; an unreadable colour is no box), and a text that is one line once its blank edges are
+  gone are one `drawtext` with `y=(h*py-text_h/2)`, the ink-centred form, so every graph of a project without a multi-line title is the same.
+  **Known limits, on purpose:** a box and more than one line are refused together (a chain of boxed lines leaves plates that gap or overlap by the
+  canvas' size, its padding being a fixed 12 px; the box on a boxed title that already has breaks, from an older project or an agent, draws
+  the one flattened line); the lines are centred (no left or right alignment); and a title that goes from one line to two moves by up to ~0.08 em
+  (a single line is centred on its ink, which depends on its glyphs, lines on baselines). Tests: the argv shape and the plan's text per line
+  (unit), the baseline of every slot at several sizes, the still against the export at every size, a blank line's gap, and a boxed title (the four
+  `#[ignore]`d render tests of `engine/cli/title_lines.rs`, run on every FFmpeg CI has), and the golden family `title-lines*`.
   **A `drawtext` value is read by three parsers, and `escape_drawtext` writes for all three**: the text *expansion*
   (a backslash escapes, `%` starts `%{..}`), the filter's *option string* (`av_get_token` ends a value at `:`, a backslash
   escapes, an apostrophe quotes, blanks at the ends are dropped) and the *filtergraph* (`'...'` protects `[],;`, an

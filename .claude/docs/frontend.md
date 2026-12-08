@@ -1043,7 +1043,8 @@ the cut; a key that belongs to an input method's composition (`isComposing`, `ke
 included. It writes **ONE** edit when it is left — Enter, or focus going elsewhere in the window (a click on the transport, the
 timeline, another panel: the edit lands before the click's own action) — and **none on Escape**; Enter and Escape give the
 keyboard back to the box. **It opens on the text as it is drawn and writes nothing when that is left as it was** (`from` is
-that text): a plain title stored with a break (an agent's `Name\nRole` through `add_text_overlay`) opens with the break as the
+that text): a plain title stored with a break (an agent's `Name\nRole` through `add_text_overlay`) opens as its lines with every kind of break a line
+feed and the controls but the tab dropped (`titleLinesText`), or, when it has a box, with the break as the
 space drawtext draws and its other control characters but the tab dropped, as `clean_drawtext`'s arms do (`drawnTitleText`),
 so no word gap is lost and no box is shown for a character never drawn; a preset's text and subtitle are each flattened as
 `clean_text` draws them (`drawnPresetLine`: a control is a space, then a split on Rust's `char::is_whitespace` set — the
@@ -1056,18 +1057,25 @@ A refusal that came from a blur gives the keyboard back to the field, so that no
 field. A window that loses focus keeps the field open (`document.hasFocus()` at the blur). It opens only while
 the box is on screen (paused, no proposal previewed: `holdForPreview` says why otherwise) and goes, unwritten, with its box (a play
 started without leaving it, the title gone under an undo or an agent's edit). **What the field may hold is what can be drawn:** a
-plain title is drawtext's, which draws one line (kerf-core's `clean_drawtext` turns LF, CR, CRLF and U+2028 / U+2029 into a space,
-"the overlays are one line"; the GPU preview's text path lays out the same `text_as_drawn`), so its field is one `<input>` and a
-pasted break is the space the render draws (`plainTitleEdit`, whose test reads `text.rs`), with a note under it that a name over a
-role is the animated Lower third. An animated **preset** title draws a second line only as its subtitle (`fade_up`,
+plain title is **its lines** (`title-lines.ts`, kerf-core's `model/title_lines.rs`, replayed by `title-lines-corpus.test.ts` against a corpus the
+engine writes): one `drawtext` per line, centred on the title's position at Kerf's own pitch (1.2 x the font size, a baseline 0.35 x below the
+middle of its slot), at most 8 (`MAX_TITLE_LINES`; more are refused in the engine's words, `plainTitleRefusal`, and keep the field open), a
+blank line between two holding its place and the blank edges drawing nothing. So the field of a title with no box is a `<textarea>` (sized by a hidden
+copy of its text, lines centred) in which **Enter writes and Shift+Enter starts a line** (`onFieldKey`: `many`), and its box in the page
+(`linesBox`, in `titles.ts`) is the lines' ink where the engine puts their baselines, not a box centred on the position. **A title with a box stays one
+line, as it always was** (`titleHasBox`: any `bg`; the engine reads the colour and treats one it cannot read as no box, where the page is stricter): its
+field is one `<input>`, a pasted break the space the render draws (`plainTitleEdit`, whose test reads `text.rs`), with a note under it that a title
+with a box has one line (`BOXED_TITLE_NOTE`). The engine refuses an edit that combines a box with more than one line (`check_lines`: "a title with a
+box is one line: clear its box (bg) to put the text on several lines"), the Inspector's Text row says so for a boxed title that already has several lines,
+and the browser harness refuses the same (`api.ts`). An animated **preset** title draws a second line only as its subtitle (`fade_up`,
 `typewriter`, `lower_third`; not `word_pop`, by `list_svg_presets` and else that rule): its field is a two-row `<textarea>` placed
 where the preset draws its text (`presetTextAnchor`: the lower third from 6 % across and its bar at 74 % down, the others centred,
 from `presets.rs`' layout; `artworkPoint` fits the artwork into the title's box as the engine does), the first line the text and
 the second the subtitle (Enter makes the second line while there is none, then keeps; a paste
 of more lines folds into the second, each preset line being one line too, `clean_text`), written as one `update_svg_overlay` with
 every parameter (`presetEdit`; no text is refused in the engine's words). A custom or template title's text is its source's or its
-template controls' (the Inspector): no field. So the Inspector's title Text stays a one-line `<input>` — a textarea there would
-offer a second line no route draws. The field counts as a page overlay for `routePreview`.
+template controls' (the Inspector): no field. The Inspector's title Text is the same pair: a `<textarea>` of the title's lines (Enter starts a
+line, the edit is written when the field is left) for a title with no box, an `<input>` for one with a box. The field counts as a page overlay for `routePreview`.
 
 **Transform handles in the Preview** (`TransformHandles.svelte`, pure math in `transform-handles.ts`). The selected clip's
 picture at the playhead (paused, not streaming, no proposal previewed, no trim monitor; not on a locked track, not a 360
