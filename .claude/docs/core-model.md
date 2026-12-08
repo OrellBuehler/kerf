@@ -6,7 +6,7 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
 `model::Name` paths are unchanged. `asset.rs`: `StreamKind`, `Projection`, `StreamInfo`, `Hdr`, the `pix_fmt_*` readers, `Asset`,
 `Voiceover`. `analysis.rs`: `TimeRange`, `TranscriptSegment`, `Word`, `Levels`, `AudioClass`, `Tempo`, `BeatGrid`, `AnalysisKind`,
 `AssetAnalysis`. `look.rs`: `Transform` / `TransformPatch`, `Color`, `Transition*`, `Mask*`, `BlendMode`, `VideoEffect`,
-`AudioEffect`. `overlays.rs`: `TextOverlay`, `TextKeyframe`, `SvgPreset*`, `SvgOverlay*`. `animation.rs`: `Easing`, `Keyframe`,
+`AudioEffect`. `overlays.rs`: `TextOverlay`, `TextKeyframe`, `SvgPreset*`, `SvgOverlay*`. `title_lines.rs`: the lines of a plain title (`split_title_lines`, `title_draws`, `line_offset`, `TextOverlay::check_lines`). `animation.rs`: `Easing`, `Keyframe`,
 `eased_points`, `interpolate*`, `wrap180`. `reframe.rs`: `Reframe`, `ReframeKeyframe`, `ResolvedReframe`. `captions.rs`:
 `transcript_to_srt`, `Caption*`, `Timeline::captions` / `place_cues`. `clip.rs`: `Clip` and its `impl`, `nearest_beat`,
 `default_beat_tolerance`. `track.rs`: `Track`, `EditSource`, `Revision`, `StagedEdit`, `StagedAssetChange`, `Marker*`. `delivery.rs`:
@@ -246,6 +246,18 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   lower-thirds / captions live on the timeline itself as
   `Timeline.overlays: Vec<TextOverlay>` (each with its own `TextKeyframe`
   animation); `transcript_to_srt` serializes a transcript to SubRip.
+  **A plain title is its lines** (`title_lines.rs`, pure and unit-tested; the graph, the plan, the compositor and `frontend/src/lib/title-lines.ts`
+  all read its numbers, the page by a corpus it writes: `title_lines_corpus`). A text with a line break (LF, CR, CRLF as one break, U+2028 / U+2029)
+  is several lines: controls but the tab dropped, the blank lines at either end gone, a blank line between two **holding its slot** and drawing nothing,
+  over `MAX_TITLE_LINES` (8) folded into the last with spaces (`title_lines`; an edit of more is refused, `check_lines`). `title_draws(text, boxed)` is what
+  is drawn: one draw with no slot for a text with no break, for a title with a box whatever its breaks (the draw flattens them to spaces, as it always did)
+  and for one that is one line once its edges are trimmed; else a draw per non-blank line with its slot (`TextLine { index, count }`). The geometry is
+  from the font's pixel size alone (`text_px = round(frame_h * size)`, at least 1): pitch `line_pitch = round(1.2 * px)`, the baseline of slot `i` of `n`
+  `line_offset = (2i - (n-1)) * pitch / 2 + 0.35 * px` below the position, to the quarter pixel. `TextOverlay::draws_box` is a `bg` FFmpeg can read; **an edit
+  that leaves a box and more than one line, or more than 8 lines, is refused** (`check_lines`, called by `add_overlay` / `update_overlay` when the text or
+  the box is touched); a stored title that has both (an older project, an agent through another route) draws one flattened line. **Not done, on purpose:**
+  boxed multi-line titles, alignment other than centred, and a smooth step from one line to two (a single line is ink-centred, lines sit on baselines: up to ~0.08 em).
+  No stored shape changed (`text` is the same string), so no migration; a title with a break that used to draw as one line now draws as lines.
   **Captions are timeline math, not a transcript dump**, and pure +
   unit-tested: a transcript is in *source* time and an overlay is in *timeline*
   time, so `Timeline::captions` projects each segment through the clips that

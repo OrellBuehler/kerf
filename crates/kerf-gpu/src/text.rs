@@ -1243,6 +1243,7 @@ mod tests {
             bg: bg.map(String::from),
             font_file: None,
             synthetic_bold: false,
+            line: None,
         }
     }
 

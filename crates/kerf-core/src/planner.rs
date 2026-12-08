@@ -964,20 +964,25 @@ impl Planner {
                 let o = &p.overlay;
                 eval >= o.start && if motion { eval <= o.end } else { eval < o.end }
             })
-            .map(|p| {
+            .flat_map(|p| {
                 let o = &p.overlay;
                 let (x, y, alpha) = o.sample(eval);
-                PlanText {
-                    id: o.id,
-                    text: o.text.clone(),
-                    size: o.size,
-                    pos: (x, y),
-                    alpha,
-                    color: p.color.clone(),
-                    bg: p.bg.clone(),
-                    font_file: p.font_file.clone(),
-                    synthetic_bold: p.synthetic_bold,
-                }
+                // A title of several lines is a text per line (`title_draws`, the graph's own split); a title
+                // with a box is one, as in the graph (`p.bg` is what it draws, an unreadable colour left out).
+                crate::title_draws(&o.text, p.bg.is_some())
+                    .into_iter()
+                    .map(move |draw| PlanText {
+                        id: o.id,
+                        text: draw.text,
+                        size: o.size,
+                        pos: (x, y),
+                        alpha,
+                        color: p.color.clone(),
+                        bg: p.bg.clone(),
+                        font_file: p.font_file.clone(),
+                        synthetic_bold: p.synthetic_bold,
+                        line: draw.line,
+                    })
             })
             .collect();
         // A floating title is on the output frames the export draws a picture for (`between(t,start,end)`, end included, on the

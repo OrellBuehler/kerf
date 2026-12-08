@@ -180,6 +180,8 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   numeric setter and, as the net under all of them, by the serde walk every stored timeline
   goes through (`core-model.md`); `set_volume` clamps to `MAX_CHANNEL_VOLUME` like the track and
   master faders; overlay / marker / chroma-key colours go through `valid_color` when set;
+  `add_overlay` / `update_overlay` refuse a title with a box and more than one line, or more than 8 lines (`TextOverlay::check_lines`; `update_overlay` only when
+  the text or the box is given, so an older stored title that has both can still be moved, resized and restyled); the box of a boxed title with breaks draws one line;
   audio effect parameters are held to the ranges of the FFmpeg filters they become (`acompressor`:
   threshold −60..0 dB, ratio 1..20, attack 0.01..2000 ms, release 0.01..9000 ms, makeup 0..36 dB;
   `agate` ≤ 0 dB; `afftdn` reduction 0.01..97 dB, floor −80..−20 dB; EQ gain ±900 dB; frequencies above 0 up to 999999 Hz — an `#[ignore]`d test runs

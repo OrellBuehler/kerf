@@ -3972,6 +3972,29 @@ fn a_plans_text_is_the_drawtext_the_still_draws() {
         for (text, overlay) in plan.overlays.iter().zip(&tl.overlays) {
             assert_eq!(text_still_filter(text, 540), drawtext_still(overlay, 540, t), "t = {t}");
         }
+        // A title of several lines is a text of the plan per line, and the still's chain of them.
+        let mut lines = tl.clone();
+        lines.overlays = vec![TextOverlay::new("Name\nRole\n\nCompany", 0.0, 10.0), tl.overlays[1].clone()];
+        lines.overlays[1].text = "Moving\nlines".into();
+        let plan = crate::render_plan::RenderPlan::at(
+            &lines,
+            &assets,
+            &ExportOptions::default(),
+            t,
+            crate::render_plan::CompositeColorPolicy::FixedBt601,
+        )
+        .unwrap();
+        assert_eq!(plan.overlays.len(), 3 + 2);
+        for overlay in &lines.overlays {
+            let chain = plan
+                .overlays
+                .iter()
+                .filter(|p| p.id == overlay.id)
+                .map(|p| text_still_filter(p, 540))
+                .collect::<Vec<_>>()
+                .join(",");
+            assert_eq!(chain, drawtext_still(overlay, 540, t), "t = {t}");
+        }
     }
 }
 
@@ -3988,6 +4011,7 @@ fn a_piece_of_a_text_is_drawn_in_the_look_of_its_overlay() {
         bg: None,
         font_file: Some("/fonts/A b.ttf".into()),
         synthetic_bold: true,
+        line: None,
     };
     let piece = |text, lines, border, boxed| TextPiece {
         text,
@@ -4035,6 +4059,7 @@ fn a_piece_colour_that_could_carry_an_option_is_a_bug_in_the_caller() {
         bg: None,
         font_file: None,
         synthetic_bold: false,
+        line: None,
     };
     let piece = TextPiece {
         text: "x",
@@ -4059,6 +4084,7 @@ fn the_raster_graph_is_the_stills_drawtext_with_each_part_in_white() {
         bg: None,
         font_file: Some("/fonts/A b.ttf".into()),
         synthetic_bold: false,
+        line: None,
     };
     // The still's own text for the same overlay, to compare the shared options with.
     let mut o = TextOverlay::new(t.text.clone(), 0.0, 1.0);

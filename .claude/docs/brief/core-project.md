@@ -422,6 +422,9 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
 
 ## Animated SVG titles
 
+- `add_overlay` / `update_overlay` refuse a title with a box and more than one line, or more than 8 lines (`TextOverlay::check_lines`); the
+  update checks only when it is given the text or the box, so an older title that has both can still be moved and restyled.
+  (`refuse a title with a box and more than one line`)
 - `add_svg_overlay`, `update_svg_overlay`, `remove_svg_overlay` are each one `edit_timeline` revision (they stage).
 - Parsing costs up to ~1.7 s, so a surface parses before taking the lock: `SvgSource::check()` then
   `add_svg_overlay_parsed`;

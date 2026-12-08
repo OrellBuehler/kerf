@@ -21,6 +21,7 @@ mod overlays;
 mod range_edit;
 mod reframe;
 mod ripple;
+mod title_lines;
 mod track;
 
 pub use analysis::*;
@@ -36,6 +37,7 @@ pub use overlays::*;
 pub use range_edit::*;
 pub use reframe::*;
 pub use ripple::*;
+pub use title_lines::*;
 pub use track::*;
 
 fn one() -> f64 {

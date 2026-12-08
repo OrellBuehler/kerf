@@ -1,3 +1,4 @@
+import { lineOffset, textPx, titleDraws, titleDrawsBox } from './title-lines';
 import type { TextKeyframe, TextOverlay } from './types';
 
 /** Shortest a title may be made by dragging or typing its edges, seconds. */
@@ -89,6 +90,44 @@ export function inkBox(
 	const lineMid = ink.fontAscent !== undefined && ink.fontDescent !== undefined ? (ink.fontAscent - ink.fontDescent) / 2 : inkMid;
 	return { height: ink.ascent + ink.descent, shift: inkMid - lineMid };
 }
+/** One line of a title of several, as the handle draws it: `top` and `height` are the line's ink (em of the font size,
+ *  `top` below the title's position, which is where the engine puts the line's baseline less its ascent), `shift` moves the
+ *  glyphs from where a line box of that height puts them to the ink (as [`inkBox`]'s). */
+export interface LineInk {
+	text: string;
+	top: number;
+	height: number;
+	shift: number;
+}
+
+/**
+ * The handle of a title of several lines: each line's ink where the engine draws it (`lineOffset`, from the font's pixel
+ * size on a frame `frameH` high), and the block they span. The block is not centred on the title's position: the lines
+ * are, by their slots, and a baseline sits 0.35 em below the middle of its slot. Null for a title of one line (a text with no
+ * break, one with a box, one that is one line once its blank edges are gone), whose handle is [`inkBox`]'s.
+ */
+export function linesBox(
+	o: Pick<TextOverlay, 'text' | 'font' | 'bold' | 'size' | 'bg'>,
+	frameH: number | undefined,
+	measure: MeasureInk = measureInk
+): { top: number; height: number; lines: LineInk[] } | null {
+	const draws = titleDraws(o.text, titleDrawsBox(o.bg));
+	if (!draws[0]?.line) return null;
+	const px = textPx(frameH && frameH > 0 ? frameH : DEFAULT_FRAME_H, o.size);
+	const family = titleFamily(o);
+	const lines = draws.map((d): LineInk => {
+		const ink = measure(d.text, !!o.bold, family);
+		const known = ink && ink.ascent + ink.descent > 0.05;
+		const [ascent, descent] = known ? [ink.ascent, ink.descent] : [FALLBACK_INK * 0.8, FALLBACK_INK * 0.2];
+		const inkMid = (ascent - descent) / 2;
+		const lineMid = known && ink.fontAscent !== undefined && ink.fontDescent !== undefined ? (ink.fontAscent - ink.fontDescent) / 2 : inkMid;
+		return { text: d.text, top: lineOffset(d.line!, px) / px - ascent, height: ascent + descent, shift: inkMid - lineMid };
+	});
+	const top = Math.min(...lines.map((l) => l.top));
+	const bottom = Math.max(...lines.map((l) => l.top + l.height));
+	return { top, height: bottom - top, lines };
+}
+
 /** `drawtext`'s `boxborderw`, in output pixels, drawn around the text when a box colour is set. */
 export const BOX_BORDER_PX = 12;
 /** Height the box padding is taken against when the project has no delivery frame. */
@@ -138,7 +177,7 @@ export function sampleOverlay(o: TextOverlay, t: number): { x: number; y: number
 
 /** Padding the engine's text box adds around the line, as a fraction of frame height. */
 export function boxPadding(o: TextOverlay, frameH?: number): number {
-	return o.bg ? BOX_BORDER_PX / (frameH && frameH > 0 ? frameH : DEFAULT_FRAME_H) : 0;
+	return titleDrawsBox(o.bg) ? BOX_BORDER_PX / (frameH && frameH > 0 ? frameH : DEFAULT_FRAME_H) : 0;
 }
 
 /** The centre of a title after the pointer travelled `dx`, `dy` pixels across a `w` x `h` frame. */

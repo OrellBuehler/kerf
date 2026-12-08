@@ -775,6 +775,12 @@ thumbnails.
   grammar`).
 - Text overlays are `drawtext`'d on the final composite; the still / preview path samples `Clip::transform_at` and draws
   them statically (`**Text overlays**`).
+- A plain title with a line break is one `drawtext` per line, chained with `,` in one filter chain, each centred and placed by its
+  baseline `y=(h*py+offset-ascent)` with Kerf's own pitch (`round(1.2 * px)`) and offset (`(2i-(n-1)) * pitch / 2 + 0.35 * px`, quarter
+  pixel; `model/title_lines.rs`), because FFmpeg's own multi-line pitch differs by build (4.4.2: ink height of the tallest run; 9.0.2: the
+  font's line height). Blank edge lines go, a blank line between two holds its slot and draws nothing, more than 8 fold into the last. A text
+  with no break, a title with a box (a valid `bg`) and one line once its edges are trimmed stay `y=(h*py-text_h/2)`, byte-identical; a box and
+  more than one line are refused together (`A plain title is one \`drawtext\` per line`).
 - A `drawtext` value is read by three parsers and `escape_drawtext` writes for all three: text expansion (`\` -> `\\`,
   `%` -> `\%`), the option string (`\` -> `\\`, `'` -> `\'`, `:` -> `\:`, an end blank -> `\ `), then the filtergraph
   (`'` -> `'\''`). Line breaks (LF, CR, CRLF as one, U+2028/2029) become one space, other control characters but tab are

@@ -1450,6 +1450,71 @@ fn text_overlay_add_update_remove_roundtrip() {
     assert!(project.remove_overlay(o.id).is_err());
 }
 
+/// What `update_overlay` gets for one field: `text`, `bg`, `color`.
+fn edit_overlay(project: &Project, id: Uuid, text: Option<&str>, bg: Option<&str>, color: Option<&str>) -> Result<TextOverlay> {
+    project.update_overlay(
+        id,
+        text.map(String::from),
+        None,
+        None,
+        None,
+        None,
+        None,
+        color.map(String::from),
+        bg.map(String::from),
+        None,
+        None,
+    )
+}
+
+#[test]
+fn a_title_is_several_lines_or_has_a_box_and_never_both() {
+    let project = Project::open_in_memory().unwrap();
+    let words = |r: Result<TextOverlay>| match r {
+        Ok(_) => String::new(),
+        Err(e) => e.to_string(),
+    };
+    // Several lines are a title's text like any other, and are kept as typed.
+    let o = project.add_overlay("Name\nRole".into(), 0.0, 3.0).unwrap();
+    assert_eq!(project.timeline().unwrap().overlays[0].text, "Name\nRole");
+    // A box on them is refused, with what to do, and nothing is written.
+    let why = words(edit_overlay(&project, o.id, None, Some("black@0.5"), None));
+    assert!(
+        why.contains("a title with a box is one line") && why.contains("clear its box"),
+        "{why}"
+    );
+    assert!(project.timeline().unwrap().overlays[0].bg.is_none());
+    // A second line on a title with a box is refused the same way.
+    let boxed = project.add_overlay("Name".into(), 0.0, 3.0).unwrap();
+    assert!(edit_overlay(&project, boxed.id, None, Some("black@0.5"), None).is_ok());
+    let why = words(edit_overlay(&project, boxed.id, Some("Name\nRole"), None, None));
+    assert!(why.contains("a title with a box is one line"), "{why}");
+    assert_eq!(project.timeline().unwrap().overlays[1].text, "Name");
+    // ...unless the same edit takes the box off, and a break at an end is no second line.
+    assert!(edit_overlay(&project, boxed.id, Some("Name\nRole"), Some(""), None).is_ok());
+    assert!(edit_overlay(&project, boxed.id, Some("Name\n"), Some("black@0.5"), None).is_ok());
+    // More lines than a title draws are refused, wherever they are written.
+    let nine = ["x"; crate::MAX_TITLE_LINES + 1].join("\n");
+    let why = words(edit_overlay(&project, o.id, Some(&nine), None, None));
+    assert!(why.contains("at most 8 lines"), "{why}");
+    assert!(project
+        .add_overlay(nine, 0.0, 1.0)
+        .unwrap_err()
+        .to_string()
+        .contains("at most 8 lines"));
+    // A title an older project holds with both stays editable for what has nothing to do with its text or box.
+    project
+        .edit_timeline("older project", |t| {
+            t.overlays[0].text = "Name\nRole".into();
+            t.overlays[0].bg = Some("black@0.5".into());
+            Ok(())
+        })
+        .unwrap();
+    assert!(edit_overlay(&project, o.id, None, None, Some("yellow")).is_ok());
+    assert!(edit_overlay(&project, o.id, Some("Name\nRole\nCompany"), None, None).is_err());
+    assert!(edit_overlay(&project, o.id, Some("Name Role"), None, None).is_ok());
+}
+
 fn svg_fixture(dur: &str) -> String {
     format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 50\"><rect width=\"10\" height=\"10\"><animate attributeName=\"x\" from=\"0\" to=\"90\" dur=\"{dur}\" fill=\"freeze\"/></rect></svg>"

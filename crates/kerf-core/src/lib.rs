@@ -143,6 +143,10 @@ pub use model::{
     TagKeyCount, TagSummary, MAX_ASSET_TAGS, MAX_TAG_KEY, MAX_TAG_VALUE,
 };
 pub use model::{
+    has_line_break, is_line_break, line_offset, line_pitch, split_title_lines, text_px, title_draws, title_lines, TextLine,
+    TitleDraw, LINE_BASELINE_EM, LINE_PITCH_EM, MAX_TITLE_LINES,
+};
+pub use model::{
     sfx_anchor_s, sfx_catalogue, suggest_sound_effects, SfxAnchor, SfxCategory, SfxDensity, SfxKind, SfxPreset, SfxSource,
     SfxSpec, SfxSuggestInputs, SfxSuggestRequest, SfxSuggestion, DEFAULT_SFX_INTENSITY, DEFAULT_SFX_TAIL, MAX_SFX_PITCH,
 };

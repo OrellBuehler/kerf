@@ -219,6 +219,11 @@ Stabilization; Animated SVG overlays; Generated clips; Asset tags; Thumbnails; `
   `edit_timeline` closure; Tauri commands and MCP tool read/decode/parse on the blocking pool (`**Parsing is outside the project lock.**`).
 - Every cue is accounted for once: `cues == placed + dropped_outside + dropped_short + dropped_overlap`; simultaneous cues
   keep file order (`SimultaneousLines::ByOrigin`) (`accounted for exactly once`).
+- A plain title is its lines (`model/title_lines.rs`): a break (LF, CR, CRLF once, U+2028 / U+2029) makes a line; the blank edges go, a
+  blank line between two holds its slot and draws nothing, past 8 lines the rest folds into the last. Geometry from the font's pixel size only:
+  `px = round(frame_h * size)`, pitch `round(1.2 * px)`, baseline of slot `i` of `n` at `(2i-(n-1)) * pitch/2 + 0.35 * px`, quarter pixel. A
+  title with a box (a valid `bg`) is one line whatever its breaks, and `check_lines` refuses an edit that leaves a box and more than one line or
+  more than 8 lines. Known limits: no boxed multi-line, centred only, a 1 -> 2 line step of up to ~0.08 em. (`A plain title is its lines`)
 - Imported overlays are `generated` ON PURPOSE: importing replaces earlier generated/imported captions, a later
   `generate_captions` replaces an imported set (two sets would put two lines on screen), typed titles are never touched
   (`Imported overlays are `generated`, on purpose`).

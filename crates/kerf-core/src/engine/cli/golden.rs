@@ -149,6 +149,24 @@
 //! `stretch-folded`, `stretch-cover-uncropped`, `stretch-box-turned` and `stretch-neutral`. Its blocks are
 //! 104–107, after the live-behaviour family.
 //!
+//! **The multi-line title family is appended the same way**: the [`LINES_CASES`] after the stretch ones draw from the
+//! same generator and then give every title they hold (and one or two more where there were none, from dice of their
+//! own) a text of one to ten lines ([`lines_for`], `10 << 40` seeded by the case and the title): every kind of break, a
+//! blank line between two, blank edges, exactly the cap and one past it; placed inside the cut, a sixth with a box (which
+//! keeps it one line), a sixth with a box FFmpeg cannot read (which is no box), a quarter keyed; the first still and the
+//! preview in the middle of the first title that draws several lines ([`lines_still`], no dice). The first 10800 per-case
+//! digests are the ones the commit before gave (`KERF_GOLDEN_CASES` on the base and on the change: 0 differing lines);
+//! 4 block lines were appended to each file, `parts.txt`'s too. **Making that true took one change to the generator**: a
+//! title with no box draws each line of its own now, so the two texts of [`overlay`] that held breaks (`two\nlines`, and
+//! the kinds of break in one) are drawn in the generator as the spaces they were drawn as, and a boxed one keeps them
+//! (it is still one line, which `overlay-linebreak` keeps pinning). The second text holds a control character
+//! `drawtext` drops (the argv does not show it): a caption's size for a delivery frame is fitted on the length of the raw
+//! text (`fit_size`, a CRLF is two characters), and two export digests of block 64 moved without it. Families `title-lines`,
+//! `still-title-lines`, `preview-title-lines` (`-ascent)`: a line placed by its baseline), `title-lines-keyed` (`-ascent)'`:
+//! the keyed expression repeated per line) and the structural `title-lines-blank`, `title-lines-folded`,
+//! `title-lines-trimmed`, `title-lines-breaks` and `title-lines-boxed` (a boxed title with a break: older cases hit it too).
+//! Its blocks are 108–111, after the stretch family.
+//!
 //! **The still draws a keyed clip and an uncropped cover as the export does** (re-blessed `still.txt` alone):
 //! a clip with a transform number keyed is no longer padded where the still samples it to the identity, and
 //! takes the clip's own fit order there, and a `FitOrder::Uncropped` cover is cut to the export's window
@@ -271,7 +289,10 @@ const BEHAVIOR_FIRST: usize = KEN_BURNS_FIRST + KEN_BURNS_CASES;
 /// The stretch cases appended after the live-behaviour ones (see the module docs).
 const STRETCH_CASES: usize = 400;
 const STRETCH_FIRST: usize = BEHAVIOR_FIRST + BEHAVIOR_CASES;
-const TOTAL: usize = STRETCH_FIRST + STRETCH_CASES;
+/// The multi-line title cases appended after the stretch ones (see the module docs).
+const LINES_CASES: usize = 400;
+const LINES_FIRST: usize = STRETCH_FIRST + STRETCH_CASES;
+const TOTAL: usize = LINES_FIRST + LINES_CASES;
 const BLOCK: usize = 100;
 const MIN_PER_FAMILY: usize = 20;
 const KINDS: [&str; 3] = ["export", "still", "preview"];
@@ -360,6 +381,10 @@ stretch-box perspective=x0='(0+0.5-W/2)/(
 stretch-box-wide pad=w='iw+4*ceil(max(0,min(iw*
 still-stretch-box perspective=x0='(0+0.5-W/2)/(
 preview-stretch-box perspective=x0='(0+0.5-W/2)/(
+title-lines -ascent)
+still-title-lines -ascent)
+preview-title-lines -ascent)
+title-lines-keyed -ascent)'
 ken-burns :interpolation=linear:eval=frame,crop=
 ken-burns-scaled-once :flags=lanczos,crop=
 still-ken-burns :interpolation=linear,crop=
@@ -1236,6 +1261,79 @@ fn stretch_still(c: &mut Case) {
     }
 }
 
+/// Titles of several lines on the `j`-th lines case, on dice of their own seeded by the case and the title (`10 << 40`;
+/// the generator's are untouched): every title the generator drew, and one or two more where it drew fewer, takes a text
+/// of one to ten lines (every kind of break, a blank line between two, blank edges, the cap and one past it), is placed
+/// inside the cut, and now and then boxed (it stays one line) or given a box FFmpeg cannot read (it does not); a quarter
+/// are keyed.
+fn lines_for(tl: &mut Timeline, j: usize) {
+    const TEXTS: [&str; 14] = [
+        "Name\nRole",
+        "A\nB\nC",
+        "one\rtwo\r\nthree\u{2028}four\u{2029}five",
+        "top\n\nbottom",
+        "\n\nedge\nblanks\n\n",
+        "It's\n\"quoted\"\n50% off",
+        "back\\slash\na: b, c; [d] =e",
+        "\u{65e5}\u{672c}\u{8a9e}\n\u{fc}n\u{ef}",
+        "%{pts}\n%{n}",
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n10",
+        "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8",
+        "Solo\n",
+        "tab\there\nx",
+        "a,b\n[c]=d\n\u{1}\u{7}",
+    ];
+    let dur = tl.duration().max(1.0);
+    let mut r = Rng::new((10 << 40) + (j as u64) * 64);
+    while tl.overlays.len() < 1 + j % 2 {
+        tl.overlays.push(overlay(&mut r));
+    }
+    for (n, o) in tl.overlays.iter_mut().enumerate() {
+        let mut r = Rng::new((10 << 40) + (j as u64) * 64 + n as u64 + 1);
+        o.text = r.pick(&TEXTS).into();
+        o.bg = match r.below(6) {
+            0 => Some("black@0.5".into()),
+            1 => Some("bad:colour".into()),
+            _ => None,
+        };
+        let span = (o.end - o.start).clamp(0.2, dur);
+        o.start = r.real(0.0, dur * 0.8);
+        o.end = o.start + span;
+        if o.keyframes.is_empty() && r.chance(0.25) {
+            let (a, b) = (r.real(0.0, 1.0), r.real(0.0, 1.0));
+            o.keyframes = vec![
+                TextKeyframe {
+                    time: 0.0,
+                    pos_x: o.pos_x,
+                    pos_y: a,
+                    opacity: 1.0,
+                },
+                TextKeyframe {
+                    time: span,
+                    pos_x: b,
+                    pos_y: o.pos_y,
+                    opacity: r.real(0.0, 1.0),
+                },
+            ];
+        }
+    }
+}
+
+/// The first still and the preview of a lines case, in the middle of its first title of several lines (no dice), so
+/// both builders draw one as often as the export does.
+fn lines_still(c: &mut Case) {
+    let several = c
+        .timeline
+        .overlays
+        .iter()
+        .find(|o| !o.draws_box() && crate::split_title_lines(&o.text).len() > 1);
+    if let Some(o) = several {
+        let middle = (o.start + o.end) / 2.0;
+        c.stills[0].0 = middle;
+        c.preview.0 = middle;
+    }
+}
+
 /// The analyses a stabilized clip of the pool reads in the oracle: one made-up one per asset of
 /// footage (the padded proxies' twins too), over its whole length at its own rate and at the size the
 /// detect pass measures (at most 1920 wide, so a 4K original's slice is scaled by 2).
@@ -1448,6 +1546,17 @@ fn overlay(r: &mut Rng) -> TextOverlay {
     (o.pos_x, o.pos_y, o.size) = (r.real(0.0, 1.0), r.real(0.0, 1.0), r.real(0.02, 0.2));
     o.color = r.pick(&["white", "yellow@0.9", "#ffcc00", "0xFF00FF80", "not a colour!", "a,b"]).into();
     o.bg = r.pick(&[None, None, Some("black@0.5"), Some("#00000080"), Some("bad:colour")]).map(String::from);
+    // A title with no box draws each of its lines of its own now; the oracle was made when it drew them as one, so such a
+    // title takes its breaks as the spaces they drew as (the argv text is the same). A boxed one still draws the one line,
+    // breaks and all. A caption's size for a delivery frame is fitted on the length of the raw text (`fit_size`, and a CRLF
+    // is two characters), so the second text keeps that length with a control character `drawtext` drops from the argv.
+    if !o.draws_box() {
+        o.text = match o.text.as_str() {
+            "two\nlines" => "two lines".into(),
+            "one\rtwo\r\nthree\u{2028}four\u{2029}five" => "one two\u{7} three four five".into(),
+            _ => std::mem::take(&mut o.text),
+        };
+    }
     (o.bold, o.generated) = (r.chance(0.2), r.chance(0.2));
     // The shipped default has a bold face, so a bold overlay no longer carries a border; one font with
     // none keeps the border branch covered. Chosen from draws already made, so no other case moves.
@@ -1689,7 +1798,7 @@ pub(crate) fn sample_timelines() -> Vec<Timeline> {
     let mask_crop = (MASK_CROP_FIRST..RAMP_FIRST)
         .find(|&i| keys(i, &Property::MASK) && keys(i, &Property::CROP))
         .expect("a case keying a mask and a crop");
-    let stretch = (STRETCH_FIRST..TOTAL)
+    let stretch = (STRETCH_FIRST..LINES_FIRST)
         .find(|&i| {
             let tl = case(i, &assets).timeline;
             let clips = || tl.tracks.iter().flat_map(|t| &t.clips);
@@ -1779,8 +1888,11 @@ fn case(i: usize, assets: &[Asset]) -> Case {
     if (BEHAVIOR_FIRST..STRETCH_FIRST).contains(&i) {
         behavior_for(&mut timeline, i - BEHAVIOR_FIRST);
     }
-    if (STRETCH_FIRST..TOTAL).contains(&i) {
+    if (STRETCH_FIRST..LINES_FIRST).contains(&i) {
         stretch_for(&mut timeline, i - STRETCH_FIRST);
+    }
+    if (LINES_FIRST..TOTAL).contains(&i) {
+        lines_for(&mut timeline, i - LINES_FIRST);
     }
     let dur = timeline.duration();
     let edges: Vec<f64> = (timeline.tracks.iter().flat_map(|t| &t.clips))
@@ -1839,8 +1951,11 @@ fn case(i: usize, assets: &[Asset]) -> Case {
     if (BEHAVIOR_FIRST..STRETCH_FIRST).contains(&i) {
         behavior_still(&mut c);
     }
-    if (STRETCH_FIRST..TOTAL).contains(&i) {
+    if (STRETCH_FIRST..LINES_FIRST).contains(&i) {
         stretch_still(&mut c);
+    }
+    if (LINES_FIRST..TOTAL).contains(&i) {
+        lines_still(&mut c);
     }
     c
 }
@@ -2152,7 +2267,7 @@ fn lively<'a, I: Iterator<Item = &'a Clip>>(clips: &dyn Fn() -> I, kind: Behavio
 }
 
 /// The families that come from the case's structure rather than from argv text.
-const STRUCTURAL: [&str; 70] = [
+const STRUCTURAL: [&str; 75] = [
     "speed-ramp-hold",
     "speed-ramp-reversed",
     "speed-ramp-tail",
@@ -2223,7 +2338,17 @@ const STRUCTURAL: [&str; 70] = [
     "still-stretch-cover-uncropped",
     "stretch-box-turned",
     "stretch-neutral",
+    "title-lines-blank",
+    "title-lines-folded",
+    "title-lines-trimmed",
+    "title-lines-boxed",
+    "title-lines-breaks",
 ];
+
+/// Whether a title with no box whose text `has` the property is drawn by the export's graph in several lines.
+fn lines_hit(tl: &Timeline, export: &str, has: impl Fn(&str) -> bool) -> bool {
+    export.contains("-ascent)") && tl.overlays.iter().any(|o| !o.draws_box() && has(&o.text))
+}
 
 fn expected(table: &[(&str, &str)]) -> Vec<String> {
     let mut f: Vec<String> = table.iter().map(|(n, _)| n.to_string()).collect();
@@ -2668,6 +2793,34 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         (cover_uncropped(&flat[1]), "still-cover-uncropped"),
         (blur_window_twice(&flat[1]), "still-blur-window-twice"),
         (still_ken_burns_clip_copy, "still-ken-burns-clip-copy"),
+        (
+            lines_hit(tl, &flat[0], |t| {
+                let lines = crate::split_title_lines(t);
+                lines.len() > 2 && lines.iter().skip(1).take(lines.len() - 2).any(|l| l.trim().is_empty())
+            }),
+            "title-lines-blank",
+        ),
+        (
+            lines_hit(tl, &flat[0], |t| crate::split_title_lines(t).len() > crate::MAX_TITLE_LINES),
+            "title-lines-folded",
+        ),
+        (
+            lines_hit(tl, &flat[0], |t| {
+                crate::split_title_lines(t).len() > 1
+                    && (t.starts_with(crate::is_line_break) || t.ends_with(crate::is_line_break))
+            }),
+            "title-lines-trimmed",
+        ),
+        (
+            lines_hit(tl, &flat[0], |t| {
+                crate::split_title_lines(t).len() > 1 && t.contains(['\r', '\u{2028}', '\u{2029}'])
+            }),
+            "title-lines-breaks",
+        ),
+        (
+            tl.overlays.iter().any(|o| o.draws_box() && crate::has_line_break(&o.text)),
+            "title-lines-boxed",
+        ),
         (still_keyed_identity, "still-keyed-identity"),
         (still_opacity_keyed, "still-opacity-keyed"),
         // Live behaviours: the kind, written onto the number it moves (the text it leaves in the export), on

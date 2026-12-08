@@ -590,6 +590,8 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   else shipped Geist, `Regular`/`Bold`, written to `<cache>/kerf/fonts/`, checked on each call) is called by the graph
   (`drawtext_common`) and the planner alike, so `PlanText.font_file` is exactly the `fontfile=` the still/export pass;
   `TextWithoutFont` only when the default could not be written. (`always a file the plan can name`)
+- A title of several lines is one `PlanText` per non-blank line (`PlanText.line`: slot `index` of `count`; `title_draws`), placed by its
+  baseline `y=(h*py+offset-ascent)`; a one-line or boxed title has `line: None` and the ink-centred `y`. (`A title of several lines is a \`PlanText\` per line`)
 - Helpers: `text_still_filter(&PlanText, h)` (a test holds it byte-equal to `drawtext_still`), `text_raster_graph`,
   `text_piece_filter` / `TextPiece`, `text_as_drawn`. (`the still draws for a plan's overlay`)
 - Refused: `Text` (no `caps.text`), `TextWithoutFont`, `TextSequence(why)` (`text_sequence_limit`: a tab, over

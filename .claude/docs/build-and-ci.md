@@ -138,11 +138,11 @@ the keyed knife's edge in the motion subset add ~51 CPU-seconds on 6.1.1 and ~33
 (one `--no-fail-fast` invocation: 44.7 minutes on the distro
 6.1.1, the slower leg, 25.8 on the pinned 9.0.2, `RUST_TEST_THREADS=2` on a 4-CPU host slower than the one that measured 12.5 and 9.5 before (the
 blurred-fill cases kept above are 3% of its CPU time); `parity` is 90% of it; the cold build of these targets is under 3 minutes), then a second step (2.2 and 1.9 minutes, the blurred-fill export about two thirds of it),
-`--test motion_parity -- --ignored --exact` with nine named cases (`fade_arithmetic_is_ffmpegs`,
+`--test motion_parity -- --ignored --exact` with ten named cases (`fade_arithmetic_is_ffmpegs`,
 `export_frames_are_drawn_without_a_transition`, `clip_fades_are_drawn_as_the_export_draws_them`,
 `keyframed_position_and_rotation_in_an_export_frame`, `a_keyed_opacity_under_a_mask_is_the_geq_product_on_a_knife_edge`,
 `a_keyed_opacity_over_a_chroma_key_is_the_geq_product_on_a_knife_edge`, `odd_translucent_layers_are_drawn_as_the_export_draws_them`, `a_blurred_fill_behind_a_converted_dissolving_clip_is_the_exports`,
-`a_yuv444_clip_the_fit_resizes_is_drawn_from_its_full_resolution_chroma_in_an_export`), then a third, **Run the stretch parity cases**
+`a_yuv444_clip_the_fit_resizes_is_drawn_from_its_full_resolution_chroma_in_an_export`, and `a_title_of_several_lines_is_drawn_as_the_export_draws_it`: four short exports of a title of several lines, ~23 s on 9.0.2, the only multi-line export frame CI runs; `checker_ml` stays local), then a third, **Run the stretch parity cases**
 (`--test parity --test motion_parity -- --ignored --exact`, eight named cases, 143 s wall and 228 CPU-s on 9.0.2: the held per-axis stretch's stills
 `checker_sp_stills_a_held_stretch_*`, `checker_sp_stills_a_stretched_cover_that_hangs_over_the_frame_*`, `checker_sp_stills_what_stays_ffmpegs_beside_a_stretch_is_refused` and the
 checker's keys inside `stretch_moves`' tolerance, plus `motion_parity`'s `a_held_stretch_in_the_shapes_ci_holds_to_both_ffmpegs`, `a_stretch_that_moves_is_refused_and_ffmpegs` and the checker's keyed one;

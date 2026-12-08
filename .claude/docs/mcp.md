@@ -1033,7 +1033,11 @@ Every tool, by purpose (a test pins that this list names each registered tool, a
   `preview_svg_preset`, `list_templates`, `save_template`, `apply_template`, `set_template_values`, `set_title_text_box`,
   `set_title_text_animation`, `list_text_animation_presets`, `list_text_animation_curves`, `convert_title_text`, `import_template`,
   `export_template`, `delete_template`, `generate_captions`, `import_captions`, `clear_captions`, `export_srt`, `export_captions`, `add_marker`,
-  `update_marker`, `remove_marker`, `set_delivery_format`.
+  `update_marker`, `remove_marker`, `set_delivery_format`. **`add_overlay` / `update_overlay` take lines**: a line break (`\n`, `\r\n`, U+2028 / U+2029) in
+  `text` makes a title of several centred lines (up to 8, a blank line in the middle holding its place), drawn identically by the export, the still, the
+  GPU preview and the page (`model/title_lines.rs`); a title with a box (`bg`) is one line, so an edit that leaves a box and a second line (or more than 8
+  lines) is refused with the engine's reason (`check_lines`), and `update_overlay` with `bg` on a multi-line title is refused the same way. The tool
+  descriptions say so.
 - **Voiceover**: `generate_voiceover`, `voiceover_status`.
 - **Delivery**: `export`, `export_variants`, `export_cover`, `export_capabilities`, `export_interchange`, `export_markers`.
 - **Thumbnails**: `add_thumbnail`, `update_thumbnail`, `remove_thumbnail`, `preview_thumbnail`, `export_thumbnail`,

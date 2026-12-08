@@ -4863,6 +4863,169 @@ fn text_positions_sizes_colours_and_boxes_are_drawn_as_ffmpeg_draws_them() {
 
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_title_of_several_lines_is_drawn_as_ffmpeg_draws_it() {
+    // A title with a line break is one `drawtext` per line on Kerf's own baselines (`title_lines.rs`), so what the
+    // compositor draws for it is FFmpeg's, line by line: every kind of break, blank lines in the middle and at the
+    // edges, the most a title holds and one past it, at fractional positions and several sizes.
+    let m = media();
+    let one = std::slice::from_ref(&m.testsrc);
+    let tl =
+        |overlays: Vec<kerf_core::TextOverlay>| with_text(timeline(vec![vec![clip(&m.testsrc, 0.0, 2.0, 0.0)]], None), overlays);
+    let ten = (1..=10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    for (name, text) in [
+        ("two", "Name\nRole"),
+        ("three", "A y\nBg\nCj"),
+        ("blank-between", "Top\n\nBottom"),
+        ("every-break", "a\rb\r\nc\u{2028}d\u{2029}e"),
+        ("blank-edges", "\n\nEdge\nBlanks\n\n"),
+        ("one-line-once-trimmed", "Solo\n"),
+        ("eight", "1\n2\n3\n4\n5\n6\n7\n8"),
+        ("folded", ten.as_str()),
+        ("wide-and-narrow", "WWWWWWWW\ni"),
+    ] {
+        for size in [0.034, 0.06, 0.09] {
+            let mut o = overlay(text, 0.0, 2.0);
+            (o.size, o.pos_x, o.pos_y) = (size, 0.4137, 0.5821);
+            check_text(&format!("text/lines-{name}-{size}"), &tl(vec![o]), one, &[0.5]);
+        }
+    }
+    // Where the block sits: low, high, against the edges, half off the frame.
+    for (name, pos) in [
+        ("low", (0.5, 0.9)),
+        ("high", (0.5, 0.1)),
+        ("left", (0.0, 0.5)),
+        ("right", (1.0, 0.5)),
+        ("off", (0.5, 1.0)),
+    ] {
+        let mut o = overlay("Name\nRole\nCompany", 0.0, 2.0);
+        (o.pos_x, o.pos_y, o.size) = (pos.0, pos.1, 0.07);
+        check_text(&format!("text/lines-at-{name}"), &tl(vec![o]), one, &[0.5]);
+    }
+    // Colour, weight and opacity: the lines of a title are one look.
+    for (name, color, bold) in [
+        ("yellow", "yellow@0.9", false),
+        ("bold", "white", true),
+        ("hex", "#ff6a00", true),
+    ] {
+        let mut o = overlay("Name\nRole", 0.0, 2.0);
+        (o.color, o.bold, o.size) = (color.into(), bold, 0.08);
+        check_text(&format!("text/lines-{name}"), &tl(vec![o]), one, &[0.5]);
+    }
+    // A moving, fading title: every line takes the pose of the moment (the quoted expressions the export repeats per line).
+    let mut moving = overlay("Sliding\nin\nnow", 0.0, 2.0);
+    moving.size = 0.06;
+    moving.keyframes = vec![
+        kerf_core::TextKeyframe {
+            time: 0.0,
+            pos_x: 0.2,
+            pos_y: 0.3,
+            opacity: 0.1,
+        },
+        kerf_core::TextKeyframe {
+            time: 1.5,
+            pos_x: 0.7,
+            pos_y: 0.6,
+            opacity: 1.0,
+        },
+    ];
+    check_text("text/lines-keyframed", &tl(vec![moving]), one, &[0.0, 0.37, 0.8, 1.2345, 1.9]);
+    // A title with a box is the one line it always was, its breaks the spaces drawn; and a box FFmpeg cannot read is no box.
+    for (name, bg) in [("box", Some("black@0.5")), ("unreadable-box", Some("bad:colour"))] {
+        let mut o = overlay("Name\nRole", 0.0, 2.0);
+        (o.bg, o.pos_y) = (bg.map(String::from), 0.4);
+        check_text(&format!("text/lines-{name}"), &tl(vec![o]), one, &[0.5]);
+    }
+    // Two titles of several lines at once, the later over the earlier; and in the 9:16 frame the captions are made for.
+    let (mut a, mut b) = (overlay("Back\nground", 0.0, 2.0), overlay("Front\nof it", 0.5, 2.0));
+    (a.size, a.pos_y) = (0.1, 0.45);
+    (b.size, b.color, b.pos_x, b.pos_y) = (0.05, "yellow".into(), 0.6, 0.5);
+    check_text("text/lines-overlapping", &tl(vec![a.clone(), b.clone()]), one, &[0.2, 1.0]);
+    let tall = with_text(
+        timeline(
+            vec![vec![clip(&m.testsrc, 0.0, 2.0, 0.0)]],
+            Some(Delivery::new(360, 640, Fit::Cover)),
+        ),
+        vec![a, b],
+    );
+    check_text("text/lines-9x16", &tall, one, &[1.0]);
+}
+
+/// [`check_text`] for text the compositor may decline: where the render draws the frame it is `drawtext`'s to the sample, and where
+/// it says `Unsupported` (the plan, or the text's bitmaps it could not recover from FFmpeg's own picture of it) FFmpeg renders the frame
+/// instead. Never drawn wrong. Whether it was drawn.
+fn check_text_or_ffmpeg(case: &str, tl: &Timeline, assets: &[Asset], t: f64) -> bool {
+    let opts = ExportOptions::default();
+    let plan = RenderPlan::at(tl, assets, &opts, t, policy()).expect("plan");
+    let size = plan.size(u32::MAX);
+    let plan = plan.for_render(size);
+    let plan = plan.for_decode(&compositor().caps(), size).into_owned();
+    let why = reasons(&plan, size);
+    if why.is_empty() {
+        match compositor().render_plan(&plan, size) {
+            Ok(_) => {
+                check(case, tl, assets, &[t]);
+                return true;
+            }
+            Err(kerf_gpu::GpuError::Unsupported(why)) => eprintln!("{case:<40} refused by the render: {why}"),
+            Err(e) => panic!("{case}: the render failed, which is not a refusal: {e}"),
+        }
+    } else {
+        eprintln!("{case:<40} refused by the plan: {why:?}");
+    }
+    let scratch = common::media_dir("parity-ref");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let png = scratch.join(format!("text-refused-{}.png", case.replace('/', "_")));
+    export_still(tl, assets, &opts, t, &png, ImageFormat::Png, 0).expect("the FFmpeg fallback renders it");
+    let _ = std::fs::remove_file(&png);
+    false
+}
+
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_title_with_non_ascii_lines_is_drawn_as_ffmpeg_draws_it_or_left_to_ffmpeg() {
+    // Lines of more than one byte a character: accents, CJK, Cyrillic, combining marks. FFmpeg 6.1.1's `measure_text` is said
+    // to take a character count for a byte length, so what a line measures and draws there is its own; the compositor takes each
+    // line's bitmaps from FFmpeg's picture of it and proves them against it, so a line it cannot is refused (the frame is FFmpeg's)
+    // and one it can is exact. The ASCII title beside them is the control: drawn on every build.
+    let m = media();
+    let one = std::slice::from_ref(&m.testsrc);
+    let tl =
+        |overlays: Vec<kerf_core::TextOverlay>| with_text(timeline(vec![vec![clip(&m.testsrc, 0.0, 2.0, 0.0)]], None), overlays);
+    let mut drawn = 0;
+    let mut total = 0;
+    for (name, text, control) in [
+        ("ascii", "Name\nRole", true),
+        ("accents", "\u{dc}n\u{ef}c\u{f6}d\u{e9}\n\u{c5}g", false),
+        ("cjk", "\u{65e5}\u{672c}\u{8a9e}\n\u{30c6}\u{30b9}\u{30c8}", false),
+        ("accent-between", "Plain\nCaf\u{e9}\nplain", false),
+        (
+            "mixed-scripts",
+            "Caf\u{e9} na\u{ef}ve\n\u{434}\u{43f}\u{440}\n\u{65e5}\u{672c}",
+            false,
+        ),
+        ("combining", "e\u{301} a\u{308}\nx", false),
+    ] {
+        for size in [0.034, 0.07] {
+            let mut o = overlay(text, 0.0, 2.0);
+            (o.size, o.pos_x, o.pos_y) = (size, 0.4137, 0.5821);
+            let was = check_text_or_ffmpeg(&format!("text/lines-non-ascii-{name}-{size}"), &tl(vec![o]), one, 0.5);
+            assert!(was || !control, "{name} at {size}: the control title is drawn on every build");
+            total += 1;
+            drawn += usize::from(was);
+        }
+    }
+    // The other branch of the helper, so that a pass says something: a line with a tab is one the compositor never takes apart.
+    let mut tabbed = overlay("a\tb\nc", 0.0, 2.0);
+    (tabbed.size, tabbed.pos_y) = (0.07, 0.5);
+    assert!(
+        !check_text_or_ffmpeg("text/lines-non-ascii-tab-is-ffmpegs", &tl(vec![tabbed]), one, 0.5),
+        "a tab in a line is FFmpeg's to draw"
+    );
+    eprintln!("non-ASCII lines: {drawn} of {total} frames drawn exactly, the rest left to FFmpeg");
+}
+
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn text_over_every_kind_of_picture_is_drawn_as_ffmpeg_draws_it() {
     let m = media();
     let title = |text: &str| {

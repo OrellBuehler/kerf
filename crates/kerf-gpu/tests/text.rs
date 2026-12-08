@@ -112,6 +112,7 @@ fn overlay(text: &str) -> PlanText {
         bg: None,
         font_file: kerf_core::fonts::default_font_file(false),
         synthetic_bold: false,
+        line: None,
     }
 }
 
@@ -551,4 +552,51 @@ fn a_border_on_an_rgb_picture_is_blended_per_sample_in_all_three_channels() {
         let wrong = got.iter().zip(want).filter(|(a, b)| a != b).count();
         assert_eq!(wrong, 0, "channel {c}: {wrong} samples differ from drawtext's");
     }
+}
+
+#[test]
+#[ignore = "needs ffmpeg"]
+fn every_line_of_a_title_is_blended_where_the_engines_baseline_puts_it() {
+    // A line of a title of several is a text of its own whose `y` is its baseline (`(h*py+offset-ascent)`): the
+    // rasteriser draws it by the same expression, so the masks land where `drawtext` puts them, at every slot of every
+    // count and a fractional position.
+    for count in [2u32, 3, 8] {
+        for index in 0..count {
+            for size in [0.04, 0.06] {
+                let mut t = overlay("Ay gjpq Hello");
+                (t.size, t.pos) = (size, (0.4137, 0.5821));
+                t.line = Some(kerf_core::TextLine { index, count });
+                check(&format!("line {index} of {count}, size {size}"), Tag::None, &t);
+            }
+        }
+    }
+    let mut boxed_look = overlay("Name");
+    boxed_look.line = Some(kerf_core::TextLine { index: 1, count: 2 });
+    boxed_look.color = "yellow@0.9".into();
+    check("a line in a translucent colour, bt709 picture", Tag::Bt709, &boxed_look);
+    // A line of more than one byte a character (FFmpeg 6.1.1's `measure_text` is said to take a character count for a byte
+    // length): drawn to the sample where the bitmaps are recovered from FFmpeg's picture of it, else the frame is FFmpeg's.
+    let mut exact = 0;
+    for text in [
+        "\u{dc}n\u{ef}c\u{f6}d\u{e9}",
+        "\u{c5}g",
+        "\u{65e5}\u{672c}\u{8a9e}",
+        "Caf\u{e9} na\u{ef}ve \u{434}\u{43f}",
+    ] {
+        for (index, count) in [(0u32, 2u32), (1, 3)] {
+            let mut t = overlay(text);
+            (t.size, t.pos) = (0.06, (0.4137, 0.5821));
+            t.line = Some(kerf_core::TextLine { index, count });
+            let label = format!("line {index} of {count}: {text:?}");
+            match text::raster(&t, (W as u32, H as u32)) {
+                Ok(raster) if raster.exact => {
+                    check(&label, Tag::None, &t);
+                    exact += 1;
+                }
+                Ok(_) => eprintln!("{label}: the sum (one mask was enough)"),
+                Err(why) => eprintln!("{label}: refused: {why}"),
+            }
+        }
+    }
+    eprintln!("{exact} of 8 non-ASCII lines drawn exactly, the rest left to FFmpeg");
 }

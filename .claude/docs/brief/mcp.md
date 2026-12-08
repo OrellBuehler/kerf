@@ -218,6 +218,8 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
 
 ## SVG titles, templates, title clips, title text
 
+- `add_overlay` / `update_overlay`: a line break in `text` is a line (up to 8, centred); a box (`bg`) and a second line are refused together
+  with the engine's reason, and the tool descriptions say so. (`add_overlay` / `update_overlay` take lines)
 - `add_svg_overlay`: exactly one source (`svg_source` refuses both, neither, a preset without `params`, `params` without a
   preset); `preset_kind` on `update_svg_overlay` switches kind in one edit and is refused on a custom title
   (`Animated SVG titles over MCP`).
