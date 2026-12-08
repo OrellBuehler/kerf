@@ -334,3 +334,8 @@
   `still-ken-burns` cases kept their argv (the copy for their moment was already the clip's). Attributed with a temporary switch
   per change in one build (base = both off, each alone, both on; removed before the bless): 0 export, 0 preview and 0 parts cases moved
   (`KERF_GOLDEN_CASES` / `KERF_GOLDEN_PARTS_CASES`); `export.txt`, `parts.txt`, `preview.txt` are main's.
+- **A blurred uncropped cover is cut twice in the still** (`engine-cli.md`, "With a blur the still cuts the window twice"): `still.txt` alone
+  re-blessed; 42 of 10800 still cases moved (33 blocks), **exactly** the new structural `still-blur-window-twice` (a `crop=w='iw-4*floor(` ahead
+  of the last `gblur` and the same kind right behind it: the still of a blurred `Uncropped` cover on a canvas narrower than the delivery's),
+  every member moved, none outside; no case is in both this and `still-ken-burns-clip-copy` (51 + 42 = 93 moved with both changes on one
+  build, `KERF_GOLDEN_CASES`); 0 export, 0 preview, 0 parts cases; `export.txt`, `parts.txt`, `preview.txt` are main's.

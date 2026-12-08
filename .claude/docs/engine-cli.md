@@ -704,14 +704,25 @@ so the feature is **only** activated through these forwards — which is what ma
   blur**: a hard mask on a same-shape cover zoomed to 2 under a blur of sigma 4 and 10, and a title at sigma 6, cut within 1.4 px of
   the export's on both axes at half and a third (`a_blurred_masked_cover_keeps_its_mask_where_the_export_cuts_it_at_a_previews_size`).
   Keeping the blur's three sigma unscaled instead (`8 * s + 3 sigma`) was tried and reverted: it moved that mask 3.5 to 11.4 px (at
-  1920: sigma 10 at 640 from 153..488 to 143..498). **Known remaining difference, with a blur:** the still blurs its smaller picture
-  with the clip's own sigma (`video_effect_filter` does not scale it) while its window's margin is scaled, so near the canvas edge
-  the blur reads the window's clamped edge: a band up to about 51 px wide at a third of the width for sigma 10, 12 levels at most
-  (measured at 1920; 49 px, 15 levels on a busy 640 x 360 picture). **The follow-up, measured in a scratch copy:** crop wide for
-  the blur's reach first (margin `8 * s + 3 sigma`), and push a second `bound_crop` with the export-proportional margin after the
-  last blur and before `format` / the chroma key / the mask; a vignette after a blur needs the second crop right after the last
-  blur. The mask's cuts were within 1.3 px and the blur band 2 to 3 px at 640. Leave the second crop out where the two windows are
-  equal, so the delivery's size and every unblurred still keep their argv byte for byte. **A title** is ordered as a picture of the frame's shape (`rf.is_some() ||
+  1920: sigma 10 at 640 from 153..488 to 143..498). **With a blur the still cuts the window twice** (`still_window`, `placement.rs`). The still blurs its smaller picture with the clip's
+  own sigma (`video_effect_filter` does not scale it) while its window's margin is scaled, so near the canvas edge the blur read the
+  window's clamped edge: a band up to about 51 px wide at a third of the width for sigma 10, 12 levels at most (measured at 1920; 49 px,
+  15 levels on a busy 640 x 360 picture). The first crop is now the margin the export has at this resolution (`bound_margin` unscaled:
+  the export's own text at the still's resolution), then the blur, then the export-proportional `bound_crop` right after the **last**
+  blur and ahead of `format` / the chroma key / the mask, so a mask or a vignette after it is laid over the proportional window. The
+  crop keeps the picture's four-pixel lattice, so the second lands where the one proportional crop did (a unit test over 740 picture
+  widths). One crop, as before, where nothing blurs, at the delivery's own size (the two are one text) and where a vignette comes
+  before the blur (it would be laid over the wide window). **Measured** (`still_blur_bound_rendered.rs`, `#[ignore]`d: a busy and a flat
+  picture at 1920x1080 and 640x360, zoomed to 2 under Cover, sigma 4, 6 and 10, a pan, still widths from the delivery's own down to a
+  sixth, under rect, ellipse, feathered, inverted and inverted-feathered masks), the blurred still against the export rendered at the
+  still's own resolution: 11 to 29 levels off at preview widths with one window (0 at the delivery's), **0 on 9.0.2 at every size**,
+  whole frame and wherever a mask keeps the picture; where it hides it the still is black; the mask's edges are where they were, at most
+  1.9 px off the export at the delivery's size scaled (1.9 with one window too; the 3.5 to 11.4 px of the widened one is gone). **On 4.4.2**
+  the same cases are 2 levels worst, mean up to 0.49, **as at the delivery's size before the change**: the still's `scale`, `gblur` and
+  `overlay` negotiate `yuva420p` where the export's chain is held to `yuv420p` by its trailing `format`, and a `format=yuv420p` right
+  behind the blur makes the still exact there (measured by hand); the tests hold 4.4 to 2 levels / mean 0.6 and 9.0 to 1 / 0.1
+  (`ffmpeg_major`). Left: that `format` in the still moves every still's argv. The GPU refuses an `Uncropped` cover (`FoldedFit`), so it
+  draws none of these. **A title** is ordered as a picture of the frame's shape (`rf.is_some() ||
   clip.is_generated()`, as `video_chain.rs` does): the still read the size of an asset a title has none of (unknown, "hangs
   over"), so a title zoomed in under Cover was cropped to the frame and enlarged (its mask on the whole enlarged frame: 246 levels)
   and one zoomed out or moved got a window the export lacks. Golden: structural

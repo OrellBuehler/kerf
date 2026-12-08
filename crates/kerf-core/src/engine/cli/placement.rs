@@ -455,6 +455,58 @@ pub(super) fn bound_margin(effects: &[VideoEffect]) -> f64 {
     8.0 + (3.0 * sigma).ceil()
 }
 
+/// The windows the scrubbed still keeps of an [`FitOrder::Uncropped`] picture on its own canvas ([`still_window`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct StillWindow {
+    /// The crop right after the fit `scale`: the export's window with every length scaled to the canvas, or, where a blur
+    /// reaches past that, the margin the export has at this resolution.
+    pub(super) first: String,
+    /// The export's proportional window again, to cut to once the blur has read what it needs of the first: the effect the
+    /// crop goes behind (the last blur) and the crop. `None` where `first` is already that window.
+    pub(super) after: Option<(usize, String)>,
+}
+
+/// The window of an `Uncropped` clip on a still's canvas `frame` wide of a delivery `delivery_width` wide ([`bound_crop`]).
+///
+/// A mask or a vignette is laid over the window, so every length of it is the delivery's scaled to the canvas: a preview's mask
+/// cuts where the delivery's does, scaled. But the still blurs with the clip's own sigma (`video_effect_filter` does not scale
+/// it), so at a preview's size the blur reaches further past the canvas than that margin holds and read the window's clamped
+/// edge: a band along the canvas' edge whose blur is not the export's. Widening the one window moved a blurred mask by 3.5 to
+/// 11.4 px. So with a blur the window is cut twice: wide before it, with the margin the export has at this resolution
+/// ([`bound_margin`] unscaled), and to the proportional one right after the last blur, before anything laid over the window.
+/// (A crop keeps the window's four-pixel lattice: the second lands where the one proportional crop would have.)
+///
+/// One crop, the proportional one, where nothing blurs, where the canvas is the delivery's (the two windows are the same text), or
+/// where a vignette comes before the blur (it would be laid over the wide window).
+pub(super) fn still_window(
+    frame: (u32, u32),
+    delivery_width: u32,
+    pan: (f64, f64),
+    rotation: Rotated,
+    effects: &[VideoEffect],
+) -> StillWindow {
+    let scaled = bound_crop(
+        frame,
+        pan,
+        rotation,
+        bound_margin(effects) * f64::from(frame.0) / f64::from(delivery_width),
+    );
+    let blurs = |e: &VideoEffect| matches!(e, VideoEffect::Blur { sigma } if sigma.is_finite() && *sigma > 0.0);
+    let last = effects.iter().rposition(blurs);
+    let vignette_first = last.is_some_and(|last| effects[..last].iter().any(|e| matches!(e, VideoEffect::Vignette)));
+    let wide = bound_crop(frame, pan, rotation, bound_margin(effects));
+    match last {
+        Some(last) if !vignette_first && wide != scaled => StillWindow {
+            first: wide,
+            after: Some((last, scaled)),
+        },
+        _ => StillWindow {
+            first: scaled,
+            after: None,
+        },
+    }
+}
+
 /// The width and height of the window, centred on the picture, that holds everything a `frame`-sized canvas can show of
 /// it ([`bound_crop`]'s, and a moving stretch's frame's cap): half the frame plus the furthest the picture is moved
 /// (`pan`, frame fractions), turned with the picture (`rotation`), and `margin` pixels on every side.

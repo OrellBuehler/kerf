@@ -407,6 +407,47 @@ fn the_window_kept_of_an_uncropped_picture_follows_the_pan_the_turn_and_the_blur
 }
 
 #[test]
+fn the_still_cuts_a_blurred_window_twice_where_its_canvas_is_smaller_than_the_deliverys() {
+    let text = |w: u32, h: u32| format!("crop=w='iw-4*floor(max(0,iw-{w})/4)':h='ih-4*floor(max(0,ih-{h})/4)'");
+    let blur = |sigma| VideoEffect::Blur { sigma };
+    let window = |canvas: (u32, u32), delivery: u32, effects: &[VideoEffect]| {
+        still_window(canvas, delivery, (0.0, 0.0), Rotated::No, effects)
+    };
+    // At a third of a 1080p delivery, sigma 10: the margin the export has at this resolution (8 + 30 px on each side) first,
+    // the delivery's scaled to the canvas (a third of it, 12.67 px) after the blur, the effect it goes behind.
+    let w = window((640, 360), 1920, &[blur(10.0)]);
+    assert_eq!(w.first, text(716, 436));
+    assert_eq!(w.after, Some((0, text(666, 386))));
+    // Where it goes: behind the last blur, and not behind one that is a no-op.
+    let w = window(
+        (640, 360),
+        1920,
+        &[blur(2.0), VideoEffect::Grayscale, blur(10.0), VideoEffect::Vignette],
+    );
+    assert_eq!(w.after.map(|(at, _)| at), Some(2));
+    let w = window((640, 360), 1920, &[blur(10.0), blur(0.0)]);
+    assert_eq!(w.after.map(|(at, _)| at), Some(0));
+    // The delivery's own size is the export's window, whole, and so is a clip that blurs nothing (a sharpen reads two pixels,
+    // inside the margin): the one crop it always had, the delivery's scaled to the canvas.
+    let w = window((1920, 1080), 1920, &[blur(10.0)]);
+    assert_eq!((w.first, w.after), (text(1996, 1156), None));
+    let w = window((640, 360), 1920, &[VideoEffect::Sharpen { amount: 1.0 }]);
+    assert_eq!((w.first, w.after), (text(646, 366), None));
+    let w = window((640, 360), 1920, &[blur(0.0), blur(f64::NAN)]);
+    assert_eq!(w.after, None);
+    // A vignette laid over the picture ahead of the blur is laid over the proportional window and the blur reads that one
+    // (it cannot be both): the single crop, as it was.
+    let w = window((640, 360), 1920, &[VideoEffect::Vignette, blur(10.0)]);
+    assert_eq!((w.first, w.after), (text(666, 386), None));
+    // The second crop lands where the one window would have: the crop keeps the picture's four-pixel lattice, so cutting in two
+    // steps (any picture size) leaves the picture the single crop leaves.
+    let kept = |iw: u32, need: u32| iw - 4 * (iw.saturating_sub(need) / 4);
+    for iw in 660..1400 {
+        assert_eq!(kept(kept(iw, 716), 666), kept(iw, 666), "{iw}");
+    }
+}
+
+#[test]
 fn an_uncropped_hdr_picture_is_even_where_the_tone_map_reads_it() {
     let hlg = ClipFx {
         hdr: Some(Hdr::Hlg),

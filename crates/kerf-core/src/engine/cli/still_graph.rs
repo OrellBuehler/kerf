@@ -206,13 +206,15 @@ pub(super) fn build_still_args_rendered(
             ),
         );
         // The window the export keeps of an uncropped cover, on this canvas: every length of it (the margin too) scaled
-        // with the canvas, so a mask or a vignette laid over it is laid over the part of the picture the file's is.
+        // with the canvas, so a mask or a vignette laid over it is laid over the part of the picture the file's is; a
+        // blur reads a wider one first (`still_window`).
         let bound = flat.filter(|_| order == FitOrder::Uncropped).map(|flat| {
-            bound_crop(
+            still_window(
                 (ow, oh),
+                fmt.width,
                 pan_reach(clip, &ClipTiming::new(clip, &fx[flat])),
                 turned(clip),
-                bound_margin(&clip.effects) * f64::from(ow) / f64::from(fmt.width),
+                &clip.effects,
             )
         });
         chains.push(format!(
@@ -238,7 +240,7 @@ pub(super) fn build_still_args_rendered(
                 clip.is_animated(),
                 clip.property_keys(Property::Opacity).iter().any(|k| k.value < 1.0),
                 order,
-                bound.as_deref(),
+                bound.as_ref(),
                 &layer.fades,
                 layer.label_bt709,
                 (fmt.fit == Fit::Blur
@@ -350,8 +352,9 @@ pub(super) struct StillCanvas {
 ///
 /// `order` is [`Clip::fit_order`] (the identity of a clip that is not animated is `Fitted`): a zoom
 /// in under Contain is taken in the fit's own `scale`, as the export's chain takes it. `bound` is the
-/// export's centred `crop` of an [`FitOrder::Uncropped`] picture on this canvas ([`bound_crop`]): a mask
-/// or a vignette is laid over the window the file lays it over.
+/// export's centred `crop` of an [`FitOrder::Uncropped`] picture on this canvas ([`still_window`]): a mask
+/// or a vignette is laid over the window the file lays it over, and a blur reads the margin the export
+/// has at this resolution before the crop to that window.
 ///
 /// `fades` are the clip's fades still changing the picture at the still's frame
 /// ([`still_fx`]): where the export's chain applies its `fade` steps, after the rotation and
@@ -395,7 +398,7 @@ fn still_clip_chain_graded(
     animated: bool,
     opacity_keyed: bool,
     order: FitOrder,
-    bound: Option<&str>,
+    bound: Option<&StillWindow>,
     fades: &StillFades,
     label_bt709: bool,
     blur_label: Option<&str>,
@@ -481,7 +484,7 @@ fn still_clip_chain_graded(
             Fit::Cover if order == FitOrder::Uncropped => {
                 p.push(fit_scale(ow, oh, tf.scale, "increase", false, sf));
                 stretched(&mut p);
-                p.extend(bound.map(str::to_string));
+                p.extend(bound.map(|b| b.first.clone()));
             }
             Fit::Cover => {
                 p.push(format!("scale={ow}:{oh}:force_original_aspect_ratio=increase{sf}"));
@@ -519,10 +522,13 @@ fn still_clip_chain_graded(
         p.push(eq_filter(color));
     }
     p.extend(grade);
-    for e in effects {
+    let after_blur = bound.and_then(|b| b.after.as_ref());
+    for (i, e) in effects.iter().enumerate() {
         if let Some(f) = video_effect_filter(e) {
             p.push(f);
         }
+        // The window the mask and the vignette are laid over, once the last blur has read the wider one.
+        p.extend(after_blur.filter(|(at, _)| *at == i).map(|(_, crop)| crop.clone()));
     }
     if needs_alpha {
         p.push("format=yuva420p".to_string());
@@ -615,11 +621,12 @@ pub(super) fn still_clip_chain(
         } else {
             Rotated::No
         };
-        bound_crop(
+        still_window(
             (canvas.w, canvas.h),
+            canvas.w,
             (tf.pos_x.abs(), tf.pos_y.abs()),
             rotation,
-            bound_margin(effects),
+            effects,
         )
     });
     still_clip_chain_graded(
@@ -636,7 +643,7 @@ pub(super) fn still_clip_chain(
         false,
         false,
         order,
-        bound.as_deref(),
+        bound.as_ref(),
         fades,
         label_bt709,
         Some("bf0"),

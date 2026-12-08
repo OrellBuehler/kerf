@@ -324,9 +324,13 @@ thumbnails.
   export) and bounds an `Uncropped` picture with the export's window on its own canvas (every length, the blur's margin too,
   times canvas / frame): a mask or vignette is laid over that window, and unbounded a same-shape cover zoomed to 2 had its mask
   over the whole frame. At a preview's size a mask edge is within 1 px at half the width, 2.0 px at a third, with or without a
-  blur. Known left: the still's blur is unscaled while the margin is, so a blurred clip shows a band at the canvas edge (up to
-  ~51 px at a third for sigma 10, 12 levels); an unscaled `8 * s + 3 sigma` margin moved the mask 3.5 to 11.4 px and was reverted;
-  the follow-up is a wide crop for the blur then a second, proportional `bound_crop` after the last blur (`The follow-up`).
+  blur. With a blur the window is cut twice (`still_window`: the margin the export has
+  at this resolution, the blur, then the proportional `bound_crop` right after the last blur, before `format` / key / mask; one crop where
+  nothing blurs, at the delivery's size, or a vignette comes before the blur): the still's blur is unscaled while the margin is, so one
+  window left a band at the canvas edge (up to ~51 px at a third, sigma 10, 11-29 levels); an unscaled `8 * s + 3 sigma` single margin moved
+  the mask 3.5 to 11.4 px and was reverted. Now 0 levels on 9.0.2 at every size and mask, mask edges <= 1.9 px as before; 4.4.2 holds a 2-level
+  floor (the still negotiates `yuva420p`, the export `yuv420p`). `still_blur_bound_rendered`, golden `still-blur-window-twice`
+  (`With a blur the still cuts the window twice`).
   Golden `zoom-folded`,
   `cover-uncropped` and `still-` / `preview-` forms (`A zoom is part of the fit`, `Folding the moving zoom`, `and bounds an`).
 - The still pads a clip as the export does: by whether the clip is animated (`Clip::is_animated`, the export's

@@ -319,6 +319,10 @@ mod still_compare;
 #[cfg(test)]
 mod still_ken_burns_rendered;
 
+/// The still of a blurred, zoomed `Cover` clip at preview sizes, held to the export (`#[ignore]`d).
+#[cfg(test)]
+mod still_blur_bound_rendered;
+
 /// The sound of detached / linked clips: that `extract_audio` used to double, that a
 /// detached clip's *own* chain is the chain it had, and that its **level** survives
 /// the move between a picture track's fader and an audio track's (graph level, and

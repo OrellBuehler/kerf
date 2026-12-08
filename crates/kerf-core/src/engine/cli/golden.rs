@@ -166,6 +166,8 @@
 //! 3000 cases moved, exactly the structural `still-opacity-keyed`; no export, preview or parts digest moved.
 //! The scrubbed moving still drawn from the export's copy (made for the clip's greatest zoom over every frame) re-blessed `still.txt`
 //! alone: 51 cases, exactly the structural `still-ken-burns-clip-copy`; no export, preview or parts digest moved.
+//! A blurred uncropped cover cut twice in the still (wide for the blur, the proportional window right after it) re-blessed `still.txt`
+//! alone: 42 cases, exactly the structural `still-blur-window-twice`; no export, preview or parts digest moved.
 //!
 //! **The export in parts has a file of its own** (`golden/parts.txt`, [`the_parts_argv_builders_produce_the_golden_digests`]):
 //! every case is planned with `segments::plan_export` under [`PARTS_LIMITS`] and the argv of every part and of the last pass is
@@ -2150,7 +2152,7 @@ fn lively<'a, I: Iterator<Item = &'a Clip>>(clips: &dyn Fn() -> I, kind: Behavio
 }
 
 /// The families that come from the case's structure rather than from argv text.
-const STRUCTURAL: [&str; 69] = [
+const STRUCTURAL: [&str; 70] = [
     "speed-ramp-hold",
     "speed-ramp-reversed",
     "speed-ramp-tail",
@@ -2199,6 +2201,7 @@ const STRUCTURAL: [&str; 69] = [
     "cover-uncropped",
     "preview-cover-uncropped",
     "still-cover-uncropped",
+    "still-blur-window-twice",
     "still-ken-burns-clip-copy",
     "still-keyed-identity",
     "still-opacity-keyed",
@@ -2375,6 +2378,18 @@ fn any_chain_filter(graph: &str, hit: impl Fn(&[&str], usize) -> bool) -> bool {
         };
         let f = filters(head);
         (0..f.len()).any(|i| hit(&f, i))
+    })
+}
+
+/// A blurred `Cover` window cut twice, as the scrubbed still cuts it at a size of its own: the centred `crop=w='iw-4*floor(`
+/// ahead of the last `gblur`, and the same kind of crop right behind it.
+fn blur_window_twice(graph: &str) -> bool {
+    any_chain_filter(graph, |f, i| {
+        f[i].starts_with("crop=w='iw-4*floor(")
+            && f[i + 1..]
+                .iter()
+                .rposition(|g| g.starts_with("gblur="))
+                .is_some_and(|j| f.get(i + j + 2).is_some_and(|next| next.starts_with("crop=w='iw-4*floor(")))
     })
 }
 
@@ -2651,6 +2666,7 @@ fn families(c: &Case, assets: &[Asset], text: &[String; 3], table: &[(&str, &str
         (cover_uncropped(&flat[0]), "cover-uncropped"),
         (cover_uncropped(&flat[2]), "preview-cover-uncropped"),
         (cover_uncropped(&flat[1]), "still-cover-uncropped"),
+        (blur_window_twice(&flat[1]), "still-blur-window-twice"),
         (still_ken_burns_clip_copy, "still-ken-burns-clip-copy"),
         (still_keyed_identity, "still-keyed-identity"),
         (still_opacity_keyed, "still-opacity-keyed"),
