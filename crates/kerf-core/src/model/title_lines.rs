@@ -345,7 +345,7 @@ mod tests {
             "x\u{2028}y\u{2029}z",
             "\n \t\n",
             "tab\there\nx",
-            "ctl\u{7}\nsec\u{85}ond\u{b}",
+            "ctl\u{7}\nab\u{85}cd\u{b}",
             "1\n2\n3\n4\n5\n6\n7\n8",
             "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n\n11",
             "w1\n\nw2\n\nw3\n\nw4\n\nw5\n\nw6",
