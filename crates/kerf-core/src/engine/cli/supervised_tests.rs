@@ -147,6 +147,8 @@ impl AsRef<Path> for Scratch {
 
 fn scratch(tag: &str) -> Scratch {
     let dir = std::env::temp_dir().join(format!("kerf-discard-{}-{tag}", std::process::id()));
+    // A run that was killed leaves its directory, and a reused process id would find the file it left.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("out.mp4");
     Scratch { dir, path }
