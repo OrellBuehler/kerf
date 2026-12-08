@@ -1307,6 +1307,10 @@ export interface Restored {
 	closed: boolean;
 	/** The clips it came back in, as they are now: the named track's first, then each partner's. */
 	clips: Clip[];
+	/** The partners that were grown at a clip's edge by the range, in step with the named clip: what a cut at an edge
+	 *  took from one that was shorter than the picture there, or had been trimmed, is not known, so these may now run
+	 *  further than before the cut. Empty for a cut in the middle of a clip, which is exact. */
+	edge_partners: string[];
 }
 
 /** What `lift_range` / `extract_range` did (`RangeEdit`). */

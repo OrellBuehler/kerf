@@ -86,15 +86,22 @@ describe('applyEdits in the browser harness', () => {
 		await cutClipRange('c1', 4, 6);
 		const cut = await getTimeline();
 		const was = await head();
-		const done = await applyEdits([{ tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6 } }], 'Restore “the middle”');
+		const v1 = cut.tracks[0].id;
+		const named = (extra: Record<string, unknown> = {}) => ({ tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6, ...extra } });
+		await expect(applyEdits([named()])).rejects.toThrow('op 0 (restore_source_range): invalid argument: the cut could have been made on V1 or A1');
+		await expect(applyEdits([named({ track_id: 'nope' })])).rejects.toThrow('op 0 (restore_source_range): track not found: nope');
+		await expect(applyEdits([named({ track_id: 7 })])).rejects.toThrow('track_id');
+		expect(await getTimeline()).toEqual(cut);
+		expect(await head()).toBe(was);
+		const done = await applyEdits([named({ track_id: v1 })], 'Restore “the middle”');
 		expect(await head()).toBe(was + 1);
 		expect(await current()).toMatchObject({ label: 'Restore “the middle”', source: 'user' });
-		expect(done.results[0]).toMatchObject({ asset_id: asset, from: 4, to: 6, seconds: 2, closed: true });
+		expect(done.results[0]).toMatchObject({ asset_id: asset, from: 4, to: 6, seconds: 2, closed: true, edge_partners: [] });
 		expect((done.results[0] as { clips: { id: string }[] }).clips.map((c) => c.id)).toEqual(['c1', 'c3']);
 		expect(done.timeline).toEqual(before);
 		expect(await undo()).toEqual(cut);
 
-		await expect(applyEdits([{ tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6 } }, { tool: 'restore_source_range', args: { asset_id: asset, from: 4, to: 6 } }])).rejects.toThrow(
+		await expect(applyEdits([named({ track_id: v1 }), named({ track_id: v1 })])).rejects.toThrow(
 			'op 1 (restore_source_range): invalid argument: V1 still shows part of that range'
 		);
 		expect(await getTimeline()).toEqual(cut);

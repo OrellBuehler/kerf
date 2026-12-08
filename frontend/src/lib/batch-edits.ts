@@ -577,9 +577,9 @@ export function harnessEdits(api: BatchApi): Record<string, HarnessEdit> {
 			}
 		},
 		restore_source_range: {
-			keys: ['asset_id', 'from', 'to', ...link],
+			keys: ['asset_id', 'from', 'to', 'track_id', ...link],
 			async run(a, h) {
-				await api.restoreSourceRange(str(a, 'asset_id'), num(a, 'from'), num(a, 'to'), optBool(a, 'link'));
+				await api.restoreSourceRange(str(a, 'asset_id'), num(a, 'from'), num(a, 'to'), optBool(a, 'link'), optStr(a, 'track_id'));
 				return h.last();
 			}
 		},

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as ops from './link-ops';
 import { applyRestore, planRestore, restoreAnchors, restoreSourceRangeLinked } from './restore';
-import type { Clip, Timeline, Track } from './types';
+import type { Clip, Restored, Timeline, Track } from './types';
 
 // `restore.ts` is the harness's port of `model/restore.rs`. The corpus (`links-corpus.test.ts`) replays what the engine
 // did; these are the properties the port has to keep whatever the cut: a cut and then the restore of what it took is the
@@ -57,7 +57,7 @@ function base(): Timeline {
 const cutThenRestore = (from: number, to: number, restoreFrom = from, restoreTo = to) => {
 	const t0 = base();
 	const cut = ops.cutRange(structuredClone(t0), env(), 'c1', from, to).timeline;
-	const back = ops.restoreRange(cut, env(), 'a', restoreFrom, restoreTo).timeline;
+	const back = ops.restoreRange(cut, env(), 'a', restoreFrom, restoreTo, 'v1').timeline;
 	return { t0, cut, back };
 };
 
@@ -81,24 +81,24 @@ describe('restoring what a cut took out', () => {
 	test('a part of a larger cut comes back from either end, and the rest after it is the whole', () => {
 		const t0 = base();
 		const cut = ops.cutRange(structuredClone(t0), env(), 'c1', 8, 12).timeline;
-		const front = ops.restoreRange(cut, env(), 'a', 8, 10).timeline;
-		const rest = ops.restoreRange(front, env(), 'a', 10, 12).timeline;
+		const front = ops.restoreRange(cut, env(), 'a', 8, 10, 'v1').timeline;
+		const rest = ops.restoreRange(front, env(), 'a', 10, 12, 'v1').timeline;
 		expect(shape(rest)).toEqual(shape(t0));
-		const back = ops.restoreRange(cut, env(), 'a', 10, 12).timeline;
-		expect(shape(ops.restoreRange(back, env(), 'a', 8, 10).timeline)).toEqual(shape(t0));
+		const back = ops.restoreRange(cut, env(), 'a', 10, 12, 'v1').timeline;
+		expect(shape(ops.restoreRange(back, env(), 'a', 8, 10, 'v1').timeline)).toEqual(shape(t0));
 	});
 
 	test('the fades the cut took off the ends come back', () => {
 		const t0 = base();
 		for (const c of [t0.tracks[0].clips[0], t0.tracks[1].clips[0]]) Object.assign(c, { fade_in: 0.5, fade_out: 0.5 });
 		const cut = ops.cutRange(structuredClone(t0), env(), 'c1', 8, 11).timeline;
-		expect(shape(ops.restoreRange(cut, env(), 'a', 8, 11).timeline)).toEqual(shape(t0));
+		expect(shape(ops.restoreRange(cut, env(), 'a', 8, 11, 'v1').timeline)).toEqual(shape(t0));
 	});
 
 	test('the ripple mode is not looked at, and the answer says how far everything moved', () => {
 		const { cut } = cutThenRestore(8, 11);
-		const on = ops.restoreRange(cut, env({ ripple: true }), 'a', 8, 11);
-		const off = ops.restoreRange(cut, env({ ripple: false }), 'a', 8, 11);
+		const on = ops.restoreRange(cut, env({ ripple: true }), 'a', 8, 11, 'v1');
+		const off = ops.restoreRange(cut, env({ ripple: false }), 'a', 8, 11, 'v1');
 		expect(shape(on.timeline)).toEqual(shape(off.timeline));
 		expect(on.result.seconds).toBeCloseTo(3, 9);
 		expect(on.result.closed).toBe(true);
@@ -114,18 +114,18 @@ describe('restoring what a cut took out', () => {
 
 	test('with the links off only the named track comes back', () => {
 		const { cut } = cutThenRestore(8, 11);
-		const alone = ops.restoreRange(cut, env({ links: false }), 'a', 8, 11).timeline;
+		const alone = ops.restoreRange(cut, env({ links: false }), 'a', 8, 11, 'v1').timeline;
 		expect(alone.tracks[0].clips).toHaveLength(2);
 		expect(alone.tracks[1].clips.length).toBeGreaterThan(2);
 	});
 });
 
 describe('what it will not put back', () => {
-	const refused = (t: Timeline, from: number, to: number, links = true) => {
+	const refused = (t: Timeline, from: number, to: number, links = true, on: string | undefined = 'v1') => {
 		const before = structuredClone(t);
 		let message = '';
 		try {
-			ops.restoreRange(t, env({ links }), 'a', from, to);
+			ops.restoreRange(t, env({ links }), 'a', from, to, on);
 		} catch (e) {
 			message = (e as Error).message;
 		}
@@ -188,7 +188,7 @@ describe('what it will not put back', () => {
 describe('the plan', () => {
 	test('names the clips the sync lock is told about: the one that grows, and the shots that join it', () => {
 		const { cut } = cutThenRestore(8, 11);
-		const plan = planRestore(cut, 'a', 8, 11, true, FOOTAGE);
+		const plan = planRestore(cut, 'a', 8, 11, true, FOOTAGE, 'v1');
 		expect(plan.side).toBe('both');
 		expect(plan.seconds).toBeCloseTo(3, 9);
 		expect(restoreAnchors(plan)[0]).toBe('c1');
@@ -196,13 +196,114 @@ describe('the plan', () => {
 
 	test('applying a plan twice is refused the second time and changes nothing', () => {
 		const { cut } = cutThenRestore(8, 11);
-		const plan = planRestore(cut, 'a', 8, 11, true, FOOTAGE);
+		const plan = planRestore(cut, 'a', 8, 11, true, FOOTAGE, 'v1');
 		const t = structuredClone(cut);
 		applyRestore(t, plan);
 		const once = structuredClone(t);
 		expect(() => applyRestore(t, plan)).toThrow();
 		expect(t).toEqual(once);
-		expect(() => restoreSourceRangeLinked(t, 'a', 8, 11, true, FOOTAGE)).toThrow('still shows part of that range');
+		expect(() => restoreSourceRangeLinked(t, 'a', 8, 11, true, FOOTAGE, 'v1')).toThrow('still shows part of that range');
+	});
+});
+
+describe('the track the cut was made on', () => {
+	/** `base()` with a clip of the bed's footage after everything on V1 that is linked to nothing: where it ends up depends on which track the cut closed. */
+	const withFollower = () => {
+		const t = base();
+		t.tracks[0].clips.push(clip('w', 0, 2, 30, { asset_id: 'b' }));
+		return t;
+	};
+	const attempt = (t: Timeline, on?: string) => {
+		try {
+			return ops.restoreRange(structuredClone(t), env(), 'a', 8, 11, on);
+		} catch (e) {
+			return (e as Error).message;
+		}
+	};
+
+	test('a cut made on the sound asks which track when the choice moves a clip, and is the cut undone when named right', () => {
+		const t0 = withFollower();
+		const cut = ops.cutRange(structuredClone(t0), env(), 's1', 8, 11).timeline;
+		expect(attempt(cut)).toBe(
+			'invalid argument: the cut could have been made on V1 or A1, and the clips after it that are not linked to it end up in different places depending on which: say which track it was made on, or undo the cut instead'
+		);
+		expect(shape((attempt(cut, 'a1') as ops.Edited<Restored>).timeline)).toEqual(shape(t0));
+		expect(shape((attempt(cut, 'v1') as ops.Edited<Restored>).timeline)).not.toEqual(shape(t0));
+	});
+
+	test('a track that is not there, or has nothing at the range, cannot be the one it was cut on', () => {
+		const cut = ops.cutRange(structuredClone(withFollower()), env(), 's1', 8, 11).timeline;
+		expect(attempt(cut, 'nope')).toBe('track not found: nope');
+		expect(attempt(cut, 'a2')).toBe('invalid argument: A2 has no clip next to that range, so the cut cannot have been made on it');
+	});
+
+	test('with nothing unlinked after the cut the choice changes nothing and is not asked', () => {
+		const t0 = base();
+		const cut = ops.cutRange(structuredClone(t0), env(), 's1', 8, 11).timeline;
+		expect(shape((attempt(cut) as ops.Edited<Restored>).timeline)).toEqual(shape(t0));
+	});
+});
+
+describe('a partner that is not the clip it was cut with', () => {
+	const cutAt = (t0: Timeline, from: number, to: number) => ops.cutRange(structuredClone(t0), env(), 'c1', from, to).timeline;
+
+	test('a sound that starts after its picture grows at the picture\'s edge and is listed; inside the picture it is exact', () => {
+		const t0 = base();
+		Object.assign(t0.tracks[1].clips[0], { source_in: 6, timeline_start: 2 });
+		const head = ops.restoreRange(cutAt(t0, 5, 7), env(), 'a', 5, 7, 'v1');
+		expect(head.result.edge_partners).toHaveLength(1);
+		expect(shape(head.timeline)).not.toEqual(shape(t0));
+		const middle = ops.restoreRange(cutAt(t0, 9, 11), env(), 'a', 9, 11, 'v1');
+		expect(middle.result.edge_partners).toEqual([]);
+		expect(shape(middle.timeline)).toEqual(shape(t0));
+	});
+
+	test('a sound of other footage, or out of step, is refused at an edge', () => {
+		for (const set of [(c: Clip) => (c.asset_id = 'b'), (c: Clip) => Object.assign(c, { source_in: 25, source_out: 34.5 })]) {
+			const t0 = base();
+			set(t0.tracks[1].clips[0]);
+			expect(() => ops.restoreRange(cutAt(t0, 12, 15), env(), 'a', 12, 15, 'v1')).toThrow('undo the cut instead');
+			const middle = ops.restoreRange(cutAt(t0, 9, 11), env(), 'a', 9, 11, 'v1');
+			expect(shape(middle.timeline)).toEqual(shape(t0));
+		}
+	});
+
+	test('a sound that leads its picture is cut in two at the picture\'s edge and is put together again', () => {
+		const t0 = base();
+		Object.assign(t0.tracks[1].clips[0], { source_in: 4.5, source_out: 15.5, timeline_start: 0.5 });
+		for (const [from, to] of [
+			[5, 7],
+			[13, 15]
+		]) {
+			const done = ops.restoreRange(cutAt(t0, from, to), env(), 'a', from, to, 'v1');
+			expect(shape(done.timeline), `${from}..${to}`).toEqual(shape(t0));
+		}
+	});
+});
+
+describe('clips with keys', () => {
+	const keyed = () => {
+		const t = base();
+		const key = (time: number) => ({ time, scale: 1 + time / 10, pos_x: time / 20, pos_y: 0, rotation: 0, opacity: 1 });
+		t.tracks[0].clips[0].keyframes = [key(1), key(5), key(9)] as Clip['keyframes'];
+		return t;
+	};
+
+	test('a cut over the keys comes back with every one of them, and a cut at the clip start, which took the keys before it, does not', () => {
+		const t0 = keyed();
+		for (const [from, to] of [
+			[7, 9],
+			[9, 11],
+			[6, 7.5],
+			[12, 15]
+		]) {
+			const cut = ops.cutRange(structuredClone(t0), env(), 'c1', from, to).timeline;
+			expect(ops.restoreRange(cut, env(), 'a', from, to, 'v1').timeline.tracks[0].clips[0].keyframes, `${from}..${to}`).toEqual(
+				t0.tracks[0].clips[0].keyframes
+			);
+		}
+		const head = ops.cutRange(structuredClone(t0), env(), 'c1', 5, 7).timeline;
+		expect(() => ops.restoreRange(head, env(), 'a', 5, 7, 'v1')).toThrow('the animation cannot be put back exactly');
 	});
 });
 
@@ -253,7 +354,7 @@ describe('a cut and its restore, over many cuts', () => {
 				const where = `${jl ? 'jl' : 'mirrored'} seed ${seed}`;
 				const kept = structuredClone(cut);
 				try {
-					const back = ops.restoreRange(cut, env(), 'a', a, b).timeline;
+					const back = ops.restoreRange(cut, env(), 'a', a, b, 'v1').timeline;
 					expect(shape(back), where).toEqual(shape(t0));
 					restored++;
 				} catch (e) {

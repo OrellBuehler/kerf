@@ -3291,14 +3291,15 @@ export async function cutClipRange(clipId: string, from: number, to: number, lin
 
 /** Put a source-time range back where `cutClipRange` took it out — its inverse: the cut's two halves are one clip
  * again, the clips after it move later and the linked clips (a picture's detached sound) come back with it unless
- * `link` is `false`. Rejects, changing nothing, with what stops it being put back exactly (`planRestore` says
+ * `link` is `false`. `trackId` is the track the cut was made on; without it a restore the choice of track would
+ * change is refused. Rejects, changing nothing, with what stops it being put back exactly (`planRestore` says
  * the same before asking). */
-export async function restoreSourceRange(assetId: string, from: number, to: number, link?: boolean): Promise<Timeline> {
+export async function restoreSourceRange(assetId: string, from: number, to: number, link?: boolean, trackId?: string): Promise<Timeline> {
 	if (!inTauri()) {
-		devRun((tl) => ops.restoreRange(tl, devEnv(false, link), assetId, from, to));
+		devRun((tl) => ops.restoreRange(tl, devEnv(false, link), assetId, from, to, trackId));
 		return snapshot();
 	}
-	return invoke<Timeline>('restore_source_range', { assetId, from, to, link });
+	return invoke<Timeline>('restore_source_range', { assetId, from, to, trackId, link });
 }
 
 // ---- edit modes: roll, slip, slide, split-and-remove ----------------------
