@@ -284,7 +284,7 @@ describe('the pose’s rows are the union of what both stores hold', () => {
 	});
 });
 
-describe('the stretch (Scale X / Scale Y) has no rows, but the panel admits it', () => {
+describe('the panel admits the stretch (Scale X / Scale Y): its keys, its summary, its note and its reset', () => {
 	const pose = { scale: 1, rotation: 0 };
 	const stretchKeys = (prop: 'scale_x' | 'scale_y', ...pairs: [number, number][]) => ({ prop, keys: pairs.map(([time, value]) => ({ time, value })) });
 	const withStretch = (transform: Partial<Clip['transform']> | null, ...channels: ReturnType<typeof stretchKeys>[]): Clip =>

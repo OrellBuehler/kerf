@@ -59,6 +59,9 @@ export const MAX_CHANNEL_KEYS = 1000;
 export const MAX_CROP_ZOOM = 10;
 /** The most a picture is stretched along one axis (`MAX_STRETCH`). */
 export const MAX_STRETCH = 10;
+/** The least the page stretches an axis to: a gesture or a typed entry is held to `MIN_STRETCH..=MAX_STRETCH` (the zoom's own
+ *  floor; the core takes anything above 0, so this is the page's, not the engine's). */
+export const MIN_STRETCH = 0.01;
 /** The smallest and largest a mask's side may be (`MIN_MASK_SIZE` / `MAX_MASK_SIZE`). */
 export const MIN_MASK_SIZE = 0.01;
 export const MAX_MASK_SIZE = 2;

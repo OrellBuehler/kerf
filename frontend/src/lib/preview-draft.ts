@@ -13,6 +13,8 @@ import type { Clip, Color, Mask, PreviewDraft, Property, TextOverlay, Timeline, 
 
 /** The numbers a transform key can hold (`setTf`'s `ANIM_KEYS`); crop is always the static transform. */
 const ANIMATABLE: ReadonlySet<string> = new Set(['scale', 'pos_x', 'pos_y', 'rotation', 'opacity']);
+/** The stretch's numbers, which a key of their own holds (`STRETCH_PROPERTIES`). */
+const STRETCH_KEYS: ReadonlySet<string> = new Set(['scale_x', 'scale_y']);
 
 /** Where a clip is: its track and itself. */
 function find(timeline: Timeline, clipId: string): { trackId: string; clip: Clip } | null {
@@ -31,10 +33,12 @@ export function clipDraft(timeline: Timeline, clipId: string, change: (c: Clip) 
 }
 
 /** `setTf`: a static transform patch. A number that is keyed (or a clip with whole-transform keys) is
- *  written as a key at the playhead, which this does not draw. */
+ *  written as a key at the playhead, which this does not draw. The stretch (Scale X / Scale Y) is keyed in tracks of its
+ *  own, never in the bundle: a keyed axis is a key, an axis that is not (the bundle's keys or none) is the static value. */
 export function transformDraft(timeline: Timeline, clipId: string, patch: Partial<Transform>): PreviewDraft | null {
 	return clipDraft(timeline, clipId, (c) => {
 		const keys = Object.keys(patch);
+		if (keys.some((k) => STRETCH_KEYS.has(k) && isKeyed(c, k as Property))) return null;
 		const animatable = keys.every((k) => ANIMATABLE.has(k));
 		if (animatable && ((c.keyframes?.length ?? 0) > 0 || keys.some((k) => isKeyed(c, k as Property)))) return null;
 		return { ...c, transform: { ...DEFAULT_TRANSFORM, ...c.transform, ...patch } };

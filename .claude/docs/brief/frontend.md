@@ -352,13 +352,17 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   are the union of both stores; removing a moment held by both is two undo steps, no single call exists); every key
   button, a number whose edit is a key, and every key writer refuse while the playhead is off the clip; while a speed
   ramp is set Rate is off (`One way to write a time`).
-- The stretch (Scale X / Scale Y) has no Inspector rows yet, but is admitted: `transformKeyRows` counts its keys (rows carry
-  `stretch`), so a clip keyed only there reads its keyframes and offers Clear keyframes; `transformSummary` says `stretched 1.5 × 1`;
-  a static or keyed stretch gets ONE read-only line (`stretchNote`, `data-stretch-note`) with More and *Reset stretch*
-  (`stretchResetEdits`: `set_transform` at 1 + `set_property_tracks` emptying BOTH axes, not just those the page saw keyed, so
-  a key landing meanwhile goes too; ONE `apply_edits`); no slider, no ◇.
-  *Reset transform* is one `set_transform(DEFAULT_TRANSFORM)`, whose `scale_x` / `scale_y` are 1; it leaves keys alone, as for
-  scale (`admits the stretch`).
+- The stretch is two rows of the Transform section right after *Scale*, *Scale X* / *Scale Y* (`STRETCH_ROW`, `slider-row.ts`: Scale's
+  travel, a 100 % rest (tick, double-click), typed `MIN_STRETCH`..`MAX_STRETCH` (`channels.ts`, 1 %-1000 %; the ◇ slot): an edit is `setStretch` (a key at the playhead for a keyed
+  axis, else one `set_transform`; never `setTf`, which routes by the bundle the stretch is not in), a multi-selection edits the
+  highlighted clip only like its neighbours, `transformDraft` drafts a static stretch and none for a keyed axis (`admits the stretch`).
+  The panel also admits it elsewhere: `transformKeyRows` counts its keys (rows carry `stretch`), so a clip keyed only there reads its
+  keyframes and offers Clear keyframes; `transformSummary` says `stretched 1.5 × 1`; every picture clip gets ONE line above the rows with
+  More: one with none says how to get one (`Ctrl-drag an edge…`, `data-stretch-hint`; under a Fill & crop frame its picture overflows,
+  `stretchStartsInRows`, it says to use the rows), a static or keyed stretch says so (`stretchNote`, `data-stretch-note`) beside
+  *Reset stretch* (`stretchResetEdits`: `set_transform` at 1 + `set_property_tracks` emptying BOTH axes, not just those the page saw
+  keyed, so a key landing meanwhile goes too; ONE `apply_edits`).
+  *Reset transform* is one `set_transform(DEFAULT_TRANSFORM)`, whose `scale_x` / `scale_y` are 1; it leaves keys alone, as for scale.
 - `title-color.ts` is the port of the engine's `valid_color`: ffmpeg's name table (no `grey`), alpha read as the
   engine reads it, nothing written that it refuses; a colour change is built from the title the edit began on
   (`colorEdit`), never from the selected one; swatches note their pick on `input` and a field with nothing to write goes
@@ -426,8 +430,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   way; Copy / Cut / Paste / Delete / Select all go through `settings.actionFor` (`dopeKey`); ripple delete /
   duplicate / split are swallowed (`a key landed on gives way`).
 - Dope sheet words and ways in: the status (*3 selected* / *6 numbers*) is in the corner above the labels, not the bar (it
-  truncated at 300 px); row labels are the Inspector's (`property-labels.ts`, a bun test reads `Inspector.svelte`; it skips the
-  stretch's *Scale X* / *Scale Y* until the Inspector has their rows: `The stretch's *Scale X*`); an empty clip
+  truncated at 300 px); row labels are the Inspector's (`property-labels.ts`, a bun test reads `Inspector.svelte`, the
+  stretch's *Scale X* / *Scale Y* rows included: `The stretch's *Scale X*`); an empty clip
   offers *Key the pose here* (`addKeyframe`, the Animation button's op) on the clip, *Go to the clip* off it, *Paste keys* with a
   clipboard; every key writer (button, paste, menu paste) refuses while the playhead is off the clip (`keyRefusal`); Easing is never
   dead, with no segment it says why in the popover (`The panel's words, its way in and its keyboard`).
@@ -623,13 +627,13 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   playhead, paused, not streaming, no proposal, no trim monitor, unlocked, not 360 reframe; the box is where
   the export puts it (`layer-geometry.ts` = port of `layer_geometry.rs`, replayed against a Rust-written
   corpus); body moves, corners scale, knob rotates, edges crop (only under Contain with position / scale /
-  rotation unkeyed) (`where the export puts it`).
+  rotation unkeyed) or stretch one axis (Ctrl / ⌘ + drag, plain where an edge cannot crop) (`where the export puts it`).
 - A stretched picture is placed with its stretch: `placementOf` (`clip-placement.ts`: `fitOrder` = `Clip::fit_order`, and a
   moving stretch's frame, `stretchFrameOf` = `engine::stretch_frame`, the clip on its own) goes to the geometry; an unstretched
   clip gets `STILL` (fit then zoom) as before. Its box is a snap target with a motion path, the click area is the box (a squashed
   picture only; `hitBox` is gone); the ghost is placed as the clip the edit leaves (`ghostGeometry`, `posedClip` via
-  `poseTransform`, the legacy bundle included); gestures snap against the box pressed; gestures never write the stretch; a held
-  one crops in place (`cropPose` stretch-aware), a moving one not (`croppable`) (`A stretched picture is placed with its stretch`).
+  `poseTransform`, the legacy bundle included); gestures snap against the box pressed; move, corner and knob never write the stretch (an
+  edge does, below); a held one crops in place (`cropPose` stretch-aware), a moving one not (`croppable`) (`A stretched picture is placed with its stretch`).
 - The one boxless picture is `Layer.unplaced`: a moving stretch on an odd-height picture (`pad` covers or copies its last row as
   the chain falls); a note (`TRANSFORM_REFUSED_UNPLACED`), no snap target, no path, a click on it selects and moves nothing
   (`**One picture gets no`).
@@ -641,6 +645,19 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   unrounded clip-local playhead, which the Inspector's keyed writes use too, so both hit one key; only numbers
   that differ from the start are sent; Escape / pointercancel / lost capture / blur abandon; they count as
   page overlays for `routePreview` (`the unrounded clip-local playhead`).
+- An edge stretches one axis (`stretchPose`, `stretchReach`, `primaryHeld`; drag kind `'stretch'`): left / right write Scale X, top / bottom
+  Scale Y, along the picture's own axis (the pointer is read in the box's frame, so a turned picture is dragged along its angle) and about
+  the centre as a corner scales, so ONE number is written and position, zoom, turn and crop stay; factor = the pointer's distance from the
+  centre along the axis over the press's, times the pose's stretch, held to 0.01..=10 (a press under 1 px from the centre writes nothing);
+  snapping as the corners' (6 px, Alt inverts; stops at 1, which writes exactly 1, but not where the unstretched picture has no box where a
+  stretch puts it, `stretchRests`: an overflowing Fill & crop frame, so the ghost does not flash the window at 1; and on frame / safe-area /
+  other-picture lines by the bounds' half extents); Shift does nothing; ONE `set_transform_at` on release (`scale_x` / `scale_y` only, a key for a keyed axis),
+  readout `Scale X 150%`, Escape / pointercancel / blur abandon. An edge that can crop still crops (hollow grip, untouched); Ctrl (⌘ on
+  a Mac) + drag stretches; what a press does is decided by the pointerdown's own modifiers (`edgeKind` = `edgePress`), never by a remembered
+  key (a Ctrl let go while `active` was false is not heard); the grips drawn solid while the key is down is only the look (`edgeLook`, `primary`,
+  followed from keys and every pointer move, cleared by blur and when `active` goes false), a grip being dragged keeping its kind; an edge that cannot crop is a solid stretch grip plain. No stretch edge where the box is not
+  the picture (`stretchReach`: a Fill & crop frame an unstretched picture overflows, whose box is the window), the Inspector's rows
+  write its first stretch (`An edge stretches one axis`).
 - Motion presets: the library Motion tab (`MotionTab.svelte`); click = `applyMotion(preset)` in `ops.ts`: one
   `apply_motion_preset` for every selected picture clip (`motionTargets` leaves audio-track clips out since
   the core would refuse the whole call), through `holdForPreview` and `report`; options `ui.motionMode` /
@@ -1519,12 +1536,13 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 
 ## Open ends the full file states
 
-- Transform handles: not done are stretch handles (edge handles / Inspector rows for Scale X / Y), a box on a moving stretch's
-  odd-height picture, a live GPU picture during the drag (A3), and every clip in its fit order with reachable handles (an
-  unstretched zoomed Fill & crop clip's box is the window; it jumps to the cover once a stretch is held). That package's acceptance
+- Transform handles: not done are a box on a moving stretch's odd-height picture, an edge stretch on touch or a pen (no modifier to hold;
+  the rows are the way), a live GPU picture during the drag (A3), and
+  every clip in its fit order with reachable handles (an unstretched zoomed Fill & crop clip's box is the window; it jumps to the
+  cover once a stretch is held, which is why such a clip has no stretch edge, `stretchReach`). That package's acceptance
   list: no snap rounding noise (100 % detent writes nothing; PiP back writes nothing), crop handle stays mounted past the frame,
   no corners stacked on the centre (d0 near 0), clips just off the frame grabbable, full-frame knob and stem unchanged; plus the
-  "gestures on an ordinary clip" tests (`Not done: handles that stretch`).
+  "gestures on an ordinary clip" tests (`Not done: a box on a moving stretch`).
 - No size warnings on the platform check until an engine estimate exists (`There are no size rules`).
 - WebKit and WebView2 are unmeasured for the playback transport; `CANVAS_PAINTER` stays off
   (`WebKit and WebView2`).
