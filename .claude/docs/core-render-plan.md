@@ -480,7 +480,7 @@
   the zoom (`Folded`: a zoom in under Contain; `Uncropped`: a Cover clip that zooms or pans and whose cover hangs over the frame,
   or any Cover zoom in) where `LayerGeometry` and the compositor fit to the frame and scale that (two stages, Cover's crop between
   them). So `size_free_reasons` pushes `Unsupported::FoldedFit(layer, which)` (kind `folded_fit`) in a Still and a Motion plan, for every cap,
-  until the compositor draws the one-stage picture with parity cases (**not done: no adapter where it was written**). A still
+  until the compositor draws the one-stage picture with parity cases (**not done: no adapter where it was written**; the one exception is the stretched Cover clip below). A still
   that samples a keyed pose to the identity takes the clip's order, as the export and the still builder do (it was `Fitted`, the
   plain fit: a keyed position under Cover now refuses `FoldedFit` there too); a moving zoom, a zoom out under Contain,
   a Cover clip of the frame's own shape that moves or zooms out (`cover_overflows`, judged from the decoded picture and the delivery
@@ -497,6 +497,20 @@
   `perspective` per frame, which no pass draws: `Stretch(layer, "that moves (...)")` in a Still and a Motion plan, whatever the caps (the
   message still says "a non-uniform scale"; the detail is why it is refused). The planner counts a moving stretch's chain an unmeasured route
   (`Ends::Unread`); keys at 1 throughout refuse nothing. `kerf-gpu`'s ledger (`tests/coverage.rs`) lists the variant.
+  **A stretched Cover picture that hangs over the frame is drawn where the stretch alone makes the order** (`RenderPlan::stretch_uncovers`):
+  `Clip::fit_order` gives a Cover clip with a held stretch whose cover hangs over the frame `Uncropped` (a squash would show the picture past
+  the frame where a cover cut to it first leaves bars), which is `FoldedFit` as any `Uncropped`. For a layer with nothing else on it that the
+  order's one-stage fit was held to FFmpeg against (zoom 1, no position or turn, opacity 1, not keyed, no effect, grade, blend mode, reframe or
+  HDR, fades to black only, no slide or push; an eq and a mask are fine) `placement()` passes `Uncropped` and `FoldedFit` is not raised: the
+  compositor draws what the graph does, the cover of the frame in one resample, **not cut to the frame**, then the stretch's stage, the canvas
+  cutting what hangs over it. An odd side that does not hang over the frame is a `Geometry` refusal: the export's `bound_crop`
+  (`crop=iw-4k`) rounds an odd side down to the 4:2:0 grid, which loses its last row or column, past the frame where the picture hangs over an
+  even frame side (569 in 360: the overlay's `(W-w)/2` puts what is left where the whole picture would have been) and in the frame
+  where it does not (321 rows in 640). Anything else on such a clip stays `FoldedFit`, worded "a stretched Cover clip with more on it than
+  the stretch" (zoom or pan: "a Cover clip that zooms or pans", as ever). Measured on 9.0.2: 46 stills exact, and a sweep of 156 (3 Cover
+  frames x 4 pictures x 13 stretches) drew 123 exact and refused 33; with the odd-side rule bypassed exactly those 33 differed (a row or column
+  to tens of thousands of samples) and the 123 stayed exact. Opacity below 1 was off too (the chroma round trip of the picture the `crop`
+  cut), so it is refused with the rest; a blur, a quarter turn, a zoom and a keyed stretch are not proven and stay refused.
   **A still image whose picture moves has two routes in the graph, and the plan says which** (`Animated.still_motion` is the export's own
   eligibility, `engine::cli::StillRoutes` = `still_motion_for` + `StillStatic::of_clip`, asked once per clip by the planner; a move that
   leaves the frame bare at any frame is not eligible and is drawn as footage with a moving zoom, the placement). **The moving still's route**
@@ -535,8 +549,8 @@
   Preview and the file agree and the geometry is off both alike: nothing for an upright picture (both overlay offsets are negative,
   so truncation does not cross 0) and, for a turned one, the box by up to 1.5 px on its right and bottom, 0.5 on its left and top (its
   `rotate` box is of the cut picture; `stretch_rendered`'s `plain-uncropped-turned`, the export and the still measured the same,
-  within the turn's tolerance; before, the export was 0.5 to 2 px off the still there). The plan still passes `Fitted` and refuses `FoldedFit`: drawing these layers
-  needs the compositor's one-stage pass and parity cases on both FFmpegs. **The stretch in the geometry** (`resolve_with`): the sampled
+  within the turn's tolerance; before, the export was 0.5 to 2 px off the still there). The plan passes `Fitted` and refuses `FoldedFit` for every such layer
+  but the stretched Cover one above (`Uncropped`, drawn); a zoom in under Contain, a Cover zoom or pan and the rest wait for parity cases on both FFmpegs. **The stretch in the geometry** (`resolve_with`): the sampled
   `Transform::stretch` held still is a factor per side on the zoom's stage (`iw*z*sx`, left to right as FFmpeg evaluates it, `stretch_tiny`
   keeping a pixel; the zoom left out under a moving zoom), a stage of its own after a folded fit, and a second `scale` for the Cover crop's
   grid; a moving one (`Placement::stretch`, a `StretchFrame` from `engine::stretch_frame`: each axis's factors as the `pad` writes them,

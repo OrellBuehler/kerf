@@ -411,11 +411,17 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   layer). A moving one (`Animated.stretches`, every frame, also where it samples to 1, 1) is refused whatever the caps:
   `Unsupported::Stretch(layer, what)` (kind `stretch`; the message says "a non-uniform scale"); keys at 1 throughout refuse
   nothing. (`A held stretch is drawn; one that moves is refused whatever the caps`)
+- A stretched Cover clip whose cover hangs over the frame is `Uncropped`; `RenderPlan::stretch_uncovers` (zoom 1, no position,
+  turn, opacity below 1, key, effect, grade, blend, reframe, HDR, slide or push; fades to black only) lets `placement()` pass it
+  and drops `FoldedFit`; an odd picture side that does not hang over the frame is `Geometry` (the export's `bound_crop`
+  loses that row / column); any other `Uncropped` stays `FoldedFit` ("a stretched Cover clip with more on it than the stretch").
+  (`A stretched Cover picture that hangs over the frame is drawn`)
 - `LayerGeometry` is fit-then-zoom unless told the order (`Placement::order`, `Fitted` by default: the plan's; the Preview
   passes a stretched clip's own); `Folded` / `Uncropped` is the one-stage `fit_scale` (Cover not cut, `keep` whole; the
   `bound_crop` the export and the still both apply is not modelled: nothing upright, up to 1.5 px turned, the same for both). The
   plan passes `Fitted` and refuses
-  `FoldedFit` until the compositor draws it with parity on both FFmpegs (`fit-then-zoom by default`).
+  `FoldedFit` until the compositor draws it with parity on both FFmpegs, bar the stretched Cover clip above, which it passes
+  `Uncropped` (`fit-then-zoom by default`).
 - The stretch in the geometry: held = a factor per side on the zoom's stage (`iw*z*sx` left to right), its own stage after a
   folded fit, a second `scale` for the Cover crop's grid; moving = `Placement::stretch` (`StretchFrame` from
   `engine::stretch_frame`, factors kept apart in `Magnification`) and `LayerGeometry::stretch` (`StretchDrawn`: frame, factor,

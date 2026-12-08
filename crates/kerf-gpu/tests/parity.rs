@@ -27477,6 +27477,77 @@ fn checker_sp_stills_a_held_stretch_beside_the_rest_of_the_layer_is_drawn_exactl
     run.finish("a held stretch beside the rest of the layer");
 }
 
+/// A stretched Cover picture that hangs over the frame is the export's `Uncropped` order (one `scale` for the fit and the stretch, then
+/// the `crop` that bounds the picture to the window its frames show): drawn for a clip that is otherwise only fitted, and exact; a
+/// picture of an odd side that does not hang over the frame on it loses a row or column to that `crop`, which is refused.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_sp_stills_a_stretched_cover_that_hangs_over_the_frame_is_drawn_exactly_or_refused_for_an_odd_side() {
+    let m = media();
+    let (pillar, odd_width) = shapes();
+    let wide_cover = Delivery::new(640, 360, Fit::Cover);
+    let tall_cover = Delivery::new(360, 640, Fit::Cover);
+    let square_cover = Delivery::new(480, 480, Fit::Cover);
+    let mut run = SpRun::default();
+    for (n, sx, sy) in SP_STRETCHES {
+        let edit = sp_stretch(sx, sy);
+        for (shape, top, d) in [
+            ("640x360 in a 360x640 cover", &m.testsrc, tall_cover),
+            ("360x640 portrait in a 640x360 cover", &m.portrait, wide_cover),
+            ("480x360 pillar in a 640x360 cover", pillar, wide_cover),
+            ("odd width in a 640x360 cover", odd_width, wide_cover),
+            ("640x360 in a 480x480 cover", &m.testsrc, square_cover),
+            ("480x360 pillar in a 480x480 cover", pillar, square_cover),
+        ] {
+            let (tl, assets) = sp_cut(top, Some(&m.gradient), d, &edit);
+            run.exact_or_refused(
+                &format!("checker/sp/stretch/{shape}/{n}"),
+                &tl,
+                &assets,
+                &[1.0],
+                &["a stretched Cover picture of odd size"],
+            );
+        }
+    }
+    // What the lift is certain of: even sides, or odd ones that hang over the frame.
+    for (n, sx, sy) in [
+        ("x1.5", 1.5, 1.0),
+        ("x0.5", 0.5, 1.0),
+        ("y0.5", 1.0, 0.5),
+        ("x1.3 y0.6", 1.3, 0.6),
+    ] {
+        let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &sp_stretch(sx, sy));
+        run.exact(
+            &format!("checker/sp/stretch/lifted/640x360 in a 360x640 cover/{n}"),
+            &tl,
+            &assets,
+            &[1.0],
+        );
+    }
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &|c| {
+        c.transform.scale_x = 0.5;
+        c.color.contrast = 1.2;
+    });
+    run.exact("checker/sp/stretch/lifted/with an eq", &tl, &assets, &[1.0]);
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &|c| {
+        c.transform.scale_x = 0.5;
+        c.fade_in = 1.5;
+    });
+    run.exact("checker/sp/stretch/lifted/with a fade in", &tl, &assets, &[0.5]);
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &|c| {
+        c.transform.scale_x = 0.5;
+        c.mask = Some(a_mask(kerf_core::MaskShape::Ellipse, 0.1, false));
+    });
+    run.exact("checker/sp/stretch/lifted/with a mask", &tl, &assets, &[1.0]);
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), wide_cover, &|c| {
+        c.transform.crop_left = 0.2;
+        c.transform.crop_right = 0.1;
+        c.transform.scale_x = 0.8;
+    });
+    run.exact("checker/sp/stretch/lifted/with a crop", &tl, &assets, &[1.0]);
+    run.finish("a stretched Cover that hangs over the frame");
+}
+
 /// What stays FFmpeg's beside a stretch, each drawn anyway so that the refusal is shown to be needed: a stretch that moves (a transparent
 /// frame of its own and a `perspective` per frame), a stretched layer the scaler resizes in a format other than 8-bit 4:2:0, a Contain
 /// zoom in, a stretched Cover that is more than fitted (opacity, an effect, a quarter turn, a zoom, a keyed stretch: the `crop` that bounds
@@ -27567,19 +27638,19 @@ fn checker_sp_stills_what_stays_ffmpegs_beside_a_stretch_is_refused() {
     cover_and(
         "an opacity",
         &|c| c.transform.opacity = 0.6,
-        "Cover clip that zooms or pans",
+        "a stretched Cover clip with more on it than the stretch",
         &mut run,
     );
     cover_and(
         "a blur",
         &|c| c.effects = vec![kerf_core::VideoEffect::Blur { sigma: 3.0 }],
-        "Cover clip that zooms or pans",
+        "a stretched Cover clip with more on it than the stretch",
         &mut run,
     );
     cover_and(
         "a quarter turn",
         &|c| c.transform.rotation = 90.0,
-        "Cover clip that zooms or pans",
+        "a stretched Cover clip with more on it than the stretch",
         &mut run,
     );
     cover_and(
@@ -27591,16 +27662,19 @@ fn checker_sp_stills_what_stays_ffmpegs_beside_a_stretch_is_refused() {
     cover_and(
         "its width keyed and held",
         &|c| sp_prop(c, P::ScaleX, &[(0.0, 0.5), (1.9, 0.5)]),
-        "Cover clip that zooms or pans",
+        "a stretched Cover clip with more on it than the stretch",
         &mut run,
     );
-    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &sp_stretch(0.5, 1.0));
+    let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient), tall_cover, &|c| {
+        c.transform.scale_x = 0.7734;
+        c.transform.scale_y = 0.5028;
+    });
     run.refused(
-        "checker/sp/stretch/refused/a stretched cover that hangs over the frame",
+        "checker/sp/stretch/refused/a stretched cover with an odd height it does not hang over",
         &tl,
         &assets,
         1.0,
-        "Cover clip that zooms or pans",
+        "a stretched Cover picture of odd size",
     );
     let (tl, assets) = sp_cut(&m.testsrc, Some(&m.gradient709), wide, &sp_stretch(0.7, 1.0));
     run.exact_or_refused(

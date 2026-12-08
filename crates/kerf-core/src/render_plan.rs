@@ -1369,6 +1369,22 @@ impl RenderPlan {
             if let OddPad::Refused(why) = self.odd_pad(layer, &geom, size) {
                 reasons.push(Unsupported::Geometry(n, why));
             }
+            // The export crops an `Uncropped` picture to the window its frames show (`bound_crop`), and `crop` rounds an odd side it is
+            // left at down to the 4:2:0 grid, its last row or column. Where the picture hangs over the frame on that axis (and the frame's
+            // side is even) the overlay's `(W-w)/2` lands the rest where the whole picture would have been and the lost last row or
+            // column is past the frame; along an axis it does not hang over, it is a sample of the picture gone.
+            if self.stretch_uncovers(layer) {
+                let loses = |side: u32, frame: u32| !side.is_multiple_of(2) && !(side > frame && frame.is_multiple_of(2));
+                if loses(geom.picture.0, size.0) || loses(geom.picture.1, size.1) {
+                    reasons.push(Unsupported::Geometry(
+                        n,
+                        format!(
+                            "a stretched Cover picture of odd size {}x{} that does not hang over the {}x{} frame on that side (the export's `crop` that bounds it rounds an odd side down to the 4:2:0 grid, which loses a row or column the compositor's picture keeps)",
+                            geom.picture.0, geom.picture.1, size.0, size.1
+                        ),
+                    ));
+                }
+            }
             // A 10-bit delivery builds each clip's picture in 10 bits ahead of the 8 the `overlay` composes in: drawn for the plain fit only.
             if self.ten_bit_layout().is_some_and(|l| caps.ten_bit.contains(l.kind())) {
                 if let Some(why) = self.ten_bit_layer_refusal(layer, &geom, size) {
@@ -2292,6 +2308,18 @@ impl RenderPlan {
                 _ if route_b => {}
                 FitOrder::Fitted => {}
                 FitOrder::Folded => out.push(Unsupported::FoldedFit(at(), "a zoom in under Contain")),
+                FitOrder::Uncropped if self.stretch_uncovers(layer) => {}
+                // (The stretch alone makes this order: the zoom and the position are at their identity.)
+                FitOrder::Uncropped
+                    if layer.transform.is_stretched()
+                        && layer.transform.scale == 1.0
+                        && (layer.transform.pos_x, layer.transform.pos_y) == (0.0, 0.0) =>
+                {
+                    out.push(Unsupported::FoldedFit(
+                        at(),
+                        "a stretched Cover clip with more on it than the stretch (a turn, an opacity below 1, a key, an effect, a grade or a blend mode)",
+                    ));
+                }
                 FitOrder::Uncropped => out.push(Unsupported::FoldedFit(at(), "a Cover clip that zooms or pans")),
             }
             if layer.animated.is_some_and(|a| a.places && !a.zooms && !a.still_motion) && caps.placement {
@@ -3331,10 +3359,40 @@ impl RenderPlan {
                 .animated
                 .filter(|a| a.places && !a.still_motion)
                 .map(|a| crate::layer_geometry::Placed { zoom: a.zooms }),
-            // (The plan refuses a fit that takes the zoom in its own resample, `Unsupported::FoldedFit`, and a stretch that moves,
-            // `Unsupported::Stretch`: its geometry is fit then zoom, a sampled held stretch a stage.)
+            // (The geometry is fit then zoom, a sampled stretch a stage: the plan refuses a fit that takes the zoom in its own
+            // resample, `Unsupported::FoldedFit`, but for the Cover clip a stretch alone uncovers, which it places as the graph does.)
+            order: if self.stretch_uncovers(layer) {
+                FitOrder::Uncropped
+            } else {
+                FitOrder::Fitted
+            },
             ..Placement::STILL
         }
+    }
+
+    /// Whether `layer` is a Cover clip whose cover hangs over the frame and whose **stretch alone** makes its order `Uncropped`
+    /// ([`Clip::fit_order`]: a squash would show the picture past the frame where a cover cut to it first leaves bars), and which
+    /// has nothing else on it the order's one-stage fit was held to FFmpeg against: no zoom, position, turn, opacity, key,
+    /// effect, grade, blend mode or dissolve; a colour correction and a fade to black are held. The compositor draws such a layer
+    /// as the graph does: the cover of the frame in one resample, **not cut to the frame**, then the stretch's own stage, the
+    /// canvas cutting what hangs over it (`Placement::order`); the export's `bound_crop` (a window no frame shows past) moves no
+    /// sample of an upright picture with even sides. Every other `Uncropped` layer is [`Unsupported::FoldedFit`].
+    pub fn stretch_uncovers(&self, layer: &PlanLayer) -> bool {
+        let t = &layer.transform;
+        layer.fit_order == FitOrder::Uncropped
+            && t.is_stretched()
+            && t.scale == 1.0
+            && (t.pos_x, t.pos_y, t.rotation) == (0.0, 0.0, 0.0)
+            && t.opacity >= 1.0
+            && layer.animated.is_none()
+            && layer.keyed_alpha.is_none()
+            && layer.effects.is_empty()
+            && layer.grade.is_identity()
+            && layer.blend.is_normal()
+            && layer.hdr.is_none()
+            && layer.reframe.is_none()
+            && layer.fx.fades.iter().all(|s| s.tint == FadeTint::Black)
+            && !layer.fx.travels()
     }
 
     /// Where the placement puts `layer`'s picture at this frame, for a clip whose zoom or position moves

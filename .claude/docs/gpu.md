@@ -747,8 +747,12 @@ What the parity harness forced, all recorded in `kerf-gpu`'s docs and shaders:
   Y alone and both (0.5 to 1.5, an odd result 0.7734 / 0.5028), of a pillar, a letterbox and an odd-width picture (77 stills); beside a crop, a held zoom out and a
   position, quarter turns, a mask, each effect, an eq, a fade, an opacity (an odd result too), a key, a blend, a retimed clip, keyed-and-held values, a moving zoom
   or position (the stretch is a stage ahead of the placement), factors from 0.02 to 10, each named scaler, a BT.709 and a BT.2020 stack, two stretched layers
-  and every transition (71 stills; a dip to white is refused for the resized layer); and every frame of 57 export cases (`motion_parity.rs`, 30 or 60 frames each: Y and UV 0 differing, 99.0 dB).
-  **A stretch that moves** (a transparent padded frame and a bilinear
+  and every transition (71 stills; a dip to white is refused for the resized layer); and every frame of 57 export cases (`motion_parity.rs`, 30 or 60 frames each: Y and UV 0 differing, 99.0 dB). **A Cover
+  picture that hangs over the frame** is the export's `Uncropped` order (one `scale` to the cover of the frame, then the stretch's stage, then `bound_crop`'s
+  `crop`): drawn for a clip that is nothing else (`RenderPlan::stretch_uncovers`; 46 stills and 4 export cases exact), refused for an odd picture side that does not hang over the
+  frame (the `crop` rounds it down to the 4:2:0 grid: a row or column the compositor's picture keeps) and for an opacity below 1, an effect, a turn, a zoom, a key
+  or a position (`FoldedFit`). A sweep of 156 (3 Cover frames x 4 pictures x 13 stretches) drew 123 exact and refused 33; with the odd-side rule bypassed the
+  33 differed (one row to tens of thousands of samples) and the 123 did not. **A stretch that moves** (a transparent padded frame and a bilinear
   `perspective` per frame) is refused on every frame (`Stretch`), also where it samples to 1, 1. **Not run**: FFmpeg 6.1 (`FixedBt601`) was not available where this
   was written; the cases hold on the pinned 9.0.2, and the BT.709 / BT.2020 stacks are drawn or refused by the policy's own rule.
 

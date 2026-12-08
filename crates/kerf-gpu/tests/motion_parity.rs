@@ -29044,14 +29044,30 @@ fn a_held_stretch_is_drawn_as_the_export_draws_it() {
             run(&format!("stretch/{shape}/{n}"), &tl, &assets, 30.0, 1.0);
         }
     }
-    // A Cover that hangs over the frame is the export's one `scale` and the `crop` that bounds its picture: refused.
+    // A Cover that hangs over the frame: the export's one `scale` and the `crop` that bounds its picture, drawn where the sides are
+    // even, and refused for an odd side that does not hang over the frame.
+    let cover_tall = Some(Delivery::new(360, 640, Fit::Cover));
+    for (n, sx, sy) in [
+        ("x0.5", 0.5, 1.0),
+        ("x1.5", 1.5, 1.0),
+        ("y0.5", 1.0, 0.5),
+        ("x1.3 y0.6", 1.3, 0.6),
+    ] {
+        run(
+            &format!("stretch/a 360x640 cover that hangs over the frame/{n}"),
+            &on_top(cover_tall, &stretch(sx, sy)),
+            &assets,
+            30.0,
+            1.0,
+        );
+    }
     run_refusing(
-        "stretch/a 360x640 cover that hangs over the frame",
-        &on_top(Some(Delivery::new(360, 640, Fit::Cover)), &stretch(0.5, 1.0)),
+        "stretch/a 360x640 cover with an odd side that does not hang over the frame",
+        &on_top(cover_tall, &stretch(0.7734, 0.5028)),
         &assets,
         30.0,
         1.0,
-        &refusing("FoldedFit", |u| matches!(u, Unsupported::FoldedFit(..))),
+        &refusing("Geometry", |u| matches!(u, Unsupported::Geometry(..))),
     );
     let wide = Some(Delivery::new(640, 360, Fit::Contain));
     run(

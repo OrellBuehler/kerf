@@ -359,7 +359,9 @@ real filter on every build, not assumed from a version number.
 - A held per-axis stretch (`scale_x` / `scale_y`) is the zoom's `scale` with a factor per side, a second `ScaleStage` of the
   geometry: drawn by the scaler with no new pass, judged as any resample (`FormatResize`, `Shrink`, `ScalerApproximate`, dip to
   white on a resized layer). One that moves (padded frame + `perspective` per frame) is refused on every frame
-  (`Unsupported::Stretch`); a stretched Cover picture that hangs over the frame is `Uncropped`, still `FoldedFit`; FFmpeg 6.1 not run. (`**A held per-axis stretch is drawn; one that moves is FFmpeg's**`)
+  (`Unsupported::Stretch`). A stretched Cover picture that hangs over the frame (`Uncropped`, `RenderPlan::stretch_uncovers`)
+  is drawn for a clip that is nothing else and refused for an odd side that does not hang over the frame (`bound_crop`'s `crop`
+  rounds it down) or any other `Uncropped`; FFmpeg 6.1 not run. (`**A held per-axis stretch is drawn; one that moves is FFmpeg's**`)
 
 ## Text
 
@@ -1064,7 +1066,7 @@ real filter on every build, not assumed from a version number.
 - Assets stored before schema v10 have no range flag: a pre-v10 `pc` `yuv420p` file is still drawn wrong
   (vignette, chroma key). (`**Gap, narrower:**`)
 - Folded fit (`FoldedFit`) layers need a one-stage `LayerGeometry` + TS port + corpus + parity cases to be
-  drawn; the adapter suites for it were edited but not run where written.
+  drawn, bar the stretched Cover clip (above); the adapter suites for it were edited but not run where written.
   (`Drawing a folded layer needs a one-stage`)
 - Present-mode / drag-time behaviour on a real GPU and a real GPU's grade / key cost are unmeasured.
   (`A real GPU is unmeasured`)

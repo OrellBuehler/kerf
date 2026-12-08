@@ -3349,11 +3349,14 @@ mod tests {
         }
     }
 
-    /// A held stretch is a stage of the layer's geometry (the fit, then the stretch's own `scale`), still and export frame alike,
-    /// and refuses nothing for itself; a stretched Cover clip whose cover hangs over the frame is the export's `Uncropped` order,
-    /// which no pass draws yet: `FoldedFit`.
+    /// A held stretch is a stage of the layer's geometry (the fit, then the stretch's own `scale`), still and export frame alike; a
+    /// stretched Cover clip whose cover hangs over the frame is the export's `Uncropped` order, which the plan places as the graph does
+    /// for a layer that is nothing else (no zoom, position, turn, translucency, key, effect or grade), and refuses (`FoldedFit`) for any
+    /// other; an odd side of its picture that does not hang over the frame is a row or column the export's `crop` loses, refused as a
+    /// `Geometry`.
     #[test]
-    fn a_held_stretch_is_a_geometry_stage_and_a_stretched_cover_that_hangs_over_the_frame_is_refused() {
+    fn a_held_stretch_is_a_geometry_stage_and_a_stretched_cover_is_drawn_only_where_it_is_exactly_the_graphs_picture() {
+        type Edit<'a> = &'a dyn Fn(&mut crate::model::Clip);
         let a = asset();
         let assets = [a.clone()];
         let cover = ExportOptions {
@@ -3386,6 +3389,7 @@ mod tests {
             }
         };
         for mode in [PlanMode::Still, PlanMode::Motion] {
+            // Contain: the fit, then the stretch's stage; nothing refused.
             let (order, placed, why, geometry) = judged(&contain, &stretched(0.5, 1.25), mode);
             assert_eq!((order, placed), (FitOrder::Fitted, FitOrder::Fitted), "{mode:?}");
             assert!(why.is_empty(), "{mode:?}: {why:?}");
@@ -3396,14 +3400,97 @@ mod tests {
                 (320, 450),
                 "{mode:?}: the fit's 640x360, half as wide and a quarter taller"
             );
+            // The same clip unstretched is one stage.
             let (_, _, _, plain) = judged(&contain, &|_| {}, mode);
             assert_eq!(plain.unwrap().stages.len(), 1, "{mode:?}");
+            // A stretch of a factor of 1 is no stage at all.
             let (_, _, why, geometry) = judged(&contain, &stretched(1.0, 1.0), mode);
             assert!(why.is_empty() && geometry.unwrap().stages.len() == 1, "{mode:?}");
-            // Cover where the cover hangs over the frame: `Uncropped`, refused.
+            // Cover where the cover hangs over the frame: `Uncropped`, drawn as the graph does for a clip that is nothing else.
             let (order, placed, why, _) = judged(&cover, &stretched(0.5, 1.0), mode);
-            assert_eq!((order, placed), (FitOrder::Uncropped, FitOrder::Fitted), "{mode:?}");
-            assert!(has(&why, |u| matches!(u, Unsupported::FoldedFit(..))), "{mode:?}: {why:?}");
+            assert_eq!((order, placed), (FitOrder::Uncropped, FitOrder::Uncropped), "{mode:?}");
+            assert!(why.is_empty(), "{mode:?}: {why:?}");
+            let (_, placed, why, _) = judged(&cover, &stretched(1.3, 0.6), mode);
+            assert!(why.is_empty() && placed == FitOrder::Uncropped, "{mode:?}: {why:?}");
+            // ... a fade to black, a colour correction and a mask are the order's own too.
+            let drawn_too: [(&str, Edit); 3] = [
+                ("fade", &|c: &mut crate::model::Clip| c.fade_in = 1.0),
+                ("eq", &|c: &mut crate::model::Clip| c.color.contrast = 1.2),
+                ("mask", &|c: &mut crate::model::Clip| {
+                    c.mask = Some(crate::model::Mask::default());
+                }),
+            ];
+            for (name, edit) in drawn_too {
+                let (_, _, why, _) = judged(
+                    &cover,
+                    &|c| {
+                        stretched(0.5, 1.0)(c);
+                        edit(c);
+                    },
+                    mode,
+                );
+                // (A0 draws no fade: that is the caps' reason, not the geometry's.)
+                let geometric = |u: &Unsupported| {
+                    matches!(
+                        u,
+                        Unsupported::FoldedFit(..) | Unsupported::Geometry(..) | Unsupported::Stretch(..)
+                    )
+                };
+                assert!(!has(&why, geometric), "{mode:?} {name}: {why:?}");
+            }
+            // Anything else the order was not held to FFmpeg against stays refused (`FoldedFit`).
+            let refused_still: [(&str, Edit); 7] = [
+                ("opacity", &|c: &mut crate::model::Clip| c.transform.opacity = 0.6),
+                ("zoom out", &|c: &mut crate::model::Clip| c.transform.scale = 0.8),
+                ("zoom in", &|c: &mut crate::model::Clip| c.transform.scale = 1.5),
+                ("position", &|c: &mut crate::model::Clip| c.transform.pos_x = 0.2),
+                ("turn", &|c: &mut crate::model::Clip| c.transform.rotation = 90.0),
+                ("blur", &|c: &mut crate::model::Clip| {
+                    c.effects = vec![VideoEffect::Blur { sigma: 3.0 }];
+                }),
+                ("keyed and held stretch", &|c: &mut crate::model::Clip| {
+                    c.set_property_keys(
+                        crate::model::Property::ScaleX,
+                        vec![
+                            crate::model::PropertyKey::new(0.0, 0.5),
+                            crate::model::PropertyKey::new(2.0, 0.5),
+                        ],
+                    );
+                }),
+            ];
+            for (name, edit) in refused_still {
+                let (order, placed, why, _) = judged(
+                    &cover,
+                    &|c| {
+                        c.transform.scale_x = 0.5;
+                        edit(c);
+                    },
+                    mode,
+                );
+                assert_eq!(order, FitOrder::Uncropped, "{mode:?} {name}");
+                assert_eq!(placed, FitOrder::Fitted, "{mode:?} {name}");
+                assert!(
+                    has(&why, |u| matches!(u, Unsupported::FoldedFit(..))),
+                    "{mode:?} {name}: {why:?}"
+                );
+                // (The reason names the stretch where it alone makes the order, the zoom or the pan where one is on the clip.)
+                let said = why.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
+                let by_the_stretch = !["zoom out", "zoom in", "position"].contains(&name);
+                assert_eq!(
+                    said.contains("more on it than the stretch"),
+                    by_the_stretch,
+                    "{mode:?} {name}: {said}"
+                );
+            }
+            // An odd side that hangs over the frame is the graph's (a 569x640 picture in a 360x640 frame: the column the `crop` loses
+            // is past it); one that does not (a 321-row picture in 640 rows) is a row the picture keeps and the graph does not.
+            let (_, _, why, geometry) = judged(&cover, &stretched(0.5, 1.0), mode);
+            assert_eq!(geometry.unwrap().picture, (569, 640), "{mode:?}");
+            assert!(why.is_empty(), "{mode:?}: {why:?}");
+            let (_, _, why, geometry) = judged(&cover, &stretched(0.7734, 0.5028), mode);
+            assert_eq!(geometry.unwrap().picture, (880, 321), "{mode:?}");
+            assert!(has(&why, |u| matches!(u, Unsupported::Geometry(..))), "{mode:?}: {why:?}");
+            assert!(!has(&why, |u| matches!(u, Unsupported::FoldedFit(..))), "{mode:?}: {why:?}");
         }
     }
 
