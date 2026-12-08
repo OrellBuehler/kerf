@@ -28386,8 +28386,8 @@ fn checker_sp_stills_sx_the_extremes_of_the_range_are_drawn_exactly_or_refused_b
         let (tl, assets) = sp_cut(&card, Some(&m.gradient), hd, &sx_set(sx, sy));
         run.exact_or_refused(&format!("checker/sx/extreme/1920x1080/{n}"), &tl, &assets, &[1.0], &SX_STEEP);
     }
-    // Past them (19200 pixels wide is over the 8192 a software device takes): the plan draws it, the draw refuses it (`GpuError::Unsupported`,
-    // which the app answers with FFmpeg's frame) and no picture is made, wrong or right.
+    // Past them (19200 pixels wide is over the 8192 every device's textures allow): the plan refuses the layer's geometry before any draw is
+    // tried, the app answers with FFmpeg's frame and no picture is made, wrong or right.
     for (n, sx, sy) in [
         ("x10", 10.0, 1.0),
         ("y10", 1.0, 10.0),
@@ -28401,9 +28401,11 @@ fn checker_sp_stills_sx_the_extremes_of_the_range_are_drawn_exactly_or_refused_b
         }
         let at_draw = sp_planes(&tl, &assets, 1.0, u32::MAX, &ExportOptions::default());
         match at_draw {
-            Err(e) if e.contains("over this device's") => run.lines.push(format!("REFUSED  {case}: at the draw: {e}")),
+            Err(e) if e.contains("a stage of the layer's geometry") && e.contains("at most 8192 px") => {
+                run.lines.push(format!("REFUSED  {case}: by the plan: {e}"))
+            }
             other => {
-                let msg = format!("{case}: expected the draw's texture guard, got {other:?}");
+                let msg = format!("{case}: expected the plan's texture limit refusal, got {other:?}");
                 run.lines.push(format!("FAIL     {msg}"));
                 run.failures.push(msg);
             }
