@@ -40,6 +40,10 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   every unlocked track; the frame the "no slivers" rule uses is `1 / delivery_rate` (held to 1–240 fps) of the timeline as the edit finds it
   (`one_frame`); `lock_trimmed` is what the sync lock took, read by comparing timelines (`trimmed_by_lock`); a refusal writes no revision; playhead ripple trim is `split_remove_clips` + `with_ripple(Some(true))`,
   not a new op (`**Range edits** (`project/range_ops.rs``).
+- `restore_source_range(asset, from, to)` (`timeline_ops.rs`, math `model/restore.rs`) is the true inverse of `cut_clip_range`: one
+  `Restore range` `edit_named_exact` revision (never rippled; sync lock, guard and staging apply), planned first on
+  `working_timeline()` to name its anchors to the lock, again inside the edit; `with_links(Some(false))` restores the named track
+  alone (`**Restoring a cut**`).
 - `trim` and `split_remove` re-read their clip afterwards because a ripple can move it (`re-reads its clip
   afterwards`).
 - `move_clips` / `remove_clips` are single revisions and refuse a locked track (`refuse clips on a locked track`).

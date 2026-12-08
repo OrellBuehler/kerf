@@ -583,6 +583,37 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   lock like a ripple does. Property tests: random lift / extract / split-all over three lanes keep every lane legal
   and lose exactly the range's footage; random linked pairs stay identical and in step (nothing left for
   `conform_links`, no `first_sync_break`).
+- **Restoring a cut range** (`model/restore.rs`; pure, all or nothing on a copy; `Project::restore_source_range` in `core-project.md`;
+  the TS mirror is `restore.ts`, replayed by the links corpus): `Timeline::restore_plan(asset, from, to, links, footage)` decides
+  and refuses, `apply_restore(&plan, notes)` writes. **It is the inverse of `cut_clip_range_linked`, not a trim**: a trim's
+  ripple moves clips the cut left standing and the sync lock can shorten a linked sound, so the transcript's old rippling
+  "restore" was never the cut undone (341 of 6,105 offers wrong on the real engine). *What comes back*: footage `[from, to]` of
+  one asset that is **missing** (no clip shows more than `SHOWN` = 1e-6 s of it), next to footage that is still there — the
+  clip whose footage ends at `from` (the piece *before*) grows to `to`, the clip whose footage starts at `to` (*after*) grows
+  back to `from`, both side by side (`SEAM` = `ADJACENT_EPS`, 1 ms) and the two are one clip again (`closed`, fade-out and
+  source end from the second half). A range touching neither edge — the middle of a larger cut — is refused: no clip to
+  put it in; it comes back from either end of the cut, piece by piece. *Where*: the **named** track is the first track in order
+  that has the pieces (the transcript's cut names the first by track); everything after the seam on it moves later by what the
+  range plays for. Other tracks get only what the cut took: the **linked** pieces of the same cut (each partner's halves put
+  together, or grown by the same length in its own source time — a J/L-cut's sound stays that far ahead or behind), then the
+  linked clips after them through the sync lock (`conform_links_noted` with the named clip as the anchor); an unlinked clip on
+  a partner's track stays, as it did in the cut. Never ripples whatever the ripple mode (`edit_named_exact`; `anchors()` is the
+  grown clip plus the linked clips after a closed cut, which moved by the range where the clips before did not, so `run_edit`'s
+  own conform pass does not undo the merge). *Refusals* (each a clear `InvalidArgument`, nothing changed): non-finite, reversed
+  or empty range; the range still shown (even in part); no clip of the asset; no clip ending at `from` or starting at `to`;
+  two clips there on one track; locked track or locked linked partner; a clip that is generated, reversed, ramped, at
+  another speed or animated (keys, channels, behaviours, reframe: the cut re-times animation onto the tail piece, which
+  cannot be undone); halves that differ in more than the cut's marks (`id`, `link_id`, source window, start, `fade_in`,
+  `fade_out`, `transition_in`) or carry a fade or transition at the cut; a partner not cut the same way (one half missing,
+  another stretch, running through the cut, ending or beginning exactly at it without being part of it); another track
+  ending or beginning at the range that is not part of the cut; footage that does not reach; a grown clip that would lie on one
+  it is not linked to (`would lay footage on another clip`). *What it cannot know*: a linked clip that happened to end exactly
+  at the cut counts as cut; a partner the cut swallowed whole, or a sound the lock trimmed, is gone for good; whole-clip
+  cuts leave a lone partner that comes back alone; clips of contiguous same-look pieces merge. Tests: 26 unit tests
+  (single clip, linked pair, J/L, two cuts, head, tail, ripple on and off, other tracks, partial, every refusal), `Project`
+  tests (one revision and its undo, a refused restore leaves no trace and no revision, agent staging, links off), and seeded
+  property tests — 1500 mirrored cuts restore exactly and are never refused, 1500 J/L cuts exact-or-refused, two cuts
+  restored in order.
 - **Invariants** (`model/check.rs`, pure + unit-tested): `Timeline::check()` refuses a timeline no
   edit should leave — a non-finite time, gain or speed; a clip whose `source_out <= source_in`; a
   negative fade or transition; a text / SVG overlay that does not end after it starts; a non-finite

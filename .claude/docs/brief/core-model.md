@@ -19,7 +19,7 @@ The first huge bullet, in order (grep the bold lead): `StreamInfo` `lead`/`color
 per-property channels (B5a/B5b); mask/crop channels; motion presets (B8a); live behaviours (B8b); `TransitionKind`
 families; captions (`CaptionStyle`, `fit_size`); `Delivery` fps; smart crop; caption import; caption export; markers;
 beat alignment; diff / `StagedEdit`; partial accept; ripple; `move_clips`; edit modes (roll, slip, slide,
-split-and-remove, weld); `split_remove_clips`; range edits (`range_edit.rs`: cut all tracks, lift, extract, gap). Then one bullet each: Invariants; Edit values; Fit music to length;
+split-and-remove, weld); `split_remove_clips`; range edits (`range_edit.rs`: cut all tracks, lift, extract, gap); restoring a cut range (`restore.rs`). Then one bullet each: Invariants; Edit values; Fit music to length;
 Music scores; Sound effects; Sound-effect suggestions; Limits that keep a project loadable; Blend modes; Speed ramps;
 Stabilization; Animated SVG overlays; Generated clips; Asset tags; Thumbnails; `timecode.rs`; `hostile.rs`.
 
@@ -343,6 +343,26 @@ Stabilization; Animated SVG overlays; Generated clips; Asset tags; Thumbnails; `
   overlays and markers do not move (`**Links** (`links` =`).
 - `ripple_delete_gap` shifts one track and leaves partners to the sync lock; it refuses a clip under `at`, a time before 0, no gap,
   nothing after, a locked track (`ripple_delete_gap` shifts the later clips`).
+
+## Restoring a cut range (`model/restore.rs`)
+
+- `Timeline::restore_plan(asset, from, to, links, footage)` decides and refuses, `apply_restore` writes on a copy; `Project::restore_source_range`
+  is ONE `edit_named_exact` revision, never rippled (`**Restoring a cut range**`). It is the inverse of the transcript's cut,
+  not a trim: a rippling trim moves clips the cut left and the sync lock can shorten linked sounds (`341 of 6,105 offers wrong`).
+- The range must be MISSING (no clip shows more than `SHOWN` 1e-6 s) and touch footage still there: the clip ending at `from` grows
+  to `to`, the one starting at `to` grows back, both side by side (1 ms) become one clip; the middle of a larger cut is refused
+  (`A range touching neither edge`).
+- Named track = first in order with the pieces; later clips on it move by what the range plays for; partners: the linked pieces
+  of the same cut grow by the same length in their own source time, linked clips after them follow through the sync lock;
+  unlinked clips on partner tracks stay (`Other tracks get only what the cut took`).
+- `anchors()` = the grown clip + the linked clips after a closed cut, so `run_edit`'s conform pass does not undo the merge
+  (`anchors()` is the grown clip).
+- Refused, nothing changed: finite / empty / reversed range, range still shown, no clip beside it, two clips beside it, locked
+  track or partner, a clip generated / reversed / ramped / at another speed / animated, halves differing beyond the cut's marks
+  or carrying a fade or transition at the cut, a partner not cut the same way, another track at the range that is not part of
+  the cut, footage that does not reach, a grown clip landing on an unlinked one (`*Refusals*`).
+- Cannot know: a linked clip ending exactly at the cut counts as cut; swallowed partners and lock-trimmed sounds are gone for
+  good; whole-clip cuts leave a lone partner (`What it cannot know`).
 
 ## Invariants (`model/check.rs`), edit values (`model/values.rs`), limits
 

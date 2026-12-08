@@ -89,6 +89,13 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   ("ripple trim previous / next edit to playhead", Resolve trim start / end) is NOT a new op: it is
   `split_remove_clips(cuts, Left|Right)` under `with_ripple(Some(true))` (or the project flag); in a gap use
   `extract_range(gap_start, at, [track])` / `extract_range(at, gap_end, [track])` or `ripple_delete_gap`.
+  **Restoring a cut** (`Project::restore_source_range(asset, from, to)`, `project/timeline_ops.rs`, math in `model/restore.rs`,
+  `core-model.md`): the true inverse of `cut_clip_range`, one `Restore range` revision through `edit_named_exact`, so it never
+  ripples and `run_edit`'s sync lock, guard and staging apply (an agent's lands in its proposal; a refusal leaves no revision and
+  no proposal). It plans twice: first on `working_timeline()` with `links_active()` and `source_limits()` to learn which clips
+  to name to the sync lock (`RestorePlan::anchors`), then again inside the edit on the timeline the edit finds (the staged one
+  for an agent); the sounds the lock trimmed go to `edit_notes` as for every edit. `with_links(Some(false))` puts back the
+  named track alone. Tests in `project/restore_tests.rs`.
   **Several edits as one** (`project/batch.rs`): `Project::batch(label, dry_run, |p| …)` runs ordinary edit calls inside one
   transaction — each still through `run_edit` (ripple, sync lock, locks, checks; each sees the ones before) — and records
   them as **one** step: live, `run_edit` skips its revision while `batch` is set and the batch writes one (`label`, else the
