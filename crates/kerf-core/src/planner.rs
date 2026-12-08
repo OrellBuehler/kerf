@@ -3420,13 +3420,10 @@ mod tests {
             assert!(why.is_empty(), "{mode:?}: {why:?}");
             let (_, placed, why, _) = judged(&cover, &stretched(1.3, 0.6), mode);
             assert!(why.is_empty() && placed == FitOrder::Uncropped, "{mode:?}: {why:?}");
-            // ... a fade to black, a colour correction and a mask are the order's own too.
-            let drawn_too: [(&str, Edit); 3] = [
+            // ... a fade to black and a colour correction are the order's own too.
+            let drawn_too: [(&str, Edit); 2] = [
                 ("fade", &|c: &mut crate::model::Clip| c.fade_in = 1.0),
                 ("eq", &|c: &mut crate::model::Clip| c.color.contrast = 1.2),
-                ("mask", &|c: &mut crate::model::Clip| {
-                    c.mask = Some(crate::model::Mask::default());
-                }),
             ];
             for (name, edit) in drawn_too {
                 let (_, _, why, _) = judged(
@@ -3445,6 +3442,32 @@ mod tests {
                     )
                 };
                 assert!(!has(&why, geometric), "{mode:?} {name}: {why:?}");
+            }
+            // A mask and a vignette are laid out over the picture the chain hands them, which under Cover is the frame's: where the
+            // cover hangs over the frame the clip keeps the order it always had (`Fitted`: the cover is cut to the frame first), stretched
+            // or not, and nothing is refused for the order.
+            let picture_relative: [(&str, Edit); 2] = [
+                ("mask", &|c: &mut crate::model::Clip| {
+                    c.mask = Some(crate::model::Mask::default());
+                }),
+                ("vignette", &|c: &mut crate::model::Clip| {
+                    c.effects = vec![VideoEffect::Vignette];
+                }),
+            ];
+            for (name, edit) in picture_relative {
+                let (order, placed, why, _) = judged(
+                    &cover,
+                    &|c| {
+                        stretched(0.5, 1.0)(c);
+                        edit(c);
+                    },
+                    mode,
+                );
+                assert_eq!((order, placed), (FitOrder::Fitted, FitOrder::Fitted), "{mode:?} {name}");
+                assert!(
+                    !has(&why, |u| matches!(u, Unsupported::FoldedFit(..))),
+                    "{mode:?} {name}: {why:?}"
+                );
             }
             // Anything else the order was not held to FFmpeg against stays refused (`FoldedFit`).
             let refused_still: [(&str, Edit); 7] = [
@@ -3499,6 +3522,146 @@ mod tests {
             assert_eq!(geometry.unwrap().picture, (880, 321), "{mode:?}");
             assert!(has(&why, |u| matches!(u, Unsupported::Geometry(..))), "{mode:?}: {why:?}");
             assert!(!has(&why, |u| matches!(u, Unsupported::FoldedFit(..))), "{mode:?}: {why:?}");
+        }
+    }
+
+    /// Each thing a stretched Cover clip can carry that its order was not held to FFmpeg against keeps the order's refusal
+    /// (`FoldedFit`, with the clip still `Uncropped` and the plan placing it `Fitted`), in a still and in an export frame, by its own
+    /// clause of [`RenderPlan::stretch_uncovers`]: a slide, a push, a dissolve, a dip to white, a grade, a blend mode, a keyed
+    /// opacity, a live behaviour, HDR. (A reframe's picture is the frame's own shape, so no clip with one is `Uncropped` by its
+    /// stretch: its clause is a guard, held here on a plan whose layer is given one.) The caps say the compositor draws all else,
+    /// so that nothing but the order is left to refuse.
+    #[test]
+    fn a_stretched_cover_with_anything_the_order_was_not_held_against_is_refused_by_the_order() {
+        use crate::model::{Behavior, BlendMode, ClipLut, Grade, Property, PropertyKey};
+        type Edit<'a> = &'a dyn Fn(&mut crate::model::Clip);
+        let a = asset();
+        let mut hdr = asset();
+        hdr.streams[0].color_transfer = Some("smpte2084".into());
+        let cover = ExportOptions {
+            resolution: Some((360, 640)),
+            fit: Fit::Cover,
+            ..opts(30.0)
+        };
+        let caps = GpuCaps {
+            motion: true,
+            fades: true,
+            transitions: true,
+            dip_white: true,
+            keyed_opacity: true,
+            keyed_zoom: true,
+            keyed_color: true,
+            placement: true,
+            behaviors: true,
+            blend: crate::plan_caps::BlendKinds::ALL,
+            hdr: true,
+            ..GpuCaps::A0
+        };
+        let stretch = |c: &mut crate::model::Clip| {
+            c.transform.scale_x = 0.5;
+            c.transform.scale_y = 1.0;
+        };
+        // (What the layer carries, the clip it is on, the picture it is of: the second layer is the clip with the transition in.)
+        let on_its_own = |asset: &Asset, mode: PlanMode, edit: Edit| {
+            let mut c = make_clip(asset.id, 0.0, 4.0, 0.0);
+            stretch(&mut c);
+            edit(&mut c);
+            let assets = [asset.clone()];
+            let plan = planner(&single(vec![c]), &assets, mode, &cover).at_frame(15).unwrap();
+            (plan, 0)
+        };
+        let in_a_transition = |kind: TransitionKind, mode: PlanMode| {
+            let mut inc = make_clip(a.id, 10.0, 14.0, 2.0);
+            stretch(&mut inc);
+            inc.transition_in = Some(Transition { kind, duration: 1.0 });
+            let inc_id = inc.id;
+            let tl = single(vec![make_clip(a.id, 0.0, 2.0, 0.0), inc]);
+            // (The middle of the transition: the dissolve's ramp is half way, a slide's travel is under way.)
+            let plan = planner(&tl, std::slice::from_ref(&a), mode, &cover).at_frame(75).unwrap();
+            // (The incoming clip is the last layer; a dip has no tail, so the outgoing one is not there in the middle of it.)
+            let n = plan.layers.len() - 1;
+            assert_eq!(plan.layers[n].clip_id, inc_id, "{kind:?}");
+            (plan, n)
+        };
+        let judged = |(plan, n): (RenderPlan, usize), what: &str| {
+            let layer = &plan.layers[n];
+            let placed = plan.placement(layer).order;
+            let why = plan.reasons(&caps, plan.size(u32::MAX));
+            assert_eq!(layer.fit_order, FitOrder::Uncropped, "{what}");
+            assert!(!plan.stretch_uncovers(layer), "{what}");
+            assert_eq!(placed, FitOrder::Fitted, "{what}");
+            assert!(has(&why, |u| matches!(u, Unsupported::FoldedFit(..))), "{what}: {why:?}");
+            why
+        };
+        let lut = Grade {
+            lut: Some(ClipLut {
+                path: "/missing/look.cube".into(),
+                intensity: 1.0,
+            }),
+            ..Grade::default()
+        };
+        for mode in [PlanMode::Still, PlanMode::Motion] {
+            let edits: [(&str, Edit); 4] = [
+                ("a grade", &|c: &mut crate::model::Clip| c.grade = lut.clone()),
+                ("a blend mode", &|c: &mut crate::model::Clip| {
+                    c.blend_mode = BlendMode::Multiply;
+                }),
+                ("a drift", &|c: &mut crate::model::Clip| {
+                    c.behaviors = vec![Behavior::Drift {
+                        speed: 0.05,
+                        angle: 30.0,
+                        phase: 0.0,
+                    }];
+                }),
+                ("a keyed opacity", &|c: &mut crate::model::Clip| {
+                    c.set_property_keys(
+                        Property::Opacity,
+                        vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(3.0, 0.4)],
+                    );
+                }),
+            ];
+            for (what, edit) in edits {
+                judged(on_its_own(&a, mode, edit), &format!("{mode:?} {what}"));
+            }
+            // HDR is tone-mapped between the scales: the footage's, not the clip's.
+            judged(on_its_own(&hdr, mode, &|_| {}), &format!("{mode:?} HDR"));
+            // Each transition holds the incoming clip to a travel or a ramp that is not the order's own.
+            for kind in [
+                TransitionKind::SlideLeft,
+                TransitionKind::SlideDown,
+                TransitionKind::PushRight,
+                TransitionKind::PushUp,
+            ] {
+                let plan = in_a_transition(kind, mode);
+                assert!(plan.0.layers[plan.1].fx.travels(), "{mode:?} {kind:?}");
+                judged(plan, &format!("{mode:?} {kind:?}"));
+            }
+            for kind in [TransitionKind::Crossfade, TransitionKind::DipToWhite] {
+                let why = judged(in_a_transition(kind, mode), &format!("{mode:?} {kind:?}"));
+                // (Nothing but the order refuses a dissolve on a stretched Cover, in a still or in an export frame: the fade clause of
+                // `stretch_uncovers` is what keeps it FFmpeg's. A dip to white is refused for its round trip as well, wherever it runs.)
+                if kind == TransitionKind::Crossfade {
+                    assert!(
+                        why.iter().all(|u| matches!(u, Unsupported::FoldedFit(..))),
+                        "{mode:?} {kind:?}: {why:?}"
+                    );
+                }
+            }
+            // A dip to black is a fade to black (the order's own), at a frame where it is not over the picture.
+            let (plan, n) = in_a_transition(TransitionKind::DipToBlack, mode);
+            let why = plan.reasons(&caps, plan.size(u32::MAX));
+            assert!(
+                plan.stretch_uncovers(&plan.layers[n]) && !has(&why, |u| matches!(u, Unsupported::FoldedFit(..))),
+                "{mode:?} a dip to black: {why:?}"
+            );
+            // A reframe: no clip is `Uncropped` by its stretch with one, so the guard is held on a layer given one.
+            let (mut plan, n) = on_its_own(&a, mode, &|_| {});
+            assert!(plan.stretch_uncovers(&plan.layers[n]), "{mode:?}");
+            plan.layers[n].reframe = Some(crate::render_plan::PlanReframe {
+                pose: crate::model::Reframe::new(crate::model::Projection::Equirect).pose(),
+                interp: crate::render_plan::ReframeInterp::Cubic,
+            });
+            assert!(!plan.stretch_uncovers(&plan.layers[n]), "{mode:?} a reframe");
         }
     }
 

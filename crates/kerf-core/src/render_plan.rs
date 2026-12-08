@@ -2317,7 +2317,7 @@ impl RenderPlan {
                 {
                     out.push(Unsupported::FoldedFit(
                         at(),
-                        "a stretched Cover clip with more on it than the stretch (a turn, an opacity below 1, a key, an effect, a grade or a blend mode)",
+                        "a stretched Cover clip with more on it than the stretch (a turn, an opacity below 1, a key or a behaviour, an effect, a grade, a blend mode, HDR, a reframe, or a slide, push, dissolve or dip to white)",
                     ));
                 }
                 FitOrder::Uncropped => out.push(Unsupported::FoldedFit(at(), "a Cover clip that zooms or pans")),
@@ -3385,7 +3385,6 @@ impl RenderPlan {
             && (t.pos_x, t.pos_y, t.rotation) == (0.0, 0.0, 0.0)
             && t.opacity >= 1.0
             && layer.animated.is_none()
-            && layer.keyed_alpha.is_none()
             && layer.effects.is_empty()
             && layer.grade.is_identity()
             && layer.blend.is_normal()
