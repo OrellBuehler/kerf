@@ -1854,8 +1854,10 @@ so the feature is **only** activated through these forwards — which is what ma
   canvas' size, its padding being a fixed 12 px; the box on a boxed title that already has breaks, from an older project or an agent, draws
   the one flattened line); the lines are centred (no left or right alignment); and a title that goes from one line to two moves by up to ~0.08 em
   (a single line is centred on its ink, which depends on its glyphs, lines on baselines). Tests: the argv shape and the plan's text per line
-  (unit), the baseline of every slot at several sizes, the still against the export at every size, a blank line's gap, and a boxed title (the four
-  `#[ignore]`d render tests of `engine/cli/title_lines.rs`, run on every FFmpeg CI has), and the golden family `title-lines*`.
+  (unit), the baseline of every slot at several sizes, the still against the export at every size (accented, CJK and mixed-script lines among them: FFmpeg 6.1.1's `measure_text`
+  is said to take a character count for a byte length, which both paths read alike), a blank line's gap, a boxed title, and a hostile title (`%{pts}`, `50% off`,
+  quotes, colons, brackets, a trailing backslash, an injection lookalike, right-to-left and combining text, every kind of break) line by line against the same chain with each line
+  read literally from a `textfile=` (`expansion=none`) at the same baseline (the five `#[ignore]`d render tests of `engine/cli/title_lines.rs`, run on every FFmpeg CI has), and the golden family `title-lines*`.
   **A `drawtext` value is read by three parsers, and `escape_drawtext` writes for all three**: the text *expansion*
   (a backslash escapes, `%` starts `%{..}`), the filter's *option string* (`av_get_token` ends a value at `:`, a backslash
   escapes, an apostrophe quotes, blanks at the ends are dropped) and the *filtergraph* (`'...'` protects `[],;`, an
