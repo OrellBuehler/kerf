@@ -10,7 +10,8 @@
 //! proportional margin right after it.
 //!
 //! Every case renders a busy picture (fine colour detail and noise at every edge, so a blur that reads the wrong neighbours
-//! shows) and a flat one, zoomed to 2 under `Cover` and blurred, and holds:
+//! shows) and a flat one, zoomed under `Cover` (2, or 1.23 and 1.37 of a 4:3 picture in the odd-size cases, whose scaled width
+//! is odd: 787 wide of 640 at 1.23) and blurred, and holds:
 //!
 //! * the blurred still to the export rendered **at the still's own resolution** (the blur's sigma and reach are the same there),
 //!   whole frame, to the level;
@@ -19,6 +20,17 @@
 //!   hides it, to black;
 //! * the mask's edges along the middle row and column to where the export at the delivery's size cuts them, scaled (a flat
 //!   picture, so the blur cannot move an edge): within 2 px, which the window's four-pixel steps leave at a third of the width.
+//!
+//! The odd-size cases hold the whole frame, the hidden pixels and the edges, not the kept pixels: a masked clip's window is cut
+//! at its own lattice, which on an odd picture the export itself puts a pixel off an unmasked one, so a busy picture is not the
+//! unmasked export's pixel for pixel under a mask (up to 39 levels, at the delivery's own width too, where the graph is the
+//! export's text), and on 4.4 the flat picture under a mask is not the unmasked one's levels, so no pixel is "kept".
+//!
+//! The window is cut twice (the proportional crop after the blur) from a picture that may be odd: a 4:2:0 `crop` rounds its
+//! width and height down to even, so the second crop's lattice is the first's and can leave the window a step (4 px) wider than
+//! the one proportional crop would, never narrower. Against the export that is invisible to the picture (the canvas is cut from
+//! the window's centre) and moves a mask laid over it by half a step at most, inside the 2 px held here. The single window
+//! the still had before was 4 to 15 levels off the export at a third of the width on these sizes (the two-step: 0).
 //!
 //! **FFmpeg 4.4** (the distro's) leaves the whole comparison 2 levels off, mean up to 0.49, at the delivery's size and before any window
 //! change: the still's `scale`, `gblur` and `overlay` negotiate `yuva420p`, the export's chain is held to `yuv420p` by its trailing
@@ -104,20 +116,29 @@ fn masks() -> Vec<MaskCase> {
     ]
 }
 
-/// A clip of `asset`: zoomed to 2 (the cover of the frame's own shape then hangs over it, an `Uncropped` window), moved by
-/// `pan` and blurred by `sigma`.
-fn clip_of(asset: &Asset, sigma: f64, pan: f64, mask: Option<&Mask>) -> Clip {
+/// What is asked of a clip: its blur, its pan, its zoom (over 1 under `Cover` the picture hangs over the frame: an `Uncropped`
+/// window) and its mask.
+#[derive(Clone, Copy)]
+struct Cut {
+    sigma: f64,
+    pan: f64,
+    zoom: f64,
+    mask: Option<Mask>,
+}
+
+/// A clip of `asset` cut as `cut` says.
+fn clip_of(asset: &Asset, cut: Cut) -> Clip {
     let mut clip = make_clip(asset.id, 0.0, 2.0, 0.0);
-    clip.transform.scale = 2.0;
-    clip.transform.pos_x = pan;
-    clip.effects = vec![VideoEffect::Blur { sigma }];
-    clip.mask = mask.copied();
+    clip.transform.scale = cut.zoom;
+    clip.transform.pos_x = cut.pan;
+    clip.effects = vec![VideoEffect::Blur { sigma: cut.sigma }];
+    clip.mask = cut.mask;
     clip
 }
 
 /// The cut of `asset` in a frame of `delivery`, and the options it is exported with.
-fn cut_of(asset: &Asset, delivery: (u32, u32), sigma: f64, pan: f64, mask: Option<&Mask>) -> (Timeline, ExportOptions) {
-    let mut tl = timeline_of(vec![video_track(vec![clip_of(asset, sigma, pan, mask)])]);
+fn cut_of(asset: &Asset, delivery: (u32, u32), cut: Cut) -> (Timeline, ExportOptions) {
+    let mut tl = timeline_of(vec![video_track(vec![clip_of(asset, cut)])]);
     tl.format = Some(Delivery::new(delivery.0, delivery.1, Fit::Cover));
     let opts = ExportOptions {
         resolution: Some(delivery),
@@ -129,19 +150,19 @@ fn cut_of(asset: &Asset, delivery: (u32, u32), sigma: f64, pan: f64, mask: Optio
 }
 
 /// The export of `asset`'s cut at `size`: the delivery's own, or a preview's resolution (the cut's frame is that size then).
-fn export_at(dir: &Path, tag: &str, asset: &Asset, size: (u32, u32), sigma: f64, pan: f64, mask: Option<&Mask>) -> Vec<u8> {
-    let (tl, opts) = cut_of(asset, size, sigma, pan, mask);
+fn export_at(dir: &Path, tag: &str, asset: &Asset, size: (u32, u32), cut: Cut) -> Vec<u8> {
+    let (tl, opts) = cut_of(asset, size, cut);
     export_frame(&tl, std::slice::from_ref(asset), &opts, dir, tag, K, size)
 }
 
 /// The still of `asset`'s cut for a `delivery` frame, `width` wide.
-fn still_at(asset: &Asset, delivery: (u32, u32), width: u32, sigma: f64, pan: f64, mask: Option<&Mask>) -> Vec<u8> {
-    let (tl, opts) = cut_of(asset, delivery, sigma, pan, mask);
+fn still_at(asset: &Asset, delivery: (u32, u32), width: u32, cut: Cut) -> Vec<u8> {
+    let (tl, opts) = cut_of(asset, delivery, cut);
     if std::env::var_os("KERF_STILL_GRAPHS").is_some() {
         let args = build_still_args(&tl, std::slice::from_ref(asset), &opts, T, width, None, &StillOutput::RgbPipe).unwrap();
         #[allow(clippy::print_stderr)]
         {
-            eprintln!("still {width} wide of {delivery:?}, sigma {sigma}: {}", graph_of(&args));
+            eprintln!("still {width} wide of {delivery:?}, sigma {}: {}", cut.sigma, graph_of(&args));
         }
     }
     still_frame(&tl, std::slice::from_ref(asset), &opts, T, width)
@@ -185,6 +206,9 @@ fn settled(masked: &[u8], whole: &[u8], (w, h): (u32, u32)) -> Vec<Option<bool>>
 /// What a run holds the still to, and what it caches.
 struct Run {
     dir: PathBuf,
+    /// The pictures' size (`None`: the delivery's own shape) and the zoom of every clip.
+    picture: Option<(u32, u32)>,
+    zoom: f64,
     verbose: bool,
     /// The worst level, and the mean, the still may be off the export at its resolution: 1 and 0.1 where the two renders agree to
     /// the level (FFmpeg 9), the measured floor on older builds, see the module docs.
@@ -195,7 +219,7 @@ struct Run {
 }
 
 impl Run {
-    fn new(tag: &str) -> Self {
+    fn new(tag: &str, picture: Option<(u32, u32)>, zoom: f64) -> Self {
         let (level, mean) = if export_size_rendered::ffmpeg_major() >= 9 {
             (1, 0.1)
         } else {
@@ -203,6 +227,8 @@ impl Run {
         };
         Run {
             dir: scratch(tag),
+            picture,
+            zoom,
             verbose: std::env::var_os("KERF_STILL_VERBOSE").is_some(),
             level,
             mean,
@@ -213,11 +239,18 @@ impl Run {
     /// A case's failures, one line each (empty where the still is the export's frame).
     fn blur_failures(&mut self, delivery: (u32, u32), width: u32, sigma: f64, pan: f64, label: &str) -> Vec<String> {
         let (dir, verbose, level) = (self.dir.as_path(), self.verbose, self.level);
-        let busy = picture(dir, "busy", delivery, true);
+        let shape = self.picture.unwrap_or(delivery);
+        let cut = Cut {
+            sigma,
+            pan,
+            zoom: self.zoom,
+            mask: None,
+        };
+        let busy = picture(dir, "busy", shape, true);
         let size = still_size(delivery.0, delivery.1, width);
-        let tag = format!("{}-{}-{sigma}-{pan}", delivery.0, size.0);
-        let reference = export_at(dir, &format!("ref-{tag}"), &busy, size, sigma, pan, None);
-        let blurred = still_at(&busy, delivery, width, sigma, pan, None);
+        let tag = format!("{}-{}-{sigma}-{pan}-{}", delivery.0, size.0, self.zoom);
+        let reference = export_at(dir, &format!("ref-{tag}"), &busy, size, cut);
+        let blurred = still_at(&busy, delivery, width, cut);
         let (worst, mean) = distance(&reference, &blurred);
         if verbose {
             let off = off_where(&reference, &blurred, size, 1).unwrap_or_else(|| "none".into());
@@ -233,13 +266,21 @@ impl Run {
                 off_where(&reference, &blurred, size, 1).unwrap_or_default()
             ));
         }
-        let flat = picture(dir, "flat", delivery, false);
-        let whole = still_at(&flat, delivery, width, sigma, pan, None);
+        let flat = picture(dir, "flat", shape, false);
+        let whole = still_at(&flat, delivery, width, cut);
         for case in masks() {
             let label = format!("{label}, {} mask", case.name);
-            let masked = still_at(&busy, delivery, width, sigma, pan, Some(&case.mask));
-            let flat_masked = still_at(&flat, delivery, width, sigma, pan, Some(&case.mask));
+            let cut = Cut {
+                mask: Some(case.mask),
+                ..cut
+            };
+            let masked = still_at(&busy, delivery, width, cut);
+            let flat_masked = still_at(&flat, delivery, width, cut);
             let (mut kept, mut kept_in_band, mut kept_worst, mut hidden_lit) = (0usize, 0usize, 0u8, 0usize);
+            // (A masked clip's window is cut at its own lattice: on a picture of an odd size the export puts it a pixel off the
+            // unmasked one, so a busy picture is not the unmasked export's pixel for pixel there, in the export as in the still,
+            // and on 4.4 the masked flat picture is not the unmasked one's levels either: there is no kept set to hold.)
+            let same_alignment = self.picture.is_none();
             for (i, ((state, m), r)) in settled(&flat_masked, &whole, size)
                 .iter()
                 .zip(masked.chunks(3))
@@ -251,7 +292,9 @@ impl Run {
                     Some(true) => {
                         kept += 1;
                         kept_in_band += usize::from(x < 16 || y < 16 || x + 16 >= size.0 || y + 16 >= size.1);
-                        kept_worst = kept_worst.max(m.iter().zip(r).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0));
+                        if same_alignment {
+                            kept_worst = kept_worst.max(m.iter().zip(r).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0));
+                        }
                     }
                     Some(false) => hidden_lit += usize::from(m.iter().any(|v| *v > 1)),
                     None => {}
@@ -263,7 +306,7 @@ impl Run {
                 .entry(format!("{sigma}-{pan}-{}", case.name))
                 .or_insert_with(|| {
                     let tag = format!("flat-{sigma}-{pan}-{}", case.name);
-                    export_at(dir, &tag, &flat, delivery, sigma, pan, Some(&case.mask))
+                    export_at(dir, &tag, &flat, delivery, cut)
                 });
             let (sx, sy) = (
                 f64::from(size.0) / f64::from(delivery.0),
@@ -293,12 +336,12 @@ impl Run {
                     "{label}: the export's mask has {edges} edges on the middle lines: nothing to hold"
                 ));
             }
-            if case.keeps_the_edge && kept_in_band < 100 {
+            if same_alignment && case.keeps_the_edge && kept_in_band < 100 {
                 failures.push(format!(
                     "{label}: the mask keeps {kept_in_band} pixels of the edge band: the case does not see the blur"
                 ));
             }
-            if kept < 1000 {
+            if same_alignment && kept < 1000 {
                 failures.push(format!("{label}: the mask keeps {kept} settled pixels: nothing to hold"));
             }
             if kept_worst > level {
@@ -327,12 +370,25 @@ fn widths(delivery: (u32, u32)) -> Vec<u32> {
 }
 
 fn check(tag: &str, delivery: (u32, u32), sigmas: &[f64], pan: f64) {
-    let mut run = Run::new(tag);
+    check_shaped(tag, delivery, None, 2.0, sigmas, pan, &widths(delivery));
+}
+
+/// [`check`] for pictures of a size of their own (`None`: the delivery's) at `zoom`, and the still widths `widths`.
+fn check_shaped(
+    tag: &str,
+    delivery: (u32, u32),
+    picture: Option<(u32, u32)>,
+    zoom: f64,
+    sigmas: &[f64],
+    pan: f64,
+    widths: &[u32],
+) {
+    let mut run = Run::new(tag, picture, zoom);
     let mut failures = Vec::new();
     for &sigma in sigmas {
-        for width in widths(delivery) {
+        for &width in widths {
             let label = format!(
-                "{}x{} delivery, still {width} wide, sigma {sigma}, pan {pan}",
+                "{}x{} delivery, still {width} wide, sigma {sigma}, pan {pan}, zoom {zoom}",
                 delivery.0, delivery.1
             );
             failures.extend(run.blur_failures(delivery, width, sigma, pan, &label));
@@ -358,4 +414,46 @@ fn a_blurred_cover_still_of_a_small_delivery_is_the_exports_frame_at_every_size(
 #[ignore = "needs the ffmpeg binary"]
 fn a_blurred_panned_cover_still_is_the_exports_frame_at_every_size() {
     check("blur-bound-pan", (1920, 1080), &[6.0], 0.05);
+}
+
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_blurred_odd_sized_cover_still_is_the_exports_frame_at_every_size() {
+    check_shaped(
+        "blur-bound-odd-123",
+        (1920, 1080),
+        Some((1600, 1200)),
+        1.23,
+        &[2.5],
+        0.0,
+        &[1920, 960, 640, 320],
+    );
+}
+
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_blurred_odd_sized_cover_still_at_a_greater_zoom_is_the_exports_frame_at_every_size() {
+    check_shaped(
+        "blur-bound-odd-137",
+        (1920, 1080),
+        Some((1600, 1200)),
+        1.37,
+        &[2.5],
+        0.0,
+        &[1920, 960, 640, 320],
+    );
+}
+
+#[test]
+#[ignore = "needs the ffmpeg binary"]
+fn a_blurred_odd_sized_cover_still_of_a_small_delivery_is_the_exports_frame_at_every_size() {
+    check_shaped(
+        "blur-bound-odd-small",
+        (640, 360),
+        Some((640, 480)),
+        1.23,
+        &[2.5],
+        0.0,
+        &[640, 320, 213],
+    );
 }

@@ -439,12 +439,23 @@ fn the_still_cuts_a_blurred_window_twice_where_its_canvas_is_smaller_than_the_de
     // (it cannot be both): the single crop, as it was.
     let w = window((640, 360), 1920, &[VideoEffect::Vignette, blur(10.0)]);
     assert_eq!((w.first, w.after), (text(666, 386), None));
-    // The second crop lands where the one window would have: the crop keeps the picture's four-pixel lattice, so cutting in two
-    // steps (any picture size) leaves the picture the single crop leaves.
-    let kept = |iw: u32, need: u32| iw - 4 * (iw.saturating_sub(need) / 4);
-    for iw in 660..1400 {
-        assert_eq!(kept(kept(iw, 716), 666), kept(iw, 666), "{iw}");
+    // The second crop lands where the one window would have on an even picture: the crop keeps the picture's four-pixel lattice,
+    // so cutting in two steps leaves the picture the single crop leaves. On an odd one the 4:2:0 `crop` rounds the width down to
+    // even, the second crop starts from the first's lattice, and the window is the single crop's or a step (4 px) wider, never
+    // narrower than the need (the single crop's own rounding can leave it a pixel short of it).
+    let kept = |iw: u32, need: u32| (iw - 4 * (iw.saturating_sub(need) / 4)) & !1;
+    for iw in 700..1400 {
+        let (twice, once) = (kept(kept(iw, 716), 666), kept(iw, 666));
+        if iw % 2 == 0 {
+            assert_eq!(twice, once, "{iw}");
+        } else {
+            assert!(twice == once || twice == once + 4, "{iw}: {twice} against {once}");
+            assert!(twice >= 666, "{iw}: {twice}");
+        }
     }
+    // A 640-wide canvas of a 1920 delivery at zoom 1.23 of a 4:3 picture (787 wide): the export's window at this resolution (672),
+    // then the delivery's scaled (651). The rendered case `a_blurred_odd_sized_cover_still_is_the_exports_frame_at_every_size`.
+    assert_eq!((kept(787, 672), kept(kept(787, 672), 651), kept(787, 651)), (674, 654, 650));
 }
 
 #[test]

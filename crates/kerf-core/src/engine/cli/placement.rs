@@ -474,7 +474,11 @@ pub(super) struct StillWindow {
 /// edge: a band along the canvas' edge whose blur is not the export's. Widening the one window moved a blurred mask by 3.5 to
 /// 11.4 px. So with a blur the window is cut twice: wide before it, with the margin the export has at this resolution
 /// ([`bound_margin`] unscaled), and to the proportional one right after the last blur, before anything laid over the window.
-/// (A crop keeps the window's four-pixel lattice: the second lands where the one proportional crop would have.)
+/// (A crop keeps the window's four-pixel lattice, so on an even picture the second lands where the one proportional crop would
+/// have. On an odd one the 4:2:0 `crop` rounds its width and height down to even, the second crop starts from the first's lattice,
+/// and the window can be a step, four pixels, wider than the one crop's, never narrower: invisible to the picture, whose canvas
+/// is cut from the window's centre, and half a step at most on a mask laid over it. Measured against the export on 787 pixels
+/// of picture at a third of the width: the two crops were 0 levels off it, the one 4 to 15.)
 ///
 /// One crop, the proportional one, where nothing blurs, where the canvas is the delivery's (the two windows are the same text), or
 /// where a vignette comes before the blur (it would be laid over the wide window).
