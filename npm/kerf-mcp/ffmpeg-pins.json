@@ -1,13 +1,13 @@
 {
-	"version": "9.1",
+	"version": "9.0.2",
 	"mirror": "https://github.com/OrellBuehler/kerf/releases/download/ffmpeg-mirror",
 	"targets": {
 		"linux-x64": {
 			"archives": [
 				{
-					"name": "ffmpeg-n9.0.2-982-g836df4e858-linux64-gpl-9.0.tar.xz",
-					"url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-27-12-42/ffmpeg-n9.0.2-982-g836df4e858-linux64-gpl-9.0.tar.xz",
-					"sha256": "a236601b679237dece06c8dbf1662cdb138f197c8109c9fa4ae5f0e884d61ffb",
+					"name": "ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
+					"url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
+					"sha256": "73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3",
 					"wants": [
 						"ffmpeg",
 						"ffprobe"
@@ -18,17 +18,17 @@
 		"darwin-x64": {
 			"archives": [
 				{
-					"name": "ffmpeg-9.1.zip",
-					"url": "https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip",
-					"sha256": "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",
+					"name": "ffmpeg-9.0.2.zip",
+					"url": "https://evermeet.cx/ffmpeg/ffmpeg-9.0.2.zip",
+					"sha256": "4acc0be580f9b2788029eb7bd4d645ff87968911b0a62aeeb3940d42d54558d5",
 					"wants": [
 						"ffmpeg"
 					]
 				},
 				{
-					"name": "ffprobe-9.1.zip",
-					"url": "https://evermeet.cx/ffmpeg/ffprobe-9.1.zip",
-					"sha256": "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",
+					"name": "ffprobe-9.0.2.zip",
+					"url": "https://evermeet.cx/ffmpeg/ffprobe-9.0.2.zip",
+					"sha256": "24a9c968cd4da72d99c7245e914b921815835eb6dff01d99868031aebaf1d439",
 					"wants": [
 						"ffprobe"
 					]
