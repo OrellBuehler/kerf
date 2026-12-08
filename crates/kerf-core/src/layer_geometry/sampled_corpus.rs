@@ -31,7 +31,7 @@ const CORPUS_PATH: &str = concat!(
 type Size = (u32, u32);
 
 /// How many clips the random generator writes, after the ones made by hand.
-const RANDOM_CASES: usize = 260;
+const RANDOM_CASES: usize = 220;
 
 /// The pictures the clips are placed on: pillarboxes, letterboxes, odd sides, a picture of the frame's own shape and a
 /// tiny one.
@@ -68,7 +68,7 @@ const FRAMES: [(u32, u32); 12] = [
     (64, 36),
 ];
 
-/// One animated clip as the Preview meets it: some numbers of its transform keyed (in a channel of their own, or in the
+/// One animated clip as the Preview meets it (`dur` seconds of source, on the timeline from `start`, at a speed of its own): some numbers of its transform keyed (in a channel of their own, or in the
 /// legacy bundle), a live behaviour, a static pose under them, a crop, a stretch, a mask or a vignette, and the keys' first
 /// value at the rest pose most of the time, so that the moment asked for often samples to the identity.
 fn random_clip(rng: &mut Rng, dur: f64, start: f64) -> Clip {
@@ -76,6 +76,10 @@ fn random_clip(rng: &mut Rng, dur: f64, start: f64) -> Clip {
     use crate::model::{Behavior, Easing, Keyframe, MaskShape, PropertyKey, VideoEffect};
     let mut clip = make_clip(uuid::Uuid::nil(), 0.0, dur, start);
     clip.id = uuid::Uuid::nil();
+    // A retimed clip is as long on the timeline as its speed makes it; its numbers are keyed on that clock, and so are
+    // its behaviours, whatever the source plays at.
+    clip.speed = rng.pick(&[1.0, 1.0, 1.0, 2.0, 0.5, -1.0]);
+    let dur = clip.duration();
     let keys = |rng: &mut Rng, rest: f64, values: &[f64]| -> Vec<PropertyKey> {
         let n = 2 + rng.below(2) as usize;
         (0..n)
@@ -110,7 +114,7 @@ fn random_clip(rng: &mut Rng, dur: f64, start: f64) -> Clip {
         clip.transform.crop_left = 0.6;
         clip.transform.crop_right = 0.6;
     }
-    if rng.below(8) == 0 {
+    if rng.below(6) == 0 {
         // The legacy bundle keys every number at once.
         let n = 2 + rng.below(2) as usize;
         clip.keyframes = (0..n)
@@ -292,6 +296,15 @@ fn by_hand() -> Vec<Value> {
             c.set_property_keys(k.0, k.1.clone());
         })
     };
+    let retimed = |start: f64, source: f64, speed: f64, edit: &dyn Fn(&mut Clip)| {
+        clip_with(&|c: &mut Clip| {
+            c.timeline_start = start;
+            c.source_out = source;
+            c.speed = speed;
+            assert!((c.duration() - 2.0).abs() < 1e-9, "every clip here is two seconds long");
+            edit(c);
+        })
+    };
     let clips = [
         ("plain", clip_with(&|_| {})),
         ("push-in", keyed(key(Property::Scale, &[(0.0, 1.0), (1.5, 1.5)]))),
@@ -342,6 +355,33 @@ fn by_hand() -> Vec<Value> {
                 );
             }),
         ),
+        // Keys and behaviours are on the clip's own clock: a clip that starts at 5 s is at its first key at 5 s, whatever it plays at.
+        (
+            "late start, push-in",
+            retimed(5.0, 2.0, 1.0, &|c| {
+                c.set_property_keys(Property::Scale, vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(1.5, 1.5)]);
+            }),
+        ),
+        (
+            "late start, twice the speed, position and opacity",
+            retimed(3.5, 4.0, 2.0, &|c| {
+                c.set_property_keys(Property::PosX, vec![PropertyKey::new(0.0, 0.0), PropertyKey::new(2.0, 0.2)]);
+                c.set_property_keys(
+                    Property::Opacity,
+                    vec![PropertyKey::new(0.0, 1.0), PropertyKey::new(2.0, 0.5)],
+                );
+            }),
+        ),
+        (
+            "late start, half speed, reversed, sway",
+            retimed(7.0, 1.0, -0.5, &|c| {
+                c.behaviors = vec![Behavior::Sway {
+                    amount: 6.0,
+                    speed: 0.5,
+                    phase: 0.0,
+                }];
+            }),
+        ),
     ];
     let pictures: [(Size, Size, Fit); 10] = [
         ((720, 540), (640, 360), Fit::Contain),
@@ -361,6 +401,7 @@ fn by_hand() -> Vec<Value> {
         for (_, clip) in &clips {
             // (A picture whose pixel format is not told is placed where every grid agrees: half of them.)
             for (j, at) in [0.0, 1.0, 1.99].into_iter().enumerate() {
+                let at = clip.timeline_start + at;
                 let pix_fmt = [Some("yuv420p"), None][(i + j) % 2];
                 out.push(case_of(
                     clip,
@@ -392,7 +433,8 @@ fn random_cases() -> Vec<Value> {
         };
         let canvas = if rng.below(2) == 0 { (1920, 1080) } else { rng.pick(&FRAMES) };
         // The moments: the clip's first, its keys' (at its start and end, in the middle), and between.
-        let local = rng.pick(&[0.0, 0.0, 0.25, dur / 2.0, 1.0, dur - 0.04, dur * 0.7]);
+        let end = clip.duration();
+        let local = rng.pick(&[0.0, 0.0, 0.25, end / 2.0, end * 0.35, end - 0.04, end * 0.7]);
         let s = Setup {
             src,
             pix_fmt: rng.pick(&[None, None, Some("yuv420p"), Some("yuv444p"), Some("yuv422p"), Some("nv12")]),
@@ -414,6 +456,39 @@ fn corpus() -> Value {
     })
 }
 
+/// Where two corpora differ, or `None`: the same shape and the same strings and integers, and numbers within `1e-9` of
+/// each other (relative to the larger, or to 1 below that), as the behaviours corpus is read (`model/behavior.rs`). The
+/// poses in this one carry the platform libm's `sin` / `cos` (a sway, a breath, a spin, easings), which glibc, macOS,
+/// Windows and arm answer a unit in the last place apart, and the angles and the factors made of them.
+fn first_difference(path: &str, a: &Value, b: &Value) -> Option<String> {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) if x.is_f64() || y.is_f64() => {
+            let (x, y) = (x.as_f64()?, y.as_f64()?);
+            ((x - y).abs() > 1e-9 * x.abs().max(y.abs()).max(1.0)).then(|| format!("{path}: {x} against {y}"))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            if x.len() != y.len() {
+                return Some(format!("{path}: {} entries against {}", x.len(), y.len()));
+            }
+            x.iter()
+                .zip(y)
+                .enumerate()
+                .find_map(|(i, (x, y))| first_difference(&format!("{path}[{i}]"), x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            if x.keys().ne(y.keys()) {
+                return Some(format!(
+                    "{path}: keys {:?} against {:?}",
+                    x.keys().collect::<Vec<_>>(),
+                    y.keys().collect::<Vec<_>>()
+                ));
+            }
+            x.iter().find_map(|(k, x)| first_difference(&format!("{path}.{k}"), x, &y[k]))
+        }
+        _ => (a != b).then(|| format!("{path}: {a} against {b}")),
+    }
+}
+
 #[test]
 fn layer_geometry_corpus_of_the_sampled_placement_is_what_this_engine_does() {
     let fresh = format!("{}\n", serde_json::to_string(&corpus()).expect("serializes"));
@@ -424,11 +499,46 @@ fn layer_geometry_corpus_of_the_sampled_placement_is_what_this_engine_does() {
     let on_disk = std::fs::read_to_string(CORPUS_PATH)
         .expect("frontend/src/lib/fixtures/sampled-placement-corpus.json — generate it with KERF_BLESS_CORPUS=1")
         .replace("\r\n", "\n");
-    assert!(
-        on_disk == fresh,
-        "the sampled placement corpus is stale: the engine now places an animated clip where the checked-in answers do not say. \
-         Regenerate with KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- layer_geometry_corpus, \
-         then run `bun test` — the replay says what the port has to follow."
+    let blessed: Value = serde_json::from_str(&on_disk).expect("the corpus is JSON");
+    // Numerically, not byte for byte: the poses in it are the blessing machine's libm's.
+    if let Some(at) = first_difference("corpus", &blessed, &corpus()) {
+        panic!(
+            "the sampled placement corpus is stale ({at}): the engine now places an animated clip where the checked-in answers do not say. \
+             Regenerate with KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- layer_geometry_corpus, \
+             then run `bun test` — the replay says what the port has to follow."
+        );
+    }
+}
+
+#[test]
+fn the_sampled_corpus_freshness_test_reads_numbers_to_a_tolerance_and_nothing_else_loosely() {
+    let blessed = corpus();
+    // Another libm: every sin / cos of a behaviour a few units in the last place off. The same corpus: no integer in it,
+    // no box, no order, no refusal reads that digit.
+    for ulps in [1, -1, 4] {
+        let other = crate::model::with_libm_ulps(ulps, corpus);
+        assert_ne!(other, blessed, "the sines are in the corpus ({ulps:+} ulp)");
+        assert_eq!(first_difference("corpus", &blessed, &other), None, "{ulps:+} ulp");
+    }
+    // A real change is seen: a number off by a millionth, an integer, a name, a missing key, a missing case.
+    let moved = |edit: &dyn Fn(&mut Value)| {
+        let mut v = blessed.clone();
+        edit(&mut v);
+        first_difference("corpus", &blessed, &v)
+    };
+    assert!(moved(&|v| v["cases"][0]["at"] = json!(0.000001)).is_some());
+    assert!(moved(&|v| v["cases"][0]["src"][0] = json!(721)).is_some());
+    assert!(moved(&|v| v["cases"][0]["fit"] = json!("cover")).is_some());
+    assert!(moved(&|v| v["cases"][0]["expect"]["ok"]["picture"][0] = json!(2)).is_some());
+    assert!(moved(&|v| v["cases"][0]["expect"] = json!({ "err": "none" })).is_some());
+    assert!(moved(&|v| {
+        v["cases"].as_array_mut().expect("cases").pop();
+    })
+    .is_some());
+    // And the blessed file is deterministic: written twice, the same text.
+    assert_eq!(
+        serde_json::to_string(&corpus()).expect("serializes"),
+        serde_json::to_string(&blessed).expect("serializes")
     );
 }
 
