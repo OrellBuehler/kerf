@@ -553,8 +553,8 @@ const ACTION_LIST = [
 		group: 'edit',
 		context: 'global',
 		edits: 'cut',
-		defaults: ['Mod+Alt+Backspace'],
-		hint: 'Puts the transcript’s selected words back on the timeline where they were cut, as one edit: the cut’s two halves are one clip again, its linked sound with it, and the clips after it move later.'
+		defaults: ['Mod+Shift+Backspace'],
+		hint: 'Puts the transcript’s selected words back on the timeline where they were cut, as one edit: the cut’s two halves are one clip again, its linked sound put back with it, and the clips after it move later.'
 	},
 	{
 		id: 'edit.trimStart',
