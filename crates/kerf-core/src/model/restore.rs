@@ -808,6 +808,7 @@ impl Timeline {
 
     /// Put `[from, to]` of `asset`'s footage back where a cut took it out: [`Timeline::restore_plan`] then
     /// [`Timeline::apply_restore`].
+    #[allow(clippy::too_many_arguments)]
     pub fn restore_source_range_linked(
         &mut self,
         asset: Uuid,
@@ -1507,7 +1508,7 @@ mod tests {
         );
         assert_eq!(r.edge_partners, vec![p], "and the caller is told it may be more than it had");
         // Head: the sound had 1..9 at 1, and now starts with the range.
-        let mut head = t.clone();
+        let mut head = t;
         cut(&mut head, c, 0.0, 2.0);
         let r = restore(&mut head, x, 0.0, 2.0).unwrap();
         assert!((get(&head, c).source_in).abs() < 1e-9);
@@ -1722,7 +1723,7 @@ mod tests {
         restore(&mut tail, x, 8.0, 10.0).unwrap();
         assert!(identical(&tail, &t));
         // The head: the cut shifted the keys onto what is left and dropped the ones before it.
-        let mut head = t.clone();
+        let mut head = t;
         cut(&mut head, c, 0.0, 2.0);
         let before = shape(&head);
         let err = refusal(restore(&mut head, x, 0.0, 2.0));

@@ -2023,7 +2023,7 @@ fn restore_cases() -> Vec<Case> {
     }));
     out.push(case(
         "restore on a track with no clip at the range is refused",
-        whole.clone(),
+        whole,
         restore_op_on(AV, 8.0, 11.0, 2),
     ));
 
@@ -2208,7 +2208,7 @@ fn restore_random_cases() -> Vec<Case> {
             _ => ("a range that is still shown", restore_op(AV, round3(from - 0.5), part)),
         };
         // The cut was named on the picture: a third of the cases say so, the rest leave the restore to ask.
-        if (seed / 48) % 3 == 0 {
+        if (seed / 48).is_multiple_of(3) {
             op["track_id"] = json!(uid(0x10));
         }
         out.push(Case {
