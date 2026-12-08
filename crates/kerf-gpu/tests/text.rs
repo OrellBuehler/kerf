@@ -574,4 +574,29 @@ fn every_line_of_a_title_is_blended_where_the_engines_baseline_puts_it() {
     boxed_look.line = Some(kerf_core::TextLine { index: 1, count: 2 });
     boxed_look.color = "yellow@0.9".into();
     check("a line in a translucent colour, bt709 picture", Tag::Bt709, &boxed_look);
+    // A line of more than one byte a character (FFmpeg 6.1.1's `measure_text` is said to take a character count for a byte
+    // length): drawn to the sample where the bitmaps are recovered from FFmpeg's picture of it, else the frame is FFmpeg's.
+    let mut exact = 0;
+    for text in [
+        "\u{dc}n\u{ef}c\u{f6}d\u{e9}",
+        "\u{c5}g",
+        "\u{65e5}\u{672c}\u{8a9e}",
+        "Caf\u{e9} na\u{ef}ve \u{434}\u{43f}",
+    ] {
+        for (index, count) in [(0u32, 2u32), (1, 3)] {
+            let mut t = overlay(text);
+            (t.size, t.pos) = (0.06, (0.4137, 0.5821));
+            t.line = Some(kerf_core::TextLine { index, count });
+            let label = format!("line {index} of {count}: {text:?}");
+            match text::raster(&t, (W as u32, H as u32)) {
+                Ok(raster) if raster.exact => {
+                    check(&label, Tag::None, &t);
+                    exact += 1;
+                }
+                Ok(_) => eprintln!("{label}: the sum (one mask was enough)"),
+                Err(why) => eprintln!("{label}: refused: {why}"),
+            }
+        }
+    }
+    eprintln!("{exact} of 8 non-ASCII lines drawn exactly, the rest left to FFmpeg");
 }
