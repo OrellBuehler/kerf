@@ -5,9 +5,9 @@
 		"linux-x64": {
 			"archives": [
 				{
-					"name": "ffmpeg-n9.0.2-58-g8c7ef49002-linux64-gpl-9.0.tar.xz",
-					"url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-19-12-39/ffmpeg-n9.0.2-58-g8c7ef49002-linux64-gpl-9.0.tar.xz",
-					"sha256": "abb42de254a7ce5ea173913668afc47b10c21867d2b7ebf3c60059684a4f1f95",
+					"name": "ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
+					"url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
+					"sha256": "73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3",
 					"wants": [
 						"ffmpeg",
 						"ffprobe"

@@ -27,9 +27,7 @@ describe('property labels', () => {
 	test('the Inspector calls each number what the table says', () => {
 		const rows = inspectorRows();
 		expect(rows.length).toBeGreaterThan(15);
-		// (The stretch's rows are not in the Inspector yet: the engine and the Keyframes panel key it, the Inspector's rows
-		// come with its controls. Take this out when they do.)
-		for (const p of PROPERTIES.filter((q) => !STRETCH_PROPERTIES.includes(q))) {
+		for (const p of PROPERTIES) {
 			const want = inspectorLabel(p);
 			const row = rows.find((r) => r.label === want && r.words.has(p));
 			expect(row, `${p} should be the Inspector's "${want}" row`).toBeDefined();

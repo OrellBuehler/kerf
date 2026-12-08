@@ -57,8 +57,8 @@ function hostTriple() {
 // does, or before cutting a release that has been a while coming. Note these builds are
 // configured `--disable-whisper`, so the bundled binary has no `whisper` filter
 // — transcription on a bundled platform needs the `whisper` cargo feature.
-const BTBN_TAG = "autobuild-2026-11-19-12-39";
-const BTBN_BUILD = "n9.0.2-58-g8c7ef49002";
+const BTBN_TAG = "autobuild-2026-10-31-12-59";
+const BTBN_BUILD = "n9.0.2-39-g7adfbe40dc";
 const BTBN_BRANCH = "9.0";
 const BTBN = `https://github.com/BtbN/FFmpeg-Builds/releases/download/${BTBN_TAG}`;
 // evermeet.cx serves per-version URLs alongside its rolling `getrelease` ones.
@@ -74,7 +74,7 @@ function sources({ btbn: BTBN, build: BTBN_BUILD, branch: BTBN_BRANCH, evermeet:
       archives: [
         {
           url: `${BTBN}/ffmpeg-${BTBN_BUILD}-win64-gpl-${BTBN_BRANCH}.zip`,
-          sha256: "5c4850a82507488907d4a4eb1687653b01f0b9a8f18a02a94ce54bf1d07ef408",
+          sha256: "693f3e224bc184b40524a62ca47526cfebaf2504414021b92fe75f677ad868b9",
           wants: ["ffmpeg.exe", "ffprobe.exe"],
         },
       ],
@@ -84,7 +84,7 @@ function sources({ btbn: BTBN, build: BTBN_BUILD, branch: BTBN_BRANCH, evermeet:
       archives: [
         {
           url: `${BTBN}/ffmpeg-${BTBN_BUILD}-linux64-gpl-${BTBN_BRANCH}.tar.xz`,
-          sha256: "abb42de254a7ce5ea173913668afc47b10c21867d2b7ebf3c60059684a4f1f95",
+          sha256: "73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3",
           wants: ["ffmpeg", "ffprobe"],
         },
       ],
