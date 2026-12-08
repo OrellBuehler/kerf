@@ -320,4 +320,105 @@ mod tests {
         o.text = vec!["x"; MAX_TITLE_LINES].join("\n") + "\n\n";
         assert!(o.check_lines().is_ok(), "the blank edges are not lines");
     }
+
+    const CORPUS_PATH: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../frontend/src/lib/fixtures/title-lines-corpus.json"
+    );
+
+    /// Texts, what each draws as (with a box and without), what an edit may leave it as, and the baselines of
+    /// every count at several font sizes: for the frontend's port (`title-lines.ts`, replayed by
+    /// `title-lines-corpus.test.ts`).
+    fn corpus() -> serde_json::Value {
+        let texts = [
+            "",
+            "Hello",
+            "Name\nRole",
+            "Name\nRole\n",
+            "\n\nName\nRole\n \n",
+            "A\nB\n\nD",
+            "A\n \nB",
+            "a\r\nb",
+            "a\rb",
+            "a\n\r\nb",
+            "a\r\rb",
+            "x\u{2028}y\u{2029}z",
+            "\n \t\n",
+            "tab\there\nx",
+            "ctl\u{7}\nsec\u{85}ond\u{b}",
+            "1\n2\n3\n4\n5\n6\n7\n8",
+            "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n\n11",
+            "w1\n\nw2\n\nw3\n\nw4\n\nw5\n\nw6",
+            "50% off\nit's \"quoted\"",
+            "\u{65e5}\u{672c}\u{8a9e}\n\u{fc}n\u{ef}",
+        ];
+        let line = |l: Option<TextLine>| match l {
+            Some(l) => serde_json::json!({ "index": l.index, "count": l.count }),
+            None => serde_json::Value::Null,
+        };
+        let drawn = |text: &str, boxed: bool| -> Vec<serde_json::Value> {
+            (title_draws(text, boxed).into_iter())
+                .map(|d| serde_json::json!({ "text": d.text, "line": line(d.line) }))
+                .collect()
+        };
+        let checked = |text: &str, bg: Option<&str>| {
+            let mut o = TextOverlay::new(text, 0.0, 1.0);
+            o.bg = bg.map(String::from);
+            match o.check_lines() {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(Error::InvalidArgument(why)) => serde_json::json!({ "err": why }),
+                Err(e) => serde_json::json!({ "err": e.to_string() }),
+            }
+        };
+        let texts: Vec<serde_json::Value> = texts
+            .iter()
+            .map(|text| {
+                serde_json::json!({
+                    "text": text,
+                    "split": split_title_lines(text),
+                    "held": title_lines(text),
+                    "plain": drawn(text, false),
+                    "boxed": drawn(text, true),
+                    "check": checked(text, None),
+                    "check_boxed": checked(text, Some("black@0.5")),
+                    "check_unreadable_box": checked(text, Some("not a colour")),
+                })
+            })
+            .collect();
+        let mut baselines = Vec::new();
+        for px in [1.0, 7.0, 13.0, 22.0, 48.0, 65.0, 97.0, 300.0] {
+            for count in 1..=MAX_TITLE_LINES as u32 {
+                let offsets: Vec<f64> = (0..count).map(|index| line_offset(TextLine { index, count }, px)).collect();
+                baselines.push(serde_json::json!({ "px": px, "count": count, "pitch": line_pitch(px), "offsets": offsets }));
+            }
+        }
+        let sizes: Vec<serde_json::Value> = [(1080.0, 0.06), (720.0, 0.05), (10.0, 0.001), (2160.0, 0.2), (1920.0, 0.035)]
+            .into_iter()
+            .map(|(frame_h, size)| serde_json::json!({ "frame_h": frame_h, "size": size, "px": text_px(frame_h, size) }))
+            .collect();
+        serde_json::json!({
+            "about": "Written by kerf-core (model/title_lines.rs); replayed by title-lines-corpus.test.ts. Regenerate: KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- title_lines_corpus",
+            "max_lines": MAX_TITLE_LINES,
+            "texts": texts,
+            "baselines": baselines,
+            "sizes": sizes,
+        })
+    }
+
+    #[test]
+    fn title_lines_corpus_is_what_this_engine_writes() {
+        let fresh = format!("{}\n", serde_json::to_string(&corpus()).expect("serializes"));
+        if std::env::var_os("KERF_BLESS_CORPUS").is_some() {
+            std::fs::write(CORPUS_PATH, &fresh).expect("writes the corpus");
+            return;
+        }
+        let on_disk = std::fs::read_to_string(CORPUS_PATH)
+            .expect("frontend/src/lib/fixtures/title-lines-corpus.json — generate it with KERF_BLESS_CORPUS=1")
+            .replace("\r\n", "\n");
+        assert!(
+            on_disk == fresh,
+            "the title lines corpus is stale: regenerate with KERF_BLESS_CORPUS=1 cargo test -p kerf-core \
+             --no-default-features -- title_lines_corpus, then run `bun test` — the replay says what title-lines.ts has to follow"
+        );
+    }
 }
