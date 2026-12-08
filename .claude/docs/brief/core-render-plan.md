@@ -675,7 +675,8 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
 - Decided in the plan before any decode. `LayerGeometry` lives in kerf-core for this reason; `layer-geometry.ts` (Preview
   transform handles) replays `layer_geometry/corpus.rs`'s `fixtures/layer-geometry-corpus.json`; regenerate with
   `KERF_BLESS_CORPUS=1 cargo test -p kerf-core --no-default-features -- layer_geometry_corpus` after an intended rounding
-  change. (`**What depends on the render size**`)
+  change, which also rewrites `fixtures/sampled-placement-corpus.json` (`layer_geometry/sampled_corpus.rs`: animated clips as
+  the planner places them, `Keyed::SAMPLED`, replayed by the mask handles; floats compared to `1e-9`, its poses being the machine's libm's). (`**What depends on the render size**`)
 - Resizing a picture that is not planar 8-bit 4:2:0 (`yuv420p`/`yuvj420p`), any scale stage that changes its size either
   way, 10-bit 4:2:0 and gray included, is `FormatResize`, because FFmpeg scales in the picture's format while the decode
   reduces to 8-bit 4:2:0 first and chroma is interpolated from different samples; no ratio band is claimed safe. Not a
