@@ -159,6 +159,7 @@ fn sample_text(font: std::path::PathBuf) -> PlanText {
         bg: None,
         font_file: Some(font),
         synthetic_bold: false,
+        line: None,
     }
 }
 

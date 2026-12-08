@@ -267,6 +267,10 @@ mod svg_rendered;
 #[cfg(test)]
 mod title_clips;
 
+/// A title of several lines: the argv, and through the real ffmpeg (`#[ignore]`d).
+#[cfg(test)]
+mod title_lines;
+
 /// Which slot a job takes, the cores' or the hardware's.
 #[cfg(test)]
 mod lane_tests;

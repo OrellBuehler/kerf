@@ -755,6 +755,11 @@ pub struct PlanText {
     /// No bold face was found for a bold request, and `drawtext` thickens the glyphs
     /// with a same-colour border instead.
     pub synthetic_bold: bool,
+    /// Which line of a title of several this is (`text` is that line): `drawtext` draws one line per
+    /// filter, so a title of several is a text per line, in order, each placed by its baseline
+    /// ([`crate::line_offset`]) instead of centred on `pos.1` by its ink. `None` for a title of one line
+    /// (and a title with a box, which stays one).
+    pub line: Option<crate::TextLine>,
 }
 
 /// A layer whose source has no picture of a known size: not drawable under any caps.

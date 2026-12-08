@@ -112,6 +112,7 @@ fn overlay(text: &str) -> PlanText {
         bg: None,
         font_file: kerf_core::fonts::default_font_file(false),
         synthetic_bold: false,
+        line: None,
     }
 }
 
