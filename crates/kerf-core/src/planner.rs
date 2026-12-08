@@ -873,6 +873,14 @@ impl Planner {
                         clip.transform_at(local).opacity
                     }
                 });
+                // The export's one `scale` for a stretch that holds still is built from the value the clip holds (`held_stretch`, the first
+                // key's), not from the pose sampled at this frame: keys within `stretch_moves`' tolerance of each other are held, and a
+                // value a hair under a factor that makes a side whole truncates a pixel away. The still graph samples the pose, so a still's
+                // plan carries it.
+                let mut transform = clip.transform_at(local);
+                if let Some((sx, sy)) = clip.held_stretch().filter(|_| motion) {
+                    (transform.scale_x, transform.scale_y) = (sx, sy);
+                }
                 layers.push(PlanLayer {
                     clip_id: clip.id,
                     asset_id: clip.asset_id,
@@ -884,7 +892,7 @@ impl Planner {
                     source_time,
                     clip_time: local,
                     stream,
-                    transform: clip.transform_at(local),
+                    transform,
                     color: if motion && planned.animated.is_some_and(|a| a.color) {
                         let pick = self.canvas.pick_fps;
                         keyed_color_value(clip, ffmpeg_frame_time(u64::try_from(frame).unwrap_or(0), pick.num, pick.den))

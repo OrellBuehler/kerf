@@ -1,16 +1,16 @@
 //! `checker/sx/plan`: what the plan carries for a held per-axis stretch against what the export's graph is built from, with no FFmpeg.
 //!
-//! The graph's one `scale` for a stretch that holds still takes the FIRST key's value on each axis (`Clip::held_stretch`); the plan's layer
-//! carries the pose it samples at the frame. Keys that differ by no more than `Clip::stretch_moves`' tolerance (1e-9) are "held", and a value
-//! a hair under a factor that makes `iw*sx` whole truncates a pixel away: the plan then draws a picture one pixel narrower (or wider)
-//! than the export's, on every frame the sampled key has crossed the integer, and the frame is not refused.
+//! The graph's one `scale` for a stretch that holds still takes the FIRST key's value on each axis (`Clip::held_stretch`); the pose a plan
+//! samples at a frame can differ from it by `Clip::stretch_moves`' tolerance (1e-9), and a value a hair under a factor that makes `iw*sx`
+//! whole truncates a pixel away. A Motion plan therefore carries the held value, never the sample (it was one pixel narrower or wider than the
+//! export's, unrefused, on every frame the sampled key had crossed the integer); a still's graph samples the pose, so its plan does.
 //!
 //! ```text
-//! cargo test -p kerf-core --no-default-features --test checker_sx_plan -- --ignored --nocapture
+//! cargo test -p kerf-core --no-default-features --test checker_sx_plan -- --nocapture
 //! ```
 //!
-//! `motion_parity`'s `checker_sx_motion_a_keyed_stretch_inside_the_tolerance_is_what_the_graph_holds` measures it against FFmpeg (frames 4 to 29 of
-//! a 30 frame export differ by up to 146 levels on 9.0.2).
+//! `motion_parity`'s `checker_sx_motion_a_keyed_stretch_inside_the_tolerance_is_what_the_graph_holds` measures it against FFmpeg (before the
+//! fix, frames 4 to 29 of a 30 frame export differed by up to 146 levels on 9.0.2).
 
 #![allow(clippy::print_stderr)]
 
@@ -91,7 +91,6 @@ fn carried(edit: &dyn Fn(&mut Clip)) -> (Vec<(f64, f64)>, Option<(f64, f64)>) {
 }
 
 #[test]
-#[ignore = "fails on gpu/stretch: the plan carries the sampled stretch, the graph the first key's (see the module docs)"]
 fn a_keyed_stretch_inside_the_tolerance_is_carried_as_the_graph_holds_it() {
     let keyed = |p: Property, a: f64, b: f64| {
         move |c: &mut Clip| c.set_property_keys(p, vec![PropertyKey::new(0.0, a), PropertyKey::new(1.0, b)])
