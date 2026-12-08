@@ -99,6 +99,17 @@ describe('a slider drag is drafted as the edit it writes', () => {
 		expect(maskDraft(masked, 'c1', { feather: 0.3 })?.clips[0].clip.mask?.feather).toBe(0.3);
 	});
 
+	test('the stretch is drafted as a static number, and not while its own track keys it', () => {
+		const held = sample();
+		expect(transformDraft(held, 'c1', { scale_x: 1.5 })?.clips[0].clip.transform).toEqual({ ...DEFAULT_TRANSFORM, scale_x: 1.5 });
+		// Whole-transform keys never hold the stretch, so its static value is what is drawn beside them.
+		const bundle = sample({ keyframes: [{ time: 0, scale: 1, pos_x: 0, pos_y: 0, rotation: 0, opacity: 1 }] });
+		expect(transformDraft(bundle, 'c1', { scale_y: 0.5 })?.clips[0].clip.transform?.scale_y).toBe(0.5);
+		const keyed = sample({ channels: [{ prop: 'scale_x', keys: [{ time: 0, value: 1 }, { time: 1, value: 2 }] }] });
+		expect(transformDraft(keyed, 'c1', { scale_x: 1.5 })).toBeNull();
+		expect(transformDraft(keyed, 'c1', { scale_y: 1.5 })?.clips[0].clip.transform?.scale_y).toBe(1.5);
+	});
+
 	test('a clip the cut does not hold is no draft', () => {
 		expect(transformDraft(sample(), 'nope', { scale: 2 })).toBeNull();
 		expect(titleSizeDraft([title()], 'nope', 0.1)).toBeNull();

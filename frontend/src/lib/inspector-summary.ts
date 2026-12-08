@@ -130,7 +130,7 @@ export const stretchWords = ([w, h]: readonly [number, number]): string => `${st
 
 /** The Transform section's one line: `Animated · 3 keys` when the pose is keyed (a ◇, the bundle or the stretch's keys),
  *  else its pose (`100% · 0°`); a stretched clip says so after it (`100% · 0° · stretched 1.5 × 1`, or `· stretched`
- *  for a stretch that moves), since the section has no rows for the stretch. */
+ *  for a stretch that moves), since the folded section shows no Scale X / Scale Y row. */
 export function transformSummary(clip: Animatable, pose: { scale: number; rotation: number }): string {
 	const n = transformKeyRows(clip).length;
 	const line = n > 0 ? `Animated · ${n} ${n === 1 ? 'key' : 'keys'}` : `${Math.round(pose.scale * 100)}% · ${Math.round(pose.rotation)}°`;
@@ -139,9 +139,9 @@ export function transformSummary(clip: Animatable, pose: { scale: number; rotati
 	return `${line} · stretched${held ? ` ${stretchWords(held)}` : ''}`;
 }
 
-/** The Transform section's one line about the stretch (Scale X / Scale Y), which it has no rows for: `Stretch 1.5 × 1`,
- *  `Stretch 1.3 × 1 · keyed`, `Stretch keyed, changing over the clip`; null when there is no stretch and nothing keys
- *  one. */
+/** The one line the Transform section says of the stretch (Scale X / Scale Y), above their rows, beside *Reset stretch* (which
+ *  takes both axes and their keys out): `Stretch 1.5 × 1`, `Stretch 1.3 × 1 · keyed`, `Stretch keyed, changing over the clip`;
+ *  null when there is no stretch and nothing keys one. */
 export function stretchNote(clip: Animatable): string | null {
 	const keyed = STRETCH_PROPERTIES.some((p) => isKeyed(clip, p));
 	if (!keyed && !isStretched(clip)) return null;
