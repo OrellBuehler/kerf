@@ -89,13 +89,18 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   ("ripple trim previous / next edit to playhead", Resolve trim start / end) is NOT a new op: it is
   `split_remove_clips(cuts, Left|Right)` under `with_ripple(Some(true))` (or the project flag); in a gap use
   `extract_range(gap_start, at, [track])` / `extract_range(at, gap_end, [track])` or `ripple_delete_gap`.
-  **Restoring a cut** (`Project::restore_source_range(asset, from, to)`, `project/timeline_ops.rs`, math in `model/restore.rs`,
-  `core-model.md`): the true inverse of `cut_clip_range`, one `Restore range` revision through `edit_named_exact`, so it never
-  ripples and `run_edit`'s sync lock, guard and staging apply (an agent's lands in its proposal; a refusal leaves no revision and
-  no proposal). It plans twice: first on `working_timeline()` with `links_active()` and `source_limits()` to learn which clips
-  to name to the sync lock (`RestorePlan::anchors`), then again inside the edit on the timeline the edit finds (the staged one
-  for an agent); the sounds the lock trimmed go to `edit_notes` as for every edit. `with_links(Some(false))` puts back the
-  named track alone. Tests in `project/restore_tests.rs`.
+  **Restoring a cut** (`Project::restore_source_range(asset, from, to, track_id)`, `project/timeline_ops.rs`, math in
+  `model/restore.rs`, `core-model.md`): the inverse of `cut_clip_range` for what a cut leaves (exact in the middle of a clip; at
+  a clip's edge the range comes back on its same-footage partners, and `Restored.edge_partners` lists the ones that grew), one
+  `Restore range` revision through `edit_named_exact`, so it never ripples and `run_edit`'s sync lock, guard and staging apply
+  (an agent's lands in its proposal; a refusal leaves no revision and no proposal). `track_id` is the track the cut was made on
+  (a track that is not there is `track not found`); without it a restore the choice of track would change is refused. It plans
+  twice: first on `working_timeline()` with `links_active()` and `source_limits()` to learn which clips to name to the sync lock
+  (`RestorePlan::anchors`) and which tail each joined partner replaces (`RestorePlan::origins`, put in `Project::edit_origin`,
+  which `run_edit` takes for its conform pass — a one-shot hand-over, not state), then again inside the edit on the timeline the
+  edit finds (the staged one for an agent); the sounds the lock trimmed go to `edit_notes` as for every edit.
+  `with_links(Some(false))` puts back the named track alone. Tests in `project/restore_tests.rs`: one revision and undo, agent
+  staging, the track naming, and the property tests (see `core-model.md`).
   **Several edits as one** (`project/batch.rs`): `Project::batch(label, dry_run, |p| …)` runs ordinary edit calls inside one
   transaction — each still through `run_edit` (ripple, sync lock, locks, checks; each sees the ones before) — and records
   them as **one** step: live, `run_edit` skips its revision while `batch` is set and the batch writes one (`label`, else the

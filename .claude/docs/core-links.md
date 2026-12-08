@@ -95,7 +95,8 @@
   named — the next shot after a delete, its sound on another track — so after every
   edit each link group is put back in the relationship it had: every member's offset
   moved is measured against its own before (a clip an op *created*, the tail of a cut,
-  is measured against the clip it was cut from, `origin`), the group's **authority** is
+  is measured against the clip it was cut from, `origin`; a restore that joins a partner's two halves hands the joined clip's tail
+  to `run_edit`'s own conform pass the same way, `Project::edit_origin`, one-shot), the group's **authority** is
   the member the edit **named** (`anchors`, from `edit_named*`; the first in track order
   when it named several), else the member on a named clip's track, else the first member
   that moved, and the others — *every* other member, other named ones included — are

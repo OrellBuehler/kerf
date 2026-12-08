@@ -242,8 +242,9 @@ holding the timeline: 50 pairs, release 0.73 s → 0.37 s and 0.13 s → 0.06 s,
 (4000 clips), release 8.4 s → 4.4 s and 2.7 s → 1.4 s, debug 81 s → 37 s and 26 s → 12 s — what is left is the edit itself
 (the sync lock and ripple clone and walk the cut for every op), so 300 linked cuts on a cut of 4000 clips reach the 4 s
 deadline in a release build; one op that fails undoes the rest and the error names it, `op 3 (trim): …`), `ripple_delete`, `cut_clip_range` (remove a **source-time** span from a clip and
-ripple closed — the transcript-editing primitive), `restore_source_range` (its inverse: `{asset_id, from, to, link?}` puts a cut range back,
-the two halves one clip again, linked sound and later clips in step; refuses what it cannot put back exactly, `core-model.md`), `add_track`, `remove_track`,
+ripple closed — the transcript-editing primitive), `restore_source_range` (its inverse: `{asset_id, from, to, track_id?, link?}` puts a cut range back,
+the two halves one clip again, linked sound and later clips in step; `track_id` is the track the cut was made on, asked for when it
+changes the result; refuses what it cannot put back, and lists the partners it grew at a cut's edge as `edge_partners`, `core-model.md`), `add_track`, `remove_track`,
 `set_track_duck`, `set_track_volume` / `set_track_pan`, `set_master_volume` /
 `set_master_limiter` / `set_master_duck` (`depthDb?`) / `set_master_true_peak` (`enabled`; the master bus; each returns the
 `Timeline`), `plan_music_fit` (`clipId`, `target?` → `MusicFit`), `fit_music` (`clipId`,

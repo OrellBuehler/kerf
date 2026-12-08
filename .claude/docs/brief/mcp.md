@@ -148,6 +148,10 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
   `slip_clip`, `slide_clip`, `reorder`, `duplicate_clips`, `split_all_tracks`, `lift_range`, `extract_range`,
   `ripple_delete_gap`) take no `ripple`; pinned by
   `ripple_is_an_optional_argument_on_exactly_the_edits_that_follow_the_mode` (`decide their own layout`).
+- `restore_source_range` takes `track_id` (the track the cut was made on; without it a restore the choice of track would change is
+  refused and asks for it) and answers `edge_partners`: it is exact for a cut mid-clip, and at a clip's edge a partner that was
+  shorter grows by more than it had. The description and the instructions must not claim it "leaves the timeline as it was"
+  (`edge_partners` in `restore_source_range { asset_id, from, to, track_id?, link? }`).
 - Range edits `split_all_tracks { at, track_ids?, link? }`, `lift_range` / `extract_range { from, to, track_ids?, link? }`,
   `ripple_delete_gap { track_id, at, link? }` are `edit()` around `with_links` and no `with_ripple`; `track_ids` omitted is
   **every unlocked track** (locked tracks holding a clip the edit would have cut, or moved, are named under `skipped`); the descriptions say lift

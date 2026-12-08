@@ -865,8 +865,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   (`Restoring a cut from the`).
 - The Restore button, a struck line's ↺ and the menu row are off with the engine's own sentence: every op is tried on a copy
   through the TS mirror `restore.ts` (corpus-replayed), only for a settled selection (150 ms) of at most `LIVE_RESTORE_CHECKS`
-  (24) ops, since each is a whole-edit clone; `edit.restoreWords` (`Mod+Alt+Backspace`) is the list's key and, from the
-  timeline, `ui.restoreTranscriptWords` (`tries every op on a copy of the cut`).
+  (24) ops, since each is a whole-edit clone (a struck line's ↺ is asked on pointer or focus, cached per revision: `askLine`);
+  `edit.restoreWords` (`Mod+Shift+Backspace`, never Alt: Ctrl+Alt+Backspace zaps X) is the list's key and, from the
+  timeline, `ui.restoreTranscriptWords`, cleared by a panel's cleanup only if still its own (`tries every op on a copy of the cut`).
+- A restore from the panel names the track its own cut was made on: `CutPlan.cuts` → `ui.transcriptCuts` (`CutMemo`, stamped with the
+  revision it left; any other edit ends it) → `track_id` on each op; a cut it did not make that the engine cannot place is refused
+  with "undo the cut instead"; an op answer with `edge_partners` makes the toast say a linked clip grew (`The track the cut was made on`).
 - The filter is `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip
   showing most of its cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads
   as cut`).

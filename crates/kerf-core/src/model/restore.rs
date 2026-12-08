@@ -40,6 +40,12 @@
 //! that ran as far as the picture did, and over-extends one that did not. Such partners are reported
 //! (`edge_partners`), and a partner of other footage, or out of step with the clip, is refused.
 //!
+//! A sound that leads or trails its picture (a J- or L-cut) is cut *in two* at the picture's edge, the
+//! cut being inside the sound: its halves are put together again when the gap between them is the range,
+//! they look the same and the other half is linked to nothing else — exact, and not an edge partner.
+//! A keyed clip comes back with its keys when the cut's own re-timing explains the tail piece
+//! (`tail_of` replays it); a cut at the start of a clip dropped the keys before it, and is refused.
+//!
 //! # What it refuses
 //!
 //! Anything the cut would not have left, because putting it back would be a guess: a clip that is

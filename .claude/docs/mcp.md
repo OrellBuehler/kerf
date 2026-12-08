@@ -227,14 +227,21 @@ carries the slow-mo example; `set_speed` replaces a ramp; `get_timeline_state` s
 The ops that decide their own layout (`ripple_delete`, `cut_clip_range`, `restore_source_range`,
 `snap_to_beats`, `move_clip`, `move_clips`, `roll_edit`, `slip_clip`, `slide_clip`,
 `reorder`, `duplicate_clips`, `split_all_tracks`, `lift_range`, `extract_range`, `ripple_delete_gap`) take none, which `ripple_is_an_optional_argument_on_exactly_the_edits_that_follow_the_mode`
-pins against the generated schemas. **`restore_source_range { asset_id, from, to, link? }`** is the inverse of `cut_clip_range`: the
+pins against the generated schemas. **`restore_source_range { asset_id, from, to, track_id?, link? }`** is the inverse of `cut_clip_range`: the
 same source times (or any part of the range from one end of the cut) put back where the cut took them, the cut's two halves one
-clip again, the clips after it moved later, and a picture's detached sound and the linked clips after it with them — cutting then
-restoring leaves the timeline as it was (`Project::restore_source_range`, `core-model.md`: it refuses, changing nothing, what it
-cannot put back exactly — the range still shown, nothing beside it, reversed / retimed / animated clips, halves that differ, a
-partner cut another way, a locked track, a clip it would land on). `link: false` puts back the first track's pieces alone. Answers
-`{asset_id, from, to, seconds, closed, clips}` (`seconds` it plays for, `closed` when the cut is whole again). Annotated like
-`cut_clip_range` (an edit, `Core`), `edit()`-staged for an agent, batchable in `apply_edits`, no `ripple` (`restore_source_range` in
+clip again, the clips after it moved later, and a picture's detached sound and the linked clips after it with them
+(`Project::restore_source_range`, `core-model.md`). **`track_id` is the track the cut was made on** (the clip given to
+`cut_clip_range` is on it): everything after the cut on that track moves back, linked or not, while on the others only the linked
+clips do, so without it a restore the choice would change (an unlinked clip after the cut) is refused and asks for it; the tool
+used to take the first track by order, and restored a cut made on the sound as if made on the picture. It is exact for a cut in
+the middle of a clip; at a clip's **edge** it puts the range back on the clip and its linked partners of the same footage, so a
+partner that was shorter there or trimmed inside the range grows by more than it had — the description says so and the answer lists
+them in `edge_partners` (ids). A partner of other footage or out of step is refused, and a linked clip the cut swallowed, a sound
+the sync lock shortened and a lone survivor are not known and do not come back. It refuses, changing nothing, what it cannot put
+back: the range still shown, nothing beside it, reversed / retimed clips, animation a cut at a clip's start dropped keys of, halves that
+differ, a partner cut another way, a locked track, a clip it would land on. `link: false` puts back the named track's pieces alone.
+Answers `{asset_id, from, to, seconds, closed, clips, edge_partners}` (`seconds` it plays for, `closed` when the cut is whole again).
+Annotated like `cut_clip_range` (an edit, `Core`), `edit()`-staged for an agent, batchable in `apply_edits`, no `ripple` (`restore_source_range` in
 `link_is_an_optional_argument_on_exactly_the_edits_that_carry_linked_clips`). **Linked A/V over MCP**: `detach_audio` / `reattach_audio` (`clip_id`; detach answers
 `{clip, track_id, created_track}`), `detach_audio_clips` (`clip_ids`; one revision, answers
 `{detached, skipped}` with a reason per skipped clip), `reattach_audio_clips` (`clip_ids`; one revision, all or

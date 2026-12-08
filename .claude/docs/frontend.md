@@ -1662,7 +1662,7 @@ timeline change on 2,000 lines over 600 linked pairs, now a few ms (`a long tran
 — `clipShowing` holds the same — because a linked partner's piece comes out of a cut at `0.30000000000000004` or
 `4.899999999999999`, and with "any overlap" the last cut word stayed unstruck and read "1 word · 0.0 s").
 Cut words stay struck through; the cut's toast has Undo (`undoAction`, acting only while the cut is the newest edit), and a struck line's tooltip says Restore puts it back (and Undo, right after the cut), the key read from the registry.
-**Restoring a cut from the transcript is the kerf-core op `restore_source_range(asset_id, from, to)`, never a trim.** A rippling
+**Restoring a cut from the transcript is the kerf-core op `restore_source_range(asset_id, from, to, track_id?)`, never a trim.** A rippling
 `trim` of the piece before the cut is not the cut undone: its ripple moves clips the cut left standing on the partners' tracks, and
 the sync lock moves clips on other tracks and can shorten a linked sound there (`settle_followers`), which no trim gives back — a
 version that offered it under ever tighter rules was found wrong by independent probes on the real engine (341 of 6,105 offers at
@@ -1671,12 +1671,24 @@ the last), so the page offers the real inverse and only that. `planRestoreWords`
 stay) and makes one `restore_source_range` op per stretch that is missing, earliest first: ONE `applyEdits` revision, `Restore “…”`.
 With a timeline it **tries every op on a copy of the cut, in order, through the TS mirror** (`restore.ts`, `restoreRange`: the same
 refusals as the engine's, the corpus replays them), so the Restore button (selection bar), a struck line's ↺ and the menu row are
-off with the engine's own sentence as the reason, not after a failed click. That costs a few whole-edit clones per op, so the panel
+off with the engine's own sentence as the reason, not after a failed click (the struck line's ↺ is asked when the pointer or the
+focus reaches it — `askLine`, cached per revision — not for every struck line at every change of the cut, so a click that beat the
+question is refused by `restore()` itself with the same sentence; a line inside the selection answers with the selection's). That costs a few whole-edit clones per op, so the panel
 asks only about a *settled* selection (150 ms after it stops changing, never mid-drag) and only up to `LIVE_RESTORE_CHECKS` = 24 ops;
 a larger one is checked by the edit itself, whose refusal the toast says. A stretch in the **middle** of a cut has no footage beside
-it and is refused (the reason is rewritten to "restore from the first or the last cut word"). `edit.restoreWords` (registry, `Mod+Alt+Backspace`, `edits: 'cut'`)
-runs it from the list; from the timeline the page's handler calls `ui.restoreTranscriptWords`, which the mounted panel sets (the
-selection is drawn there), and answers `false` without a panel. The panel's right-click menu (`transcript-menu.ts`: Cut, Restore,
+it and is refused (the reason is rewritten to "restore from the first or the last cut word"). **The track the cut was made on** is
+told to the engine (`track_id` on each op) when the panel made the cut: `planCut` returns `cuts` (the footage and the track of
+the clip each op names), `rememberCuts` keeps them in `ui.transcriptCuts` as `CutMemo`s stamped with the revision the cut left
+(`editor.history`'s current `seq`), and `cutTrack` answers for a stretch only while that revision is still current — any edit from
+elsewhere, the user's own or an agent's, ends the memory, an undo too and a redo gives it back; the panel's own restore re-stamps
+what is still true. A cut the panel did not make, whose track matters (an unlinked clip after it), is refused by the engine and
+the sentence is rewritten (`restoreReason`): "cannot tell which track this cut was made on (V1 or A1) … undo the cut instead".
+When a restore grew a linked clip at the cut's edge (`edge_partners` in an op's answer, read from `AppliedEdits.results`), the toast
+says so once: the clip grew by the same amount, which may be more than it had. `edit.restoreWords` (registry, `Mod+Shift+Backspace`, `edits: 'cut'`;
+not `Mod+Alt+Backspace`, which is Ctrl+Alt+Backspace on Linux, the X server's zap on some desktops, and AltGr on Windows keyboards that have
+one; the legacy-default guard in `keymap.test.ts` lists it in `ADDED_MOD_SHIFT`) runs it from the list; from the timeline the page's handler
+calls `ui.restoreTranscriptWords`, which the mounted panel sets (the selection is drawn there; a panel's cleanup clears the slot only
+if it is still its own, so a second panel mounting and going does not take it from the first), and answers `false` without a panel. The panel's right-click menu (`transcript-menu.ts`: Cut, Restore,
 Copy text, each off with a reason, held for a proposal on screen) takes the word under the pointer first when it is outside the selection.
 The filter
 (`filterTranscript`) is `search_transcripts`' phrase match and folding (`transcript-search.ts`'s `matches`, its last word a
