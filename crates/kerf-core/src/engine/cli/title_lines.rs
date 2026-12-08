@@ -541,7 +541,7 @@ fn every_line_of_a_hostile_title_is_what_was_typed_and_sits_where_its_baseline_p
             })
             .collect();
         let ours = render(&drawtext_still(&o, h, 1.0));
-        let mut stand_in = o.clone();
+        let mut stand_in = o;
         stand_in.text = placeholder;
         let literal = render(&read_from_files(&drawtext_still(&stand_in, h, 1.0), &files));
         assert_ne!(ours, blank, "{name}: drew nothing");
@@ -550,7 +550,12 @@ fn every_line_of_a_hostile_title_is_what_was_typed_and_sits_where_its_baseline_p
             "{name}: a line is not what was typed, or not where its baseline is"
         );
         // Nothing the text said ran as a filter: no red box over the frame, no second input.
-        let red = ours.chunks_exact(3).filter(|p| p[0] > 200 && p[1] < 60 && p[2] < 60).count();
+        let red = ours
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 200 && p[1] < 60 && p[2] < 60)
+            .count();
         assert_eq!(red, 0, "{name}: the text added a filter");
     }
     let _ = std::fs::remove_dir_all(&dir);
