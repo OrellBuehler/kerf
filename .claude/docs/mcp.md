@@ -572,15 +572,22 @@ asks an asset stored without a time base for it when a blend fold could use it (
 `lock_agent_as` for the one `Project::apply_time_bases` (database only: no revision, nothing staged, no `project-changed`); a
 failure of that write is logged (`warn`) and does not fail the export. **A completed `export` / `export_variants` says what
 `review_cut` would have said** (`export_review`, answered as `review`): an agent that cut and exported without ever calling
-`review_cut` (an eval run did, four hard audio cuts shipped each time) still hears of it and can fix and export again. The inputs
-are `Project::review_inputs` read in the same lock hold as the timeline the render uses (a review that cannot be set up is
-logged and left out, never a refused export), the pure review runs with the lock released after the render completed (a cancelled
-or failed one never pays for it; the cost is a few milliseconds), over the exported `range`. Only warnings count, never tips; one
-entry per kind in order of first appearance, `{found: [{kind, count, first_time}], message}` (times in timeline seconds, not the
-issue list: `review_cut` has it with each `fix`), and the key is absent when there is nothing to say, so a clean cut's answer is
-unchanged byte for byte. `export` leaves out `unstabilized` (its `warnings` already says it, `export_checks`); `export_variants`
-has no such line and runs every check, once for all files, at the project's rate, and as a top-level key beside `outputs`. A
-background job's result is the same answer. `export_capabilities` lists the
+`review_cut` (an eval run did, four hard audio cuts shipped each time) still hears of it and can fix and export again. The one
+read added under the lock is `Project::review_analyses` of the timeline the export already read (`export_variants` also reads the
+stabilization inputs there), so the review judges what is rendered; a review that cannot be set up is logged (`warn`) and left
+out, never a refused export. The pure review runs after the render completed, with the lock released, so a cancelled or failed
+export never pays for it, over the exported `range`. Measured in a debug build on 1500 clips and a 20 000-word transcript: 35 ms of
+analysis reads under the lock, 58 ms for the review. Which checks run follows the file written (`export_checks`): no picture
+checks (`flash_frame`, `black_gap`, `jump_cut`, `unstabilized`) for an audio container, no sound checks (`mid_word_cut`,
+`hard_audio_cut`) for a silent file (`include_audio: false`, a gif), `stale_captions` only where the captions are burned in,
+muxed in or written beside the file; `export` also leaves out `unstabilized` (its `warnings` says it), `export_variants` has no such
+line and runs it, once for all the files (they share the options and differ in frame, not in editing). It is judged at the project's
+frame rate, not an `options.fps` override (`review` takes no rate), and the descriptions say so. Only warnings count, never tips; one
+entry per kind in order of first appearance, `{found: [{kind, count, first_time}], message}` (times in timeline seconds; no issue
+list: `review_cut` has it, tips and each `fix` too, so the counts are not `review_cut`'s), a top-level key (beside `outputs` for
+variants) that is absent when there is nothing to say, so a clean cut's answer is unchanged byte for byte. Absent therefore means the
+checks that could run found nothing, not that none was skipped for want of analysis (`review_cut` says which; no key says it here, to
+keep the answer identical), and the descriptions say that. A background job's result is the same answer. `export_capabilities` lists the
 verified hardware encoders (it runs the probe); a `video_codec` from outside that list is the
 caller's risk, and a `*_vaapi` one on a machine nothing has probed yet waits up to 10 s for the
 probe to name the render node before the export starts (`vaapi_device_within`). Progress goes

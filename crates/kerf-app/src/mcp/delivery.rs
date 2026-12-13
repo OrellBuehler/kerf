@@ -215,11 +215,22 @@ pub(super) fn with_frame(mut result: serde_json::Value, frame: Option<kerf_core:
     result
 }
 
-/// Every check but `unstabilized`, which `export` already says in its `warnings`.
-pub(super) fn export_checks() -> Vec<kerf_core::ReviewCheck> {
-    kerf_core::ReviewCheck::ALL
+/// The checks that can find anything in the file `opts` write: nothing about the picture of an audio file,
+/// nothing about the sound of a silent one (no audio, or a gif), captions only where they are burned in,
+/// muxed in or written beside it. `unstabilized` only when the caller does not already say it in `warnings`.
+pub(super) fn export_checks(opts: &kerf_core::ExportOptions, unstabilized: bool) -> Vec<kerf_core::ReviewCheck> {
+    use kerf_core::ReviewCheck as Check;
+    let picture = !opts.container.is_audio_only();
+    let sound = opts.include_audio && !opts.container.is_video_only();
+    let captions = (picture && !opts.skip_burned_captions) || opts.embed_captions || !opts.caption_sidecars.is_empty();
+    Check::ALL
         .into_iter()
-        .filter(|c| *c != kerf_core::ReviewCheck::Unstabilized)
+        .filter(|check| match check {
+            Check::FlashFrame | Check::BlackGap | Check::JumpCut => picture,
+            Check::MidWordCut | Check::HardAudioCut => sound,
+            Check::StaleCaptions => captions,
+            Check::Unstabilized => picture && unstabilized,
+        })
         .collect()
 }
 
@@ -253,8 +264,9 @@ pub(super) fn export_review(
         .collect();
     Some(serde_json::json!({
         "found": found,
-        "message": "review_cut lists each of these with the tool that fixes it (times are timeline seconds); \
-                    the file was written anyway, so fix them and export again.",
+        "message": "These are warnings only (review_cut also lists tips; times are timeline seconds); review_cut \
+                    gives each one with the tool that fixes it, and the file was written anyway, so fix them and \
+                    export again.",
     }))
 }
 
@@ -389,8 +401,10 @@ impl KerfMcp {
                        measurement that fails (or is stopped by cancel) says why in `report.problem` and does not fail \
                        the export. `warnings` (when there are any) names each stabilized clip that exported as shot, \
                        its camera never measured or the measuring failed (stabilize_clip measures it). `review` (when \
-                       there is anything) is what review_cut would flag in the cut just written: each kind of editing \
-                       problem with its count and first time, the file written either way."
+                       there is anything) is what review_cut would flag in the file just written (the checks that fit \
+                       it, at the project's frame rate): each kind of editing problem with its count and first time, \
+                       the file written either way. Without `review` the checks that could run found nothing; \
+                       review_cut says which were skipped for want of analysis."
     )]
     async fn export(
         &self,
@@ -421,19 +435,18 @@ impl KerfMcp {
                 // Snapshot the timeline + assets under the lock, then render with the
                 // lock released so a long export doesn't freeze the GUI (or block other
                 // agent tools) for its whole duration.
-                let (timeline, assets, steady, review_inputs) = {
+                let (timeline, assets, steady, analyses) = {
                     let project = lock_agent_as(&project, owner.as_deref());
-                    (
-                        project.working_timeline().map_err(core_err)?,
-                        project.list_assets().map_err(core_err)?,
-                        project.stabilization_status_inputs(None).map_err(core_err)?,
-                        // What `review_cut` reads, from the same moment: a review that cannot be set up
-                        // is left out of the answer, never a reason to refuse the export.
-                        project
-                            .review_inputs()
-                            .map_err(|e| tracing::warn!("the export's review could not be set up: {e}"))
-                            .ok(),
-                    )
+                    let timeline = project.working_timeline().map_err(core_err)?;
+                    let assets = project.list_assets().map_err(core_err)?;
+                    let steady = project.stabilization_status_inputs(None).map_err(core_err)?;
+                    // The rest of what `review_cut` reads, from the same moment: a review that cannot be set
+                    // up is left out of the answer, never a reason to refuse the export.
+                    let analyses = project
+                        .review_analyses(&timeline)
+                        .map_err(|e| tracing::warn!(error = %e, "the export's review could not be set up"))
+                        .ok();
+                    (timeline, assets, steady, analyses)
                 };
                 // A stabilized clip whose camera was never measured exports as shot: not a reason to
                 // refuse the export, but said in its answer (read with the lock released).
@@ -474,8 +487,15 @@ impl KerfMcp {
                     crate::keep_time_bases(&timeline, &assets, &opts, || lock_agent_as(&project, owner.as_deref()));
                     // What `review_cut` says of the cut that was written, over the span it was written
                     // for: after the render, so a cancelled or failed one never pays for it.
-                    review = review_inputs
-                        .and_then(|inputs| export_review(&inputs, opts.range.map(|r| (r.start, r.end)), &export_checks()));
+                    review = analyses.and_then(|analyses| {
+                        let inputs = kerf_core::ReviewInputs {
+                            timeline,
+                            assets,
+                            analyses,
+                            stabilization: steady,
+                        };
+                        export_review(&inputs, opts.range.map(|r| (r.start, r.end)), &export_checks(&opts, false))
+                    });
                 }
                 Ok((status, output, frame, report, warnings, review))
             })
@@ -512,7 +532,8 @@ impl KerfMcp {
                        already finished and deletes the one in flight. Refuses to overwrite any existing variant file unless overwrite is true. \
                        Each entry of `outputs` carries a `report` of what that written file measures (container, picture, \
                        sound, and its own integrated loudness / true peak / loudness range, with `true_peak_over_db` when it \
-                       is over the `options.loudness` target's ceiling), as `export` does. The answer's `review` is `export`'s too, once for all the files."
+                       is over the `options.loudness` target's ceiling), as `export` does. The answer's `review` is `export`'s too (once for all the files, `unstabilized` \
+                       included)."
     )]
     async fn export_variants(
         &self,
@@ -602,16 +623,18 @@ impl KerfMcp {
                         rendering_from = FRAMING_SHARE;
                     }
                 }
-                let (timeline, assets, review_inputs) = {
+                let (timeline, assets, review_reads) = {
                     let project = lock_agent_as(&project, owner.as_deref());
-                    (
-                        project.working_timeline().map_err(core_err)?,
-                        project.list_assets().map_err(core_err)?,
-                        project
-                            .review_inputs()
-                            .map_err(|e| tracing::warn!("the export's review could not be set up: {e}"))
-                            .ok(),
-                    )
+                    let timeline = project.working_timeline().map_err(core_err)?;
+                    let assets = project.list_assets().map_err(core_err)?;
+                    // What `review_cut` reads besides those, from the same moment: a review that cannot be
+                    // set up is left out of the answer, never a reason to refuse the export.
+                    let review_reads = project
+                        .review_analyses(&timeline)
+                        .and_then(|analyses| Ok((analyses, project.stabilization_status_inputs(None)?)))
+                        .map_err(|e| tracing::warn!(error = %e, "the export's review could not be set up"))
+                        .ok();
+                    (timeline, assets, review_reads)
                 };
                 let mut on_progress = |progress: kerf_core::VariantProgress| {
                     run.progress(
@@ -632,25 +655,37 @@ impl KerfMcp {
                     &|| run.cancelled(),
                 )
                 .map_err(core_err)?;
-                // Judged per file, at the frame that file actually is and over the span it writes.
-                let range = opts.range.map(|r| (r.start, r.end));
-                let mut review = None;
                 if ended.status == kerf_core::RenderStatus::Completed {
                     // The ticks the render backfilled are kept, before the lock the answer below holds.
                     crate::keep_time_bases(&timeline, &assets, &opts, || lock_agent_as(&project, owner.as_deref()));
-                    // What `review_cut` says of the cut, once for every file: the editing is the same in each.
-                    review = review_inputs.and_then(|inputs| export_review(&inputs, range, &kerf_core::ReviewCheck::ALL));
                 }
+                // Judged per file, at the frame that file actually is and over the span it writes.
+                let range = opts.range.map(|r| (r.start, r.end));
                 let mut outputs = Vec::new();
-                let project = lock_agent_as(&project, owner.as_deref());
-                for (i, v) in render_variants.iter().enumerate().take(ended.completed) {
-                    // The size and rate that file was written at, not the delivery's nominal ones: the
-                    // options may have named their own, and the project's frame rate rides along.
-                    let frame = kerf_core::variant_frame(&timeline, &assets, v, &opts);
-                    let mut output = with_frame(variant_output(&project, v, range)?, frame);
-                    output["report"] = serde_json::to_value(reports.get(i)).unwrap_or(serde_json::Value::Null);
-                    outputs.push(output);
+                {
+                    let project = lock_agent_as(&project, owner.as_deref());
+                    for (i, v) in render_variants.iter().enumerate().take(ended.completed) {
+                        // The size and rate that file was written at, not the delivery's nominal ones: the
+                        // options may have named their own, and the project's frame rate rides along.
+                        let frame = kerf_core::variant_frame(&timeline, &assets, v, &opts);
+                        let mut output = with_frame(variant_output(&project, v, range)?, frame);
+                        output["report"] = serde_json::to_value(reports.get(i)).unwrap_or(serde_json::Value::Null);
+                        outputs.push(output);
+                    }
                 }
+                // What `review_cut` says of the cut, with the lock released and once for every file: the
+                // files differ in frame, not in editing, and share the options that decide the checks.
+                let review = review_reads
+                    .filter(|_| ended.status == kerf_core::RenderStatus::Completed)
+                    .and_then(|(analyses, stabilization)| {
+                        let inputs = kerf_core::ReviewInputs {
+                            timeline,
+                            assets,
+                            analyses,
+                            stabilization,
+                        };
+                        export_review(&inputs, range, &export_checks(&opts, true))
+                    });
                 Ok((ended.status, outputs, ended.together, review))
             })
             .await;

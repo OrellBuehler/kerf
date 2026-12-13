@@ -49,7 +49,8 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
 ## review.rs — whether the editing is clean
 
 - Pure `review(inputs, range, checks)` over `ReviewInputs` (`Project::review_inputs`: working timeline, assets, cached
-  analysis, resolved under the lock; the review runs without it), on `for_render` at the delivery rate. (`resolved under the lock; the review runs without it`)
+  analysis, resolved under the lock; the review runs without it; `review_analyses` is the analysis part alone), on `for_render` at the delivery
+  rate, never an `options.fps` override. (`resolved under the lock; the review runs without it`)
 - Issues reuse `platform::Severity`; each carries `kind`, `time`/`end`, `clip_ids`, `message`, `fix` naming the tools. Each
   check is tuned to stay quiet on ordinary edits; thresholds are constants. (`tuned to stay quiet on ordinary edits`)
 - `flash_frame`: visible clip (footage, still, title) on a video track under `FLASH_FRAMES` (3).

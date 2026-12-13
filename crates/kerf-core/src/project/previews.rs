@@ -593,6 +593,18 @@ impl Project {
     /// the lock before reviewing.
     pub fn review_inputs(&self) -> Result<crate::review::ReviewInputs> {
         let timeline = self.working_timeline()?;
+        let analyses = self.review_analyses(&timeline)?;
+        Ok(crate::review::ReviewInputs {
+            stabilization: self.stabilization_status_inputs(None)?,
+            timeline,
+            assets: self.list_assets()?,
+            analyses,
+        })
+    }
+
+    /// The cached analysis of each asset `timeline` uses: the part of [`Project::review_inputs`] a
+    /// caller that has already read the timeline, the assets and the stabilization inputs still needs.
+    pub fn review_analyses(&self, timeline: &Timeline) -> Result<HashMap<Uuid, AssetAnalysis>> {
         let mut analyses = HashMap::new();
         for clip in timeline.tracks.iter().flat_map(|t| t.clips.iter()) {
             if analyses.contains_key(&clip.asset_id) {
@@ -602,12 +614,7 @@ impl Project {
                 analyses.insert(clip.asset_id, analysis);
             }
         }
-        Ok(crate::review::ReviewInputs {
-            stabilization: self.stabilization_status_inputs(None)?,
-            timeline,
-            assets: self.list_assets()?,
-            analyses,
-        })
+        Ok(analyses)
     }
 
     /// Review the working cut for craft defects ([`crate::review`]): `checks` by name (none is every
