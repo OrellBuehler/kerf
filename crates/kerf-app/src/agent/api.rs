@@ -1,0 +1,1193 @@
+//! The Messages API as the in-app agent uses it: the request it sends, the stream it answers with, the
+//! errors it can answer instead, and the HTTP transport that carries them. Nothing here touches the
+//! project, a tool or the page.
+//!
+//! The wire facts (endpoint, `anthropic-version`, the stream's events, the error shapes and which of
+//! them to retry) are from Anthropic's API reference, `build-with-claude/streaming` and `api/errors`.
+
+use std::future::Future;
+use std::io::{BufRead, Read};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::key::ApiKey;
+
+pub(crate) const ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
+/// The API version header. `2026-10-21` is the one the reference recommends; it drops `temperature`,
+/// `top_p` and `top_k`, which nothing here sends.
+pub(crate) const API_VERSION: &str = "2026-10-21";
+pub(crate) const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+/// Room for a long answer and the tool calls inside it; the models allow far more.
+pub(crate) const MAX_OUTPUT_TOKENS: u32 = 32_000;
+
+/// The models the settings offer by name (a custom id is allowed too): id, label.
+pub(crate) const MODELS: [(&str, &str); 4] = [
+    ("claude-fable-5-2", "Fable 5.2"),
+    ("claude-opus-5-5", "Opus 5.5"),
+    ("claude-sonnet-5-5", "Sonnet 5.5"),
+    ("claude-haiku-5-5", "Haiku 5.5"),
+];
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Time to the first byte of the answer: a long conversation takes a while to read.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Nothing at all on the stream (it pings every few seconds) for this long is a dead connection.
+const STALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// ureq's own backstops, behind the stall timer above (which cuts the request itself).
+const READ_TIMEOUT: Duration = Duration::from_secs(180);
+const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const MAX_STREAM_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ERROR_BODY: u64 = 64 * 1024;
+
+/// A model id as the settings may hold it: what the API accepts, nothing a header or a log line could be
+/// hurt by.
+pub(crate) fn check_model(raw: &str) -> Result<String, String> {
+    let id = raw.trim();
+    let fine = !id.is_empty()
+        && id.len() <= 80
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b':'));
+    if fine {
+        Ok(id.to_string())
+    } else {
+        Err("a model id is letters, digits and - . _ : only (claude-sonnet-5-5)".to_string())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct TokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_input_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+}
+
+impl TokenUsage {
+    /// Fold in the `usage` object of a stream event, whose counts are cumulative: a field present
+    /// replaces what was there.
+    fn merge(&mut self, usage: &Value) {
+        let field = |name: &str, into: &mut u64| {
+            if let Some(n) = usage.get(name).and_then(Value::as_u64) {
+                *into = n;
+            }
+        };
+        field("input_tokens", &mut self.input_tokens);
+        field("output_tokens", &mut self.output_tokens);
+        field("cache_read_input_tokens", &mut self.cache_read_input_tokens);
+        field("cache_creation_input_tokens", &mut self.cache_creation_input_tokens);
+    }
+
+    pub(crate) fn add(&mut self, other: &TokenUsage) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cache_read_input_tokens += other.cache_read_input_tokens;
+        self.cache_creation_input_tokens += other.cache_creation_input_tokens;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StopReason {
+    EndTurn,
+    MaxTokens,
+    StopSequence,
+    ToolUse,
+    PauseTurn,
+    Refusal,
+    ContextExceeded,
+    Other(String),
+}
+
+impl StopReason {
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "end_turn" => Self::EndTurn,
+            "max_tokens" => Self::MaxTokens,
+            "stop_sequence" => Self::StopSequence,
+            "tool_use" => Self::ToolUse,
+            "pause_turn" => Self::PauseTurn,
+            "refusal" => Self::Refusal,
+            "model_context_window_exceeded" => Self::ContextExceeded,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+/// One tool call the model asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ToolUse {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+}
+
+/// One answer of the model, streamed to its end.
+#[derive(Debug, Clone)]
+pub(crate) struct ModelTurn {
+    /// The content blocks as the API gave them, to be sent back unchanged (thinking blocks, a tool
+    /// search's blocks and all), minus the empty text blocks the API refuses to be sent.
+    pub content: Vec<Value>,
+    pub stop_reason: StopReason,
+    pub usage: TokenUsage,
+    /// `tool_use` blocks whose streamed input was not JSON (a reply cut off by `max_tokens`).
+    pub bad_inputs: Vec<String>,
+}
+
+impl ModelTurn {
+    pub(crate) fn tool_uses(&self) -> Vec<ToolUse> {
+        self.content
+            .iter()
+            .filter(|block| block["type"] == "tool_use")
+            .filter_map(|block| {
+                Some(ToolUse {
+                    id: block["id"].as_str()?.to_string(),
+                    name: block["name"].as_str()?.to_string(),
+                    input: block.get("input").cloned().unwrap_or_else(|| json!({})),
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn text(&self) -> String {
+        self.content
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+// ---- errors -------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ErrorKind {
+    InvalidKey,
+    Billing,
+    Permission,
+    NotFound,
+    BadRequest,
+    TooLarge,
+    RateLimited,
+    SpendLimit,
+    Overloaded,
+    Server,
+    Network,
+    Timeout,
+    /// The stream ended, or broke, before `message_stop`.
+    CutOff,
+    Cancelled,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ApiError {
+    pub kind: ErrorKind,
+    /// What the API (or the network layer) said.
+    pub message: String,
+    pub retry_after: Option<Duration>,
+    /// The API's `x-should-retry`, when it sent one.
+    pub should_retry: Option<bool>,
+    pub request_id: Option<String>,
+}
+
+impl ApiError {
+    fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            retry_after: None,
+            should_retry: None,
+            request_id: None,
+        }
+    }
+
+    pub(crate) fn cancelled() -> Self {
+        Self::new(ErrorKind::Cancelled, "cancelled")
+    }
+
+    pub(crate) fn network(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Network, message)
+    }
+
+    fn cut_off(why: &str) -> Self {
+        Self::new(ErrorKind::CutOff, why)
+    }
+
+    /// An HTTP answer that is not a success: `body` is the error JSON, if it is one.
+    pub(crate) fn from_response(status: u16, headers: &ureq::http::HeaderMap, body: &str) -> Self {
+        let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let message = parsed["error"]["message"]
+            .as_str()
+            .map(str::to_string)
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        let code = parsed["error"]["details"]["error_code"].as_str().unwrap_or("");
+        let kind = match status {
+            401 => ErrorKind::InvalidKey,
+            402 => ErrorKind::Billing,
+            403 => ErrorKind::Permission,
+            404 => ErrorKind::NotFound,
+            413 => ErrorKind::TooLarge,
+            429 if code == "enforced_spend_limit_reached" => ErrorKind::SpendLimit,
+            429 => ErrorKind::RateLimited,
+            400 if message.contains("API usage limits") => ErrorKind::SpendLimit,
+            400 => ErrorKind::BadRequest,
+            529 => ErrorKind::Overloaded,
+            408 | 409 | 500..=599 => ErrorKind::Server,
+            _ => ErrorKind::BadRequest,
+        };
+        Self {
+            kind,
+            message,
+            retry_after: text("retry-after")
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|s| s.is_finite() && *s >= 0.0)
+                .map(Duration::from_secs_f64),
+            should_retry: text("x-should-retry").and_then(|v| match v.trim() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            }),
+            request_id: text("request-id"),
+        }
+    }
+
+    /// An `error` event in the middle of a stream (`overloaded_error` is the usual one).
+    fn from_stream(event: &Value) -> Self {
+        let kind = match event["error"]["type"].as_str().unwrap_or("") {
+            "overloaded_error" => ErrorKind::Overloaded,
+            "rate_limit_error" => ErrorKind::RateLimited,
+            "authentication_error" => ErrorKind::InvalidKey,
+            "permission_error" => ErrorKind::Permission,
+            "invalid_request_error" => ErrorKind::BadRequest,
+            "billing_error" => ErrorKind::Billing,
+            "not_found_error" => ErrorKind::NotFound,
+            "request_too_large" => ErrorKind::TooLarge,
+            _ => ErrorKind::Server,
+        };
+        let message = event["error"]["message"].as_str().unwrap_or("the stream reported an error");
+        let mut error = Self::new(kind, message);
+        error.request_id = event["request_id"].as_str().map(str::to_string);
+        error
+    }
+
+    fn from_ureq(error: ureq::Error) -> Self {
+        match error {
+            ureq::Error::Timeout(_) => Self::new(ErrorKind::Timeout, error.to_string()),
+            other => Self::network(other.to_string()),
+        }
+    }
+
+    /// Whether asking again can help. The API's own `x-should-retry` wins when it says.
+    pub(crate) fn retryable(&self) -> bool {
+        let by_kind = matches!(
+            self.kind,
+            ErrorKind::RateLimited
+                | ErrorKind::Overloaded
+                | ErrorKind::Server
+                | ErrorKind::Network
+                | ErrorKind::Timeout
+                | ErrorKind::CutOff
+        );
+        by_kind && self.should_retry != Some(false)
+    }
+
+    /// What the user reads: the cause and what to do about it, in a sentence or two.
+    pub(crate) fn user_message(&self) -> String {
+        let said = self.message.trim();
+        let id = self
+            .request_id
+            .as_deref()
+            .map(|id| format!(" (request {id})"))
+            .unwrap_or_default();
+        match self.kind {
+            ErrorKind::InvalidKey => "Anthropic rejected the API key. Check it in Settings > Agent.".to_string(),
+            ErrorKind::Billing => format!(
+                "Anthropic reports a billing problem with this account: {said}. Check the plan and credit in the Anthropic Console.{id}"
+            ),
+            ErrorKind::Permission => format!(
+                "This API key may not do that: {said}. Pick another model in Settings > Agent, or check the key's permissions in the Anthropic Console.{id}"
+            ),
+            ErrorKind::NotFound => format!(
+                "Anthropic does not know the model (or the endpoint): {said}. Check the model in Settings > Agent.{id}"
+            ),
+            ErrorKind::BadRequest => format!(
+                "Anthropic refused the request: {said}. If the conversation is long, start a new one.{id}"
+            ),
+            ErrorKind::TooLarge => {
+                format!("The conversation has grown too large to send. Start a new conversation.{id}")
+            }
+            ErrorKind::RateLimited => match self.retry_after {
+                Some(wait) => format!(
+                    "Anthropic is rate limiting this key; it asks for {} s before the next request. Try again then.{id}",
+                    wait.as_secs().max(1)
+                ),
+                None => format!("Anthropic is rate limiting this key: {said}. Try again in a minute.{id}"),
+            },
+            ErrorKind::SpendLimit => format!(
+                "The API spend limit is reached: {said}. Raise the limit in the Anthropic Console, then try again.{id}"
+            ),
+            ErrorKind::Overloaded => format!("Anthropic is overloaded right now. Try again in a moment.{id}"),
+            ErrorKind::Server => format!("Anthropic had an internal error: {said}. Try again in a moment.{id}"),
+            ErrorKind::Network => format!("Could not reach Anthropic: {said}. Check the network connection."),
+            ErrorKind::Timeout => format!("Anthropic stopped answering: {said}. Check the network connection and try again."),
+            ErrorKind::CutOff => format!("The connection to Anthropic broke before the answer was complete: {said}."),
+            ErrorKind::Cancelled => "Stopped.".to_string(),
+        }
+    }
+}
+
+// ---- the request --------------------------------------------------------------
+
+pub(crate) struct RequestSpec<'a> {
+    pub model: &'a str,
+    pub system: &'a str,
+    /// The tool definitions, as the API takes them (`tools.rs` builds them).
+    pub tools: &'a [Value],
+    pub messages: &'a [Value],
+}
+
+/// The body of one streamed request. Two cache breakpoints: one after the tools and the system prompt,
+/// which no conversation changes, and the top-level one, which the API keeps on the newest cacheable
+/// block as the conversation grows.
+pub(crate) fn request_body(spec: &RequestSpec) -> Value {
+    json!({
+        "model": spec.model,
+        "max_tokens": MAX_OUTPUT_TOKENS,
+        "stream": true,
+        "cache_control": { "type": "ephemeral" },
+        "system": [{ "type": "text", "text": spec.system, "cache_control": { "type": "ephemeral" } }],
+        "tools": spec.tools,
+        "messages": spec.messages,
+    })
+}
+
+// ---- the stream ---------------------------------------------------------------
+
+/// Server-sent events a line at a time: the `data:` of an event, handed back when its blank line comes.
+#[derive(Default)]
+pub(crate) struct SseLines {
+    data: String,
+    has_data: bool,
+}
+
+impl SseLines {
+    pub(crate) fn push(&mut self, line: &str) -> Option<String> {
+        if line.is_empty() {
+            let done = self.has_data.then(|| std::mem::take(&mut self.data));
+            self.has_data = false;
+            return done;
+        }
+        if line.starts_with(':') {
+            return None;
+        }
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
+        if field == "data" {
+            if self.has_data {
+                self.data.push('\n');
+            }
+            self.data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            self.has_data = true;
+        }
+        None
+    }
+}
+
+/// A piece of the answer for the page to show while the rest arrives.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Delta {
+    Text { block: usize, text: String },
+}
+
+struct Open {
+    block: Value,
+    json: String,
+}
+
+/// The events of one stream folded into the answer they describe.
+#[derive(Default)]
+pub(crate) struct Accumulator {
+    started: bool,
+    done: bool,
+    blocks: Vec<Option<Open>>,
+    stop_reason: Option<String>,
+    usage: TokenUsage,
+    bad_inputs: Vec<String>,
+}
+
+fn append(block: &mut Value, field: &str, text: &str) {
+    let mut now = block[field].as_str().unwrap_or("").to_string();
+    now.push_str(text);
+    block[field] = Value::String(now);
+}
+
+impl Accumulator {
+    pub(crate) fn push(&mut self, event: &Value) -> Result<Option<Delta>, ApiError> {
+        let index = event["index"].as_u64().map(|i| i as usize);
+        match event["type"].as_str().unwrap_or("") {
+            "message_start" => {
+                self.started = true;
+                self.usage.merge(&event["message"]["usage"]);
+            }
+            "content_block_start" => {
+                let index = index.ok_or_else(|| ApiError::cut_off("a content block without an index"))?;
+                if index > 4096 {
+                    return Err(ApiError::cut_off("a content block index out of range"));
+                }
+                if self.blocks.len() <= index {
+                    self.blocks.resize_with(index + 1, || None);
+                }
+                self.blocks[index] = Some(Open {
+                    block: event["content_block"].clone(),
+                    json: String::new(),
+                });
+            }
+            "content_block_delta" => {
+                let Some(Some(open)) = index.and_then(|i| self.blocks.get_mut(i)) else {
+                    return Ok(None);
+                };
+                let delta = &event["delta"];
+                match delta["type"].as_str().unwrap_or("") {
+                    "text_delta" => {
+                        let text = delta["text"].as_str().unwrap_or("");
+                        append(&mut open.block, "text", text);
+                        if !text.is_empty() {
+                            return Ok(Some(Delta::Text {
+                                block: index.unwrap_or(0),
+                                text: text.to_string(),
+                            }));
+                        }
+                    }
+                    "input_json_delta" => open.json.push_str(delta["partial_json"].as_str().unwrap_or("")),
+                    "thinking_delta" => append(&mut open.block, "thinking", delta["thinking"].as_str().unwrap_or("")),
+                    "signature_delta" => append(&mut open.block, "signature", delta["signature"].as_str().unwrap_or("")),
+                    "citations_delta" => {
+                        if let Some(citation) = delta.get("citation") {
+                            match open.block.get_mut("citations").and_then(Value::as_array_mut) {
+                                Some(list) => list.push(citation.clone()),
+                                None => open.block["citations"] = json!([citation]),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                if let Some(Some(open)) = index.and_then(|i| self.blocks.get_mut(i)) {
+                    let takes_input = matches!(open.block["type"].as_str(), Some("tool_use" | "server_tool_use"));
+                    if takes_input && !open.json.trim().is_empty() {
+                        match serde_json::from_str::<Value>(&open.json) {
+                            Ok(input) => open.block["input"] = input,
+                            Err(_) => {
+                                if let Some(id) = open.block["id"].as_str() {
+                                    self.bad_inputs.push(id.to_string());
+                                }
+                                open.block["input"] = json!({});
+                            }
+                        }
+                    }
+                }
+            }
+            "message_delta" => {
+                if let Some(reason) = event["delta"]["stop_reason"].as_str() {
+                    self.stop_reason = Some(reason.to_string());
+                }
+                self.usage.merge(&event["usage"]);
+            }
+            "message_stop" => self.done = true,
+            "error" => return Err(ApiError::from_stream(event)),
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn finish(self) -> Result<ModelTurn, ApiError> {
+        if !self.started || !self.done {
+            return Err(ApiError::cut_off("the stream ended before the answer was complete"));
+        }
+        let content = self
+            .blocks
+            .into_iter()
+            .flatten()
+            .map(|open| open.block)
+            .filter(|block| !(block["type"] == "text" && block["text"].as_str().is_none_or(str::is_empty)))
+            .collect();
+        Ok(ModelTurn {
+            content,
+            stop_reason: StopReason::parse(self.stop_reason.as_deref().unwrap_or("end_turn")),
+            usage: self.usage,
+            bad_inputs: self.bad_inputs,
+        })
+    }
+}
+
+// ---- the transport ------------------------------------------------------------
+
+/// One streamed request to the model: its events, one by one, until the stream ends. The loop is
+/// generic over this, so a test answers from a script and the app from the network.
+pub(crate) trait Transport: Send + Sync {
+    fn stream(
+        &self,
+        body: &Value,
+        on_event: &mut (dyn FnMut(Value) + Send),
+        cancel: &CancellationToken,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
+}
+
+enum Msg {
+    Event(Value),
+    Done,
+    Failed(ApiError),
+}
+
+pub(crate) struct HttpTransport {
+    key: ApiKey,
+    endpoint: String,
+    stall: Duration,
+}
+
+impl HttpTransport {
+    pub(crate) fn new(key: ApiKey) -> Self {
+        Self {
+            key,
+            endpoint: ENDPOINT.to_string(),
+            stall: STALL_TIMEOUT,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pointed_at(key: ApiKey, endpoint: String, stall: Duration) -> Self {
+        Self { key, endpoint, stall }
+    }
+}
+
+fn agent() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .accept_encoding("identity")
+        .user_agent(concat!("kerf/", env!("CARGO_PKG_VERSION")))
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_resolve(Some(CONNECT_TIMEOUT))
+        .timeout_send_request(Some(RESPONSE_TIMEOUT))
+        .timeout_recv_response(Some(RESPONSE_TIMEOUT))
+        .timeout_per_read(Some(READ_TIMEOUT))
+        .timeout_recv_body(Some(BODY_TIMEOUT))
+        .build();
+    ureq::Agent::new_with_config(config)
+}
+
+/// The request, on its own thread: events go to `tx` as they arrive.
+fn run_request(agent: &ureq::Agent, endpoint: &str, key: &ApiKey, payload: &[u8], tx: &tokio::sync::mpsc::UnboundedSender<Msg>) {
+    let outcome = (|| -> Result<(), ApiError> {
+        let response = agent
+            .post(endpoint)
+            .header("x-api-key", key.expose())
+            .header("anthropic-version", API_VERSION)
+            .header("content-type", "application/json")
+            .header("accept", "text/event-stream")
+            .send(payload)
+            .map_err(ApiError::from_ureq)?;
+        let status = response.status().as_u16();
+        let (parts, body) = response.into_parts();
+        if !(200..300).contains(&status) {
+            let mut text = String::new();
+            let _ = body.into_reader().take(MAX_ERROR_BODY).read_to_string(&mut text);
+            return Err(ApiError::from_response(status, &parts.headers, &text));
+        }
+        let reader = body.into_with_config().limit(MAX_STREAM_BYTES).reader();
+        let mut sse = SseLines::default();
+        for line in std::io::BufReader::new(reader).lines() {
+            let line = line.map_err(|e| ApiError::cut_off(&e.to_string()))?;
+            if let Some(data) = sse.push(&line) {
+                if let Ok(event) = serde_json::from_str::<Value>(&data) {
+                    if tx.send(Msg::Event(event)).is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    let _ = tx.send(match outcome {
+        Ok(()) => Msg::Done,
+        Err(e) => Msg::Failed(e),
+    });
+}
+
+impl Transport for HttpTransport {
+    async fn stream(
+        &self,
+        body: &Value,
+        on_event: &mut (dyn FnMut(Value) + Send),
+        cancel: &CancellationToken,
+    ) -> Result<(), ApiError> {
+        let payload = serde_json::to_vec(body).map_err(|e| ApiError::network(format!("could not encode the request: {e}")))?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let agent = agent();
+        {
+            let (agent, key, endpoint) = (agent.clone(), self.key.clone(), self.endpoint.clone());
+            std::thread::Builder::new()
+                .name("agent-request".into())
+                .spawn(move || run_request(&agent, &endpoint, &key, &payload, &tx))
+                .map_err(|e| ApiError::network(format!("could not start the request: {e}")))?;
+        }
+        loop {
+            let next = tokio::select! {
+                _ = cancel.cancelled() => {
+                    agent.shutdown();
+                    return Err(ApiError::cancelled());
+                }
+                next = tokio::time::timeout(self.stall, rx.recv()) => next,
+            };
+            match next {
+                Err(_) => {
+                    agent.shutdown();
+                    return Err(ApiError::new(
+                        ErrorKind::Timeout,
+                        format!("nothing arrived for {} s", self.stall.as_secs()),
+                    ));
+                }
+                Ok(None) | Ok(Some(Msg::Done)) => return Ok(()),
+                Ok(Some(Msg::Failed(e))) => return Err(e),
+                Ok(Some(Msg::Event(event))) => on_event(event),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod script {
+    //! Streams written out as the events the API sends, for the loop's tests.
+
+    use super::*;
+
+    pub(crate) fn usage(input: u64, output: u64) -> Value {
+        json!({ "input_tokens": input, "output_tokens": output, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 })
+    }
+
+    /// A whole answer: blocks (`text`, `tool_use`, or any other block, whole) and why it stopped.
+    pub(crate) fn answer(blocks: Vec<Value>, stop_reason: &str) -> Vec<Value> {
+        let mut events = vec![
+            json!({ "type": "message_start", "message": { "id": "msg_1", "role": "assistant", "content": [], "usage": usage(100, 1) } }),
+            json!({ "type": "ping" }),
+        ];
+        for (index, block) in blocks.into_iter().enumerate() {
+            match block["type"].as_str().unwrap_or("") {
+                "text" => {
+                    let text = block["text"].as_str().unwrap_or("").to_string();
+                    events.push(
+                        json!({ "type": "content_block_start", "index": index, "content_block": { "type": "text", "text": "" } }),
+                    );
+                    let middle = text.char_indices().nth(text.chars().count() / 2).map_or(0, |(i, _)| i);
+                    for part in [&text[..middle], &text[middle..]] {
+                        events.push(json!({ "type": "content_block_delta", "index": index, "delta": { "type": "text_delta", "text": part } }));
+                    }
+                }
+                "tool_use" => {
+                    let input = block["input"].to_string();
+                    events.push(json!({ "type": "content_block_start", "index": index, "content_block": { "type": "tool_use", "id": block["id"], "name": block["name"], "input": {} } }));
+                    let middle = input.len() / 2;
+                    for part in [&input[..middle], &input[middle..]] {
+                        events.push(json!({ "type": "content_block_delta", "index": index, "delta": { "type": "input_json_delta", "partial_json": part } }));
+                    }
+                }
+                _ => events.push(json!({ "type": "content_block_start", "index": index, "content_block": block })),
+            }
+            events.push(json!({ "type": "content_block_stop", "index": index }));
+        }
+        events.push(json!({ "type": "message_delta", "delta": { "stop_reason": stop_reason, "stop_sequence": null }, "usage": { "output_tokens": 42 } }));
+        events.push(json!({ "type": "message_stop" }));
+        events
+    }
+
+    pub(crate) fn text(text: &str) -> Vec<Value> {
+        answer(vec![json!({ "type": "text", "text": text })], "end_turn")
+    }
+
+    pub(crate) fn call(id: &str, name: &str, input: Value) -> Value {
+        json!({ "type": "tool_use", "id": id, "name": name, "input": input })
+    }
+
+    pub(crate) fn tools(calls: Vec<Value>) -> Vec<Value> {
+        answer(calls, "tool_use")
+    }
+
+    /// What one scripted request does: answers with these events, or fails.
+    pub(crate) enum Step {
+        Events(Vec<Value>),
+        /// Some events, then the failure (a stream that breaks).
+        Broken(Vec<Value>, ApiError),
+        Fail(ApiError),
+        /// Never answers: the request waits for the cancel.
+        Hang,
+    }
+
+    pub(crate) struct Scripted {
+        steps: std::sync::Mutex<std::collections::VecDeque<Step>>,
+        pub(crate) requests: std::sync::Mutex<Vec<Value>>,
+    }
+
+    impl Scripted {
+        pub(crate) fn new(steps: Vec<Step>) -> Self {
+            Self {
+                steps: std::sync::Mutex::new(steps.into()),
+                requests: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        pub(crate) fn sent(&self) -> Vec<Value> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl Transport for Scripted {
+        async fn stream(
+            &self,
+            body: &Value,
+            on_event: &mut (dyn FnMut(Value) + Send),
+            cancel: &CancellationToken,
+        ) -> Result<(), ApiError> {
+            self.requests.lock().unwrap().push(body.clone());
+            let step = self
+                .steps
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("the script has no step for this request");
+            match step {
+                Step::Events(events) => {
+                    events.into_iter().for_each(on_event);
+                    Ok(())
+                }
+                Step::Broken(events, error) => {
+                    events.into_iter().for_each(on_event);
+                    Err(error)
+                }
+                Step::Fail(error) => Err(error),
+                Step::Hang => {
+                    cancel.cancelled().await;
+                    Err(ApiError::cancelled())
+                }
+            }
+        }
+    }
+
+    pub(crate) fn error(status: u16, kind: &str, message: &str) -> ApiError {
+        let body =
+            json!({ "type": "error", "error": { "type": kind, "message": message }, "request_id": "req_test" }).to_string();
+        ApiError::from_response(status, &ureq::http::HeaderMap::new(), &body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script::*;
+    use super::*;
+
+    fn fold(events: Vec<Value>) -> Result<(ModelTurn, String), ApiError> {
+        let mut acc = Accumulator::default();
+        let mut shown = String::new();
+        for event in &events {
+            if let Some(Delta::Text { text, .. }) = acc.push(event)? {
+                shown.push_str(&text);
+            }
+        }
+        acc.finish().map(|turn| (turn, shown))
+    }
+
+    #[test]
+    fn a_text_answer_streams_its_words_and_ends_the_turn() {
+        let (turn, shown) = fold(text("Cut the intro, keep the joke.")).unwrap();
+        assert_eq!(shown, "Cut the intro, keep the joke.");
+        assert_eq!(turn.text(), shown);
+        assert_eq!(turn.stop_reason, StopReason::EndTurn);
+        assert_eq!(turn.usage.input_tokens, 100);
+        assert_eq!(turn.usage.output_tokens, 42, "the cumulative count of message_delta wins");
+        assert!(turn.tool_uses().is_empty());
+    }
+
+    #[test]
+    fn tool_input_arrives_in_pieces_and_is_parsed_at_the_block_stop() {
+        let calls = vec![
+            call("toolu_1", "split", json!({ "clip_id": "c1", "at": 1.5 })),
+            call("toolu_2", "list_assets", json!({})),
+        ];
+        let (turn, _) = fold(tools(calls)).unwrap();
+        assert_eq!(turn.stop_reason, StopReason::ToolUse);
+        let uses = turn.tool_uses();
+        assert_eq!(uses.len(), 2);
+        assert_eq!(uses[0].name, "split");
+        assert_eq!(uses[0].input, json!({ "clip_id": "c1", "at": 1.5 }));
+        assert_eq!(uses[1].input, json!({}), "a call with no arguments streams no json at all");
+        assert!(turn.bad_inputs.is_empty());
+    }
+
+    #[test]
+    fn a_reply_cut_by_max_tokens_names_the_calls_it_garbled() {
+        let mut events = tools(vec![call("toolu_1", "split", json!({ "clip_id": "c1", "at": 1.5 }))]);
+        let cut = events.iter().position(|e| e["delta"]["type"] == "input_json_delta").unwrap();
+        events[cut]["delta"]["partial_json"] = json!("{\"clip_id\": \"c1\", \"a");
+        events.remove(cut + 1);
+        let (turn, _) = fold(events).unwrap();
+        assert_eq!(turn.bad_inputs, vec!["toolu_1".to_string()]);
+    }
+
+    #[test]
+    fn blocks_that_must_be_replayed_are_kept_whole_and_empty_text_is_dropped() {
+        let thinking = json!({ "type": "thinking", "thinking": "", "signature": "sig" });
+        let server = json!({ "type": "server_tool_use", "id": "srvtoolu_1", "name": "tool_search_tool_regex", "input": { "pattern": "split" } });
+        let found = json!({ "type": "tool_search_tool_result", "tool_use_id": "srvtoolu_1", "content": { "type": "tool_search_tool_search_result", "tool_references": [{ "type": "tool_reference", "tool_name": "split" }] } });
+        let events = answer(
+            vec![
+                thinking.clone(),
+                json!({ "type": "text", "text": "" }),
+                server.clone(),
+                found.clone(),
+                call("toolu_1", "split", json!({})),
+            ],
+            "tool_use",
+        );
+        let (turn, _) = fold(events).unwrap();
+        assert_eq!(turn.content.len(), 4);
+        assert_eq!(turn.content[0], thinking);
+        assert_eq!(turn.content[1]["input"], server["input"]);
+        assert_eq!(turn.content[2], found);
+        assert_eq!(turn.tool_uses().len(), 1, "a server tool call is not one for us to run");
+    }
+
+    #[test]
+    fn thinking_and_signature_deltas_build_the_block_the_api_wants_back() {
+        let events = vec![
+            json!({ "type": "message_start", "message": { "usage": usage(1, 1) } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "Let me " } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "see." } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "signature_delta", "signature": "abc" } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 3 } }),
+            json!({ "type": "message_stop" }),
+        ];
+        let (turn, shown) = fold(events).unwrap();
+        assert_eq!(shown, "", "thinking is not shown as the answer");
+        assert_eq!(
+            turn.content,
+            vec![json!({ "type": "thinking", "thinking": "Let me see.", "signature": "abc" })]
+        );
+    }
+
+    #[test]
+    fn unknown_events_are_ignored_and_a_stream_error_is_an_error() {
+        let mut acc = Accumulator::default();
+        assert_eq!(acc.push(&json!({ "type": "something_new", "x": 1 })).unwrap(), None);
+        let error = acc
+            .push(&json!({ "type": "error", "error": { "type": "overloaded_error", "message": "Overloaded" } }))
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Overloaded);
+        assert!(error.retryable());
+    }
+
+    #[test]
+    fn a_stream_that_stops_short_is_cut_off_not_a_short_answer() {
+        let mut events = text("half an ans");
+        events.truncate(events.len() - 2);
+        let error = fold(events).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::CutOff);
+        assert!(error.retryable());
+    }
+
+    #[test]
+    fn server_sent_events_are_read_line_by_line() {
+        let mut sse = SseLines::default();
+        let mut out = Vec::new();
+        for line in [
+            "event: message_start",
+            "data: {\"type\":\"message_start\"}",
+            "",
+            ": a comment",
+            "data:{\"a\":",
+            "data: 1}",
+            "",
+            "",
+            "retry: 5",
+            "",
+        ] {
+            out.extend(sse.push(line));
+        }
+        assert_eq!(
+            out,
+            vec!["{\"type\":\"message_start\"}".to_string(), "{\"a\":\n1}".to_string()]
+        );
+    }
+
+    fn headers(pairs: &[(&str, &str)]) -> ureq::http::HeaderMap {
+        let mut map = ureq::http::HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(
+                ureq::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                ureq::http::HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        map
+    }
+
+    #[test]
+    fn http_errors_are_told_apart_by_what_the_user_can_do() {
+        let body =
+            |kind: &str, message: &str| json!({ "type": "error", "error": { "type": kind, "message": message } }).to_string();
+        let kind = |status: u16, text: &str| ApiError::from_response(status, &headers(&[]), text).kind;
+        assert_eq!(
+            kind(401, &body("authentication_error", "invalid x-api-key")),
+            ErrorKind::InvalidKey
+        );
+        assert_eq!(kind(402, &body("billing_error", "credit")), ErrorKind::Billing);
+        assert_eq!(kind(403, &body("permission_error", "no")), ErrorKind::Permission);
+        assert_eq!(kind(404, &body("not_found_error", "model")), ErrorKind::NotFound);
+        assert_eq!(kind(413, &body("request_too_large", "big")), ErrorKind::TooLarge);
+        assert_eq!(kind(429, &body("rate_limit_error", "slow down")), ErrorKind::RateLimited);
+        assert_eq!(kind(500, &body("api_error", "oops")), ErrorKind::Server);
+        assert_eq!(kind(504, "<html>gateway</html>"), ErrorKind::Server);
+        assert_eq!(kind(529, &body("overloaded_error", "Overloaded")), ErrorKind::Overloaded);
+        assert_eq!(
+            kind(
+                400,
+                &body("invalid_request_error", "You have reached your specified API usage limits.")
+            ),
+            ErrorKind::SpendLimit
+        );
+        let spend = json!({ "type": "error", "error": { "type": "rate_limit_error", "message": "limit", "details": { "error_code": "enforced_spend_limit_reached" } } }).to_string();
+        assert_eq!(kind(429, &spend), ErrorKind::SpendLimit);
+        for fatal in [
+            ErrorKind::InvalidKey,
+            ErrorKind::Billing,
+            ErrorKind::Permission,
+            ErrorKind::NotFound,
+            ErrorKind::BadRequest,
+            ErrorKind::TooLarge,
+            ErrorKind::SpendLimit,
+        ] {
+            let mut error = ApiError::new(fatal, "x");
+            assert!(!error.retryable(), "{fatal:?}");
+            error.should_retry = Some(true);
+            assert!(!error.retryable(), "{fatal:?} stays fatal whatever the header says");
+        }
+    }
+
+    #[test]
+    fn retry_after_and_should_retry_come_from_the_headers() {
+        let error = ApiError::from_response(
+            429,
+            &headers(&[("retry-after", "12"), ("request-id", "req_abc"), ("x-should-retry", "true")]),
+            "{}",
+        );
+        assert_eq!(error.retry_after, Some(Duration::from_secs(12)));
+        assert_eq!(error.request_id.as_deref(), Some("req_abc"));
+        assert!(error.retryable());
+        assert!(error.user_message().contains("12 s"), "{}", error.user_message());
+        let told_not = ApiError::from_response(529, &headers(&[("x-should-retry", "false")]), "{}");
+        assert!(!told_not.retryable());
+    }
+
+    #[test]
+    fn user_messages_say_what_to_do_and_never_hold_a_key() {
+        let key = "sk-ant-api03-secret-secret-secret-1234";
+        for kind in [
+            ErrorKind::InvalidKey,
+            ErrorKind::Billing,
+            ErrorKind::Permission,
+            ErrorKind::NotFound,
+            ErrorKind::BadRequest,
+            ErrorKind::TooLarge,
+            ErrorKind::RateLimited,
+            ErrorKind::SpendLimit,
+            ErrorKind::Overloaded,
+            ErrorKind::Server,
+            ErrorKind::Network,
+            ErrorKind::Timeout,
+            ErrorKind::CutOff,
+            ErrorKind::Cancelled,
+        ] {
+            let message = ApiError::new(kind, "it broke").user_message();
+            assert!(!message.is_empty() && !message.contains(key), "{kind:?}");
+        }
+        assert!(ApiError::new(ErrorKind::InvalidKey, "")
+            .user_message()
+            .contains("Settings > Agent"));
+    }
+
+    #[test]
+    fn the_request_names_the_model_and_marks_what_to_cache() {
+        let tools = [json!({ "name": "t" })];
+        let messages = [json!({ "role": "user", "content": "hi" })];
+        let body = request_body(&RequestSpec {
+            model: "claude-sonnet-5-5",
+            system: "be brief",
+            tools: &tools,
+            messages: &messages,
+        });
+        assert_eq!(body["model"], "claude-sonnet-5-5");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["cache_control"], json!({ "type": "ephemeral" }));
+        assert_eq!(body["system"][0]["cache_control"], json!({ "type": "ephemeral" }));
+        assert!(body.get("temperature").is_none() && body.get("thinking").is_none());
+        assert_eq!(body["messages"], json!(messages));
+    }
+
+    #[test]
+    fn a_model_id_is_checked_before_it_is_kept() {
+        assert_eq!(check_model("  claude-opus-5-5 ").unwrap(), "claude-opus-5-5");
+        for bad in ["", "   ", "a b", "claude\nx", "x/y", &"a".repeat(81)] {
+            assert!(check_model(bad).is_err(), "{bad:?}");
+        }
+        for (id, _) in MODELS {
+            assert!(check_model(id).is_ok());
+        }
+        assert!(MODELS.iter().any(|(id, _)| *id == DEFAULT_MODEL));
+    }
+
+    /// One HTTP answer on a local socket: `status`, `extra` headers, then `body`. Returns the address and
+    /// what the client sent.
+    fn serve_once(status: &str, extra: &str, body: String) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+        let head = format!(
+            "HTTP/1.1 {status}\r\n{extra}Connection: close\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut seen = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut chunk).unwrap();
+                seen.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&seen).to_string();
+                if let Some((head_text, rest)) = text.split_once("\r\n\r\n") {
+                    let want = head_text
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= want {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            socket.write_all(head.as_bytes()).unwrap();
+            socket.write_all(body.as_bytes()).unwrap();
+            String::from_utf8_lossy(&seen).to_string()
+        });
+        (addr, handle)
+    }
+
+    fn test_key() -> ApiKey {
+        ApiKey::parse("sk-ant-api03-abcdefghijklmnopqrstuvwxyz").unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_http_transport_sends_the_headers_and_streams_the_events() {
+        let sse: String = text("Hello there")
+            .iter()
+            .map(|e| format!("event: {}\ndata: {}\n\n", e["type"].as_str().unwrap(), e))
+            .collect();
+        let (addr, server) = serve_once("200 OK", "content-type: text/event-stream\r\n", sse);
+        let transport = HttpTransport::pointed_at(test_key(), addr, Duration::from_secs(10));
+        let mut acc = Accumulator::default();
+        let body = json!({ "model": "m", "messages": [] });
+        transport
+            .stream(&body, &mut |event| drop(acc.push(&event)), &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(acc.finish().unwrap().text(), "Hello there");
+        let request = server.join().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("post /v1/messages"), "{request}");
+        assert!(request.contains("x-api-key: sk-ant-api03-abcdefghijklmnopqrstuvwxyz"));
+        assert!(request.contains(&format!("anthropic-version: {API_VERSION}")));
+        assert!(request.contains("content-type: application/json"));
+        assert!(request.contains(r#"{"messages":[],"model":"m"}"#), "{request}");
+    }
+
+    #[tokio::test]
+    async fn the_http_transport_turns_an_error_answer_into_a_classified_error() {
+        let body = json!({ "type": "error", "error": { "type": "rate_limit_error", "message": "slow down" } }).to_string();
+        let (addr, server) = serve_once("429 Too Many Requests", "retry-after: 7\r\nrequest-id: req_9\r\n", body);
+        let transport = HttpTransport::pointed_at(test_key(), addr, Duration::from_secs(10));
+        let error = transport
+            .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        server.join().unwrap();
+        assert_eq!(error.kind, ErrorKind::RateLimited);
+        assert_eq!(error.retry_after, Some(Duration::from_secs(7)));
+        assert_eq!(error.request_id.as_deref(), Some("req_9"));
+        assert_eq!(error.message, "slow down");
+    }
+
+    #[tokio::test]
+    async fn the_http_transport_reports_a_refused_connection_as_the_network() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let transport = HttpTransport::pointed_at(
+            test_key(),
+            format!("http://127.0.0.1:{port}/v1/messages"),
+            Duration::from_secs(10),
+        );
+        let error = transport
+            .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Network);
+        assert!(error.retryable());
+    }
+
+    #[tokio::test]
+    async fn the_http_transport_stops_on_cancel_and_on_a_silent_connection() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+        let silent = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+                let _ = socket.read(&mut [0u8; 8192]);
+                held.push(socket);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        let cancel = CancellationToken::new();
+        let stopper = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            stopper.cancel();
+        });
+        let transport = HttpTransport::pointed_at(test_key(), addr.clone(), Duration::from_secs(30));
+        let started = std::time::Instant::now();
+        let error = transport.stream(&json!({}), &mut |_| {}, &cancel).await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let quick = HttpTransport::pointed_at(test_key(), addr, Duration::from_millis(300));
+        let error = quick
+            .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Timeout);
+        assert!(error.retryable());
+        silent.join().unwrap();
+    }
+}

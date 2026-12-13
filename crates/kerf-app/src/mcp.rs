@@ -66,9 +66,11 @@ mod workspace;
 pub(crate) use activity::{project_changes, Event as ActivityEvent};
 pub(crate) use files::{check_public_url, sweep_stale_parts, MediaIo, DEFAULT_MAX_UPLOAD};
 use jobs::Run;
+#[cfg(test)]
+pub(crate) use server::session_alive;
 pub(crate) use server::{
     bind_problem, check_tool_sets, client_url, current_token, finish_jobs, set_overrides, start, start_stdio, stop,
-    wait_listening, Overrides, Stdio,
+    wait_listening, AppSession, Overrides, Stdio,
 };
 pub use server::{
     check_addr, check_token, connection_info, endpoint_url, generate_token, server_error, settings_changed, ConnectionInfo,

@@ -13,6 +13,7 @@
 //! thread pool via [`blocking`], resolving inputs under the shared project lock
 //! and releasing it before the slow part.
 
+mod agent;
 mod commands;
 mod editor_context;
 mod gpu_preview;
@@ -1619,6 +1620,7 @@ pub fn run() {
         ))
         .manage(popout::PopoutState::default())
         .manage(editor_context::EditorContextState::default())
+        .manage(agent::AgentChat::default())
         .manage(Mutex::new(recovery::RecoveryState::default()))
         .on_window_event(popout::on_window_event)
         .setup(move |app| {
@@ -1950,6 +1952,12 @@ pub fn run() {
             commands::export::review_cut,
             commands::export::reveal_path,
             commands::app_settings::agent_status,
+            commands::agent_chat::agent_chat_state,
+            commands::agent_chat::agent_chat_send,
+            commands::agent_chat::agent_chat_stop,
+            commands::agent_chat::agent_chat_reset,
+            commands::agent_chat::set_agent_api_key,
+            commands::agent_chat::clear_agent_api_key,
             mcp_commands::mcp_connection_info,
             mcp_commands::regenerate_mcp_token,
             mcp_commands::set_mcp_settings,
@@ -1980,6 +1988,10 @@ pub fn run() {
             // The logfile's last line then says whether the end was a clean exit
             // or a crash.
             if let tauri::RunEvent::Exit = event {
+                // The in-app agent's request and its tool calls end with the app.
+                if let Some(chat) = app.try_state::<agent::AgentChat>() {
+                    chat.shutdown();
+                }
                 // A run that closes on purpose is not one that ended while the GPU preview was up.
                 if let Some(gpu) = app.try_state::<Arc<gpu_preview::GpuPreview>>() {
                     gpu.exit_clean();

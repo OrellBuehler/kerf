@@ -720,6 +720,9 @@ pub fn session_alive(id: &str) -> bool {
     if id.starts_with(STDIO_PREFIX) {
         return STDIO_SESSION.get().is_some_and(|stdio| stdio == id);
     }
+    if id.starts_with(APP_AGENT_PREFIX) {
+        return app_agent_open(id);
+    }
     let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|s| s == id);
     !seen || session_exists(id)
 }
@@ -788,6 +791,73 @@ impl Stdio {
         let reason = running.waiting().await.map_err(|e| e.to_string())?;
         tracing::info!(session = %self.id, ?reason, "MCP session on stdio ended");
         Ok(())
+    }
+}
+
+// ---- the in-app agent -------------------------------------------------------
+
+/// What every in-app agent session id starts with.
+const APP_AGENT_PREFIX: &str = "app-agent-";
+
+/// The in-app agent sessions that are open. Like a stdio session, one has no listener to be found on:
+/// its id is alive while its conversation is, and a proposal it owned (or one left in a file by an
+/// earlier run of the app) is released once it is not.
+static APP_AGENT_SESSIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn app_agent_open(id: &str) -> bool {
+    APP_AGENT_SESSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|open| open == id)
+}
+
+/// One conversation of the in-app agent as an MCP session: the owner of the proposal its edits open.
+/// It is open from [`AppSession::open`] until it is dropped.
+pub(crate) struct AppSession {
+    id: String,
+}
+
+impl AppSession {
+    pub(crate) fn open() -> Self {
+        let id = format!("{APP_AGENT_PREFIX}{}", uuid::Uuid::new_v4().simple());
+        APP_AGENT_SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).push(id.clone());
+        Self { id }
+    }
+
+    /// Serve this session's tools on `io` (one end of an in-process pipe) until `stop` is cancelled or the
+    /// client closes it. Every tool call on it is this session's: the same server the HTTP clients get,
+    /// with all its tool sets. The future owns what it needs, so it can be spawned.
+    pub(crate) fn serve<T>(
+        &self,
+        app: Shell,
+        project: Arc<Mutex<Project>>,
+        io: T,
+        stop: CancellationToken,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static
+    where
+        T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+    {
+        let id = self.id.clone();
+        async move {
+            use rmcp::service::{ServerInitializeError, ServiceExt};
+            let server = KerfMcp::over_stdio(project, app, id, super::toolsets::Selection::default());
+            let running = match server.serve_with_ct(io, stop).await {
+                Ok(running) => running,
+                Err(ServerInitializeError::ConnectionClosed(_) | ServerInitializeError::Cancelled) => return Ok(()),
+                Err(e) => return Err(format!("the in-app agent's tool session did not start: {e}")),
+            };
+            running.waiting().await.map(|_| ()).map_err(|e| e.to_string())
+        }
+    }
+}
+
+impl Drop for AppSession {
+    fn drop(&mut self) {
+        APP_AGENT_SESSIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|open| open != &self.id);
     }
 }
 

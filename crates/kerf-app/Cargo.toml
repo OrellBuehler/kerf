@@ -61,11 +61,12 @@ tokio-util = { workspace = true, features = ["io"] }
 # Reading an upload's body as it arrives (`mcp/files.rs`).
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 # `import_url`'s download (`mcp/fetch.rs`): blocking + rustls like the model downloads, with a resolver
-# that connects only to the addresses it vetted.
-ureq = "3.4"
+# that connects only to the addresses it vetted. The in-app agent's streamed requests (`agent/api.rs`)
+# need `timeout_per_read` and `Agent::shutdown` (3.5).
+ureq = "3.5"
 getrandom.workspace = true
 anyhow.workspace = true
-tokio = { workspace = true, features = ["net", "time", "signal", "fs"] }
+tokio = { workspace = true, features = ["net", "time", "signal", "fs", "io-util"] }
 # The desktop app's config and data directories, for `--headless` (no Tauri app to ask).
 dirs = "7"
 
