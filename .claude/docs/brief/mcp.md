@@ -271,6 +271,11 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
 - `export` forwards progress to the `progressToken` and passes `context.ct` as cancel; a failed or cancelled render removes
   only what *this run* wrote (`kerf_core::discard_partial`, repeated by the tool); the output is refused when the project
   still uses it (`Project::check_output_path`) (`a render runs for minutes`).
+- A completed `export` / `export_variants` answers `review` when `review_cut` would flag warnings in the cut it wrote
+  (`export_review`: `{found: [{kind, count, first_time}], message}`, no tips, no issue list; absent when clean, so the
+  answer is unchanged byte for byte; inputs read with the timeline, the review run after the render with the lock released,
+  a review that cannot be set up is logged and left out; `export` omits `unstabilized`, its `warnings` says it)
+  (`would have said`).
 - A completed `export` / `export_variants` keeps the backfilled tick: `crate::keep_time_bases` re-asks with no lock held,
   then `Project::apply_time_bases` under `lock_agent_as` (database only: no revision, nothing staged); its failure is
   logged, not an export failure (`keeps the tick it backfilled`).

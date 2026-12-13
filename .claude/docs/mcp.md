@@ -413,7 +413,7 @@ request, `cancel_job`, the GUI's Stop through `begin_stabilize`, or a replaced p
 `unsupported`, `basic` (deshake, no vid.stab), `missing`, `queued`, `analyzing`, `failed`, `ready`. `get_timeline_state` shows
 the setting as the clip's `stabilize`. `export` answers `warnings` (one line per stabilized clip in the exported span that
 exported as shot, `unsteady_clips` read with the lock released) when there are any, and `review_cut` has an `unstabilized`
-check.
+check (`export`'s `review` leaves that one out).
 `smart_crop` frames each shot for the delivery frame (the server `instructions`
 pair it with `set_delivery_format`, since reshaping to 9:16 otherwise keeps
 whatever was in the middle). `export_variants` is the one-call multi-format
@@ -570,7 +570,17 @@ a source, a proxy, the project itself). **A completed `export` / `export_variant
 asks an asset stored without a time base for it when a blend fold could use it (`time_base_inputs` → the cached
 `probe_time_bases`), and `crate::keep_time_bases` repeats that ask on the same timeline and assets with no lock held, then takes
 `lock_agent_as` for the one `Project::apply_time_bases` (database only: no revision, nothing staged, no `project-changed`); a
-failure of that write is logged (`warn`) and does not fail the export. `export_capabilities` lists the
+failure of that write is logged (`warn`) and does not fail the export. **A completed `export` / `export_variants` says what
+`review_cut` would have said** (`export_review`, answered as `review`): an agent that cut and exported without ever calling
+`review_cut` (an eval run did, four hard audio cuts shipped each time) still hears of it and can fix and export again. The inputs
+are `Project::review_inputs` read in the same lock hold as the timeline the render uses (a review that cannot be set up is
+logged and left out, never a refused export), the pure review runs with the lock released after the render completed (a cancelled
+or failed one never pays for it; the cost is a few milliseconds), over the exported `range`. Only warnings count, never tips; one
+entry per kind in order of first appearance, `{found: [{kind, count, first_time}], message}` (times in timeline seconds, not the
+issue list: `review_cut` has it with each `fix`), and the key is absent when there is nothing to say, so a clean cut's answer is
+unchanged byte for byte. `export` leaves out `unstabilized` (its `warnings` already says it, `export_checks`); `export_variants`
+has no such line and runs every check, once for all files, at the project's rate, and as a top-level key beside `outputs`. A
+background job's result is the same answer. `export_capabilities` lists the
 verified hardware encoders (it runs the probe); a `video_codec` from outside that list is the
 caller's risk, and a `*_vaapi` one on a machine nothing has probed yet waits up to 10 s for the
 probe to name the render node before the export starts (`vaapi_device_within`). Progress goes
@@ -679,7 +689,8 @@ released (`core-render-plan.md`). `checks` are names (`flash_frame`, `mid_word_c
 `stale_captions`, `black_gap`, `unstabilized`; omitted or empty = all, an unknown one `invalid_params` listing them); the answer is
 compact `{issues: [{kind, severity, time, end?, clip_ids, message, fix}], counts_by_kind, checked, skipped: [{check,
 reason}]}` — a check whose analysis is missing (no transcript, no silence analysis, captions from elsewhere) is
-skipped with the reason and the `analyze_asset` step to run, never guessed.
+skipped with the reason and the `analyze_asset` step to run, never guessed. `export` and `export_variants` answer a summary of the
+same review as `review` (see `export`).
 `stage_edits` / `staged_diff` (the entries plus a rendered text summary) /
 `apply_staged_edits` / `discard_staged_edits` drive it explicitly, and
 `revision_diff` explains a past revision. The server `instructions` spell the flow

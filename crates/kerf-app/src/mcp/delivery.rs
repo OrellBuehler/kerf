@@ -215,6 +215,57 @@ pub(super) fn with_frame(mut result: serde_json::Value, frame: Option<kerf_core:
     result
 }
 
+/// Every check but `unstabilized`, which `export` already says in its `warnings`.
+pub(super) fn export_checks() -> Vec<kerf_core::ReviewCheck> {
+    kerf_core::ReviewCheck::ALL
+        .into_iter()
+        .filter(|c| *c != kerf_core::ReviewCheck::Unstabilized)
+        .collect()
+}
+
+/// What `review_cut` would say of the cut an export wrote, as a short summary: each kind of problem
+/// (never a tip) with how many there are and the first of them, and nothing at all when there are none.
+pub(super) fn export_review(
+    inputs: &kerf_core::ReviewInputs,
+    range: Option<(f64, f64)>,
+    checks: &[kerf_core::ReviewCheck],
+) -> Option<serde_json::Value> {
+    let review = kerf_core::review::review(inputs, range, checks);
+    let mut found: Vec<(kerf_core::ReviewCheck, usize, f64)> = Vec::new();
+    for issue in review
+        .issues
+        .iter()
+        .filter(|i| i.severity != kerf_core::platform::Severity::Tip)
+    {
+        match found.iter_mut().find(|(kind, ..)| *kind == issue.kind) {
+            Some((_, count, _)) => *count += 1,
+            None => found.push((issue.kind, 1, issue.time)),
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let found: Vec<serde_json::Value> = found
+        .into_iter()
+        .map(|(kind, count, time)| {
+            serde_json::json!({ "kind": kind, "count": count, "first_time": (time * 1000.0).round() / 1000.0 })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "found": found,
+        "message": "review_cut lists each of these with the tool that fixes it (times are timeline seconds); \
+                    the file was written anyway, so fix them and export again.",
+    }))
+}
+
+/// `review` (what [`export_review`] found) put on a result object. A cut with nothing to say leaves it as it is.
+pub(super) fn with_review(mut result: serde_json::Value, review: Option<serde_json::Value>) -> serde_json::Value {
+    if let (Some(review), Some(map)) = (review, result.as_object_mut()) {
+        map.insert("review".into(), review);
+    }
+    result
+}
+
 #[tool_router(router = tool_router_delivery, vis = "pub(super)")]
 impl KerfMcp {
     #[tool(
@@ -337,7 +388,9 @@ impl KerfMcp {
                        `options.loudness` and `true_peak_over_db` when the true peak is over that target's ceiling. A \
                        measurement that fails (or is stopped by cancel) says why in `report.problem` and does not fail \
                        the export. `warnings` (when there are any) names each stabilized clip that exported as shot, \
-                       its camera never measured or the measuring failed (stabilize_clip measures it)."
+                       its camera never measured or the measuring failed (stabilize_clip measures it). `review` (when \
+                       there is anything) is what review_cut would flag in the cut just written: each kind of editing \
+                       problem with its count and first time, the file written either way."
     )]
     async fn export(
         &self,
@@ -368,12 +421,18 @@ impl KerfMcp {
                 // Snapshot the timeline + assets under the lock, then render with the
                 // lock released so a long export doesn't freeze the GUI (or block other
                 // agent tools) for its whole duration.
-                let (timeline, assets, steady) = {
+                let (timeline, assets, steady, review_inputs) = {
                     let project = lock_agent_as(&project, owner.as_deref());
                     (
                         project.working_timeline().map_err(core_err)?,
                         project.list_assets().map_err(core_err)?,
                         project.stabilization_status_inputs(None).map_err(core_err)?,
+                        // What `review_cut` reads, from the same moment: a review that cannot be set up
+                        // is left out of the answer, never a reason to refuse the export.
+                        project
+                            .review_inputs()
+                            .map_err(|e| tracing::warn!("the export's review could not be set up: {e}"))
+                            .ok(),
                     )
                 };
                 // A stabilized clip whose camera was never measured exports as shot: not a reason to
@@ -404,6 +463,7 @@ impl KerfMcp {
                             kerf_core::discard_partial(&output, before);
                             core_err(e)
                         })?;
+                let mut review = None;
                 if status == kerf_core::RenderStatus::Cancelled {
                     // Done *here*, not after the await — cancelling the request can drop this
                     // handler's future, while a blocking job runs to completion whether or not
@@ -412,17 +472,21 @@ impl KerfMcp {
                 } else {
                     // The ticks the render backfilled are kept, the lock taken only to write them.
                     crate::keep_time_bases(&timeline, &assets, &opts, || lock_agent_as(&project, owner.as_deref()));
+                    // What `review_cut` says of the cut that was written, over the span it was written
+                    // for: after the render, so a cancelled or failed one never pays for it.
+                    review = review_inputs
+                        .and_then(|inputs| export_review(&inputs, opts.range.map(|r| (r.start, r.end)), &export_checks()));
                 }
-                Ok((status, output, frame, report, warnings))
+                Ok((status, output, frame, report, warnings, review))
             })
             .await?;
             match status {
-                (kerf_core::RenderStatus::Completed, output, frame, report, warnings) => {
+                (kerf_core::RenderStatus::Completed, output, frame, report, warnings, review) => {
                     let mut answer = serde_json::json!({ "output": output, "report": report });
                     if !warnings.is_empty() {
                         answer["warnings"] = serde_json::json!(warnings);
                     }
-                    json(&with_frame(answer, frame))
+                    json(&with_frame(with_review(answer, review), frame))
                 }
                 (kerf_core::RenderStatus::Cancelled, output, ..) => Err(McpError::internal_error(
                     format!("export cancelled; the partial file at {} was removed", output.display()),
@@ -448,7 +512,7 @@ impl KerfMcp {
                        already finished and deletes the one in flight. Refuses to overwrite any existing variant file unless overwrite is true. \
                        Each entry of `outputs` carries a `report` of what that written file measures (container, picture, \
                        sound, and its own integrated loudness / true peak / loudness range, with `true_peak_over_db` when it \
-                       is over the `options.loudness` target's ceiling), as `export` does."
+                       is over the `options.loudness` target's ceiling), as `export` does. The answer's `review` is `export`'s too, once for all the files."
     )]
     async fn export_variants(
         &self,
@@ -538,11 +602,15 @@ impl KerfMcp {
                         rendering_from = FRAMING_SHARE;
                     }
                 }
-                let (timeline, assets) = {
+                let (timeline, assets, review_inputs) = {
                     let project = lock_agent_as(&project, owner.as_deref());
                     (
                         project.working_timeline().map_err(core_err)?,
                         project.list_assets().map_err(core_err)?,
+                        project
+                            .review_inputs()
+                            .map_err(|e| tracing::warn!("the export's review could not be set up: {e}"))
+                            .ok(),
                     )
                 };
                 let mut on_progress = |progress: kerf_core::VariantProgress| {
@@ -564,12 +632,15 @@ impl KerfMcp {
                     &|| run.cancelled(),
                 )
                 .map_err(core_err)?;
+                // Judged per file, at the frame that file actually is and over the span it writes.
+                let range = opts.range.map(|r| (r.start, r.end));
+                let mut review = None;
                 if ended.status == kerf_core::RenderStatus::Completed {
                     // The ticks the render backfilled are kept, before the lock the answer below holds.
                     crate::keep_time_bases(&timeline, &assets, &opts, || lock_agent_as(&project, owner.as_deref()));
+                    // What `review_cut` says of the cut, once for every file: the editing is the same in each.
+                    review = review_inputs.and_then(|inputs| export_review(&inputs, range, &kerf_core::ReviewCheck::ALL));
                 }
-                // Judged per file, at the frame that file actually is and over the span it writes.
-                let range = opts.range.map(|r| (r.start, r.end));
                 let mut outputs = Vec::new();
                 let project = lock_agent_as(&project, owner.as_deref());
                 for (i, v) in render_variants.iter().enumerate().take(ended.completed) {
@@ -580,20 +651,23 @@ impl KerfMcp {
                     output["report"] = serde_json::to_value(reports.get(i)).unwrap_or(serde_json::Value::Null);
                     outputs.push(output);
                 }
-                Ok((ended.status, outputs, ended.together))
+                Ok((ended.status, outputs, ended.together, review))
             })
             .await;
             let framed = framed.load(Ordering::SeqCst);
             if framed > 0 {
                 me.changed();
             }
-            let (status, outputs, together) = result?;
+            let (status, outputs, together, review) = result?;
             match status {
-                kerf_core::RenderStatus::Completed => json(&serde_json::json!({
-                    "clips_framed": framed,
-                    "single_pass": together,
-                    "outputs": outputs,
-                })),
+                kerf_core::RenderStatus::Completed => json(&with_review(
+                    serde_json::json!({
+                        "clips_framed": framed,
+                        "single_pass": together,
+                        "outputs": outputs,
+                    }),
+                    review,
+                )),
                 kerf_core::RenderStatus::Cancelled if together => Err(McpError::internal_error(
                     format!(
                         "export cancelled; the {} files rendering together were removed",
