@@ -1,13 +1,14 @@
 // Agent task queue state (Svelte 5 runes).
 //
-// The agent panel is an MCP task queue: the user enqueues tasks here, and a
-// connected LLM claims and works them over MCP (the desktop app hosts the MCP
+// The queue half of the agent panel (the other half is Kerf's own assistant, `agent-chat.svelte.ts`): the user
+// enqueues tasks here, and a connected LLM claims and works them over MCP (the desktop app hosts the MCP
 // server itself; see crates/kerf-app/src/mcp.rs). This singleton
 // holds the queue the backend owns and the actions that mutate it; the panel
 // renders `agent.tasks` directly.
 
 import { addTask, agentStatus, getStagedTimeline, listTasks, mcpConnectionInfo, removeTask, resolveTask } from './api';
 import { isConnected } from './agent-status';
+import { chat } from './agent-chat.svelte';
 import { editor } from './state.svelte';
 import { TASK_PAGE, keepNewest } from './paging';
 import { headRef, holdsRevision, type RevisionRef } from './revision-ref';
@@ -171,6 +172,8 @@ class AgentQueue {
 	}
 
 	async load() {
+		// The in-app agent's conversation belongs to the open project: a project that was replaced reads as a new one.
+		void chat.sync();
 		try {
 			this.set(await listTasks(this.limit));
 			this.error = null;

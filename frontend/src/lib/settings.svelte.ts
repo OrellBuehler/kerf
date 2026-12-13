@@ -167,6 +167,9 @@ class SettingsStore {
 	/** Whether an agent's edits wait for the user's review. Written through `setMcpSettings` (the Agent
 	 *  section), read back here so the panels can say when it is off. */
 	agentReview = $state(true);
+	/** The model the in-app assistant runs on (Settings › Agent); empty until the settings are read. The API key it runs with
+	 *  is not here: the page only learns whether one is stored (`chat.keySet`). */
+	agentModel = $state('');
 	cpuCores = $state(1);
 	cpuThreads = $state(1);
 	cpuMinPercent = $state(10);
@@ -233,6 +236,7 @@ class SettingsStore {
 		this.reopenLast = view.reopen_last_project ?? false;
 		this.askTagsOnImport = view.ask_tags_on_import ?? false;
 		this.agentReview = view.agent_review ?? true;
+		this.agentModel = view.agent_model ?? '';
 		this.editing = parseEditing(view.editing);
 		if (!this.editingRead) {
 			// The timeline starts with snapping as the preference says; what it is toggled to after that is the session's.
@@ -460,6 +464,13 @@ class SettingsStore {
 	setLooks(next: UserLook[]) {
 		this.looks = next;
 		this.writeLooks.request();
+	}
+
+	/** Choose the model the in-app assistant runs on. An id the backend does not accept is refused, and the model in force
+	 *  is what is shown. */
+	async setAgentModel(model: string): Promise<boolean> {
+		if (model === this.agentModel) return true;
+		return this.write({ agent_model: model }, 'assistant model');
 	}
 
 	/** Hold an agent's edits for review (the default) or let them land directly. The write goes through the agent

@@ -1,14 +1,18 @@
 <script lang="ts">
-	// Agent: whether an AI agent may connect (the embedded MCP server), where, with what token, and whether its
-	// edits wait for the user's review. Every control writes through `setMcpSettings`; the listener restarts by
-	// itself when the address or the switch moves, and what comes back is what is in force.
+	// Agent: Kerf's own assistant (the user's Anthropic API key and which model it runs on), whether an AI agent may
+	// connect (the embedded MCP server), where, with what token, and whether its edits wait for the user's review. The
+	// MCP controls write through `setMcpSettings`; the listener restarts by itself when the address or the switch moves,
+	// and what comes back is what is in force. The API key goes to the backend and no further: this page learns only
+	// whether one is stored.
 	import SettingRow from './SettingRow.svelte';
 	import McpConnect from './McpConnect.svelte';
 	import Switch from './Switch.svelte';
+	import ChoiceChips from './ChoiceChips.svelte';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
 	import { settings } from '#lib/settings.svelte';
-	import { agentStatus, confirmAction, mcpConnectionInfo, regenerateMcpToken, setMcpSettings } from '#lib/api';
+	import { agentStatus, clearAgentApiKey, confirmAction, mcpConnectionInfo, regenerateMcpToken, setAgentApiKey, setMcpSettings } from '#lib/api';
+	import { chat } from '#lib/agent-chat.svelte';
 	import { CONFIRM, type ConfirmCopy } from '#lib/confirm-copy';
 	import { toast } from '#lib/notifications.svelte';
 	import {
@@ -32,6 +36,63 @@
 	let addrDirty = $state(false);
 	let copied = $state(false);
 	let busy = $state(false);
+
+	// The assistant: whether a key is stored (the chat store knows), a key being typed, and the model.
+	let keyDraft = $state('');
+	let keyBusy = $state(false);
+	let keyError = $state<string | null>(null);
+	let replacing = $state(false);
+	let modelDraft = $state('');
+	let modelDirty = $state(false);
+	$effect(() => void chat.load());
+	$effect(() => {
+		if (!modelDirty) modelDraft = settings.agentModel;
+	});
+	const modelUnchanged = $derived(modelDraft.trim() === settings.agentModel);
+
+	async function saveKey() {
+		const key = keyDraft.trim();
+		if (!key || keyBusy) return;
+		keyBusy = true;
+		keyError = null;
+		try {
+			await setAgentApiKey(key);
+			keyDraft = '';
+			replacing = false;
+			await chat.load();
+			toast.success('Saved the API key');
+		} catch (e) {
+			keyError = e instanceof Error ? e.message : String(e);
+		} finally {
+			keyBusy = false;
+		}
+	}
+
+	async function removeKey() {
+		const c = CONFIRM.removeApiKey;
+		if (!(await confirmAction(c.message, c.title, c))) return;
+		keyBusy = true;
+		try {
+			await clearAgentApiKey();
+			replacing = false;
+			await chat.load();
+			toast.success('Removed the API key');
+		} catch (e) {
+			toast.error("Couldn't remove the API key", { description: e instanceof Error ? e.message : String(e) });
+		} finally {
+			keyBusy = false;
+		}
+	}
+
+	async function pickModel(id: string) {
+		modelDirty = false;
+		if (await settings.setAgentModel(id)) await chat.load();
+	}
+
+	async function applyModel() {
+		if (modelUnchanged) return;
+		await pickModel(modelDraft.trim());
+	}
 
 	async function load() {
 		try {
@@ -147,6 +208,92 @@
 	const override = $derived(info ? envOverrideNote(info) : null);
 	const network = $derived(info ? networkWarning(info.configured_addr, info.require_token) : null);
 </script>
+
+<SettingRow id="assistant-key" label="Anthropic API key" stacked>
+	{#snippet hint()}
+		Kerf’s own assistant runs on your Anthropic account. Frames and transcripts of your footage are sent to Anthropic while it works.
+	{/snippet}
+	{#snippet detail()}
+		The key is kept in a file in Kerf’s settings folder that only your user can read, not in the settings file, and is never
+		shown again or given to an agent. Without a key the assistant stays off; an agent you connect below works as before.
+		Create a key in the Anthropic console.
+	{/snippet}
+	{#snippet now()}
+		{#if chat.keySet}
+			<span data-testid="assistant-key-state" style="display:flex;align-items:center;gap:6px;color:var(--green-400)">
+				<Icon n="circle-check" s={13} />
+				A key is saved
+			</span>
+		{:else}
+			<span data-testid="assistant-key-state" style="display:block;color:var(--text-muted)">No key saved</span>
+		{/if}
+	{/snippet}
+	{#if chat.keySet && !replacing}
+		<div style="display:flex;gap:6px;align-items:center">
+			<Btn size="sm" variant="secondary" icon="refresh-cw" iconSize={12} data-testid="assistant-key-replace" onclick={() => (replacing = true)}>Replace…</Btn>
+			<Btn size="sm" variant="secondary" icon="trash" iconSize={12} disabled={keyBusy} data-testid="assistant-key-remove" onclick={removeKey}>Remove</Btn>
+		</div>
+	{:else}
+		<form
+			style="display:flex;gap:8px;align-items:center"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void saveKey();
+			}}
+		>
+			<input
+				type="password"
+				bind:value={keyDraft}
+				autocomplete="off"
+				spellcheck="false"
+				placeholder="sk-ant-…"
+				aria-label="Anthropic API key"
+				aria-invalid={keyError ? 'true' : undefined}
+				data-testid="assistant-key-input"
+				style="flex:1;min-width:0;height:28px;padding:0 8px;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid {keyError
+					? 'var(--red-400)'
+					: 'var(--border-default)'};border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:12px"
+			/>
+			<Btn type="submit" variant="primary" size="sm" disabled={keyBusy || !keyDraft.trim()} data-testid="assistant-key-save">Save key</Btn>
+			{#if replacing}
+				<Btn size="sm" variant="ghost" onclick={() => ((replacing = false), (keyDraft = ''), (keyError = null))}>Cancel</Btn>
+			{/if}
+		</form>
+		{#if keyError}
+			<div role="alert" data-testid="assistant-key-error" style="margin-top:6px;font-size:12px;color:var(--red-400)">{keyError}</div>
+		{/if}
+	{/if}
+</SettingRow>
+
+<SettingRow id="assistant-model" label="Assistant model" stacked>
+	{#snippet hint()}
+		Which model the assistant runs on. A larger one plans better and costs more per request; Anthropic bills your account directly.
+	{/snippet}
+	<div style="display:flex;flex-direction:column;gap:8px">
+		{#if chat.models.length > 0}
+			<ChoiceChips
+				label="Assistant model"
+				testid="assistant-model"
+				value={settings.agentModel}
+				options={chat.models.map((m) => ({ value: m.id, label: m.label }))}
+				onpick={(id: string) => void pickModel(id)}
+			/>
+		{/if}
+		<div style="display:flex;gap:8px;align-items:center">
+			<input
+				type="text"
+				bind:value={modelDraft}
+				oninput={() => (modelDirty = true)}
+				onkeydown={(e) => e.key === 'Enter' && void applyModel()}
+				spellcheck="false"
+				aria-label="Model id"
+				data-testid="assistant-model-id"
+				style="flex:1;min-width:0;height:28px;padding:0 8px;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid var(--border-default);border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:12px"
+			/>
+			<Btn variant="secondary" size="sm" disabled={modelUnchanged || !modelDraft.trim()} data-testid="assistant-model-apply" onclick={applyModel}>Apply</Btn>
+		</div>
+	</div>
+</SettingRow>
 
 <SettingRow id="agent-review" for="sw-agent-review" label="Review the agent’s edits before they land">
 	{#snippet hint()}
