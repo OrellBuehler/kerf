@@ -63,8 +63,12 @@ pub struct ShotNoteInput {
     /// At most 500 characters; whitespace is tidied.
     pub description: String,
     /// Short words to find it by (`drone`, `sunset`, `close-up`): at most 16, 40 characters each, lower-cased.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_is_empty")]
     pub tags: Vec<String>,
+}
+
+fn null_is_empty<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    Ok(Option::<Vec<String>>::deserialize(d)?.unwrap_or_default())
 }
 
 /// One entry of an asset's shot list: a described stretch, or a stretch of a detected scene nobody has described.
@@ -716,5 +720,16 @@ mod tests {
         let json = serde_json::to_value(&list.shots[1]).unwrap();
         assert_eq!(json["described"], false);
         assert!(json.get("description").is_none() && json.get("tags").is_none());
+    }
+
+    #[test]
+    fn tags_may_be_missing_or_null_but_not_anything_else() {
+        let tags = |json: &str| serde_json::from_str::<ShotNoteInput>(json);
+        let base = r#""start":0,"end":2,"description":"x""#;
+        assert!(tags(&format!("{{{base}}}")).unwrap().tags.is_empty());
+        assert!(tags(&format!("{{{base},\"tags\":null}}")).unwrap().tags.is_empty());
+        assert_eq!(tags(&format!("{{{base},\"tags\":[\"a\"]}}")).unwrap().tags, ["a"]);
+        assert!(tags(&format!("{{{base},\"tags\":\"a\"}}")).is_err());
+        assert!(tags(&format!("{{{base},\"extra\":1}}")).is_err());
     }
 }

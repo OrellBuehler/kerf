@@ -128,8 +128,7 @@ pub(crate) async fn check_relink(state: State<'_, AppState>, asset_id: String, n
             let project = lock_user(&shared);
             (
                 project.relink_inputs(asset_id).map_err(|e| e.to_string())?,
-                project.has_analysis(asset_id).map_err(|e| e.to_string())?
-                    || !project.shot_notes(asset_id).map_err(|e| e.to_string())?.is_empty(),
+                project.has_derived_data(asset_id).map_err(|e| e.to_string())?,
             )
         };
         Project::check_relink(&old, has_analysis, std::path::Path::new(&new_path), &cancelled).map_err(|e| match e {

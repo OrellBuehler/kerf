@@ -363,7 +363,8 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
 - Not edits of the cut: `self.lock()` and no `lock_agent_edit`, so nothing stages, opens a proposal or makes a revision, even
   with review on; the webview hears `shot-notes-changed` after the lock is released, and not for a refused call
   (`None of it is an edit of the cut`).
-- `set_shot_notes` takes one asset and <= 200 notes, all or nothing; `ShotNoteInput` denies unknown fields
+- `set_shot_notes` takes one asset and <= 200 notes, all or nothing; `ShotNoteInput` denies unknown fields, `tags` may be null;
+  hinted `Destroy` (it overwrites, nothing stages it)
   (`one asset a call`). `search_footage` reads under `lock_agent_as`, ranks on `blocking` with the lock released, and its
   `query` is optional (a search by tag) (`` `footage_search_inputs` under ``).
 - Transcript hits are not folded into the footage search; each tool's description names the other

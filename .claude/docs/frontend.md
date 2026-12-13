@@ -2626,7 +2626,7 @@ shared `ContextMenu` renders non-interactively.
 `set_shot_notes`: the header says `2 described · 4 left` (or `none`), the body lists the described shots in time order (`clockRange`, the description, the tags as compact `TagChip`s; the
 first `SHOWN_SHOTS` = 50, then `and N more`) and a *Clear shot notes* button that asks first (`clearShotNotesCopy`: the notes are kept nowhere else). It is **read-only otherwise**: the
 descriptions are the agent's to write, and the empty state says so. It reads `listShots(asset.id)` (a stale answer for a previous asset is dropped) and again on `onShotNotesChanged`
-(the backend's `shot-notes-changed` for an agent's write, and the page's own `clearShotNotes`, announced in `api.ts` like `templates-changed`) and when the asset's analysis changes
+(the backend's `shot-notes-changed` for an agent's write, and the page's own `clearShotNotes` and a `relinkAsset` to different media, announced in `api.ts` like `templates-changed`) and when the asset's analysis changes
 (new scene detection moves the undescribed stretches). The library's name filter does **not** match the notes: `matchesFilter` is a substring match on the name, the footage search is a
 ranked word search (`footage-index.ts` mirrors it for the harness, `searchFootage` in `api.ts`, no screen yet), and folding the two into one box would need a decision on which rule wins.
 The harness seeds two notes on the interview sample (the b-roll has none) and drops them with the analysis on a relink to another file or a removal; a relink to different media asks

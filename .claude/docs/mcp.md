@@ -808,7 +808,7 @@ Four tools over `kerf-core`'s footage index (`core-project.md` "Footage index"),
 count the whole asset, and a `note` says scene detection has not run) — each shot is `{start, end, frame_time, described,
 description?, tags?, written_at?}` in SOURCE seconds, the undescribed stretches being the work still to do;
 `set_shot_notes { asset_id, notes: [{start, end, description, tags?}] }` (`ShotNoteInput`, `deny_unknown_fields`; one asset a
-call, <= 200 notes, all or nothing; answers `written`, `trimmed`, `removed`, `total`, `undescribed`); `search_footage { query?,
+call, <= 200 notes, all or nothing, `tags` may be null; `Destroy`: a note overwrites what was there and nothing stages it; answers `written`, `trimmed`, `removed`, `total`, `undescribed`); `search_footage { query?,
 asset_ids?, tags?, all_words?, offset?, limit? }` (`limit` 50, <= 500; `query` is optional so a search may be by tag alone;
 `footage_search_inputs` under `lock_agent_as` on `blocking`, ranked with the lock released, so `in_cut` reads the agent's own
 proposal like `search_transcripts` does); `clear_shot_notes { asset_id, range? }` (`Erase`: all of an asset's notes, or those

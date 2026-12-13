@@ -982,7 +982,9 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   `MIN_SHOT` is dropped), `ShotNotesWritten` says how many were `trimmed` / `removed`. `set_shot_notes(asset, &[ShotNoteInput])` is all
   or nothing (`footage::check_notes`: finite, `0 <= start < duration`, `end` <= duration + 0.05 s (clamped), >= `MIN_SHOT`, a description
   that is non-empty and has no control or bidi-override character, <= 200 notes a call, none overlapping another in the call, <= 2000
-  an asset; an asset with no picture takes none) in one transaction. **It is not an edit**: no revision, nothing staged, not undoable;
+  an asset; an asset with no picture takes none and has no `shot_list`) in one transaction. A still is as long as it is placed for
+  (`shot_length`: its probed length, at least `DEFAULT_IMAGE_DURATION`; the probe reports none or one frame's worth), so it can be
+  described as one shot. **It is not an edit**: no revision, nothing staged, not undoable (derived data, like the analysis cache);
   an agent's note lands live even with review on (`a_write_is_no_edit_and_an_agents_goes_in_no_proposal`). A relink to **different
   media** drops the notes with the analysis (`apply_relink_probed`, the same `keep` rule; the relink prompt counts them in
   `has_analysis`); the same media moved keeps them. A row a hand edit made unreadable (no range, tags that are not a list) is skipped on

@@ -46,6 +46,17 @@ describe('the harness', () => {
 		expect(heard).toBe(1);
 		off();
 	});
+
+	test('relinking to a different recording drops the notes and tells the listeners, the same media moved does not', async () => {
+		let heard = 0;
+		const off = await api.onShotNotesChanged(() => void heard++);
+		const before = (await api.listShots(BROLL)).asset_name;
+		await api.relinkAsset(BROLL, '/elsewhere/' + before);
+		expect(heard).toBe(0);
+		await api.relinkAsset(BROLL, '/elsewhere/another-recording.mp4');
+		expect(heard).toBe(1);
+		off();
+	});
 });
 
 describe('the desktop app', () => {

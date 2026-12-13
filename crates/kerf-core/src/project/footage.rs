@@ -7,6 +7,26 @@
 use super::*;
 use crate::footage::{self, IndexAsset, ShotList, ShotNote, ShotNoteInput, ShotNotesWritten};
 
+/// The part of a cached analysis a shot list reads: parsing the rest (the transcript, the beats) under the lock
+/// would be wasted on a call the Inspector makes at every selection.
+#[derive(serde::Deserialize)]
+struct SceneView {
+    #[serde(default)]
+    scene_changes: Vec<f64>,
+    #[serde(default)]
+    ran: Vec<AnalysisKind>,
+}
+
+/// How long an asset is for describing: a still has no length of its own (the probe reports none or one
+/// frame's worth), so it is as long as it is placed for.
+fn shot_length(asset: &Asset) -> f64 {
+    if asset.is_image() {
+        asset.duration.max(crate::model::DEFAULT_IMAGE_DURATION)
+    } else {
+        asset.duration
+    }
+}
+
 impl Project {
     /// The notes stored for an asset, in time order. A row that cannot be read (a range that is not one, tags
     /// that are not a list) is skipped, never an error: the file may have been edited by hand.
@@ -67,10 +87,20 @@ impl Project {
 
     /// The scene changes of an asset, `None` when scene detection has not run for it.
     fn scene_changes_of(&self, asset_id: Uuid) -> Result<Option<Vec<f64>>> {
-        Ok(self
-            .get_analysis(asset_id)?
-            .filter(|a| a.done(AnalysisKind::Scenes))
-            .map(|a| a.scene_changes))
+        let data = self
+            .conn
+            .query_row(
+                "SELECT data FROM analysis WHERE asset_id = ?1",
+                params![asset_id.to_string()],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(json) = data else {
+            return Ok(None);
+        };
+        let view: SceneView = serde_json::from_str(&json)?;
+        let done = view.ran.contains(&AnalysisKind::Scenes) || !view.scene_changes.is_empty();
+        Ok(done.then_some(view.scene_changes))
     }
 
     /// The stored notes of an asset, in time order.
@@ -79,19 +109,8 @@ impl Project {
         self.read_shot_notes(asset_id)
     }
 
-    /// An asset's shots: every note, and the stretches of its detected scenes nobody has described.
-    pub fn shot_list(&self, asset_id: Uuid) -> Result<ShotList> {
-        let asset = self.require_asset(asset_id)?;
-        let scenes = self.scene_changes_of(asset_id)?;
-        let notes = self.read_shot_notes(asset_id)?;
-        Ok(ShotList::new(asset.id, asset.name, asset.duration, scenes.as_deref(), &notes))
-    }
-
-    /// Describe stretches of an asset: each note takes its range, cutting back any note it overlaps
-    /// ([`footage::paint`]). All or nothing, and not an edit of the cut: no revision, nothing staged — an
-    /// agent's descriptions land at once, like its tags on a library it may not remove from. An asset with no
-    /// picture has no shots, so it takes no notes.
-    pub fn set_shot_notes(&self, asset_id: Uuid, inputs: &[ShotNoteInput]) -> Result<ShotNotesWritten> {
+    /// The asset, when it has a picture: only footage with one has shots to describe.
+    fn picture_asset(&self, asset_id: Uuid) -> Result<Asset> {
         let asset = self.require_asset(asset_id)?;
         if asset.primary_kind() != StreamKind::Video {
             return Err(Error::InvalidArgument(format!(
@@ -99,14 +118,53 @@ impl Project {
                 asset.name
             )));
         }
-        let fresh = footage::check_notes(asset_id, asset.duration, inputs, Utc::now())?;
+        Ok(asset)
+    }
+
+    /// Whether a relink to different media would drop anything of the asset's: its analysis or its shot notes.
+    /// Database only.
+    pub fn has_derived_data(&self, asset_id: Uuid) -> Result<bool> {
+        if self.has_analysis(asset_id)? {
+            return Ok(true);
+        }
+        if !store::has_table(&self.conn, "shot_notes") {
+            return Ok(false);
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM shot_notes WHERE asset_id = ?1 LIMIT 1",
+                params![asset_id.to_string()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// An asset's shots: every note, and the stretches of its detected scenes nobody has described.
+    pub fn shot_list(&self, asset_id: Uuid) -> Result<ShotList> {
+        let asset = self.picture_asset(asset_id)?;
+        let scenes = self.scene_changes_of(asset_id)?;
+        let notes = self.read_shot_notes(asset_id)?;
+        let length = shot_length(&asset);
+        Ok(ShotList::new(asset.id, asset.name, length, scenes.as_deref(), &notes))
+    }
+
+    /// Describe stretches of an asset: each note takes its range, cutting back any note it overlaps
+    /// ([`footage::paint`]). All or nothing, and not an edit of the cut: no revision, nothing staged — the
+    /// descriptions are derived data, like the analysis cache, and land at once whoever writes them. An asset
+    /// with no picture has no shots, so it takes no notes.
+    pub fn set_shot_notes(&self, asset_id: Uuid, inputs: &[ShotNoteInput]) -> Result<ShotNotesWritten> {
+        let asset = self.picture_asset(asset_id)?;
+        let length = shot_length(&asset);
+        let fresh = footage::check_notes(asset_id, length, inputs, Utc::now())?;
         let written = fresh.len();
         let scenes = self.scene_changes_of(asset_id)?;
         let tx = self.tx()?;
         let painted = footage::paint(&self.read_shot_notes(asset_id)?, fresh)?;
         self.replace_shot_notes(asset_id, &painted.notes)?;
         tx.commit()?;
-        let undescribed = footage::shots(asset.duration, scenes.as_deref(), &painted.notes)
+        let undescribed = footage::shots(length, scenes.as_deref(), &painted.notes)
             .iter()
             .filter(|s| !s.described)
             .count();

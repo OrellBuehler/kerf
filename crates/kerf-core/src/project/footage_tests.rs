@@ -182,8 +182,33 @@ fn only_footage_with_a_picture_has_shots() {
     p.insert_asset(&still).unwrap();
     let err = p.set_shot_notes(song.id, &[input(0.0, 10.0, "x", &[])]).unwrap_err();
     assert!(err.to_string().contains("no picture"), "{err}");
+    let err = p.shot_list(song.id).unwrap_err();
+    assert!(err.to_string().contains("no picture"), "{err}");
     p.set_shot_notes(still.id, &[input(0.0, 5.0, "A lighthouse", &[])]).unwrap();
     assert!(p.shot_list(still.id).unwrap().undescribed == 0);
+}
+
+#[test]
+fn a_still_is_as_long_as_it_is_placed_for_whatever_the_probe_reported() {
+    let p = Project::open_in_memory().unwrap();
+    for (i, probed) in [0.0, 0.04, 5.0].into_iter().enumerate() {
+        let mut still = asset(&format!("/still{i}.jpg"), probed, vec![stream(StreamKind::Video)]);
+        still.streams[0].image = true;
+        p.insert_asset(&still).unwrap();
+        let list = p.shot_list(still.id).unwrap();
+        assert_eq!(
+            (list.duration, list.shots.len(), list.undescribed),
+            (5.0, 1, 1),
+            "probed {probed}"
+        );
+        assert_eq!(list.shots[0].frame_time, 2.5);
+        let written = p
+            .set_shot_notes(still.id, &[input(0.0, 5.0, "A lighthouse", &["coast"])])
+            .unwrap();
+        assert_eq!((written.total, written.undescribed), (1, 0), "probed {probed}");
+        let err = p.set_shot_notes(still.id, &[input(0.0, 5.5, "past it", &[])]).unwrap_err();
+        assert!(err.to_string().contains("past the end"), "{err}");
+    }
 }
 
 #[test]
@@ -258,6 +283,18 @@ fn clearing_takes_all_of_an_assets_notes_or_the_ones_over_a_range() {
         p.clear_shot_notes(Uuid::new_v4(), None),
         Err(Error::AssetNotFound(_))
     ));
+}
+
+#[test]
+fn a_relink_would_lose_the_analysis_or_the_notes_of_an_asset() {
+    let (p, a) = project();
+    assert!(!p.has_derived_data(a.id).unwrap());
+    p.set_shot_notes(a.id, &[input(0.0, 5.0, "x", &[])]).unwrap();
+    assert!(p.has_derived_data(a.id).unwrap() && !p.has_analysis(a.id).unwrap());
+    p.clear_shot_notes(a.id, None).unwrap();
+    assert!(!p.has_derived_data(a.id).unwrap());
+    scenes(&p, a.id, &[10.0]);
+    assert!(p.has_derived_data(a.id).unwrap());
 }
 
 #[test]

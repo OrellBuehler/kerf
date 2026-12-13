@@ -658,7 +658,7 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   back what it overlaps, keeping text, tags and `written_at` of the pieces, dropping pieces under `MIN_SHOT` 0.25 s
   (`The notes of an asset never overlap`).
 - `set_shot_notes` is all or nothing in one transaction (`check_notes`: finite, ordered, inside the asset, <= 500 chars, <= 16
-  tags of <= 40, no control or bidi character, <= 200 a call, <= 2000 an asset, no picture = refused) and **not an edit**: no
+  tags of <= 40, no control or bidi character, <= 200 a call, <= 2000 an asset, no picture = refused, also by `shot_list`; a still is `DEFAULT_IMAGE_DURATION` long at least) and **not an edit**: no
   revision, nothing staged, even as the agent with review on (`It is not an edit`). `shot_list` lays the notes beside the cached
   scene changes and reports the undescribed gaps with a `frame_time`. A relink to different media drops the notes with the
   analysis; reads without the table answer no notes (`A relink to **different`).

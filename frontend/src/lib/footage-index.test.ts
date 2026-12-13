@@ -56,6 +56,16 @@ describe('the shot list', () => {
 		]);
 		expect(shotsOf(60, null, [note('a', 0.1, 60, 'x')]).filter((s) => !s.described)).toEqual([]);
 	});
+
+	test('a still is as long as it is placed for, and footage without a picture has no shots', () => {
+		for (const probed of [0, 0.04, 5]) {
+			const still = asset('s', true, probed);
+			still.streams[0].image = true;
+			const list = shotList(still, null, []);
+			expect([list.duration, list.shots.length, list.shots[0].frame_time]).toEqual([5, 1, 2.5]);
+		}
+		expect(() => shotList(asset('song', false), null, [])).toThrow('no picture');
+	});
 });
 
 describe('the footage search', () => {

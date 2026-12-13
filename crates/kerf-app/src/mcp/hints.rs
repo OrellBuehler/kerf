@@ -250,7 +250,7 @@ pub(super) const TOOLS: &[(&str, &str, Effect, ToolSet)] = &[
     ("get_frame", "Get frame", Read, Core),
     ("skim_asset", "Skim asset", Read, Core),
     ("list_shots", "List shots", Read, Core),
-    ("set_shot_notes", "Describe shots", Set, Core),
+    ("set_shot_notes", "Describe shots", Destroy, Core),
     ("search_footage", "Search footage", Read, Core),
     ("clear_shot_notes", "Clear shot notes", Erase, Core),
     ("skim_timeline", "Skim timeline", Read, Core),

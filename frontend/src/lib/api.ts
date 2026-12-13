@@ -985,8 +985,8 @@ function harnessRelinkPlan(assetId: string, newPath: string) {
 /**
  * Point an asset at another file: the media was moved, renamed or restored from a backup. The file must be
  * the same kind of media (same streams, about the same length); the asset keeps its id, its place in the
- * library and every clip cut from it. The analysis is kept only when the file is the old media moved
- * (`analysis_kept`); any other compatible file is a different recording and its analysis is dropped.
+ * library and every clip cut from it. The analysis and the shot notes are kept only when the file is the old
+ * media moved (`analysis_kept`); any other compatible file is a different recording and they are dropped.
  * The browser harness judges by file name and extension.
  */
 export async function relinkAsset(assetId: string, newPath: string): Promise<Relinked> {
@@ -998,10 +998,13 @@ export async function relinkAsset(assetId: string, newPath: string): Promise<Rel
 		if (!sameMedia) {
 			delete sampleAnalysis[assetId];
 			delete devShotNotes[assetId];
+			noteShotNotesChanged();
 		}
 		return { asset: structuredClone(asset), analysis_kept: sameMedia, previous_path: previous };
 	}
-	return invoke<Relinked>('relink_asset', { assetId, newPath });
+	const done = await invoke<Relinked>('relink_asset', { assetId, newPath });
+	if (!done.analysis_kept) noteShotNotesChanged();
+	return done;
 }
 
 /**
@@ -1098,7 +1101,8 @@ const shotNoteListeners = new Set<() => void>();
 const noteShotNotesChanged = () => [...shotNoteListeners].forEach((cb) => cb());
 
 /** Subscribe to `shot-notes-changed`: an asset gained, lost or replaced notes. Fires for an agent's change (the
- *  backend's event) and for this page's own `clearShotNotes`, so every mounted listener hears both. Returns an unlisten fn. */
+ *  backend's event) and for this page's own `clearShotNotes` and a `relinkAsset` that drops them, so every mounted
+ *  listener hears all three. Returns an unlisten fn. */
 export async function onShotNotesChanged(cb: () => void): Promise<() => void> {
 	shotNoteListeners.add(cb);
 	if (!inTauri()) return () => void shotNoteListeners.delete(cb);

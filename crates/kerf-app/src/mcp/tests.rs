@@ -1835,6 +1835,7 @@ fn mcp_parameters_take_no_serde_alias() {
         ("mcp/reads.rs", include_str!("reads.rs")),
         ("mcp/review.rs", include_str!("review.rs")),
         ("mcp/server.rs", include_str!("server.rs")),
+        ("mcp/shots.rs", include_str!("shots.rs")),
         ("mcp/sound.rs", include_str!("sound.rs")),
         ("mcp/tasks.rs", include_str!("tasks.rs")),
         ("mcp/templates.rs", include_str!("templates.rs")),
@@ -5540,7 +5541,11 @@ fn the_footage_index_tools_are_hinted_and_strict() {
         );
     }
     let write = tool("set_shot_notes").annotations.clone().unwrap();
-    assert_eq!((write.read_only_hint, write.idempotent_hint), (Some(false), Some(true)));
+    assert_eq!(
+        (write.read_only_hint, write.destructive_hint),
+        (Some(false), Some(true)),
+        "a note overwrites what was written there and is not staged"
+    );
     let clear = tool("clear_shot_notes").annotations.clone().unwrap();
     assert_eq!((clear.destructive_hint, clear.idempotent_hint), (Some(true), Some(true)));
     for name in ["list_shots", "set_shot_notes", "search_footage", "clear_shot_notes"] {
@@ -5565,6 +5570,11 @@ fn the_footage_index_tools_are_hinted_and_strict() {
     let parse = |v: serde_json::Value| serde_json::from_value::<SetShotNotesParams>(v);
     let note = serde_json::json!({"start": 0, "end": 5, "description": "x"});
     assert!(parse(serde_json::json!({"asset_id": "a", "notes": [note]})).is_ok());
+    let null_tags = serde_json::json!({"start": 0, "end": 5, "description": "x", "tags": null});
+    assert!(
+        parse(serde_json::json!({"asset_id": "a", "notes": [null_tags]})).is_ok(),
+        "a client may send null for no tags"
+    );
     for bad in [
         serde_json::json!({"asset_id": "a", "notes": [{"start": 0, "end": 5, "text": "x"}]}),
         serde_json::json!({"asset_id": "a", "notes": [{"start": 0, "end": 5, "description": "x", "tag": ["a"]}]}),

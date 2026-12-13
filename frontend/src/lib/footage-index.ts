@@ -45,13 +45,21 @@ export function shotsOf(duration: number, scenes: readonly number[] | null, note
 	return out.sort((x, y) => x.start - y.start);
 }
 
+const DEFAULT_IMAGE_DURATION = 5;
+
+/** How long an asset is for describing: a still is as long as it is placed for (the probe reports none or one frame's worth). */
+export const shotLength = (asset: Asset) =>
+	asset.streams.some((s) => s.image) ? Math.max(asset.duration, DEFAULT_IMAGE_DURATION) : asset.duration;
+
 export function shotList(asset: Asset, scenes: readonly number[] | null, notes: readonly ShotNote[]): ShotList {
-	const shots = shotsOf(asset.duration, scenes, notes);
+	if (!asset.streams.some((s) => s.kind === 'video')) throw new Error(`${asset.name} has no picture, so it has no shots to describe`);
+	const length = shotLength(asset);
+	const shots = shotsOf(length, scenes, notes);
 	const described = shots.filter((s) => s.described).length;
 	return {
 		asset_id: asset.id,
 		asset_name: asset.name,
-		duration: asset.duration,
+		duration: length,
 		scenes_analyzed: scenes !== null,
 		described,
 		undescribed: shots.length - described,
