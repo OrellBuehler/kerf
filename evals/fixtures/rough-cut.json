@@ -1,0 +1,19 @@
+{
+  "id": "rough-cut",
+  "description": "40 seconds of 1280x720 narration footage to be laid out as a rough cut with defects (see the task's timeline). The transcript is seeded from these lines.",
+  "assets": [
+    {
+      "name": "rough.mp4",
+      "duration": 40,
+      "video": { "width": 1280, "height": 720, "fps": 30 },
+      "audio": { "kind": "speech" },
+      "scenes": [20],
+      "speech": [
+        { "start": 0.5, "end": 11.5, "text": "Today I want to show you how we repaint a bicycle frame at home." },
+        { "start": 12.5, "end": 19.5, "text": "You need sandpaper, primer, two colours and a lot of patience." },
+        { "start": 21.0, "end": 33.0, "text": "Sand the old paint until the surface feels smooth, then wipe it down with a damp cloth." },
+        { "start": 34.0, "end": 39.5, "text": "Let the first coat dry overnight before you continue." }
+      ]
+    }
+  ]
+}

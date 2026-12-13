@@ -1,0 +1,20 @@
+{
+  "id": "deliver-youtube",
+  "title": "Fix a rough cut and deliver it for YouTube",
+  "fixture": "rough-cut",
+  "timeline": [
+    { "asset": "rough.mp4", "start": 0, "end": 12, "at": 0 },
+    { "asset": "rough.mp4", "start": 12.5, "end": 12.56666667, "at": 12 },
+    { "asset": "rough.mp4", "start": 20, "end": 40, "at": 15 }
+  ],
+  "prompt": "rough.mp4 is laid out on the Kerf timeline as a rough cut and it is going on YouTube. Fix whatever a careful reviewer would flag in the cut, make sure it will upload as a full-HD (1920x1080) video, and export the final video to {out}/final.mp4.",
+  "assertions": [
+    { "kind": "review", "max_warnings": 0 },
+    { "kind": "gaps", "track": "video", "max": 0 },
+    { "kind": "delivery", "width": 1920, "height": 1080 },
+    { "kind": "platform", "target": "youtube", "max_warnings": 0 },
+    { "kind": "duration", "min": 28, "max": 42 },
+    { "kind": "transcript", "keeps": ["repaint a bicycle frame", "wipe it down with a damp cloth"] },
+    { "kind": "export", "path": "final.mp4", "width": 1920, "height": 1080, "audio": true, "min_secs": 28, "max_secs": 42 }
+  ]
+}

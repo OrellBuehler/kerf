@@ -1,0 +1,24 @@
+{
+  "id": "interview",
+  "description": "A 90 second 16:9 interview with a bakery owner: small talk, the story of the bakery, a football tangent and a sign-off. The transcript is seeded from these lines.",
+  "assets": [
+    {
+      "name": "interview.mp4",
+      "duration": 90,
+      "video": { "width": 1280, "height": 720, "fps": 30 },
+      "audio": { "kind": "speech" },
+      "scenes": [30, 60],
+      "speech": [
+        { "start": 1.0, "end": 6.5, "text": "Okay, are we recording? Let me check the levels one more time." },
+        { "start": 7.5, "end": 12.5, "text": "Great, whenever you are ready we can start the interview." },
+        { "start": 14.0, "end": 24.5, "text": "So the idea for the bakery came from my grandmother's kitchen in Lisbon." },
+        { "start": 25.0, "end": 36.0, "text": "She baked every morning at four, and the whole street smelled of cinnamon." },
+        { "start": 38.0, "end": 50.0, "text": "When she retired I took over her recipes and opened a tiny shop downtown." },
+        { "start": 52.0, "end": 60.0, "text": "By the second year we had a line out the door every Saturday." },
+        { "start": 62.0, "end": 72.0, "text": "Totally unrelated, did you see the football match last night? What a goal." },
+        { "start": 73.0, "end": 80.0, "text": "Anyway, the best advice I can give is to start small and stay stubborn." },
+        { "start": 82.0, "end": 89.0, "text": "Thank you so much for having me, this was a lot of fun." }
+      ]
+    }
+  ]
+}

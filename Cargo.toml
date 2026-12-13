@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kerf-core", "crates/kerf-gpu", "crates/kerf-app"]
+members = ["crates/kerf-core", "crates/kerf-gpu", "crates/kerf-app", "crates/kerf-evals"]
 
 [workspace.package]
 version = "0.34.0"
