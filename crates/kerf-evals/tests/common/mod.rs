@@ -3,10 +3,15 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use kerf_core::{Asset, AudioEffect, CaptionOptions, Delivery, EditSource, Fit, Project, StreamKind, TimeRange};
+use kerf_core::{
+    Asset, AudioEffect, CaptionOptions, Delivery, EditSource, Fit, Project, StreamKind, SvgDoc, TimeRange, TitleClipPlacement,
+};
 use kerf_evals::fixture::{self, Media};
+use kerf_evals::score::Truth;
 use kerf_evals::task::{Assertion, Suite, Task};
 use uuid::Uuid;
+
+pub const TITLE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><text x="8" y="80" font-size="8" fill="#ffffff">Maria Santos, Baker</text></svg>"##;
 
 pub struct Scratch(pub PathBuf);
 
@@ -43,6 +48,10 @@ pub fn assertions(json: &str) -> Vec<Assertion> {
 pub fn start(suite: &Suite, task: &Task, scratch: &Scratch, media: Media) -> Result<Project> {
     let (project, _) = fixture::build(&suite.fixtures_of(task), &task.timeline, scratch.path(), media)?;
     Ok(project)
+}
+
+pub fn truth(suite: &Suite, task: &Task) -> Truth {
+    Truth::of(&suite.fixtures_of(task))
 }
 
 pub fn asset(project: &Project, name: &str) -> Asset {
@@ -153,7 +162,11 @@ pub fn solve(project: &mut Project, task: &Task) -> Result<()> {
             }))?;
         }
         "lower-third-title" => {
-            project.add_overlay("Maria Santos, Baker".to_string(), 1.0, 6.0)?;
+            let placement = TitleClipPlacement {
+                track_id: None,
+                name: Some("Maria Santos, Baker".to_string()),
+            };
+            project.add_title_clip_parsed(SvgDoc::parse(TITLE_SVG)?, 1.0, Some(6.0), placement)?;
         }
         "review-trim" => {
             let clip = project.working_timeline()?.tracks[0].clips[0].id;

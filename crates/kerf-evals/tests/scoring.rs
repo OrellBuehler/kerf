@@ -1,9 +1,11 @@
 mod common;
 
-use common::{assertions, asset, Scratch};
-use kerf_core::{AudioEffect, CaptionOptions, Delivery, EditSource, Fit, Project};
+use common::{assertions, asset, Scratch, TITLE_SVG};
+use kerf_core::{
+    AnalysisKind, AssetAnalysis, AudioEffect, CaptionOptions, Delivery, EditSource, Fit, Project, SvgDoc, TitleClipPlacement,
+};
 use kerf_evals::fixture::{self, Fixture, Media, PlacedClip};
-use kerf_evals::score::{score, Scored};
+use kerf_evals::score::{score, Scored, Truth};
 
 const MINI: &str = r#"{
   "id": "mini",
@@ -26,6 +28,7 @@ const MINI: &str = r#"{
 struct Bench {
     scratch: Scratch,
     project: Project,
+    truth: Truth,
 }
 
 fn bench(timeline: &str) -> Bench {
@@ -33,7 +36,11 @@ fn bench(timeline: &str) -> Bench {
     let timeline: Vec<PlacedClip> = serde_json::from_str(timeline).unwrap();
     let scratch = Scratch::new("scoring");
     let (project, _) = fixture::build(&[&fixture], &timeline, scratch.path(), Media::Declared).unwrap();
-    Bench { scratch, project }
+    Bench {
+        scratch,
+        project,
+        truth: Truth::of(&[&fixture]),
+    }
 }
 
 fn clip(start: f64, end: f64, at: f64) -> String {
@@ -42,7 +49,13 @@ fn clip(start: f64, end: f64, at: f64) -> String {
 
 impl Bench {
     fn score(&mut self, json: &str) -> Scored {
-        score(&mut self.project, &assertions(json), &self.scratch.path().join("out")).unwrap()
+        score(
+            &mut self.project,
+            &assertions(json),
+            &self.truth,
+            &self.scratch.path().join("out"),
+        )
+        .unwrap()
     }
 
     fn ok(&mut self, json: &str) -> bool {
@@ -111,12 +124,61 @@ fn a_gap_is_a_hole_in_a_lane_and_a_leading_hole_counts() {
     assert!(!late.ok(r#"{ "kind": "gaps", "max": 0 }"#));
 }
 
+fn add_title(b: &mut Bench, start: f64, secs: f64) -> uuid::Uuid {
+    b.project.set_actor(EditSource::Agent);
+    let placement = TitleClipPlacement {
+        track_id: None,
+        name: Some("Maria Santos, Baker".to_string()),
+    };
+    b.project
+        .add_title_clip_parsed(SvgDoc::parse(TITLE_SVG).unwrap(), start, Some(secs), placement)
+        .unwrap()
+        .track_id
+}
+
+#[test]
+fn a_title_clip_on_a_track_of_its_own_is_not_a_hole_in_the_cut() {
+    let mut b = bench(&format!("[{}]", clip(0.0, 20.0, 0.0)));
+    let track = add_title(&mut b, 1.0, 6.0);
+    let timeline = b.project.working_timeline().unwrap();
+    let footage = timeline
+        .tracks
+        .iter()
+        .find(|t| t.clips.len() == 1 && t.id != track)
+        .expect("the footage's track");
+    assert!(footage.clips[0].generator.is_none(), "the title went onto a track of its own");
+    assert!(timeline.tracks.iter().any(|t| t.id == track && t.clips.len() == 1));
+    for json in [
+        r#"{ "kind": "gaps", "max": 0 }"#,
+        r#"{ "kind": "gaps", "track": "video", "max": 0 }"#,
+        r#"{ "kind": "title", "text": "Maria Santos", "starts_before": 5, "min_secs": 4 }"#,
+        r#"{ "kind": "duration", "min": 19.5, "max": 20.5 }"#,
+    ] {
+        let (ok, detail) = b.detail(json);
+        assert!(ok, "{json}: {detail}");
+    }
+    let scored = b.score(r#"[{ "kind": "gaps", "max": 0 }]"#);
+    assert_eq!(scored.facts["video_gaps"], 0);
+}
+
+#[test]
+fn a_hole_in_the_footage_is_still_a_hole_beside_a_title_that_does_not_cover_it() {
+    let mut b = bench(&format!("[{}, {}]", clip(0.0, 5.0, 0.0), clip(10.0, 15.0, 7.0)));
+    add_title(&mut b, 0.0, 4.0);
+    let (ok, detail) = b.detail(r#"{ "kind": "gaps", "max": 0 }"#);
+    assert!(!ok && detail.contains("1 gaps"), "{detail}");
+}
+
 #[test]
 fn a_judgement_of_the_cut_fails_when_there_is_no_cut() {
     let mut b = bench("[]");
     assert!(!b.ok(r#"{ "kind": "gaps", "max": 0 }"#));
     assert!(!b.ok(r#"{ "kind": "review", "max_warnings": 5 }"#));
     assert!(!b.ok(r#"{ "kind": "silence", "max_secs": 5 }"#));
+    assert!(
+        !b.ok(r#"{ "kind": "transcript", "drops": ["alpha"] }"#),
+        "an empty cut says nothing, which is not the same as having cut the words out"
+    );
 }
 
 #[test]
@@ -177,6 +239,37 @@ fn review_wants_a_fade_where_sound_meets_sound() {
         b.project.set_fade(c.id, Some(0.03), Some(0.03)).unwrap();
     }
     assert!(b.ok(r#"{ "kind": "review", "checks": ["hard_audio_cut"], "max_warnings": 0 }"#));
+}
+
+#[test]
+fn a_review_that_could_not_run_a_check_does_not_pass_without_it() {
+    let mut b = bench(&pair(5.0, 5.0));
+    let timeline = b.project.working_timeline().unwrap();
+    for c in &timeline.tracks[0].clips {
+        b.project.set_fade(c.id, Some(0.03), Some(0.03)).unwrap();
+    }
+    assert!(b.ok(r#"{ "kind": "review", "max_warnings": 0 }"#));
+    let talk = asset(&b.project, "talk.mp4");
+    b.project
+        .set_analysis(&AssetAnalysis {
+            asset_id: talk.id,
+            ..AssetAnalysis::default()
+        })
+        .unwrap();
+    for json in [
+        r#"{ "kind": "review", "max_warnings": 0 }"#,
+        r#"{ "kind": "review", "checks": ["mid_word_cut"], "max_warnings": 0 }"#,
+    ] {
+        let (ok, detail) = b.detail(json);
+        assert!(!ok && detail.contains("NOT CHECKED"), "{json}: {detail}");
+    }
+    let (_, detail) = b.detail(r#"{ "kind": "review", "max_warnings": 0 }"#);
+    assert!(detail.contains("mid_word_cut") && detail.contains("transcript"), "{detail}");
+    assert!(
+        !detail.contains("stale_captions"),
+        "no captions on the cut, so nothing to be stale: {detail}"
+    );
+    assert!(b.ok(r#"{ "kind": "review", "checks": ["flash_frame", "black_gap"], "max_warnings": 0 }"#));
 }
 
 #[test]
@@ -266,6 +359,28 @@ fn asset_use_judges_length_end_and_gain() {
 }
 
 #[test]
+fn asset_use_counts_a_picture_and_its_detached_sound_once() {
+    let mut b = bench(&format!("[{}]", clip(0.0, 10.0, 0.0)));
+    b.project.set_actor(EditSource::Agent);
+    let id = b.project.working_timeline().unwrap().tracks[0].clips[0].id;
+    b.project.detach_audio(id).unwrap();
+    let timeline = b.project.working_timeline().unwrap();
+    assert_eq!(
+        timeline.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
+        2,
+        "a picture and a sound"
+    );
+    assert!(b.ok(r#"{ "kind": "asset_use", "asset": "talk.mp4", "min_secs": 9.9, "max_secs": 10.1 }"#));
+    assert!(!b.ok(r#"{ "kind": "asset_use", "asset": "talk.mp4", "min_secs": 15 }"#));
+}
+
+#[test]
+fn asset_use_adds_up_clips_that_play_one_after_another() {
+    let mut b = bench(&pair(4.0, 3.0));
+    assert!(b.ok(r#"{ "kind": "asset_use", "asset": "talk.mp4", "min_secs": 6.9, "max_secs": 7.1 }"#));
+}
+
+#[test]
 fn transcript_reads_what_the_cut_says() {
     let mut b = bench(&format!("[{}]", clip(0.0, 10.0, 0.0)));
     assert!(b.ok(r#"{ "kind": "transcript", "keeps": ["alpha bravo", "echo foxtrot golf"], "drops": ["india", "juliet kilo"] }"#));
@@ -281,6 +396,53 @@ fn transcript_reads_what_the_cut_says() {
         b.ok(r#"{ "kind": "transcript", "keeps": ["ALPHA,  bravo!"] }"#),
         "case and punctuation do not matter"
     );
+}
+
+fn forget_analysis(b: &Bench) {
+    let talk = asset(&b.project, "talk.mp4");
+    b.project
+        .set_analysis(&AssetAnalysis {
+            asset_id: talk.id,
+            silence_segments: vec![kerf_core::TimeRange { start: 0.0, end: 0.2 }],
+            ran: vec![AnalysisKind::Silence],
+            ..AssetAnalysis::default()
+        })
+        .unwrap();
+}
+
+#[test]
+fn silence_and_transcript_judge_the_footage_not_the_analysis_the_agent_can_overwrite() {
+    let mut b = bench(&format!("[{}]", clip(0.0, 20.0, 0.0)));
+    forget_analysis(&b);
+    let (ok, detail) = b.detail(r#"{ "kind": "silence", "max_secs": 1 }"#);
+    assert!(
+        !ok && detail.contains("4.00s"),
+        "re-running silence analysis does not hide a pause: {detail}"
+    );
+    assert!(b.ok(r#"{ "kind": "transcript", "keeps": ["alpha bravo", "india juliet kilo"], "drops": ["zulu"] }"#));
+    assert!(!b.ok(r#"{ "kind": "transcript", "drops": ["alpha bravo"] }"#));
+}
+
+#[test]
+fn a_pause_of_exactly_the_limit_passes_and_one_a_little_over_does_not() {
+    let mut b = bench(&format!("[{}]", clip(5.0, 10.0, 0.0)));
+    assert!(
+        b.ok(r#"{ "kind": "silence", "max_secs": 1 }"#),
+        "the 5-6 s pause is one second"
+    );
+    assert!(!b.ok(r#"{ "kind": "silence", "max_secs": 0.9 }"#));
+    let mut over = bench(&format!("[{}, {}]", clip(4.5, 5.55, 0.0), clip(5.45, 6.5, 1.05)));
+    let (ok, detail) = over.detail(r#"{ "kind": "silence", "max_secs": 1 }"#);
+    assert!(!ok && detail.contains("1.10s at 0.50s"), "{detail}");
+    assert!(!over.ok(r#"{ "kind": "silence", "max_secs": 1.05 }"#));
+    assert!(over.ok(r#"{ "kind": "silence", "max_secs": 1.15 }"#));
+}
+
+#[test]
+fn music_has_no_silence_to_count() {
+    let mut b = bench(&format!("[{}]", clip(1.0, 5.0, 0.0)));
+    with_bed(&mut b, 0.0, 30.0, 0.0);
+    assert!(b.ok(r#"{ "kind": "silence", "max_secs": 0.1 }"#));
 }
 
 #[test]

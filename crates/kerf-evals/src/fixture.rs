@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use kerf_core::{AnalysisKind, Asset, AssetAnalysis, Project, StreamInfo, StreamKind, TimeRange, TranscriptSegment};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::proc;
+
 pub const SAMPLE_RATE: u32 = 48_000;
 const MIN_SILENCE: f64 = 0.5;
+const GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +112,10 @@ impl PlacedClip {
 
 impl AssetSpec {
     fn validate(&self) -> Result<()> {
+        let plain = Path::new(&self.name);
+        if plain.file_name().and_then(|n| n.to_str()) != Some(self.name.as_str()) || self.name.contains(['\\', '/', '\0']) {
+            bail!("the file name must be a plain name, not a path");
+        }
         if !self.duration.is_finite() || self.duration <= 0.0 {
             bail!("`duration` must be above 0");
         }
@@ -269,11 +277,11 @@ pub fn ffmpeg_args(spec: &AssetSpec, out: &Path) -> Vec<String> {
     args
 }
 
-pub fn silences(duration: f64, lines: &[Line]) -> Vec<TimeRange> {
+pub fn unvoiced(duration: f64, lines: &[Line]) -> Vec<TimeRange> {
     let mut found = Vec::new();
     let mut cursor = 0.0;
     for line in lines {
-        if line.start - cursor >= MIN_SILENCE {
+        if line.start > cursor {
             found.push(TimeRange {
                 start: cursor,
                 end: line.start,
@@ -281,13 +289,20 @@ pub fn silences(duration: f64, lines: &[Line]) -> Vec<TimeRange> {
         }
         cursor = line.end;
     }
-    if duration - cursor >= MIN_SILENCE {
+    if duration > cursor {
         found.push(TimeRange {
             start: cursor,
             end: duration,
         });
     }
     found
+}
+
+pub fn silences(duration: f64, lines: &[Line]) -> Vec<TimeRange> {
+    unvoiced(duration, lines)
+        .into_iter()
+        .filter(|r| r.end - r.start >= MIN_SILENCE)
+        .collect()
 }
 
 pub fn transcript(lines: &[Line]) -> Vec<TranscriptSegment> {
@@ -366,16 +381,12 @@ fn declared_asset(spec: &AssetSpec, path: &Path) -> Asset {
 }
 
 fn generate(spec: &AssetSpec, path: &Path) -> Result<()> {
-    let output = kerf_core::ffmpeg_command()
-        .args(ffmpeg_args(spec, path))
-        .output()
-        .context("cannot run ffmpeg (set KERF_FFMPEG to the binary)")?;
-    if !output.status.success() {
-        bail!(
-            "ffmpeg could not make {}: {}",
-            spec.name,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+    let mut command = kerf_core::ffmpeg_command();
+    command.args(ffmpeg_args(spec, path));
+    let done = proc::run_bounded(&mut command, GENERATE_TIMEOUT)
+        .with_context(|| format!("ffmpeg could not make {} (set KERF_FFMPEG to the binary)", spec.name))?;
+    if !done.status.success() {
+        bail!("ffmpeg could not make {}: {}", spec.name, done.stderr.trim());
     }
     Ok(())
 }
@@ -406,7 +417,7 @@ fn measure(project: &Project, asset: &Asset, spec: &AssetSpec) -> Result<()> {
         return Ok(());
     }
     let kinds = spec.analyze.iter().map(|n| parse_kind(n)).collect::<Result<Vec<_>>>()?;
-    let run = kerf_core::analyze_asset_steps(asset, Some(&kinds), &mut |_| {}, &mut |_| {}, &|| false)?;
+    let run = kerf_core::analyze_asset_steps(asset, Some(&kinds), &mut |_| {}, &mut |_| {}, &proc::interrupted)?;
     if let Some(why) = run.failure_summary() {
         bail!("analysing {}: {why}", spec.name);
     }
@@ -565,6 +576,15 @@ mod tests {
         assert_eq!(spans, vec![(0.0, 1.0), (5.0, 5.5), (8.0, 10.0)]);
         assert!(silences(2.0, &[line(0.0, 2.0, "x")]).is_empty());
         assert_eq!(silences(3.0, &[]).len(), 1);
+    }
+
+    #[test]
+    fn unvoiced_is_every_stretch_the_lines_leave_quiet_however_short() {
+        let lines = [line(1.0, 3.0, "a"), line(3.0, 3.2, "b"), line(3.3, 5.0, "c")];
+        let spans: Vec<(f64, f64)> = unvoiced(5.5, &lines).iter().map(|r| (r.start, r.end)).collect();
+        assert_eq!(spans, vec![(0.0, 1.0), (3.2, 3.3), (5.0, 5.5)]);
+        assert!(unvoiced(2.0, &[line(0.0, 2.0, "x")]).is_empty());
+        assert_eq!(unvoiced(3.0, &[]).len(), 1);
     }
 
     #[test]

@@ -12,7 +12,7 @@ engine the GUI uses. Nothing is re-encoded until export.
 
 - `kerf-core` — the UI-agnostic engine: domain model + timeline math, `Project`
   (SQLite), analysis, and the FFmpeg engine.
-- `kerf-app` — the only binary. A **thin adapter** exposing the `Project` API twice:
+- `kerf-app` — the only shipped binary (`kerf-evals` is a developer tool). A **thin adapter** exposing the `Project` API twice:
   Tauri commands to the webview and MCP tools to an agent, over one shared
   `Arc<Mutex<Project>>`. No editing logic here.
 - `kerf-gpu` — wgpu compositor; `kerf-app` links it for the opt-in GPU preview surface
@@ -59,7 +59,8 @@ checker: edits tests only, judges every GPU change), and read-only `reviewer` / 
 ## The `ffmpeg` feature — read this first
 
 `ffmpeg-next` links the system FFmpeg dev libraries, which are **not always installed**.
-Every crate has a default-on `ffmpeg` feature that forwards to `kerf-core/ffmpeg`;
+`kerf-core`, `kerf-gpu` and `kerf-app` have a default-on `ffmpeg` feature that forwards to
+`kerf-core/ffmpeg` (`kerf-evals` has none: it only drives the FFmpeg binaries and never links libav);
 `kerf-core` is declared `default-features = false` in the workspace, so
 `--no-default-features` really disables it everywhere. The **CLI engine
 (`engine/cli.rs`) is always compiled** and drives the `ffmpeg` / `ffprobe` binaries

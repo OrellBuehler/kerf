@@ -3,11 +3,12 @@ use std::path::Path;
 
 use anyhow::Result;
 use kerf_core::analysis::LoudnessAnalyzer;
-use kerf_core::{Asset, EditSource, Project, Severity, StreamKind, TimeRange, Timeline};
+use kerf_core::{Asset, EditSource, Project, ReviewCheck, Severity, StreamKind, TimeRange, Timeline, TranscriptSegment};
 use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::fixture::{self, Fixture};
 use crate::task::{Assertion, Lane, Task};
 
 const EPS: f64 = 1e-6;
@@ -33,13 +34,47 @@ impl Scored {
     }
 }
 
-pub fn score_task(project: &mut Project, task: &Task, out: &Path) -> Result<Scored> {
-    score(project, &task.assertions, out)
+/// What the footage really says and where it is quiet, from the fixtures that made it. `silence` and
+/// `transcript` read this rather than the project's analysis, which the agent may re-run or overwrite and
+/// whose measured values differ from the written ones by a few hundredths of a second.
+#[derive(Debug, Clone, Default)]
+pub struct Truth {
+    spoken: HashMap<String, Spoken>,
 }
 
-pub fn score(project: &mut Project, assertions: &[Assertion], out: &Path) -> Result<Scored> {
+#[derive(Debug, Clone)]
+struct Spoken {
+    transcript: Vec<TranscriptSegment>,
+    unvoiced: Vec<TimeRange>,
+}
+
+impl Truth {
+    pub fn of(fixtures: &[&Fixture]) -> Self {
+        let spoken = fixtures
+            .iter()
+            .flat_map(|f| &f.assets)
+            .filter(|spec| !spec.speech.is_empty())
+            .map(|spec| {
+                (
+                    spec.name.clone(),
+                    Spoken {
+                        transcript: fixture::transcript(&spec.speech),
+                        unvoiced: fixture::unvoiced(spec.duration, &spec.speech),
+                    },
+                )
+            })
+            .collect();
+        Self { spoken }
+    }
+}
+
+pub fn score_task(project: &mut Project, task: &Task, truth: &Truth, out: &Path) -> Result<Scored> {
+    score(project, &task.assertions, truth, out)
+}
+
+pub fn score(project: &mut Project, assertions: &[Assertion], truth: &Truth, out: &Path) -> Result<Scored> {
     project.set_actor(EditSource::Agent);
-    let ctx = Ctx::read(project, out)?;
+    let ctx = Ctx::read(project, truth, out)?;
     let outcomes = assertions
         .iter()
         .map(|spec| {
@@ -60,6 +95,7 @@ pub fn score(project: &mut Project, assertions: &[Assertion], out: &Path) -> Res
 
 struct Ctx<'a> {
     project: &'a Project,
+    truth: &'a Truth,
     out: &'a Path,
     working: Timeline,
     live: Timeline,
@@ -103,6 +139,20 @@ fn lane_of(kind: StreamKind) -> Option<Lane> {
     }
 }
 
+fn covered(mut spans: Vec<(f64, f64)>) -> f64 {
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut total = 0.0;
+    let mut reach = f64::NEG_INFINITY;
+    for (start, end) in spans {
+        let from = start.max(reach);
+        if end > from {
+            total += end - from;
+        }
+        reach = reach.max(end);
+    }
+    total
+}
+
 fn tokens(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| !w.is_empty())
@@ -117,11 +167,12 @@ fn contains_phrase(haystack: &[String], phrase: &str) -> bool {
 }
 
 impl<'a> Ctx<'a> {
-    fn read(project: &'a Project, out: &'a Path) -> Result<Self> {
+    fn read(project: &'a Project, truth: &'a Truth, out: &'a Path) -> Result<Self> {
         let working = project.working_timeline()?;
         let live = project.timeline()?;
         Ok(Self {
             project,
+            truth,
             out,
             rendered: working.for_render(),
             working,
@@ -143,23 +194,21 @@ impl<'a> Ctx<'a> {
             .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
     }
 
+    /// Holes in what a lane plays: stretches from 0 to the end of its last clip that no clip on any of its
+    /// tracks covers, so a title on a track of its own over the footage leaves none.
     fn gaps(&self, lane: Option<Lane>) -> usize {
+        let mut spans: Vec<(f64, f64)> = self
+            .lane_clips(lane)
+            .map(|(_, c)| (c.timeline_start, c.timeline_end()))
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut gaps = 0;
-        for track in self
-            .rendered
-            .tracks
-            .iter()
-            .filter(|t| lane.is_none_or(|l| lane_of(t.kind) == Some(l)))
-        {
-            let mut spans: Vec<(f64, f64)> = track.clips.iter().map(|c| (c.timeline_start, c.timeline_end())).collect();
-            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut cursor = 0.0f64;
-            for (start, end) in spans {
-                if start - cursor > GAP_EPS {
-                    gaps += 1;
-                }
-                cursor = cursor.max(end);
+        let mut cursor = 0.0f64;
+        for (start, end) in spans {
+            if start - cursor > GAP_EPS {
+                gaps += 1;
             }
+            cursor = cursor.max(end);
         }
         gaps
     }
@@ -181,7 +230,7 @@ impl<'a> Ctx<'a> {
     fn check(&self, spec: &Assertion) -> Verdict {
         if matches!(
             spec,
-            Assertion::Gaps { .. } | Assertion::Review { .. } | Assertion::Silence { .. }
+            Assertion::Gaps { .. } | Assertion::Review { .. } | Assertion::Silence { .. } | Assertion::Transcript { .. }
         ) && self.lane_clips(None).next().is_none()
         {
             return fail("the cut is empty, so there is nothing to judge");
@@ -324,15 +373,20 @@ impl<'a> Ctx<'a> {
             .filter(|i| matches!(i.severity, Severity::Warning | Severity::Error))
             .map(|i| format!("{} at {:.2}s", i.kind.name(), i.time))
             .collect();
+        let unchecked: Vec<String> = review
+            .skipped
+            .iter()
+            .filter(|s| !(s.check == ReviewCheck::StaleCaptions && self.captions().is_empty()))
+            .map(|s| format!("{} ({})", s.check.name(), s.reason))
+            .collect();
         let mut detail = format!("{} warnings, want at most {max_warnings}", warnings.len());
         if !warnings.is_empty() {
             detail.push_str(&format!(" ({})", warnings.join(", ")));
         }
-        if !review.skipped.is_empty() {
-            let skipped: Vec<&str> = review.skipped.iter().map(|s| s.check.name()).collect();
-            detail.push_str(&format!("; not checked: {}", skipped.join(", ")));
+        if !unchecked.is_empty() {
+            detail.push_str(&format!("; NOT CHECKED, which fails the check: {}", unchecked.join("; ")));
         }
-        verdict(warnings.len() <= max_warnings, detail)
+        verdict(warnings.len() <= max_warnings && unchecked.is_empty(), detail)
     }
 
     fn platform_check(&self, target: &str, max_warnings: Option<usize>) -> Verdict {
@@ -397,7 +451,7 @@ impl<'a> Ctx<'a> {
         if clips.is_empty() {
             return fail(format!("`{name}` is not on the cut"));
         }
-        let secs: f64 = clips.iter().map(|(_, c)| c.duration()).sum();
+        let secs = covered(clips.iter().map(|(_, c)| (c.timeline_start, c.timeline_end())).collect());
         let mut ok = within(secs, min_secs, max_secs);
         let mut detail = format!("`{name}` plays {secs:.2}s");
         if min_secs.is_some() || max_secs.is_some() {
@@ -429,11 +483,17 @@ impl<'a> Ctx<'a> {
     }
 
     fn transcript_check(&self, keeps: &[String], drops: &[String]) -> Verdict {
-        let cut = match self.project.cut_transcript() {
-            Ok(c) => c,
-            Err(e) => return fail(format!("cannot read the cut's transcript: {e}")),
-        };
-        let words: Vec<String> = cut.lines.iter().flat_map(|l| tokens(&l.text)).collect();
+        let spoken: HashMap<Uuid, Vec<TranscriptSegment>> = self
+            .assets
+            .iter()
+            .filter_map(|a| Some((a.id, self.truth.spoken.get(&a.name)?.transcript.clone())))
+            .collect();
+        let words: Vec<String> = self
+            .working
+            .cut_transcript(&spoken)
+            .iter()
+            .flat_map(|l| tokens(&l.text))
+            .collect();
         let lost: Vec<&str> = keeps
             .iter()
             .filter(|k| !contains_phrase(&words, k))
@@ -455,15 +515,17 @@ impl<'a> Ctx<'a> {
     }
 
     fn silence_check(&self, max_secs: f64) -> Verdict {
-        let mut silent: HashMap<Uuid, Vec<TimeRange>> = HashMap::new();
-        for asset in &self.assets {
-            if let Ok(Some(analysis)) = self.project.get_analysis(asset.id) {
-                silent.insert(asset.id, analysis.silence_segments);
-            }
-        }
         let mut spans: Vec<(f64, f64)> = Vec::new();
         for (_, clip) in self.lane_clips(None).filter(|(_, c)| c.source_audio) {
-            for range in silent.get(&clip.asset_id).into_iter().flatten() {
+            let Some(spoken) = self
+                .assets
+                .iter()
+                .find(|a| a.id == clip.asset_id)
+                .and_then(|a| self.truth.spoken.get(&a.name))
+            else {
+                continue;
+            };
+            for range in &spoken.unvoiced {
                 let (from, to) = (range.start.max(clip.source_in), range.end.min(clip.source_out));
                 if to > from {
                     let at = clip.source_span_to_timeline(from, to);
@@ -585,7 +647,7 @@ impl<'a> Ctx<'a> {
             detail.push_str(&format!(", {} audio", if probed.has_audio() { "has" } else { "no" }));
         }
         if loudness.is_some() || max_true_peak.is_some() {
-            match kerf_core::analysis::FfmpegLoudnessAnalyzer.measure(&probed, &|| false) {
+            match kerf_core::analysis::FfmpegLoudnessAnalyzer.measure(&probed, &crate::proc::interrupted) {
                 Ok(Some(measured)) => {
                     if let Some(l) = loudness {
                         ok &= (measured.integrated_lufs - l.lufs).abs() <= l.tolerance + EPS;

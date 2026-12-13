@@ -111,7 +111,7 @@ fn every_shipped_task_passes_on_real_media_with_its_solution_and_an_export() {
                 assert_eq!(status, kerf_core::RenderStatus::Completed);
             }
         }
-        let scored = score_task(&mut project, task, &out).unwrap();
+        let scored = score_task(&mut project, task, &common::truth(&suite, task), &out).unwrap();
         let wrong: Vec<String> = scored
             .outcomes
             .iter()

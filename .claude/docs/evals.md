@@ -11,8 +11,10 @@ behind. No model judges anything: every check is a number from kerf-core (`revie
   is the id (`[a-z0-9-]+`) and `Suite::load` refuses a mismatch. `evals/stub-agent.sh` is a stand-in agent.
 - `crates/kerf-evals`: `task.rs` (task + assertion types, validation, `Suite`), `fixture.rs` (media + seeded
   analysis -> a `Project`), `score.rs` (the assertions), `run.rs` (server + agent + scoring per task),
-  `report.rs` (JSON + table), `main.rs` (CLI). The runner runs the agent with `sh -c`, so it is for Unix / WSL;
-  the crate builds and its tests run on every CI platform with the workspace (`runner.rs` is `cfg(unix)`).
+  `proc.rs` (child processes: groups, kills, interrupts), `report.rs` (JSON + table), `main.rs` (CLI). The runner
+  runs the agent with `sh -c`, so it is for Unix / WSL; the crate builds and its tests run on every CI platform with
+  the workspace (`runner.rs` is `cfg(unix)`; the process-group code is too, `libc` is a unix-only dependency).
+  kerf-evals is a developer tool: it is not shipped and has no `ffmpeg` feature (it never links libav).
 
 ## Running
 
@@ -26,20 +28,41 @@ cargo run -p kerf-evals -- score TASK --project DIR/project.kerf   # score any p
 cargo test -p kerf-evals --no-default-features -- --ignored        # ffmpeg-backed tests (see Tests)
 ```
 
-`run` builds each task's fixture in `<out>/<task>/`, starts `kerf-app --headless --mcp-addr 127.0.0.1:0 --project
+`run` builds each task's fixture in `<out>/<task>/` (what an earlier attempt left there is cleared first: `project.kerf`
+and its journal, `media/ data/ cache/ out/ agent/` and the agent's files, so a stale `out/final.mp4` or
+`agent-stats.json` cannot satisfy a check; nothing else in the directory is touched), starts `kerf-app --headless --mcp-addr 127.0.0.1:0 --project
 <out>/<task>/project.kerf` (own `--data-dir` / `--cache-dir`, proxies off, a fresh token), runs the agent, stops the
 server (SIGTERM; edits are already on disk), opens the project and scores it. The report is `<out>/report.json`
 (`schema`, `summary`, per task `assertions[]` with `ok` / `detail` / the `spec`, `facts`, `run`) plus a table on
-stdout; the exit code is 0 when every task passed, 1 when one failed, 2 on a usage error. `<out>/<task>/` keeps
-`agent.out`, `agent.err`, `kerf-app.log`, `prompt.txt`, `mcp.json` and the media for debugging.
+stdout (printed before the report is written, so an unwritable `--json` loses nothing; the path is checked before
+the first task); the exit code is 0 when every task passed, 1 when one failed, 2 on a usage error, 130 when
+interrupted. `<out>/<task>/` keeps `agent.out`, `agent.err`, `kerf-app.log`, `prompt.txt`, `mcp.json` and the media for
+debugging. **`--out` defaults to `target/kerf-evals/<timestamp>/` in the repository** (else the system temp dir)
+and the run says where; the generated media is tens of megabytes per task and nothing deletes it, so remove the
+directory when you are done. `report.json` records the `--agent` string with what looks like a secret blanked
+(`NAME=value` for a name with KEY / TOKEN / SECRET / PASSWORD in it, a word after `Bearer` or such a flag, `sk-...`);
+that is best effort, so keep keys in the environment, never inline in the command.
+
+**Processes.** The agent and kerf-app each lead their own process group (`proc.rs`). A timeout, a dead server, an
+interrupt, a panic (a `Drop` guard) and a normal exit all end with a SIGKILL of the whole group, so a backgrounded
+grandchild or a leftover ffmpeg does not outlive the task; the group is signalled while its leader is still
+unreaped (`waitid(WNOWAIT)`), never by a pid that may have been reused. Nothing shells out to `kill`, and every wait
+is bounded (the server's stop waits 30 s after SIGTERM, then kills; the fixture's ffmpeg has a 300 s limit).
+SIGINT / SIGTERM / SIGHUP stop the run cleanly: the agent group is killed, kerf-app is stopped, the interrupted task
+is reported as failed (`error: interrupted`), the report is still written and the exit code is 130; a second signal
+skips the grace periods. A SIGKILL of kerf-evals itself cannot be intercepted and leaves its children running.
 
 **The agent command** is run with `sh -c` in `<out>/<task>/agent/` (an empty directory) with no placeholders, only
 environment: `KERF_EVAL_URL`, `KERF_EVAL_TOKEN`, `KERF_EVAL_MCP_CONFIG` (a Claude-style `mcpServers` file for the
 server), `KERF_EVAL_PROMPT_FILE`, `KERF_EVAL_OUT` (where exports go: the prompt's `{out}`), `KERF_EVAL_DIR`,
 `KERF_EVAL_TASK`, `KERF_EVAL_EVALS`, `KERF_EVAL_STATS`. It chooses itself with `--agent`, else `KERF_EVAL_AGENT`,
-else `DEFAULT_AGENT` in `run.rs` (`claude -p --output-format stream-json --verbose --mcp-config ... --strict-mcp-config
---tools "" --allowedTools mcp__kerf --permission-mode dontAsk < prompt`). **No model is named anywhere**: set
-`ANTHROPIC_MODEL` or write your own command. The server only logs failing calls, so tool calls, turns and cost come
+else `DEFAULT_AGENT` in `run.rs` (`claude -p --output-format stream-json --verbose --no-session-persistence
+--setting-sources "" --disable-slash-commands --mcp-config ... --strict-mcp-config --tools "" --allowedTools mcp__kerf
+--permission-mode dontAsk [--max-budget-usd N] < prompt`). It loads none of the operator's user, project or local
+settings (hooks, skills, `CLAUDE.md`, MCP servers), so a score does not depend on whose machine ran it; a login that
+lives in `apiKeyHelper` in those settings therefore does not carry over (use `ANTHROPIC_API_KEY` or write your own
+command). `--max-budget-usd AMOUNT` (or `KERF_EVAL_MAX_BUDGET_USD` in the environment) caps what one task may
+spend. **No model is named anywhere**: set `ANTHROPIC_MODEL` or write your own command. The server only logs failing calls, so tool calls, turns and cost come
 from the agent: stream-json `tool_use` blocks and the `result` event are read from stdout, or the agent writes
 `{"tool_calls":N,"turns":N,"cost_usd":X}` to `$KERF_EVAL_STATS` (which wins). A non-zero exit does not fail a task by
 itself (the project is what is scored); a timeout (`timeout_secs`, `--timeout`) kills the agent's process group, is
@@ -68,29 +91,34 @@ speech: [{start,end,text}], scenes: [secs], analyze: ["loudness","rhythm", ...] 
 `scenes`, `aevalsrc` tone bursts gated by `speech` lines or a kick-and-pad at `bpm`). Speech is not speech, so the
 transcript cannot come from whisper: the fixture seeds `AssetAnalysis` itself (`Project::set_analysis`: the lines as
 segments with estimated words, silences from the gaps >= 0.5 s, scene times, `ran` set) and measures `analyze`
-steps for real. A filler word ("Um,") is its own line so its times are exact. `auto_analysis.transcript` is switched
+steps for real. A name is a plain file name (no `/`, `\\`, `..`): it is joined onto the task's `media/`. A filler word ("Um,") is its own line so its times are exact. `auto_analysis.transcript` is switched
 off in the run's `settings.json` so an import cannot overwrite the seed; an agent that asks `analyze_asset` for a
 transcript still can (that is a bad run, not a harness fault).
 
 ## Assertions
 
-All must hold for a task to pass; the report also gives passed / total. Judging checks (`gaps`, `review`, `silence`)
-fail on an empty cut.
+All must hold for a task to pass; the report also gives passed / total. Judging checks (`gaps`, `review`, `silence`,
+`transcript`) fail on an empty cut. `silence` and `transcript` are judged against the **fixture's own lines** (the
+ground truth the media was made from: the quiet stretches are the exact gaps between lines, however short, and the
+words are the lines), not against the project's analysis table, which an agent can re-run or overwrite and whose
+measured pauses differ from the written ones by a few hundredths of a second. `review` reads the project, so it
+trusts the seeded analysis in the table. Thresholds on a pause are set a little off the fixture's own pauses
+(`silence` max 1.1 s against pauses of exactly 1.0 s).
 
 | kind | fields | holds when |
 | --- | --- | --- |
 | `duration` | `min`/`max` secs, `live` | the cut (working timeline, audio included) is in range; `live` reads the applied cut |
 | `clips` | `track` video/audio, `min`/`max` | clip count on those lanes |
-| `gaps` | `track`, `max` | holes in a lane (incl. a leading one, 1 ms eps) are at most `max` |
+| `gaps` | `track`, `max` | holes in what a lane plays (from 0 to its last clip, a leading hole counts, 1 ms eps) are at most `max`; clips on all the lane's tracks cover together, so a title on a track of its own over the footage is not a hole (`track` unset: video and audio together; set it to `video` to judge the picture alone) |
 | `delivery` | `width`, `height`, `fps` | the project's delivery frame is set to exactly that |
 | `captions` | `min`/`max` | generated captions are counted and all sit inside the cut |
-| `review` | `checks`, `max_warnings` (0) | `review_cut` warnings among `checks` (default all) are at most `max_warnings`; tips never count |
+| `review` | `checks`, `max_warnings` (0) | `review_cut` warnings among `checks` (default all) are at most `max_warnings`; tips never count; **a check that could not run** (`skipped`: no transcript, no silence analysis) fails the assertion ("NOT CHECKED"), except `stale_captions` when the cut has no captions; list `checks` explicitly for footage that has no speech |
 | `platform` | `target`, `max_warnings` | `platform::check`: no errors and warnings <= `max_warnings` (none = any) |
 | `master` | `limiter`, `true_peak` | the master bus flags are as given |
 | `ducked` | `asset` | every track holding that asset ducks under the mix |
-| `asset_use` | `asset`, `min_secs`, `max_secs`, `ends_within`, `max_gain` | its total length, its end within `ends_within` s of the picture's end, track x clip gain at most `max_gain` |
-| `transcript` | `keeps`, `drops` | `cut_transcript` (what the cut says, by words, case and punctuation ignored) contains every `keeps` phrase and no `drops` phrase |
-| `silence` | `max_secs` | the longest silence (seeded analysis mapped through the clips, adjacent runs merged) is at most that |
+| `asset_use` | `asset`, `min_secs`, `max_secs`, `ends_within`, `max_gain` | how long it plays (the union of its clips' spans, so a picture and its detached sound count once), its end within `ends_within` s of the picture's end, track x clip gain at most `max_gain` |
+| `transcript` | `keeps`, `drops` | what the cut says (the fixture's lines through `Timeline::cut_transcript`, by words, case and punctuation ignored) contains every `keeps` phrase and no `drops` phrase; a `keeps` list should name a phrase per sentence the prompt says to keep |
+| `silence` | `max_secs` | the longest silence the cut plays (the fixture's quiet stretches mapped through the clips with sound, adjacent runs merged) is at most that |
 | `staged` | `open` | a staged proposal is (not) open |
 | `title` | `text`, `starts_before`, `min_secs` | a text overlay, svg overlay or title clip says `text` (case-insensitive), starts in time, lasts, ends inside the cut |
 | `audio_effects` | `min_clips` | that many clips carry audio effects (EQ, compressor, ...) |
@@ -112,10 +140,13 @@ fail on an empty cut.
 
 `cargo test -p kerf-evals --no-default-features` (CI, no ffmpeg, no model): parser and validation (`parse.rs`,
 `cli.rs`), a pass and a fail for every assertion in `scoring.rs` on hand-built projects (`Media::Declared`: assets
-declared without files), the shipped tasks (`shipped.rs`), stats parsing and the report. `-- --ignored` needs ffmpeg
+declared without files; it includes a title clip on its own track, an overwritten analysis table, a skipped review
+check), the shipped tasks (`shipped.rs`), stats parsing, redaction and the report, and the child-process code
+(`proc.rs`: group kills, `Drop`, a missing `kill` is irrelevant, bounded runs). `-- --ignored` needs ffmpeg
 (`media.rs`: every fixture renders and probes, the speech sits where `silencedetect` finds it, every task passes
 with real media and a real export) and for `runner.rs` a built kerf-app (end to end with stand-in agents, a fake
-`claude` for the default command, a timeout, review mode, `setup`).
+`claude` for the default command, a timeout on a PATH with no `kill`, SIGTERM to kerf-evals mid-run and mid-build,
+a reused output directory, review mode, `setup`).
 
 ## Not verified / caveats
 
@@ -124,5 +155,9 @@ with real media and a real export) and for `runner.rs` a built kerf-app (end to 
 - FFmpeg 4.4.2 (the local one) renders every solution and measures -16 LUFS for the podcast export; other builds are
   untested. The lavfi expressions use only `gte`/`lt`/`mod`/`exp`/`sin`.
 - A run is one sample of a non-deterministic agent: repeat it before comparing two agents or two Kerf versions.
+- The `silence` / `transcript` ground truth is the fixture's, so a project whose media does not match its fixture
+  (an agent that imports other files) is judged as if it did; and `review` still reads the project's analysis table.
+- The default command's hermetic flags (`--setting-sources ""`) were checked against `claude --help` and the
+  CLI's argument validation only; no paid run was made.
 - The scorer cannot see how the agent got there (calls that failed, retries); `agent_revisions` in `facts` counts
   its saved edits.

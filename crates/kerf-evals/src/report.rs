@@ -87,7 +87,7 @@ impl Report {
             schema: SCHEMA,
             kerf_version: env!("CARGO_PKG_VERSION"),
             started_at,
-            agent,
+            agent: agent.map(|a| redact(&a)),
             tasks,
             summary,
         }
@@ -131,6 +131,85 @@ impl Report {
         ));
         out
     }
+}
+
+const SECRET_NAMES: [&str; 5] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD"];
+const SECRET_PREFIXES: [&str; 3] = ["sk-", "ghp_", "github_pat_"];
+const QUOTES: [char; 2] = ['"', '\''];
+
+fn secret_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && SECRET_NAMES.iter().any(|s| upper.contains(s))
+}
+
+fn secret_value(value: &str) -> bool {
+    SECRET_PREFIXES.iter().any(|p| value.starts_with(p))
+}
+
+/// The agent command with what looks like a secret blanked: `NAME=value` for a name with KEY, TOKEN, SECRET or
+/// PASSWORD in it, the word after `Bearer` or after a flag named like that, and words that start like an API key.
+/// Best effort: a command that carries a secret should read it from the environment instead.
+pub fn redact(command: &str) -> String {
+    let mut parts: Vec<(&str, bool)> = Vec::new();
+    let mut from = 0;
+    for (at, c) in command.char_indices() {
+        let space = c.is_whitespace();
+        if at > from && space != command[from..].chars().next().is_some_and(char::is_whitespace) {
+            parts.push((&command[from..at], !space));
+            from = at;
+        }
+    }
+    if from < command.len() {
+        parts.push((
+            &command[from..],
+            command[from..].chars().next().is_some_and(char::is_whitespace),
+        ));
+    }
+    let mut out = String::new();
+    let mut hide_next = false;
+    let mut i = 0;
+    while i < parts.len() {
+        let (text, space) = parts[i];
+        i += 1;
+        if space {
+            out.push_str(text);
+            continue;
+        }
+        let bare = text.trim_matches(QUOTES);
+        if std::mem::take(&mut hide_next) && !bare.starts_with('$') {
+            out.push_str("***");
+            continue;
+        }
+        if bare.eq_ignore_ascii_case("bearer") {
+            hide_next = true;
+        } else if let Some((name, value)) = text.split_once('=') {
+            if secret_name(name.trim_start_matches(QUOTES)) || secret_value(value.trim_start_matches(QUOTES)) {
+                out.push_str(name);
+                out.push_str("=***");
+                if let Some(quote) = value.chars().next().filter(|c| QUOTES.contains(c)) {
+                    if !value[1..].contains(quote) {
+                        while i < parts.len() {
+                            let closes = parts[i].0.contains(quote);
+                            i += 1;
+                            if closes {
+                                break;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+        } else if secret_value(bare) {
+            out.push_str("***");
+            continue;
+        } else if text.starts_with('-') && secret_name(text.trim_start_matches('-')) {
+            hide_next = true;
+        }
+        out.push_str(text);
+    }
+    out
 }
 
 pub fn format_secs(secs: f64) -> String {
@@ -280,6 +359,37 @@ mod tests {
         assert_eq!(value["tasks"][0]["run"]["tool_calls"], 9);
         assert_eq!(value["tasks"][1]["run"]["tool_calls"], Value::Null);
         assert!(value["kerf_version"].as_str().is_some_and(|v| !v.is_empty()));
+    }
+
+    #[test]
+    fn the_agent_command_is_written_to_the_report_without_its_secrets() {
+        let cases = [
+            ("ANTHROPIC_API_KEY=sk-ant-123 claude -p", "ANTHROPIC_API_KEY=*** claude -p"),
+            ("MY_TOKEN=\"two words\" run --fast", "MY_TOKEN=*** run --fast"),
+            ("run --api-key abc123 --fast", "run --api-key *** --fast"),
+            ("run --password=hunter2", "run --password=***"),
+            (
+                "curl -H 'Authorization: Bearer abc.def' x",
+                "curl -H 'Authorization: Bearer *** x",
+            ),
+            ("call sk-live-999 now", "call *** now"),
+            ("sh -c 'SECRET=abc curl x'", "sh -c 'SECRET=*** curl x'"),
+            ("a  b\tc", "a  b\tc"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(redact(input), want, "{input}");
+        }
+        let kept = [
+            "claude -p --mcp-config \"$KERF_EVAL_MCP_CONFIG\" --max-budget-usd 2",
+            "curl -H \"Authorization: Bearer $KERF_EVAL_TOKEN\" x",
+            "FOO=bar run",
+        ];
+        for input in kept {
+            assert_eq!(redact(input), input);
+        }
+        assert_eq!(redact(crate::run::DEFAULT_AGENT), crate::run::DEFAULT_AGENT);
+        let report = Report::new(Some("K_API_KEY=abc run".to_string()), String::new(), vec![]);
+        assert_eq!(report.agent.as_deref(), Some("K_API_KEY=*** run"));
     }
 
     #[test]

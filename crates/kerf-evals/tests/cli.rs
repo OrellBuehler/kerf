@@ -131,5 +131,31 @@ fn score_needs_a_project_and_exactly_one_task() {
     assert!(text(&out.stderr).contains("takes exactly one task"));
     let out = cli(&["score", "lower-third-title", "--project", "/nonexistent/x.kerf"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(text(&out.stderr).contains("cannot open"));
+    assert!(text(&out.stderr).contains("no project at /nonexistent/x.kerf"));
+}
+
+#[test]
+fn a_mistyped_project_is_reported_and_not_created() {
+    let scratch = Scratch::new("typo");
+    let typo = scratch.path().join("typo.kerf");
+    let out = cli(&["score", "lower-third-title", "--project", typo.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(text(&out.stderr).contains("no project at"), "{}", text(&out.stderr));
+    assert!(!typo.exists(), "scoring must not create an empty project");
+}
+
+#[test]
+fn the_table_is_printed_even_when_the_report_cannot_be_written() {
+    let (scratch, path) = project_of("lower-third-title", true);
+    let json = scratch.path().join("no-such-dir").join("report.json");
+    let out = cli(&[
+        "score",
+        "lower-third-title",
+        "--project",
+        path.to_str().unwrap(),
+        "--json",
+        json.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("cannot write the report"), "{}", text(&out.stderr));
 }

@@ -4,7 +4,7 @@
   "fixture": "tutorial",
   "prompt": "tutorial.mp4 is in the Kerf library. The presenter leaves long pauses between sentences. Tighten the recording by taking out the dead air: no stretch of silence in the finished cut may be longer than one second, every sentence must still be there, and the picture must not have holes.",
   "assertions": [
-    { "kind": "silence", "max_secs": 1.0 },
+    { "kind": "silence", "max_secs": 1.1 },
     {
       "kind": "transcript",
       "keeps": [

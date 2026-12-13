@@ -3,6 +3,7 @@
 //! project through kerf-core's own functions; no LLM is involved in judging.
 
 pub mod fixture;
+pub mod proc;
 pub mod report;
 pub mod run;
 pub mod score;

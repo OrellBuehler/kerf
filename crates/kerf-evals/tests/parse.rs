@@ -264,6 +264,31 @@ fn one_asset(asset: &str) -> String {
 }
 
 #[test]
+fn an_asset_name_is_a_file_name_that_cannot_leave_the_media_directory() {
+    let asset = |name: &str| {
+        let video = serde_json::json!({ "width": 640, "height": 360, "fps": 25 });
+        one_asset(&serde_json::json!({ "name": name, "duration": 5, "video": video }).to_string())
+    };
+    for name in [
+        "../a.mp4",
+        "/tmp/a.mp4",
+        "sub/a.mp4",
+        "..\\a.mp4",
+        "C:\\a.mp4",
+        "./a.mp4",
+        "a/../b.mp4",
+        "..",
+    ] {
+        let message = fixture_error(&asset(name));
+        assert!(message.contains("plain name, not a path"), "{name}: {message}");
+    }
+    serde_json::from_str::<Fixture>(&asset("my talk-1.mp4"))
+        .unwrap()
+        .validate()
+        .unwrap();
+}
+
+#[test]
 fn a_bad_fixture_says_what_is_wrong_with_which_asset() {
     let video = r#""video": { "width": 640, "height": 360, "fps": 25 }"#;
     let speech = r#""audio": { "kind": "speech" }, "speech": [ { "start": 1, "end": 2, "text": "hello there" } ]"#;

@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -8,16 +9,36 @@ use kerf_core::Project;
 use serde_json::Value;
 
 use crate::fixture::{self, Media};
+use crate::proc::{self, Proc};
 use crate::report::{RunStats, TaskReport};
-use crate::score;
+use crate::score::{self, Truth};
 use crate::task::{Suite, Task};
 
 pub const DEFAULT_AGENT: &str = "claude -p --output-format stream-json --verbose --no-session-persistence \
+    --setting-sources \"\" --disable-slash-commands \
     --mcp-config \"$KERF_EVAL_MCP_CONFIG\" --strict-mcp-config --tools \"\" --allowedTools mcp__kerf \
-    --permission-mode dontAsk < \"$KERF_EVAL_PROMPT_FILE\"";
+    --permission-mode dontAsk ${KERF_EVAL_MAX_BUDGET_USD:+--max-budget-usd \"$KERF_EVAL_MAX_BUDGET_USD\"} \
+    < \"$KERF_EVAL_PROMPT_FILE\"";
+
+pub const BUDGET_ENV: &str = "KERF_EVAL_MAX_BUDGET_USD";
 
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
+const WATCH: Duration = Duration::from_millis(100);
+
+const OWN_DIRS: [&str; 5] = ["media", "data", "cache", "out", "agent"];
+const OWN_FILES: [&str; 10] = [
+    "project.kerf",
+    "project.kerf-journal",
+    "project.kerf-wal",
+    "project.kerf-shm",
+    "prompt.txt",
+    "mcp.json",
+    "agent.out",
+    "agent.err",
+    "agent-stats.json",
+    "kerf-app.log",
+];
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -26,18 +47,27 @@ pub struct Options {
     pub evals: PathBuf,
     pub out: PathBuf,
     pub timeout: Option<u64>,
+    pub max_budget_usd: Option<f64>,
 }
 
 struct Server {
-    child: Child,
+    proc: Proc,
     url: String,
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+/// Remove what an earlier attempt left in a task's directory, so nothing stale can satisfy a check.
+pub fn clean(dir: &Path) -> Result<()> {
+    let gone = |result: std::io::Result<()>| match result {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    for name in OWN_DIRS {
+        gone(std::fs::remove_dir_all(dir.join(name))).with_context(|| format!("cannot clear {name}/ in {}", dir.display()))?;
     }
+    for name in OWN_FILES {
+        gone(std::fs::remove_file(dir.join(name))).with_context(|| format!("cannot clear {name} in {}", dir.display()))?;
+    }
+    Ok(())
 }
 
 pub fn default_kerf_app() -> Result<PathBuf> {
@@ -62,7 +92,7 @@ fn token() -> String {
 }
 
 fn start_server(opts: &Options, dir: &Path, token: &str, review: bool) -> Result<Server> {
-    let log = std::fs::File::create(dir.join("kerf-app.log"))?;
+    let log_path = dir.join("kerf-app.log");
     let mut command = Command::new(&opts.kerf_app);
     command
         .args(["--headless", "--mcp-addr", "127.0.0.1:0", "--data-dir"])
@@ -74,7 +104,7 @@ fn start_server(opts: &Options, dir: &Path, token: &str, review: bool) -> Result
     if review {
         command.arg("--review");
     }
-    let mut child = command
+    command
         .env("KERF_MCP_TOKEN", token)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
@@ -82,10 +112,9 @@ fn start_server(opts: &Options, dir: &Path, token: &str, review: bool) -> Result
         .env_remove("KERF_WORKSPACE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(log)
-        .spawn()
-        .with_context(|| format!("cannot start {}", opts.kerf_app.display()))?;
-    let stdout = child.stdout.take().context("no stdout")?;
+        .stderr(std::fs::File::create(&log_path)?);
+    let mut proc = Proc::spawn(&mut command).with_context(|| format!("cannot start {}", opts.kerf_app.display()))?;
+    let stdout = proc.stdout().context("no stdout")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -93,19 +122,31 @@ fn start_server(opts: &Options, dir: &Path, token: &str, review: bool) -> Result
         let _ = tx.send(line);
     });
     let mut server = Server {
-        child,
+        proc,
         url: String::new(),
     };
-    let line = rx.recv_timeout(READY_TIMEOUT).map_err(|_| {
-        anyhow::anyhow!(
-            "kerf-app printed no ready line in {READY_TIMEOUT:?}; see {}",
-            dir.join("kerf-app.log").display()
-        )
-    })?;
+    let deadline = Instant::now() + READY_TIMEOUT;
+    let line = loop {
+        match rx.recv_timeout(WATCH) {
+            Ok(line) => break line,
+            Err(RecvTimeoutError::Timeout) => {
+                if proc::interrupted() {
+                    bail!("interrupted");
+                }
+                if Instant::now() >= deadline {
+                    bail!(
+                        "kerf-app printed no ready line in {READY_TIMEOUT:?}; see {}",
+                        log_path.display()
+                    );
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => bail!("kerf-app closed its output; see {}", log_path.display()),
+        }
+    };
     let ready: Value = serde_json::from_str(line.trim()).with_context(|| {
         format!(
             "kerf-app's first line is not its ready line: {line:?}; see {}",
-            dir.join("kerf-app.log").display()
+            log_path.display()
         )
     })?;
     server.url = ready["url"].as_str().context("the ready line has no url")?.to_string();
@@ -115,46 +156,30 @@ fn start_server(opts: &Options, dir: &Path, token: &str, review: bool) -> Result
     Ok(server)
 }
 
-#[cfg(unix)]
-fn signal(pid: u32, name: &str, group: bool) {
-    let target = if group { format!("-{pid}") } else { pid.to_string() };
-    let _ = Command::new("kill")
-        .args([name, "--", &target])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-fn kill_agent(child: &mut Child) {
-    #[cfg(unix)]
-    signal(child.id(), "-KILL", true);
-    #[cfg(not(unix))]
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 fn stop_server(server: &mut Server) -> Option<String> {
-    #[cfg(unix)]
-    signal(server.child.id(), "-TERM", false);
-    #[cfg(not(unix))]
-    let _ = server.child.kill();
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    while Instant::now() < deadline {
-        match server.child.try_wait() {
-            Ok(Some(_)) => return None,
-            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-            Err(e) => return Some(format!("cannot wait for kerf-app: {e}")),
-        }
+    if server.proc.stop(STOP_TIMEOUT) {
+        None
+    } else {
+        Some(format!("kerf-app did not stop in {STOP_TIMEOUT:?} and was killed"))
     }
-    let _ = server.child.kill();
-    let _ = server.child.wait();
-    Some(format!("kerf-app did not stop in {STOP_TIMEOUT:?} and was killed"))
 }
 
 struct Agent {
     exit: Option<i32>,
     timed_out: bool,
     server_died: Option<String>,
+    interrupted: bool,
+}
+
+impl Agent {
+    fn ended(exit: Option<i32>) -> Self {
+        Self {
+            exit,
+            timed_out: false,
+            server_died: None,
+            interrupted: false,
+        }
+    }
 }
 
 fn run_agent(opts: &Options, task: &Task, dir: &Path, server: &mut Server, token: &str) -> Result<Agent> {
@@ -191,44 +216,41 @@ fn run_agent(opts: &Options, task: &Task, dir: &Path, server: &mut Server, token
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(dir.join("agent.out"))?)
         .stderr(std::fs::File::create(dir.join("agent.err"))?);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
+    if let Some(budget) = opts.max_budget_usd {
+        command.env(BUDGET_ENV, budget.to_string());
     }
-    let mut child = command
-        .spawn()
-        .context("cannot start the agent command (it runs with `sh -c`)")?;
+    let mut agent = Proc::spawn(&mut command).context("cannot start the agent command (it runs with `sh -c`)")?;
     let timeout = Duration::from_secs(opts.timeout.unwrap_or(task.timeout_secs));
     let started = Instant::now();
     loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = agent.poll()? {
+            return Ok(Agent::ended(status.code()));
+        }
+        if proc::interrupted() {
+            agent.kill();
             return Ok(Agent {
-                exit: status.code(),
-                timed_out: false,
-                server_died: None,
+                interrupted: true,
+                ..Agent::ended(None)
             });
         }
-        if let Ok(Some(status)) = server.child.try_wait() {
-            kill_agent(&mut child);
+        if let Ok(Some(status)) = server.proc.poll() {
+            agent.kill();
             return Ok(Agent {
-                exit: None,
-                timed_out: false,
                 server_died: Some(format!(
                     "kerf-app exited early ({status}); see {}",
                     dir.join("kerf-app.log").display()
                 )),
+                ..Agent::ended(None)
             });
         }
         if started.elapsed() > timeout {
-            kill_agent(&mut child);
+            agent.kill();
             return Ok(Agent {
-                exit: None,
                 timed_out: true,
-                server_died: None,
+                ..Agent::ended(None)
             });
         }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(WATCH);
     }
 }
 
@@ -273,6 +295,7 @@ pub fn run_task(suite: &Suite, task: &Task, opts: &Options) -> TaskReport {
 }
 
 fn attempt(suite: &Suite, task: &Task, opts: &Options, dir: &Path, stats: &mut RunStats) -> Result<TaskReport> {
+    clean(dir)?;
     std::fs::create_dir_all(dir.join("data"))?;
     let fixtures = suite.fixtures_of(task);
     let (project, project_path) =
@@ -291,6 +314,9 @@ fn attempt(suite: &Suite, task: &Task, opts: &Options, dir: &Path, stats: &mut R
     let stopped = stop_server(&mut server);
     drop(server);
     let agent = agent?;
+    if agent.interrupted {
+        bail!("interrupted");
+    }
     stats.agent_exit = agent.exit;
     stats.timed_out = agent.timed_out;
     let stdout = std::fs::read_to_string(dir.join("agent.out")).unwrap_or_default();
@@ -306,7 +332,7 @@ fn attempt(suite: &Suite, task: &Task, opts: &Options, dir: &Path, stats: &mut R
     }
 
     let mut project = Project::open(&project_path).context("opening the resulting project")?;
-    let scored = score::score_task(&mut project, task, &dir.join("out"))?;
+    let scored = score::score_task(&mut project, task, &Truth::of(&fixtures), &dir.join("out"))?;
     project.close();
     Ok(TaskReport::new(
         &task.id,
@@ -357,6 +383,72 @@ not json at all
     fn a_stats_file_that_says_nothing_usable_falls_back_to_the_transcript() {
         assert_eq!(agent_stats(STREAM, Some("{}")), (Some(3), Some(4), Some(0.5)));
         assert_eq!(agent_stats(STREAM, Some("garbage")), (Some(3), Some(4), Some(0.5)));
+    }
+
+    fn scratch() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kerf-evals-run-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn clearing_a_task_directory_removes_what_an_attempt_makes_and_nothing_else() {
+        let dir = scratch();
+        for dir_name in ["media", "data", "cache", "out", "agent", "notes"] {
+            std::fs::create_dir_all(dir.join(dir_name)).unwrap();
+            std::fs::write(dir.join(dir_name).join("file"), "x").unwrap();
+        }
+        for file in OWN_FILES.iter().chain(&["keep.txt"]) {
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        clean(&dir).unwrap();
+        for name in OWN_DIRS.iter().chain(&OWN_FILES) {
+            assert!(!dir.join(name).exists(), "{name} is left");
+        }
+        assert!(dir.join("keep.txt").is_file() && dir.join("notes/file").is_file());
+        clean(&dir).unwrap();
+        clean(&dir.join("never-made")).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    fn default_agent_arguments(budget: Option<&str>) -> Vec<String> {
+        let echo = DEFAULT_AGENT.replacen("claude", "printf '%s\\n'", 1);
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", &echo])
+            .env("KERF_EVAL_MCP_CONFIG", "/x/mcp.json")
+            .env("KERF_EVAL_PROMPT_FILE", "/dev/null")
+            .env_remove(BUDGET_ENV);
+        if let Some(budget) = budget {
+            command.env(BUDGET_ENV, budget);
+        }
+        let out = command.output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_default_agent_ignores_the_operators_settings_and_takes_a_budget_when_given_one() {
+        let plain = default_agent_arguments(None);
+        let at = plain
+            .iter()
+            .position(|a| a == "--setting-sources")
+            .expect("settings are not inherited");
+        assert_eq!(plain[at + 1], "", "no settings source at all");
+        assert!(plain.iter().any(|a| a == "--disable-slash-commands"));
+        assert!(plain.iter().any(|a| a == "--strict-mcp-config"));
+        let at = plain.iter().position(|a| a == "--mcp-config").unwrap();
+        assert_eq!(plain[at + 1], "/x/mcp.json");
+        assert!(!plain.iter().any(|a| a.contains("budget")), "{plain:?}");
+
+        let capped = default_agent_arguments(Some("2.5"));
+        let at = capped
+            .iter()
+            .position(|a| a == "--max-budget-usd")
+            .expect("the budget is passed on");
+        assert_eq!(capped[at + 1], "2.5");
+        assert_eq!(capped.len(), plain.len() + 2);
     }
 
     #[test]

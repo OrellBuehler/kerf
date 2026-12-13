@@ -5,8 +5,10 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use common::Scratch;
 use serde_json::Value;
@@ -22,6 +24,54 @@ fn kerf_app() -> PathBuf {
         beside.display()
     );
     beside
+}
+
+fn on_path(name: &str) -> PathBuf {
+    std::env::var_os("PATH")
+        .and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|p| p.is_file()))
+        .unwrap_or_else(|| panic!("no {name} on PATH"))
+}
+
+fn processes_mentioning(needle: &str) -> Vec<String> {
+    let listing = Command::new("ps").args(["-eo", "pid=,args="]).output().unwrap();
+    String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter(|line| line.contains(needle))
+        .map(String::from)
+        .collect()
+}
+
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists.
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    let state = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&state.stdout);
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
+}
+
+fn wait_until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn terminate(child: &std::process::Child) {
+    // SAFETY: `kill` takes plain integers; the child is still ours, so its pid is not reused.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+}
+
+fn pid_file(path: &Path) -> Option<i32> {
+    std::fs::read_to_string(path).ok().and_then(|t| t.trim().parse().ok())
 }
 
 struct Ran {
@@ -122,6 +172,169 @@ fn an_agent_that_runs_too_long_is_stopped_and_the_project_is_still_scored() {
 
 #[test]
 #[ignore = "needs ffmpeg and a built kerf-app"]
+fn the_timeout_is_enforced_on_a_machine_with_no_kill_command() {
+    let scratch = Scratch::new("runner-nokill");
+    let bin = scratch.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for tool in ["sh", "sleep"] {
+        std::os::unix::fs::symlink(on_path(tool), bin.join(tool)).unwrap();
+    }
+    assert!(!bin.join("kill").exists());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kerf-evals"));
+    command
+        .args([
+            "run",
+            "lower-third-title",
+            "--agent",
+            "sleep 300 & echo $! > \"$KERF_EVAL_DIR/bg.pid\"; wait",
+        ])
+        .env("PATH", &bin)
+        .env("KERF_FFMPEG", on_path("ffmpeg"))
+        .env("KERF_FFPROBE", on_path("ffprobe"));
+    let started = Instant::now();
+    let ran = finish(&scratch, "lower-third-title", command, &["--timeout", "3"]);
+    assert!(started.elapsed().as_secs() < 120, "the agent was not stopped");
+    assert_eq!(ran.code, Some(1), "{}", ran.table);
+    let task = &ran.report["tasks"][0];
+    assert_eq!(task["run"]["timed_out"], true, "{}", ran.table);
+    let background = pid_file(&ran.dir.join("bg.pid")).expect("the agent started its background job");
+    wait_until("the agent's background job to die with its group", 10, || !alive(background));
+}
+
+#[test]
+#[ignore = "needs ffmpeg and a built kerf-app"]
+fn interrupting_kerf_evals_stops_the_agent_its_children_and_kerf_app() {
+    let scratch = Scratch::new("runner-sigterm");
+    let out = scratch.path().join("run");
+    let dir = out.join("lower-third-title");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kerf-evals"))
+        .args([
+            "run",
+            "lower-third-title",
+            "--agent",
+            "echo $$ > \"$KERF_EVAL_DIR/agent.pid\"; sleep 300 & echo $! > \"$KERF_EVAL_DIR/bg.pid\"; wait",
+            "--kerf-app",
+        ])
+        .arg(kerf_app())
+        .arg("--out")
+        .arg(&out)
+        .env_remove("KERF_EVAL_AGENT")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_until("the agent to start", 120, || {
+        pid_file(&dir.join("agent.pid")).is_some() && pid_file(&dir.join("bg.pid")).is_some()
+    });
+    let (agent, background) = (
+        pid_file(&dir.join("agent.pid")).unwrap(),
+        pid_file(&dir.join("bg.pid")).unwrap(),
+    );
+    let dir_text = dir.display().to_string();
+    assert!(!processes_mentioning(&dir_text).is_empty(), "kerf-app is up");
+    assert!(alive(agent) && alive(background));
+
+    terminate(&child);
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(started.elapsed().as_secs() < 60, "kerf-evals did not stop");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(130));
+    wait_until("the agent and its background job to be gone", 10, || {
+        !alive(agent) && !alive(background)
+    });
+    wait_until("kerf-app to be gone", 10, || processes_mentioning(&dir_text).is_empty());
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap()).unwrap();
+    let task = &report["tasks"][0];
+    assert_eq!(task["passed"], false);
+    assert_eq!(task["run"]["error"], "interrupted");
+}
+
+#[test]
+#[ignore = "needs ffmpeg and a built kerf-app"]
+fn interrupting_kerf_evals_while_it_builds_the_media_leaves_no_ffmpeg_behind() {
+    let scratch = Scratch::new("runner-sigterm-build");
+    let out = scratch.path().join("run");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kerf-evals"))
+        .args(["run", "music-bed", "--agent", "true", "--kerf-app"])
+        .arg(kerf_app())
+        .arg("--out")
+        .arg(&out)
+        .env_remove("KERF_EVAL_AGENT")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    for line in lines.by_ref() {
+        if line.unwrap().ends_with(": music-bed") {
+            break;
+        }
+    }
+    terminate(&child);
+    wait_until("kerf-evals to stop", 60, || child.try_wait().unwrap().is_some());
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    let dir_text = out.display().to_string();
+    wait_until("no process to be left", 10, || processes_mentioning(&dir_text).is_empty());
+}
+
+#[test]
+#[ignore = "needs ffmpeg and a built kerf-app"]
+fn files_left_in_a_reused_output_directory_cannot_satisfy_a_check() {
+    let scratch = Scratch::new("runner-stale");
+    let task_dir = scratch.path().join("run").join("deliver-youtube");
+    std::fs::create_dir_all(task_dir.join("out")).unwrap();
+    let stale = task_dir.join("out").join("final.mp4");
+    let made = Command::new(on_path("ffmpeg"))
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1920x1080:rate=10:duration=30",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=30",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&stale)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::fs::write(task_dir.join("agent-stats.json"), r#"{"tool_calls": 99}"#).unwrap();
+    let ran = run(&scratch, "deliver-youtube", "true", &[]);
+    assert_eq!(ran.code, Some(1), "{}", ran.table);
+    let task = &ran.report["tasks"][0];
+    assert_eq!(task["run"]["tool_calls"], Value::Null, "the old stats file is not read");
+    assert!(!stale.exists(), "the old export is gone");
+    let export = task["assertions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "export")
+        .unwrap();
+    assert_eq!(export["ok"], false);
+    assert!(export["detail"].as_str().unwrap().contains("was not written"), "{export}");
+}
+
+#[test]
+#[ignore = "needs ffmpeg and a built kerf-app"]
 fn the_agent_gets_the_server_and_the_task_in_its_environment() {
     let scratch = Scratch::new("runner-env");
     let probe = scratch.path().join("env.txt");
@@ -198,6 +411,27 @@ fn setup_builds_a_tasks_starting_project_for_trying_by_hand() {
 }
 
 #[test]
+#[ignore = "needs ffmpeg"]
+fn setup_takes_a_relative_output_directory() {
+    let scratch = Scratch::new("runner-setup-relative");
+    let out = Command::new(env!("CARGO_BIN_EXE_kerf-evals"))
+        .args(["setup", "lower-third-title", "--out", "nested/start"])
+        .current_dir(scratch.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+    let project = printed.lines().next().unwrap();
+    assert!(
+        Path::new(project).is_absolute() && project.ends_with("nested/start/project.kerf"),
+        "{printed}"
+    );
+    assert!(scratch.path().join("nested/start/project.kerf").is_file());
+    let notice = String::from_utf8_lossy(&out.stderr);
+    assert!(notice.contains("delete it"), "{notice}");
+}
+
+#[test]
 #[ignore = "needs ffmpeg and a built kerf-app"]
 fn without_an_agent_it_runs_the_claude_cli_in_print_mode_against_the_server() {
     let scratch = Scratch::new("runner-default");
@@ -225,7 +459,7 @@ fn without_an_agent_it_runs_the_claude_cli_in_print_mode_against_the_server() {
         "PATH",
         format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()),
     );
-    let ran = finish(&scratch, "lower-third-title", command, &[]);
+    let ran = finish(&scratch, "lower-third-title", command, &["--max-budget-usd", "1.5"]);
     assert_eq!(ran.code, Some(1), "{}", ran.table);
     let task = &ran.report["tasks"][0];
     assert_eq!(task["run"]["tool_calls"], 3);
@@ -242,9 +476,16 @@ fn without_an_agent_it_runs_the_claude_cli_in_print_mode_against_the_server() {
         "--mcp-config",
         "--strict-mcp-config",
         "--permission-mode",
+        "--setting-sources",
+        "--disable-slash-commands",
+        "--max-budget-usd",
     ] {
         assert!(lines.contains(&flag), "no {flag} in {lines:?}");
     }
+    let at = lines.iter().position(|l| *l == "--setting-sources").unwrap();
+    assert_eq!(lines[at + 1], "", "no settings source is loaded");
+    let at = lines.iter().position(|l| *l == "--max-budget-usd").unwrap();
+    assert_eq!(lines[at + 1], "1.5");
     assert!(
         !lines.iter().any(|l| l.contains("model")),
         "no model is chosen for the user: {lines:?}"
