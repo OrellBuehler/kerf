@@ -2,8 +2,8 @@
 	// The Inspector's view of a library asset when one is selected and no clip is: its name and kind, the two
 	// ways onto the timeline, a status strip while the file's proxy or analysis is going, waiting or has failed (the
 	// wait is felt here, above the fold: what is happening, that editing does not wait, what to do), then one section
-	// per subject — the file, its analysis (one row per step: what it found, or what it will give, and Analyze), its
-	// proxy — each with its own actions, and the file's Relink / Remove at the end, where a clip keeps its Remove.
+	// per subject — the file, its analysis (one row per step: what it found, or what it will give, and Analyze), the shots
+	// an agent described, its proxy — each with its own actions, and the file's Relink / Remove at the end, where a clip keeps its Remove.
 	// The facts are the ones the bin's right-click menu used to list as twenty rows.
 	import Icon from './Icon.svelte';
 	import Badge from './Badge.svelte';
@@ -16,6 +16,7 @@
 	import AssetPreview from './AssetPreview.svelte';
 	import { scoreTitle } from '#lib/music-score';
 	import MusicStructure from './MusicStructure.svelte';
+	import ShotNotes from './ShotNotes.svelte';
 	import { musicSummary } from '#lib/music-ui';
 	import { VIDEO_THUMB_BG } from './data';
 	import { editor } from '#lib/state.svelte';
@@ -456,6 +457,10 @@
 		<InspectorSection title="Music structure" id="asset-music-structure" summary={musicSummary(music)} open>
 			<MusicStructure assetId={asset.id} {music} />
 		</InspectorSection>
+	{/if}
+
+	{#if info.kind !== 'audio'}
+		<ShotNotes {asset} />
 	{/if}
 
 	{#if facts.proxy.length > 0}

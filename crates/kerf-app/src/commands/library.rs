@@ -1,4 +1,4 @@
-//! Reading the library and repairing it: assets, fonts, the timeline, remove / relink / missing media, transcript search.
+//! Reading the library and repairing it: assets, fonts, the timeline, remove / relink / missing media, transcript and footage search.
 
 use crate::*;
 
@@ -117,7 +117,7 @@ pub(crate) async fn relink_asset(
 /// What a relink to `new_path` would cost, asked before it is made: the same probe and the same
 /// refusals as `relink_asset` (the lock released while both files are read), and nothing is
 /// changed. `analysis_kept` says whether the file is the old media moved; `has_analysis` whether
-/// the asset has any analysis to lose, so the prompt stays quiet when a different file costs nothing.
+/// the asset has any analysis or shot notes to lose, so the prompt stays quiet when a different file costs nothing.
 #[tauri::command]
 pub(crate) async fn check_relink(state: State<'_, AppState>, asset_id: String, new_path: String) -> CmdResult<RelinkCheck> {
     let asset_id = id(&asset_id, "asset_id")?;
@@ -128,7 +128,8 @@ pub(crate) async fn check_relink(state: State<'_, AppState>, asset_id: String, n
             let project = lock_user(&shared);
             (
                 project.relink_inputs(asset_id).map_err(|e| e.to_string())?,
-                project.has_analysis(asset_id).map_err(|e| e.to_string())?,
+                project.has_analysis(asset_id).map_err(|e| e.to_string())?
+                    || !project.shot_notes(asset_id).map_err(|e| e.to_string())?.is_empty(),
             )
         };
         Project::check_relink(&old, has_analysis, std::path::Path::new(&new_path), &cancelled).map_err(|e| match e {
@@ -180,6 +181,37 @@ pub(crate) async fn search_transcripts(
         kerf_core::transcript::search_transcripts(inputs, &query).map_err(|e| e.to_string())
     })
     .await
+}
+
+/// An asset's shots: the notes written about it and the stretches of its detected scenes nobody has described.
+#[tauri::command(async)]
+pub(crate) fn list_shots(state: State<'_, AppState>, asset_id: String) -> CmdResult<kerf_core::footage::ShotList> {
+    let id = id(&asset_id, "asset_id")?;
+    state.project().shot_list(id).map_err(|e| e.to_string())
+}
+
+/// Where `query` is shown across the library's shot notes, ranked and paged, each hit with the clips of the cut
+/// that use it. The notes are read under the lock and searched with it released.
+#[tauri::command]
+pub(crate) async fn search_footage(
+    state: State<'_, AppState>,
+    query: kerf_core::footage::FootageQuery,
+) -> CmdResult<kerf_core::footage::FootageSearch> {
+    let shared = state.project.clone();
+    blocking(move || {
+        let inputs = lock_user(&shared)
+            .footage_search_inputs(query.asset_ids.as_deref())
+            .map_err(|e| e.to_string())?;
+        kerf_core::footage::search_footage(inputs, &query).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Take every note off an asset. How many there were.
+#[tauri::command(async)]
+pub(crate) fn clear_shot_notes(state: State<'_, AppState>, asset_id: String) -> CmdResult<usize> {
+    let id = id(&asset_id, "asset_id")?;
+    state.project().clear_shot_notes(id, None).map_err(|e| e.to_string())
 }
 
 /// Which of `paths` exist, in order: the export dialog asks before it overwrites a file.

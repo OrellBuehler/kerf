@@ -15,6 +15,10 @@ import type {
 	TagSummary,
 	TranscriptQuery,
 	TranscriptSearch,
+	FootageQuery,
+	FootageSearch,
+	ShotList,
+	ShotNote,
 	SuggestedFrame,
 	ThumbnailEdit,
 	ThumbnailSpec,
@@ -281,6 +285,7 @@ import { synthWaveformRange } from './sample-waveform';
 import { analysisKindDone, ALL_KINDS } from './analysis-steps';
 import { sampleFilmstrip } from './sample-filmstrip';
 import { searchTranscripts as harnessSearchTranscripts } from './transcript-search';
+import { searchFootage as harnessSearchFootage, shotList as harnessShotList } from './footage-index';
 import { synthPcm } from './sample-audio';
 import { sampleFrameJpeg } from './sample-frame';
 import { harnessScopes } from './scopes-view';
@@ -459,6 +464,29 @@ const sampleAnalysis: Record<string, AssetAnalysis> = {
 		music: null
 	},
 	[sampleAssets[2].id]: sampleMusicAnalysis(sampleAssets[2].id)
+};
+
+/** The shot notes the harness's footage index holds (what an agent wrote with `set_shot_notes`), by asset: two for the
+ *  interview, none for the b-roll, so the Inspector shows both a described asset and one still to be done. */
+const devShotNotes: Record<string, ShotNote[]> = {
+	[sampleAssets[0].id]: [
+		{
+			asset_id: sampleAssets[0].id,
+			start: 0,
+			end: 30,
+			description: 'A host sits at a desk in a bright studio and greets the camera.',
+			tags: ['interview', 'talking-head', 'studio'],
+			written_at: new Date().toISOString()
+		},
+		{
+			asset_id: sampleAssets[0].id,
+			start: 30,
+			end: 75,
+			description: 'Close-up of hands typing on a laptop, a coffee cup at the edge of the frame.',
+			tags: ['close-up', 'laptop'],
+			written_at: new Date().toISOString()
+		}
+	]
 };
 
 /** `?missing=1` in the browser harness: the b-roll and the song have no file behind them, as after a
@@ -918,6 +946,7 @@ export async function removeAsset(assetId: string, force = false): Promise<Asset
 		sampleAssets.splice(sampleAssets.indexOf(asset), 1);
 		devRemovedNames.set(assetId, asset.name);
 		delete sampleAnalysis[assetId];
+		delete devShotNotes[assetId];
 		delete devProxy[assetId];
 		devForgetProxy(assetId);
 		devMissing.delete(assetId);
@@ -966,7 +995,10 @@ export async function relinkAsset(assetId: string, newPath: string): Promise<Rel
 		const previous = asset.path;
 		asset.path = newPath;
 		devMissing.delete(assetId);
-		if (!sameMedia) delete sampleAnalysis[assetId];
+		if (!sameMedia) {
+			delete sampleAnalysis[assetId];
+			delete devShotNotes[assetId];
+		}
 		return { asset: structuredClone(asset), analysis_kept: sameMedia, previous_path: previous };
 	}
 	return invoke<Relinked>('relink_asset', { assetId, newPath });
@@ -980,7 +1012,7 @@ export async function relinkAsset(assetId: string, newPath: string): Promise<Rel
 export async function checkRelink(assetId: string, newPath: string): Promise<RelinkCheck> {
 	if (!inTauri()) {
 		const { sameMedia } = harnessRelinkPlan(assetId, newPath);
-		return { analysis_kept: sameMedia, has_analysis: !!sampleAnalysis[assetId] };
+		return { analysis_kept: sameMedia, has_analysis: !!sampleAnalysis[assetId] || !!devShotNotes[assetId]?.length };
 	}
 	return invoke<RelinkCheck>('check_relink', { assetId, newPath });
 }
@@ -1031,6 +1063,56 @@ function sampleAssetFile(asset: Asset): AssetFile {
 export async function searchTranscripts(query: TranscriptQuery): Promise<TranscriptSearch> {
 	if (!inTauri()) return harnessSearchTranscripts(sampleAssets, sampleAnalysis, devTimeline, query);
 	return invoke<TranscriptSearch>('search_transcripts', { query });
+}
+
+/** An asset's shots: the notes written about it and the stretches of its detected scenes nobody has described. The
+ *  browser harness has two seeded notes on the interview. */
+export async function listShots(assetId: string): Promise<ShotList> {
+	if (!inTauri()) {
+		const asset = assetById(assetId);
+		if (!asset) throw new Error(`asset not found: ${assetId}`);
+		const analysis = sampleAnalysis[assetId];
+		return harnessShotList(asset, analysisKindDone(analysis, 'scenes') ? analysis.scene_changes : null, devShotNotes[assetId] ?? []);
+	}
+	return invoke<ShotList>('list_shots', { assetId });
+}
+
+/** Where `query.query` is shown across the library's shot notes: notes with every word first, a word in a tag counting
+ *  double, paged, each hit with the clips of the cut that use it (`in_cut`, empty when unused). */
+export async function searchFootage(query: FootageQuery): Promise<FootageSearch> {
+	if (!inTauri()) return harnessSearchFootage(sampleAssets, devShotNotes, devTimeline, query);
+	return invoke<FootageSearch>('search_footage', { query });
+}
+
+/** Take every note off an asset; how many there were. The page's own call: it announces the change itself
+ *  (`onShotNotesChanged`), as the backend only does for an agent's. */
+export async function clearShotNotes(assetId: string): Promise<number> {
+	const removed = inTauri()
+		? await invoke<number>('clear_shot_notes', { assetId })
+		: (devShotNotes[assetId]?.splice(0).length ?? 0);
+	if (removed > 0) noteShotNotesChanged();
+	return removed;
+}
+
+const shotNoteListeners = new Set<() => void>();
+const noteShotNotesChanged = () => [...shotNoteListeners].forEach((cb) => cb());
+
+/** Subscribe to `shot-notes-changed`: an asset gained, lost or replaced notes. Fires for an agent's change (the
+ *  backend's event) and for this page's own `clearShotNotes`, so every mounted listener hears both. Returns an unlisten fn. */
+export async function onShotNotesChanged(cb: () => void): Promise<() => void> {
+	shotNoteListeners.add(cb);
+	if (!inTauri()) return () => void shotNoteListeners.delete(cb);
+	try {
+		const { listen } = await import('@tauri-apps/api/event');
+		const off = await listen('shot-notes-changed', () => cb());
+		return () => {
+			shotNoteListeners.delete(cb);
+			off();
+		};
+	} catch (e) {
+		shotNoteListeners.delete(cb);
+		throw e;
+	}
 }
 
 /** Open a native file picker for the file to relink `name` to (media files only); `null` if cancelled. The

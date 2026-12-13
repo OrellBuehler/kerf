@@ -1824,7 +1824,7 @@ export interface StagedUndone {
 /** What `relinkAsset` did (`kerf_core::Relinked`). */
 export interface Relinked {
 	asset: Asset;
-	/** The new file is the old media moved, so its analysis still holds; otherwise it was dropped. */
+	/** The new file is the old media moved, so its analysis and shot notes still hold; otherwise they were dropped. */
 	analysis_kept: boolean;
 	previous_path: string;
 }
@@ -1833,7 +1833,7 @@ export interface Relinked {
 export interface RelinkCheck {
 	/** The file is the old media moved, so the analysis would be kept. */
 	analysis_kept: boolean;
-	/** The asset has analysis to lose: for one without, a different recording costs nothing. */
+	/** The asset has analysis or shot notes to lose: for one with neither, a different recording costs nothing. */
 	has_analysis: boolean;
 }
 
@@ -1959,6 +1959,88 @@ export interface TranscriptSearch {
 	/** Assets with sound (or named) not transcribed yet: how many, and the first ids. */
 	assets_without_transcript: { count: number; asset_ids: string[] };
 	hits: TranscriptHit[];
+}
+
+/** A description of one stretch of an asset, in source seconds: what the footage shows, written by whoever looked. */
+export interface ShotNote {
+	asset_id: string;
+	start: number;
+	end: number;
+	description: string;
+	/** Lower case. */
+	tags: string[];
+	/** ISO 8601. */
+	written_at: string;
+}
+
+/** One entry of an asset's shot list, in source seconds: a stretch somebody described, or a stretch of a detected
+ *  scene nobody has (`described: false`). */
+export interface Shot {
+	start: number;
+	end: number;
+	/** A time in the stretch worth looking at (its middle). */
+	frame_time: number;
+	described: boolean;
+	description?: string;
+	tags?: string[];
+	/** When the description was written (ISO 8601). */
+	written_at?: string;
+}
+
+export interface ShotList {
+	asset_id: string;
+	asset_name: string;
+	duration: number;
+	/** Scene detection has run, so the undescribed stretches are the detected shots; otherwise the whole asset is one. */
+	scenes_analyzed: boolean;
+	described: number;
+	undescribed: number;
+	shots: Shot[];
+}
+
+export interface FootageQuery {
+	query?: string;
+	/** Only these assets; absent searches the whole library. */
+	asset_ids?: string[] | null;
+	/** Only notes carrying every one of these tags. */
+	tags?: string[];
+	/** Only notes that hold every word of the query. */
+	all_words?: boolean;
+	offset?: number | null;
+	/** Default 50, at most 500. */
+	limit?: number | null;
+}
+
+export interface FootageHit {
+	asset_id: string;
+	asset_name: string;
+	/** Source seconds. */
+	start: number;
+	end: number;
+	description: string;
+	tags: string[];
+	score: number;
+	/** The note holds every word of the query. */
+	complete: boolean;
+	/** Empty when the cut does not use it. */
+	in_cut: CutUse[];
+}
+
+export interface MissingNotes {
+	count: number;
+	asset_ids: string[];
+}
+
+export interface FootageSearch {
+	total: number;
+	offset: number;
+	returned: number;
+	next_offset?: number;
+	/** Assets with notes that were searched. */
+	indexed_assets: number;
+	/** Assets with a picture that nobody has described: what the search could not see. */
+	assets_without_notes: MissingNotes;
+	hits: FootageHit[];
 }
 
 export type TaskStatus = 'queued' | 'working' | 'ready' | 'done' | 'failed';
