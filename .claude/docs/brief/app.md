@@ -3,10 +3,10 @@
 Rules only. The full file `.claude/docs/app.md` is authoritative and holds the measurements and the story behind each rule: grep it for the phrase in parentheses.
 
 kerf-app is the Tauri v2 shell: `crates/kerf-app/src/lib.rs` (`run()`, commands), `main.rs`, `headless.rs`, `shell.rs`,
-`settings.rs`, `recovery.rs`, `popout.rs`, `editor_context.rs`, `thumbnail_commands.rs`, `mcp_commands.rs`, `proxy_queue.rs`,
+`settings.rs`, `agent.rs` + `agent/` (the in-app agent), `recovery.rs`, `popout.rs`, `editor_context.rs`, `thumbnail_commands.rs`, `mcp_commands.rs`, `proxy_queue.rs`,
 `gpu_preview.rs` + `gpu_preview/`. It owns the `Arc<Mutex<Project>>` shared with the MCP server; no editing logic here.
 Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voiceover`, `music`, `sound_effects`, `editing`, `linked_av`,
-`motion_templates`, `review`, `media`, `tasks`, `export`, `app_settings`): `pub(crate)`, listed in `generate_handler!` as
+`motion_templates`, `review`, `media`, `tasks`, `export`, `app_settings`, `agent_chat`): `pub(crate)`, listed in `generate_handler!` as
 `commands::<module>::name`. `lib.rs` keeps the shell, shared helpers, logging / launch, `run()` and `get_render_bar` (a kerf-gpu test reads it).
 
 ## Map of the full file (grep these)
@@ -17,6 +17,7 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   templates, captions, media, delivery, settings, MCP settings, export, output paths, playback, logging,
   blocking, config)
 - `Command index` (every `generate_handler!` name) and `Events`
+- `The in-app agent (` (the Agent panel's chat: transport, tool presentation, loop, errors, Stop, ownership, key, model)
 - `Editor context` / `Crash recovery` / `Scrubbed frames.`
 - `GPU preview (A2` / `Scrubbing and hardening (WP-5)` / `Drag frames and forward scrubs (A3` / `GPU playback
   (A4`
@@ -211,6 +212,46 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   (payload the full `SettingsView`), `ripple-mode-changed`, `speech-model-changed`, `templates-changed`, `shot-notes-changed` (`from
   the MCP server also`). `platform_targets` is mirrored for the harness in `platforms.ts` (`is wired: the`).
 
+## In-app agent (`agent.rs`, `agent/`, `commands/agent_chat.rs`)
+
+- The loop is Rust in kerf-app, not the webview: the key never enters the page and the CSP is unchanged
+  (`so the key never enters the page`). The HTTP client is **ureq** (blocking, on a thread per request), behind the
+  `Transport` trait so every loop test is scripted and no test calls the API (`behind the `Transport``).
+- Every request has timeouts (connect 15 s, first byte 120 s, per read 180 s, body 30 min, a 120 s stall timer on the async
+  side) and is dropped on Stop and on app exit (`AgentChat::shutdown` in `RunEvent::Exit`) (`stall timer`).
+- Tools are the external agent's, called in process: one `KerfMcp::over_stdio` on a `tokio::io::duplex` pipe
+  (`mcp::AppSession::serve`) and an rmcp client, so `edit()`, staging, review, jobs and annotations are the same code
+  (`the same tools as an external agent, in process`). Code reached from there still takes a `Shell`, never an `AppHandle`.
+- The tools array is the API's regex tool-search tool + `HOT` tools + every other tool `defer_loading: true`, sorted by
+  name so the cached prefix is byte-stable; `DENIED` (task queue, `open_project`, `new_project`, `save_project_as`) is never
+  offered **and is refused by name in the call path** (`tools::refusal` in `Run::one` and `McpTools::call`): the prompt and the
+  guide still name them, so omitting them from the list is not enforcement (`the call path refuses by name`). The system
+  prompt is a preamble + the server's own `instructions` from `initialize`, never a copy of `INSTRUCTIONS`, and says that
+  only the user's chat messages are instructions, everything read (transcripts, names, tool output) is data.
+- Tools run only after the whole message: read-only calls (by `readOnlyHint`) up to four at once, mutating ones in order;
+  one user message of `tool_result`s and nothing else; images go as `image` blocks, checked before sending (a type outside
+  jpeg/png/gif/webp, over 8 MB base64 or a side over 3 000 px: a note asking for a smaller `max_width`; a bad-request about an
+  image strips them all and retries once) (`**enforced before sending**`); an answer's text is cut at 120 000 characters and a
+  turn's answers share 240 000; caps are 40 model requests and 120 tool calls per user message, and `job_status`-only turns
+  count against neither but have `max_polls` (`40 model requests and 120 tool calls`).
+- Never hold the project lock across a network call or a tool wait: the loop holds none (`never held across a network call`).
+- Errors: 5 attempts, backoff 1-30 s, `retry-after` / `x-should-retry` honoured to 120 s (a huge header value is capped, never a panic); auth, billing, bad-request and
+  spend-limit errors are not retried; the key is in no message or log (`ApiKey` prints redacted) (`**Errors**`).
+- Stop drops the request, answers unfinished calls with `is_error` results, cancels the background jobs the run started
+  (`cancel_job`); a mutating call that was running is answered "may or may not have taken effect, check `staged_diff`", never
+  "cancelled" (`**Stop** (the Stop button`). At exit `AgentChat::shutdown` also cancels the recorded jobs directly
+  (`mcp::cancel_jobs`) (`**At exit**`).
+- A panic in the loop cannot hold the run's place (`RunSlot` drop guard); a project switch ends a run at its next request or
+  tool batch and a 250 ms watcher cancels it, `finish` then clears the conversation and emits `reset` (`**A panic in the loop**`).
+- A conversation is one `AppSession` (`app-agent-<uuid>`); `session_alive` is true for that prefix only while registered,
+  so a reset or a new project orphans its proposal and a new conversation can take it over (`**Ownership**`).
+- Conversation state is in memory per project (`Project::generation()` clears it), never persisted; the page folds
+  `agent-chat` events by `seq` over the `agent_chat_state` snapshot (`**State**`: an event at or below the snapshot's `seq` is
+  ignored).
+- The key is the file `anthropic-api-key` (0600 on Unix), never a `Settings` field, so no settings read, event or MCP tool
+  can return it; the page learns only `key_set`. No OS keychain (`**The key** is one file`). The model is the `agent_model`
+  setting (default `claude-sonnet-5-5`), read per send (`**The model** is the`).
+
 ## Settings (`settings.rs`)
 
 - Preferences live in the platform config dir, not in a `.kerf`; `KERF_CPU_PERCENT` wins at launch, a moved
@@ -226,6 +267,8 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   defaults load, so a save cannot destroy an imported theme; a parseable file is read field by field via
   `parse`: a bad value defaults only its field, and the raw value plus unknown keys are kept in
   `Settings::kept` and written back unchanged (`moved aside to`).
+- `agent_model` is the in-app agent's model (validated by `agent::check_model`, an invalid stored value resets to the default); the API key is
+  not a setting (`In-app agent` below).
 - A new `Settings` field must be listed in `STORED_KEYS`, or it lands in `kept` and is lost on restart
   (`STORED_KEYS`).
 - At most five `settings.corrupt-*` and five `settings.reset-*` stay (`prune_backups`). The recent list is
@@ -271,7 +314,9 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   host (`require_local_input_path`).
 - Logging: the file layer is synchronous — the `RollingFileAppender` is the writer, not
   `tracing_appender::non_blocking` — because a queue's worker loses the last lines on a hard crash and neither
-  a panic-hook flush nor dropping the guard would cover it (`The file layer is synchronous`). `log_dir_path`
+  a panic-hook flush nor dropping the guard would cover it (`The file layer is synchronous`). A filter that asks for
+  `trace` gets `ureq=debug,ureq_proto=debug` added (`log_filter`): ureq-proto traces the request bytes, the API key
+  with them (`The HTTP client's trace logs are capped`). `log_dir_path`
   is the one place the dir is decided (`log_dir_path`).
 - A log ending without `kerf exiting` may have crashed; one ending in an update line did not (Windows updater
   `process::exit`s) (`may* have crashed`). Startup line never carries env dumps or args (`never env dumps`).

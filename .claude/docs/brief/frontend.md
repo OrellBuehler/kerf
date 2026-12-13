@@ -885,7 +885,21 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - The filter is `transcript-search.ts`'s phrase match, last word a prefix (`filterTranscript`); a line resolves to the clip
   showing most of its cut range; an empty transcript says which of five reasons applies (`a line whose words are gone reads
   as cut`).
-- The agent panel is a real MCP task queue, no in-app chat; `agent.svelte.ts` is a runes singleton over the
+- The agent panel has two halves under one status line, review card, quick edits and history: Kerf's own assistant (a chat,
+  `AgentChat.svelte` + `AgentChatComposer.svelte`) and an external agent's MCP task queue, picked by a *Work with* radio
+  group; the default half is `chat.modeFor(connected)` (the pick, else chat when a key is stored or no agent has spoken)
+  (`The assistant's half of the agent panel`).
+- The chat is drawn from backend events: `agent-chat.ts` is the pure reducer (an event at or below the state's `seq` is
+  ignored; replaced rows by `id`), `agent-chat.svelte.ts` the `chat` singleton (`sync` after a project replace only, via `agent.loadForProject()`, never
+  mid-run; `sendText` leaves the draft alone, which a Quick edit chip relies on); the page never holds the API key, only `key_set` (`The assistant's half`, `PRIVACY_NOTE`).
+- In the chat half the status line is the assistant's (`chatLine`), not the endpoint's "last call", which the assistant's own
+  tool calls stamp; the conversation sticks to the end unless scrolled up; Enter sends, Shift+Enter is a newline and is
+  the field's own key, listed in `keymap.test.ts`; `controls.css` rings a `.k-field` around a focused `textarea` too
+  (`Enter in the field is the field's own key`).
+- The empty chat with no key offers *Add an API key* and *Connect an external agent* and says frames and transcripts of the
+  footage go to Anthropic; Settings › Agent has `assistant-key` (password field, never shown again, Remove asks first) and
+  `assistant-model` rows; harness flags `?agentkey=1`, `?agentchat=error` (`gains two rows before the review switch`).
+- The queue half: `agent.svelte.ts` is a runes singleton over the
   `tasks` table; with review off a finished task is `done` straight away (`complete_task`); a `ready` task's
   card offers Apply only when no proposal of its own is in the review card (`readyCard`); `queueEmptyHint` /
   `queuedChipLegend` follow the switch (`With review off a finished task is`).
@@ -1308,7 +1322,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `data.ts` keeps only `STATUS_MAP` / `PRESETS` presentation bits and all project data comes from the real
   backend; harness flags (`?empty=1` has a working Import: the next sample file per press, all of them with `?import=all`; `?analysis=failed` fails one analysis step): `?staged=1`, `?empty=1`, `?slow=1`, `?music=1`, `?missing=1`, `?tags=1`,
   `?recent=1`, `?exists=1`, `?proxy=failed|queued|waiting`, `?update=1`, `?hw=`, `?gpusurface=1`, `&gpuplay=`,
-  `?relinkto=`, `?tokenproblem=1`, `?templateproblems=1`, `?agent=connected|quiet|down` (an agent that spoke 4 s ago / 10
+  `?relinkto=`, `?tokenproblem=1`, `?templateproblems=1`, `?agentkey=1`, `?agentchat=error`, `?agent=connected|quiet|down` (an agent that spoke 4 s ago / 10
   minutes ago / an endpoint that is not listening)
   (`seeded in-memory sample with working local timeline ops`).
 - `?proxy=queued` is a live proxy queue in the harness (one build at a time; `getProxyQueue`, `prioritizeProxy`, `cancelProxy`,

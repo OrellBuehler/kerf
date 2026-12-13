@@ -110,6 +110,25 @@ and (for the default `ffmpeg` feature) the FFmpeg development libraries + `clang
 
 ---
 
+## The built-in assistant
+
+No agent to set up? Open the **Agent** panel, add your own Anthropic API key in Settings › Agent
+(or click *Add an API key* in the panel), and describe what you want in the chat. Kerf runs the
+model and the tool loop itself, with the same tools an external agent gets, and its edits stage
+into a proposal you review exactly like any agent's. The model is a setting (Sonnet 5.5 by default).
+
+- **Your key, your bill.** Requests go from the app straight to `api.anthropic.com` on your
+  account. The key lives in a file in Kerf's settings folder that only your user can read; it never
+  reaches the webview, `get_settings` or the logs.
+- **What leaves your computer.** To look at your footage the assistant sends frames and transcripts
+  of it to Anthropic. Nothing else is uploaded, and without a key nothing is sent.
+- **Stop** ends a run at any time; closing the app does too. A run is capped in requests and tool calls.
+- The conversation is kept in memory for the open project and is not saved with it.
+
+Prefer an agent you already use? It connects as below, and the panel's *External agent* half keeps its task queue.
+
+---
+
 ## Driving Kerf from an LLM
 
 The desktop app hosts the MCP server over streamable HTTP at `127.0.0.1:7777/mcp`
@@ -411,7 +430,8 @@ kerf/
 │   ├── kerf-evals/           # agent evals: fixed tasks run against the headless MCP server, scored on the .kerf
 │   └── kerf-app/             # Tauri v2 shell
 │       ├── lib.rs            #   one Arc<Mutex<Project>> shared by both surfaces
-│       └── mcp.rs (+ mcp/)   #   embedded rmcp streamable-HTTP MCP server, auth, jobs
+│       ├── mcp.rs (+ mcp/)   #   embedded rmcp streamable-HTTP MCP server, auth, jobs
+│       └── agent/            #   the built-in assistant: Messages API loop, in-process tool calls
 ├── frontend/                 # SvelteKit 3 / Svelte 5 (runes) / Tailwind 4 / shadcn-svelte
 └── site/                     # Hugo landing site (deployed to GitHub Pages)
 ```

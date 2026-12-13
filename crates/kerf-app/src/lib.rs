@@ -13,6 +13,7 @@
 //! thread pool via [`blocking`], resolving inputs under the shared project lock
 //! and releasing it before the slow part.
 
+mod agent;
 mod commands;
 mod editor_context;
 mod gpu_preview;
@@ -1235,8 +1236,9 @@ fn init_logging(log_dir: Option<std::path::PathBuf>, to_stderr: bool) {
     use tracing_subscriber::fmt::writer::BoxMakeWriter;
     use tracing_subscriber::prelude::*;
 
-    let filter =
-        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let filter = log_filter(
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+    );
     let stdout = if to_stderr {
         tracing_subscriber::fmt::layer()
             .with_ansi(std::io::stderr().is_terminal())
@@ -1260,6 +1262,23 @@ fn init_logging(log_dir: Option<std::path::PathBuf>, to_stderr: bool) {
             tracing::warn!("file logging unavailable; logging to stdout only");
         }
     }
+}
+
+/// `filter`, with the HTTP client's logs held to `debug`. At `trace` ureq-proto logs the bytes it writes to
+/// the connection, request headers and the in-app agent's API key among them, and `RUST_LOG=trace` writes
+/// that to the logfile users are asked to attach to a bug report. At `debug` ureq logs the request with its
+/// headers redacted. Only a filter that asks for `trace` somewhere is touched: capping the others would
+/// turn the client's `debug` on where nobody asked for it.
+fn log_filter(filter: tracing_subscriber::EnvFilter) -> tracing_subscriber::EnvFilter {
+    use tracing_subscriber::filter::LevelFilter;
+    let hint = tracing_subscriber::Layer::<tracing_subscriber::Registry>::max_level_hint(&filter);
+    if hint.is_some_and(|level| level != LevelFilter::TRACE) {
+        return filter;
+    }
+    ["ureq=debug", "ureq_proto=debug"]
+        .into_iter()
+        .filter_map(|directive| directive.parse().ok())
+        .fold(filter, |filter, directive| filter.add_directive(directive))
 }
 
 /// Where a panic happened and what it said, for its log line.
@@ -1619,6 +1638,7 @@ pub fn run() {
         ))
         .manage(popout::PopoutState::default())
         .manage(editor_context::EditorContextState::default())
+        .manage(agent::AgentChat::default())
         .manage(Mutex::new(recovery::RecoveryState::default()))
         .on_window_event(popout::on_window_event)
         .setup(move |app| {
@@ -1953,6 +1973,12 @@ pub fn run() {
             commands::export::review_cut,
             commands::export::reveal_path,
             commands::app_settings::agent_status,
+            commands::agent_chat::agent_chat_state,
+            commands::agent_chat::agent_chat_send,
+            commands::agent_chat::agent_chat_stop,
+            commands::agent_chat::agent_chat_reset,
+            commands::agent_chat::set_agent_api_key,
+            commands::agent_chat::clear_agent_api_key,
             mcp_commands::mcp_connection_info,
             mcp_commands::regenerate_mcp_token,
             mcp_commands::set_mcp_settings,
@@ -1983,6 +2009,10 @@ pub fn run() {
             // The logfile's last line then says whether the end was a clean exit
             // or a crash.
             if let tauri::RunEvent::Exit = event {
+                // The in-app agent's request and its tool calls end with the app.
+                if let Some(chat) = app.try_state::<agent::AgentChat>() {
+                    chat.shutdown();
+                }
                 // A run that closes on purpose is not one that ended while the GPU preview was up.
                 if let Some(gpu) = app.try_state::<Arc<gpu_preview::GpuPreview>>() {
                     gpu.exit_clean();

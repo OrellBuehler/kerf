@@ -1,5 +1,6 @@
 //! The webview commands, grouped by domain; `lib.rs` lists them in `generate_handler!`.
 
+pub(crate) mod agent_chat;
 pub(crate) mod analysis;
 pub(crate) mod app_settings;
 pub(crate) mod editing;

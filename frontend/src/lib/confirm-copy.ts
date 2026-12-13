@@ -119,6 +119,12 @@ export const CONFIRM = {
 		ok: 'Make a new token',
 		cancel: 'Cancel'
 	},
+	removeApiKey: {
+		title: 'Remove the API key?',
+		message: 'The assistant stops working until you add a key again. Kerf keeps no other copy, so keep yours somewhere safe.',
+		ok: 'Remove key',
+		cancel: 'Cancel'
+	},
 	discardThemeEdits: {
 		title: 'Discard your changes?',
 		message: 'The theme goes back to how it was when you opened the editor.',

@@ -6,11 +6,16 @@
 	import SectionHead from './SectionHead.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import McpConnect from './McpConnect.svelte';
+	import AgentChat from './AgentChat.svelte';
+	import AgentChatComposer from './AgentChatComposer.svelte';
+	import ChoiceChips from './ChoiceChips.svelte';
 	import ProposalActions from './ProposalActions.svelte';
 	import { toast } from '#lib/notifications.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { agent } from '#lib/agent.svelte';
+	import { chat, type AgentMode } from '#lib/agent-chat.svelte';
+	import { assistantChipLegend, chatLine } from '#lib/agent-chat';
 	import { settings } from '#lib/settings.svelte';
 	import { timeDisplay } from '#lib/time-display.svelte';
 	import { dismissTask, readyCard, resolveReady } from '#lib/agent-tasks';
@@ -65,9 +70,21 @@
 	// Polled, because an agent arriving is not an event the app hears.
 	$effect(() => agent.watch());
 
+	// Two ways to work: the assistant Kerf runs itself with the user's own API key (a chat), or an agent that connects over MCP
+	// and takes tasks from the queue. Both edit through the same staging, so the proposal card below serves either.
+	$effect(() => void chat.load());
 	const serverError = $derived(agent.serverError);
 	const connected = $derived(agent.connected);
-	const line = $derived(agentLine({ serverError, connected, lastSeen: agent.lastSeen, working }));
+	const mode = $derived(chat.modeFor(connected));
+	const chatMode = $derived(mode === 'chat');
+	/** A Quick edit that is not run here goes to the assistant while the chat shows and can run (it has a key), else to the queue. */
+	const asksAssistant = $derived(chatMode && chat.keySet);
+	const handOff = $derived(asksAssistant ? 'Ask the assistant' : 'Queue for agent');
+	const line = $derived(
+		chatMode
+			? chatLine({ keySet: chat.keySet, running: chat.running, model: chat.model, status: chat.state.status })
+			: agentLine({ serverError, connected, lastSeen: agent.lastSeen, working })
+	);
 	const link = $derived(connectState({ serverError, connected, lastSeen: agent.lastSeen }));
 	const composerHint = $derived(
 		connected ? 'Queued tasks run when your agent picks them up.' : 'Queued tasks wait here until you connect an agent.'
@@ -285,6 +302,10 @@
 
 	async function runPreset(p: string) {
 		if (!isLocalPreset(p)) {
+			if (asksAssistant) {
+				if (!(await chat.sendText(p))) toast.error(chat.error ?? 'The assistant could not take that');
+				return;
+			}
 			try {
 				await agent.add(p);
 				toast.info(connected ? `Queued “${p}” for your agent` : `Queued “${p}” — waiting for an agent`);
@@ -380,7 +401,7 @@
 			...PRESETS.map((p): MenuItem => {
 				const held = heldWhilePreviewing(p, editor.previewingStaged);
 				return {
-					label: `${isLocalPreset(p) ? 'Run now' : 'Queue for agent'}: ${p}`,
+					label: `${isLocalPreset(p) ? 'Run now' : handOff}: ${p}`,
 					icon: 'list-plus',
 					disabled: disabled || held,
 					reason: held ? QUICK_EDIT_HELD : undefined,
@@ -496,10 +517,10 @@
 			use:tip={line.detail ? `${line.text} — ${line.detail.toLowerCase()}` : line.text}
 			>{line.text}{#if line.detail}<span style="color:var(--text-muted)">{` · ${line.detail.toLowerCase()}`}</span>{/if}</span
 		>
-		{#if serverError}
+		{#if serverError && !chatMode}
 			<!-- The endpoint is down: the setup card cannot help, the address and the switch are in Settings. -->
 			<Btn variant="ghost" size="sm" data-testid="agent-fix" title="The address and the switch for the agent endpoint" onclick={() => settings.openSection('agent')}>Fix in Settings</Btn>
-		{:else}
+		{:else if !serverError}
 			<Btn
 				variant="ghost"
 				size="sm"
@@ -767,34 +788,53 @@
 			</div>
 		{/if}
 
-		<!-- queue -->
-		<div style="flex:none">
-			{@render secHead('Queue', agent.summary)}
-			<div style="display:flex;flex-direction:column;gap:8px">
-				{#if queue.length === 0}
-					<div
-						data-testid="queue-empty"
-						style="display:flex;flex-direction:column;align-items:center;gap:7px;padding:22px 16px;border-radius:var(--radius-md);border:var(--line-width) dashed var(--border-strong);background:var(--surface-inset);text-align:center"
-					>
-						<Icon n="list-plus" s={20} color="var(--text-muted)" />
-						<div style="font-size:12px;color:var(--text-secondary)">No tasks queued</div>
-						<div style="font-size:12px;color:var(--text-muted);line-height:1.5">
-							{connected ? queueEmptyHint(settings.agentReview) : QUEUE_EMPTY_NO_AGENT}
-						</div>
-						{#if !connected && !serverError && !agent.connectOpen}
-							<Btn size="sm" icon="plug" data-testid="queue-connect" onclick={openConnect}>Connect an agent</Btn>
-						{/if}
-					</div>
-				{:else}
-					{#each queue as t (t.id)}
-						{@render taskCard(t)}
-					{/each}
-					{#if agent.more}
-						<Btn variant="ghost" size="sm" data-testid="tasks-older" onclick={() => void agent.showOlder()}>Show older tasks</Btn>
-					{/if}
-				{/if}
-			</div>
+		<!-- who does the work: the assistant Kerf runs with the user's own key, or an agent that connects and takes tasks -->
+		<div style="flex:none;display:flex;align-items:center;gap:8px">
+			<span style="font-size:12px;color:var(--text-muted)">Work with</span>
+			<ChoiceChips
+				label="Who does the work"
+				testid="agent-mode"
+				value={mode}
+				options={[
+					{ value: 'chat', label: 'Kerf’s assistant', hint: 'Chat here; Kerf runs the model with your own Anthropic API key' },
+					{ value: 'queue', label: 'External agent', hint: 'Queue tasks for an agent that connects over MCP' }
+				]}
+				onpick={(m: AgentMode) => (chat.choice = m)}
+			/>
 		</div>
+
+		{#if chatMode}
+			<AgentChat {scroller} />
+		{:else}
+			<!-- queue -->
+			<div style="flex:none">
+				{@render secHead('Queue', agent.summary)}
+				<div style="display:flex;flex-direction:column;gap:8px">
+					{#if queue.length === 0}
+						<div
+							data-testid="queue-empty"
+							style="display:flex;flex-direction:column;align-items:center;gap:7px;padding:22px 16px;border-radius:var(--radius-md);border:var(--line-width) dashed var(--border-strong);background:var(--surface-inset);text-align:center"
+						>
+							<Icon n="list-plus" s={20} color="var(--text-muted)" />
+							<div style="font-size:12px;color:var(--text-secondary)">No tasks queued</div>
+							<div style="font-size:12px;color:var(--text-muted);line-height:1.5">
+								{connected ? queueEmptyHint(settings.agentReview) : QUEUE_EMPTY_NO_AGENT}
+							</div>
+							{#if !connected && !serverError && !agent.connectOpen}
+								<Btn size="sm" icon="plug" data-testid="queue-connect" onclick={openConnect}>Connect an agent</Btn>
+							{/if}
+						</div>
+					{:else}
+						{#each queue as t (t.id)}
+							{@render taskCard(t)}
+						{/each}
+						{#if agent.more}
+							<Btn variant="ghost" size="sm" data-testid="tasks-older" onclick={() => void agent.showOlder()}>Show older tasks</Btn>
+						{/if}
+					{/if}
+				</div>
+			</div>
+		{/if}
 
 		<!-- One-click edits. Open by default: for most cuts these chips are the
 		     whole reason to open the panel, and an agent is optional. -->
@@ -814,7 +854,7 @@
 				<div id="agent-quick-edits" style="display:flex;flex-direction:column;gap:8px">
 					<div style="font-size:12px;color:var(--text-muted);line-height:1.45">
 						<Icon n="play" s={11} style="vertical-align:-1px" /> runs now and lands in your history ·
-						<Icon n="list-plus" s={11} style="vertical-align:-1px" /> {queuedChipLegend(settings.agentReview)}
+						<Icon n="list-plus" s={11} style="vertical-align:-1px" /> {asksAssistant ? assistantChipLegend(settings.agentReview) : queuedChipLegend(settings.agentReview)}
 					</div>
 					<div style="display:flex;flex-wrap:wrap;gap:6px">
 						{#each [true, false] as local (local)}
@@ -827,7 +867,7 @@
 									iconSize={12}
 									title={held
 										? QUICK_EDIT_HELD
-										: { text: `${local ? 'Run now' : 'Queue for agent'}: ${p}`, detail: targetNote(p, target) }}
+										: { text: `${local ? 'Run now' : handOff}: ${p}`, detail: targetNote(p, target) }}
 									onclick={() => runPreset(p)}>{p}</Btn
 								>
 							{/each}
@@ -960,44 +1000,48 @@
 	{/if}
 
 	<!-- add task -->
-	<div
-		style="flex:none;padding:6px var(--panel-pad);border-top:var(--line-width) solid var(--border-default);background:var(--surface-app);display:flex;flex-direction:column;gap:6px"
-	>
+	{#if chatMode}
+		<AgentChatComposer {panelHeight} />
+	{:else}
 		<div
-			class="k-field"
-			use:tip={composerHint}
-			style="display:flex;align-items:center;gap:8px;height:32px;padding:0 4px 0 10px;background:var(--surface-inset);border:var(--line-width) solid var(--input);border-radius:var(--radius-sm);opacity:{disabled
-				? 0.5
-				: 1}"
+			style="flex:none;padding:6px var(--panel-pad);border-top:var(--line-width) solid var(--border-default);background:var(--surface-app);display:flex;flex-direction:column;gap:6px"
 		>
-			<Icon n="list-plus" s={14} color="var(--text-muted)" />
-			<input
-				{disabled}
-				bind:value={draft}
-				onkeydown={onInputKey}
-				aria-label="Task for your agent"
-				aria-describedby="agent-composer-hint"
-				placeholder="Describe a task for your agent…"
-				style="flex:1;min-width:0;background:none;border:none;outline:none;color:var(--text-primary);font-family:var(--font-sans);font-size:13px"
-			/>
-			<IconBtn
-				title="Queue task for agent"
-				size={24}
-				disabled={disabled || !draft.trim()}
-				onclick={submit}
-				style="color:{draft.trim() ? 'var(--kerf-300)' : ''}"
+			<div
+				class="k-field"
+				use:tip={composerHint}
+				style="display:flex;align-items:center;gap:8px;height:32px;padding:0 4px 0 10px;background:var(--surface-inset);border:var(--line-width) solid var(--input);border-radius:var(--radius-sm);opacity:{disabled
+					? 0.5
+					: 1}"
 			>
-				<Icon n="corner-down-left" s={14} />
-			</IconBtn>
+				<Icon n="list-plus" s={14} color="var(--text-muted)" />
+				<input
+					{disabled}
+					bind:value={draft}
+					onkeydown={onInputKey}
+					aria-label="Task for your agent"
+					aria-describedby="agent-composer-hint"
+					placeholder="Describe a task for your agent…"
+					style="flex:1;min-width:0;background:none;border:none;outline:none;color:var(--text-primary);font-family:var(--font-sans);font-size:13px"
+				/>
+				<IconBtn
+					title="Queue task for agent"
+					size={24}
+					disabled={disabled || !draft.trim()}
+					onclick={submit}
+					style="color:{draft.trim() ? 'var(--kerf-300)' : ''}"
+				>
+					<Icon n="corner-down-left" s={14} />
+				</IconBtn>
+			</div>
+			<span
+				id="agent-composer-hint"
+				class={showComposerHint(panelHeight) ? '' : 'sr-only'}
+				style={showComposerHint(panelHeight) ? 'font-size:12px;color:var(--text-muted);line-height:1.4' : undefined}
+			>
+				{composerHint}
+			</span>
 		</div>
-		<span
-			id="agent-composer-hint"
-			class={showComposerHint(panelHeight) ? '' : 'sr-only'}
-			style={showComposerHint(panelHeight) ? 'font-size:12px;color:var(--text-muted);line-height:1.4' : undefined}
-		>
-			{composerHint}
-		</span>
-	</div>
+	{/if}
 </div>
 
 <style>

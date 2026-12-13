@@ -33,7 +33,7 @@ export const SECTIONS: readonly SectionInfo[] = [
 	{ id: 'preview', label: 'Preview & playback', icon: 'eye', blurb: 'Proxies, which file the preview decodes, guides and the GPU preview.' },
 	{ id: 'performance', label: 'Performance', icon: 'sliders-horizontal', blurb: 'How much of the machine a heavy job may take.' },
 	{ id: 'analysis', label: 'Analysis', icon: 'scan-line', blurb: 'What runs on imported media, and the speech models.' },
-	{ id: 'agent', label: 'Agent', icon: 'plug', blurb: 'Let an AI agent connect and edit — and review what it proposes.' },
+	{ id: 'agent', label: 'Agent', icon: 'plug', blurb: 'Kerf’s own assistant and its API key, agents that connect, and review of what they propose.' },
 	{ id: 'keyboard', label: 'Keyboard', icon: 'keyboard', blurb: 'Every shortcut, and how to change it.' },
 	{ id: 'advanced', label: 'Advanced', icon: 'code-xml', blurb: 'Logs, the settings file and starting over.' }
 ];
@@ -130,6 +130,8 @@ export const ENTRIES: readonly SettingEntry[] = [
 	e('speech-model', 'analysis', 'Speech-to-text model', 'whisper', 'transcribe', 'transcription', 'download', 'model', 'language'),
 	e('voiceover-model', 'analysis', 'Voiceover model', 'voice', 'tts', 'text to speech', 'kokoro', 'download', 'narration'),
 
+	e('assistant-key', 'agent', 'Anthropic API key', 'assistant', 'chat', 'in-app', 'api key', 'secret', 'sk-ant', 'privacy', 'frames', 'transcripts', 'remove', 'replace', 'claude'),
+	e('assistant-model', 'agent', 'Assistant model', 'assistant', 'chat', 'in-app', 'claude', 'fable', 'opus', 'sonnet', 'haiku', 'model id', 'cost'),
 	e('agent-review', 'agent', 'Review the agent’s edits', 'approve', 'proposal', 'staged', 'apply', 'safety', 'auto-apply'),
 	e('mcp-enabled', 'agent', 'Agent connections', 'mcp', 'server', 'enable', 'disable', 'on', 'off'),
 	e('mcp-address', 'agent', 'Address', 'mcp', 'port', 'host', 'url', 'localhost', '127.0.0.1', '7777', 'endpoint'),

@@ -1220,6 +1220,8 @@ describe('no key is hard-coded outside the registry', () => {
 		// Escape, a text field's Enter, a slider's or a curve handle's arrows, the mixer's typed level and the
 		// master FX popover's Escape) are not shortcuts and are listed so a new one is a decision.
 		expect(handlers).toEqual([
+			// The assistant's message field: Enter sends, Shift+Enter is a new line.
+			'lib/components/editor/AgentChatComposer.svelte',
 			'lib/components/editor/AgentPanel.svelte',
 			'lib/components/editor/BehaviorsSection.svelte',
 			'lib/components/editor/ContextMenu.svelte',

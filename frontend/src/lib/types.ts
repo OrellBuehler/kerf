@@ -3001,6 +3001,9 @@ export interface AppSettings {
 	/** Whether a request must carry `Authorization: Bearer <token>`. The token itself is never in the
 	 *  settings view: ask `mcpConnectionInfo`. */
 	mcp_require_token: boolean;
+	/** The model the in-app agent calls (`claude-sonnet-5-5` unless changed). The API key is not a setting: it has a file of
+	 *  its own, and the page only ever learns whether one is set (`ChatSnapshot.key_set`). */
+	agent_model: string;
 	/** The editing defaults — `{ snap, still_seconds, title_seconds, park_playhead }` — read by `editing-prefs.ts`, which
 	 *  clamps what it finds. Opaque to the backend. */
 	editing: unknown | null;
@@ -3414,6 +3417,74 @@ export interface McpSettingsPatch {
 	mcp_addr?: string | null;
 	mcp_require_token?: boolean;
 	agent_review?: boolean;
+}
+
+// ---- In-app agent chat (crates/kerf-app/src/agent/) -----------------------------------
+
+/** How one tool call of the in-app agent stands. */
+export type ChatToolStatus = 'running' | 'done' | 'failed' | 'cancelled';
+
+export type ChatLevel = 'info' | 'warn' | 'error';
+
+/** One row of the conversation. A tool row is a call the agent made (or a search for one): `input` is the arguments as
+ *  compact JSON and `output` what the tool answered, both cut when long; `images` counts the pictures it returned. */
+export type ChatItem =
+	| { kind: 'user'; id: string; text: string }
+	| { kind: 'assistant'; id: string; text: string }
+	| {
+			kind: 'tool';
+			id: string;
+			name: string;
+			title: string | null;
+			input: string;
+			status: ChatToolStatus;
+			output: string;
+			images: number;
+	  }
+	| { kind: 'notice'; id: string; level: ChatLevel; text: string };
+
+/** Tokens the model has read and written, as the API counts them. */
+export interface TokenUsage {
+	input_tokens: number;
+	output_tokens: number;
+	cache_read_input_tokens: number;
+	cache_creation_input_tokens: number;
+}
+
+export interface ChatUsage {
+	requests: number;
+	total: TokenUsage;
+	/** What the last request carried in all: how full the conversation is. */
+	context_tokens: number;
+}
+
+/** A change to the conversation, numbered in the order it happened (`agent-chat` events). */
+export type ChatEvent =
+	| { type: 'item'; seq: number; item: ChatItem }
+	| { type: 'delta'; seq: number; id: string; text: string }
+	| { type: 'remove'; seq: number; id: string }
+	| { type: 'running'; seq: number; running: boolean }
+	| { type: 'status'; seq: number; text: string | null }
+	| { type: 'usage'; seq: number; usage: ChatUsage }
+	| { type: 'reset'; seq: number };
+
+/** A model the settings offer by name. */
+export interface ModelChoice {
+	id: string;
+	label: string;
+}
+
+/** The conversation as the page loads it: `seq` is the last event it already includes. The API key is never in it,
+ *  only whether one is stored. */
+export interface ChatSnapshot {
+	seq: number;
+	running: boolean;
+	items: ChatItem[];
+	usage: ChatUsage;
+	status: string | null;
+	key_set: boolean;
+	model: string;
+	models: ModelChoice[];
 }
 
 /** What the editor window shows, reported for an agent's `get_editor_context`

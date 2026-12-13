@@ -711,6 +711,7 @@
 /* A search box or the agent's composer is a bordered wrapper around a bare <input> with no outline
    of its own, so the wrapper carries the one focus outline while the *input* has keyboard focus (not
    `:focus-within`: focusing the Queue button beside the composer's input must not ring the field too). */
+.k-field:has(textarea:focus-visible),
 .k-field:has(input:focus-visible) {
 	outline: var(--focus-outline);
 	outline-offset: var(--focus-offset);

@@ -197,6 +197,9 @@ pub struct Settings {
     pub mcp_require_token: bool,
     /// The bearer token. Generated on the first start and kept here.
     pub mcp_token: Option<String>,
+    /// The model the in-app agent (the chat in the Agent panel) calls. The API key it calls with is not a
+    /// setting: it has a file of its own (`agent/key.rs`) that no patch, view or event carries.
+    pub agent_model: String,
     // ---- end agent / MCP server ----
     /// What the file held that this build could not read into a field: a known setting whose value
     /// is one a newer build wrote (an enum name it does not have, a number out of range), and keys
@@ -288,6 +291,7 @@ impl Default for Settings {
             mcp_addr: None,
             mcp_require_token: true,
             mcp_token: None,
+            agent_model: crate::agent::DEFAULT_MODEL.to_string(),
             kept: serde_json::Map::new(),
         }
     }
@@ -368,6 +372,7 @@ pub struct SettingsView {
     pub mcp_enabled: bool,
     pub mcp_addr: Option<String>,
     pub mcp_require_token: bool,
+    pub agent_model: String,
 }
 
 impl SettingsView {
@@ -405,6 +410,7 @@ impl SettingsView {
             mcp_enabled: stored.mcp_enabled,
             mcp_addr: stored.mcp_addr.clone(),
             mcp_require_token: stored.mcp_require_token,
+            agent_model: stored.agent_model.clone(),
         }
     }
 }
@@ -417,7 +423,7 @@ static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The keys a patch may carry — every field of [`Settings`] but `recent_projects`,
 /// which the app keeps itself.
-const KEYS: [&str; 22] = [
+const KEYS: [&str; 23] = [
     "cpu_percent",
     "auto_analysis",
     "proxy_size",
@@ -440,11 +446,12 @@ const KEYS: [&str; 22] = [
     "mcp_addr",
     "mcp_require_token",
     "mcp_token",
+    "agent_model",
 ];
 
 /// Every key of the settings file this build understands: the patchable ones, the two the app
 /// keeps itself, and the retired `transcribe`. Any other key is kept as found ([`Settings::kept`]).
-const STORED_KEYS: [&str; 26] = [
+const STORED_KEYS: [&str; 27] = [
     "cpu_percent",
     "auto_analysis",
     "proxy_size",
@@ -468,6 +475,7 @@ const STORED_KEYS: [&str; 26] = [
     "mcp_addr",
     "mcp_require_token",
     "mcp_token",
+    "agent_model",
     "recent_projects",
     "last_open_project",
     "transcribe",
@@ -649,6 +657,10 @@ fn keep_agent_door_sound(settings: &mut Settings) {
         tracing::warn!("the stored MCP address is not one the server can listen on; the default is used");
         settings.mcp_addr = None;
     }
+    if crate::agent::check_model(&settings.agent_model).is_err() {
+        tracing::warn!("the stored agent model is not a model id; the default is used");
+        settings.agent_model = crate::agent::DEFAULT_MODEL.to_string();
+    }
 }
 
 /// The `transcribe` flag of a file written before `auto_analysis` existed becomes
@@ -707,6 +719,12 @@ fn merge(settings: &Settings, patch: &serde_json::Value) -> Result<Settings, Str
     // was kept as found; the app's own value is what is written now).
     if patch.contains_key("gpu_preview") {
         merged.kept.remove("gpu_preview_chosen");
+    }
+    if patch.contains_key("agent_model") {
+        merged.agent_model = match merged.agent_model.trim() {
+            "" => crate::agent::DEFAULT_MODEL.to_string(),
+            model => crate::agent::check_model(model)?,
+        };
     }
     // Only a patch that touches the agent's door is held to its rules: a stored file with an odd
     // address in it must not stop the theme from being saved.
@@ -1614,6 +1632,7 @@ mod tests {
             mcp_addr: Some("127.0.0.1:7788".to_string()),
             mcp_require_token: false,
             mcp_token: Some("a-token-that-is-long-enough-to-keep".to_string()),
+            agent_model: "claude-opus-5-5".to_string(),
             ..Settings::default()
         };
         let before = serde_json::to_value(&s).unwrap();

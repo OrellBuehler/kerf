@@ -120,6 +120,13 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
   session id `stdio-<uuid>` and the `--tools` selection; `Listener::lasting()` never drops a quiet client's subscriptions
   (`of a listener and a token`).
 
+- The in-app agent (`app.md`) calls these tools in process: `mcp::AppSession::serve` runs one `KerfMcp::over_stdio`
+  on a `tokio::io::duplex` pipe (no listener, no token), session id `app-agent-<uuid>`; `session_alive` is true for that
+  prefix only while the `AppSession` lives, so a reset conversation's proposal is orphaned and released to the user
+  (`In process (the in-app agent`). It is not given the task queue tools or `open_project` / `new_project` /
+  `save_project_as` (`agent::tools::DENIED`; a test pins that each name is a real tool); the loop and `McpTools::call` refuse those names if the model calls them anyway, and its tool list is read at each send's connect (`In process (the in-app agent`). `note_session_seen` skips `app-agent-` / `stdio-` ids so they cannot evict HTTP sessions from the 64-id list. Its `initialize` handshake stamps
+  `LAST_AGENT_ACTIVITY`, so "last call" in the panel is not proof of an external agent.
+
 ## Visual and measuring tools
 
 - `preview_timeline` stays the one-shot still (`composite_timeline_frame`, working cut, exact time); the scrub cache is the
@@ -395,8 +402,8 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
   when review is switched off stays open, is never applied for the agent, and blocks `claim_next_task`
   (`Review off: task work lands live.`).
 - A proposal outlives its session: `lock_agent` asks `Project::release_orphaned_staging`; an id never seen is treated as
-  alive (release only on evidence); the stdio session is always alive, any other `stdio-…` owner is gone
-  (`A proposal outlives its session.`).
+  alive (release only on evidence); the stdio session is always alive, any other `stdio-…` owner is gone; an
+  `app-agent-…` owner is alive only while its `AppSession` is registered (`A proposal outlives its session.`).
 - What the user alone does: `discard_unsaved` refused while review is on; `save_project_as` never replaces an existing file
   while review is on; export-family tools and Save As are held off Kerf's own settings and logs (`crate::check_output`);
   `restore_discarded_edits` restores only what an agent discarded; `delete_template` refused (`What the user alone does.`).

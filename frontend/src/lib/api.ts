@@ -8,6 +8,8 @@
 import { isWindows } from './keymap';
 import { installAfterDownload } from './update-exit';
 import type {
+	ChatEvent,
+	ChatSnapshot,
 	AssembleByTag,
 	AssembleEdit,
 	AssembledGroup,
@@ -331,6 +333,7 @@ import { checkTitleSpan, isTitleClip, placeTitleClip, titleClip, titleOf } from 
 import { CURVE_PRESETS, TEXT_ANIMATION_PRESETS } from './text-animation';
 import { convertTitleTextIn, setTitleTextAnimationIn, setTitleTextBoxIn } from './title-text';
 import { VOICE_IDS, DEFAULT_SPEED, DEFAULT_VOICE, clampSpeed, estimateSeconds, scriptSegments, voiceInfo } from './voiceover';
+import { harnessAgentModel, harnessChat, setHarnessAgentModel } from './agent-chat-harness';
 
 export type { AudioDetached };
 
@@ -6839,6 +6842,54 @@ export async function agentStatus(): Promise<{ endpoint: string; last_seen_secs:
 	return invoke<{ endpoint: string; last_seen_secs: number | null; error: string | null }>('agent_status');
 }
 
+// ---- in-app agent chat (crates/kerf-app/src/agent/) -----------------------------------
+
+/** The conversation of the open project, and whether an API key and which model are set (never the key). The
+ *  browser harness answers with a scripted stand-in (`agent-chat-harness.ts`). */
+export async function agentChatState(): Promise<ChatSnapshot> {
+	if (!inTauri()) return harnessChat.snapshot();
+	return invoke<ChatSnapshot>('agent_chat_state');
+}
+
+/** Send a message to the in-app agent. It answers at once; the run streams in as `agent-chat` events (`onAgentChat`).
+ *  Rejects with why not (no key, a run already going). */
+export async function agentChatSend(text: string): Promise<void> {
+	if (!inTauri()) return harnessChat.send(text);
+	await invoke('agent_chat_send', { text });
+}
+
+/** Stop the run in flight: the request is dropped and the tool calls it was making are answered as not run. */
+export async function agentChatStop(): Promise<void> {
+	if (!inTauri()) return harnessChat.stop();
+	await invoke('agent_chat_stop');
+}
+
+/** Throw the conversation away (a run must be stopped first). The proposal it staged stays for review. */
+export async function agentChatReset(): Promise<void> {
+	if (!inTauri()) return harnessChat.reset();
+	await invoke('agent_chat_reset');
+}
+
+/** Keep `key` as the Anthropic API key; resolves to whether one is set. The key goes to the backend and no further:
+ *  nothing reads it back. */
+export async function setAgentApiKey(key: string): Promise<boolean> {
+	if (!inTauri()) return harnessChat.setKey(key);
+	return invoke<boolean>('set_agent_api_key', { key });
+}
+
+/** Forget the stored API key; resolves to whether one is set (never). */
+export async function clearAgentApiKey(): Promise<boolean> {
+	if (!inTauri()) return harnessChat.clearKey();
+	return invoke<boolean>('clear_agent_api_key');
+}
+
+/** Subscribe to `agent-chat` events: the in-app agent's conversation, change by change. Returns an unlisten fn. */
+export async function onAgentChat(cb: (event: ChatEvent) => void): Promise<() => void> {
+	if (!inTauri()) return harnessChat.listen(cb);
+	const { listen } = await import('@tauri-apps/api/event');
+	return listen<ChatEvent>('agent-chat', (e) => cb(e.payload));
+}
+
 // ---- agent connection: endpoint, token, switches (mcp_commands.rs) ------------
 
 /** In the browser harness there is no server: this is the state the Agent settings page edits. */
@@ -6986,6 +7037,7 @@ export async function getSettings(): Promise<SettingsView> {
 			workspaces: readBrowserJson(WORKSPACES_KEY),
 			keybindings: readBrowserJson(KEYBINDINGS_KEY),
 			...harnessAgentSettings(),
+			agent_model: harnessAgentModel(),
 			editing: readBrowserJson(EDITING_KEY),
 			looks: readBrowserJson(LOOKS_KEY)
 		});
@@ -7018,6 +7070,7 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsView> {
 			if ('workspaces' in patch) writeBrowserJson(WORKSPACES_KEY, patch.workspaces);
 			if ('keybindings' in patch) writeBrowserJson(KEYBINDINGS_KEY, patch.keybindings);
 			applyHarnessAgentSettings(patch);
+			if (patch.agent_model !== undefined) setHarnessAgentModel(patch.agent_model);
 			if ('editing' in patch) writeBrowserJson(EDITING_KEY, patch.editing);
 			if ('looks' in patch) writeBrowserJson(LOOKS_KEY, patch.looks);
 		} catch {

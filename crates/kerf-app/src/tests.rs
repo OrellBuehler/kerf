@@ -1,6 +1,6 @@
 use super::{
-    bring_forward, check_output_path, file_appender, file_layer, filmstrip_payload, id, ids, launch_project, log_panic, opt_id,
-    panic_summary, playback_message, playback_session, project_arg, require_generation, require_json_path,
+    bring_forward, check_output_path, file_appender, file_layer, filmstrip_payload, id, ids, launch_project, log_filter,
+    log_panic, opt_id, panic_summary, playback_message, playback_session, project_arg, require_generation, require_json_path,
     require_local_output_path, reveal_once, truncate_log, LaunchProject, LaunchSlot, LogBudget, PathSource, Playbacks, StopEpoch,
     FRONTEND_LOG_PER_SEC, PLAYBACK_HEADER_BYTES, REVEAL_FAILSAFE,
 };
@@ -634,6 +634,75 @@ fn the_main_window_starts_hidden_in_every_build() {
     assert!(
         !caps.contains("window:allow-show"),
         "show_main_window makes this permission unnecessary"
+    );
+}
+
+/// What a subscriber with `filter` lets through, as `(target, level)`, of one event at every level from each
+/// of the HTTP client's two crates and one of the app's own.
+fn logged_through(filter: tracing_subscriber::EnvFilter) -> Vec<(String, tracing::Level)> {
+    struct Seen(std::sync::Arc<std::sync::Mutex<Vec<(String, tracing::Level)>>>);
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Seen {
+        fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+            let meta = event.metadata();
+            self.0.lock().unwrap().push((meta.target().to_string(), *meta.level()));
+        }
+    }
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(filter).with(Seen(seen.clone()));
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::trace!(target: "ureq_proto::util", "x-api-key: sk-ant-secret");
+        tracing::debug!(target: "ureq_proto::client", "Call<SendRequest>");
+        tracing::trace!(target: "ureq::run", "bytes");
+        tracing::debug!(target: "ureq::run", "POST https://api.anthropic.com/v1/messages");
+        tracing::trace!(target: "kerf_app::agent", "ours");
+        tracing::debug!(target: "kerf_app::agent", "ours");
+    });
+    let seen = seen.lock().unwrap().clone();
+    seen
+}
+
+#[test]
+fn the_http_clients_trace_logs_never_reach_the_logfile_whatever_rust_log_says() {
+    use tracing::Level;
+    let everything = logged_through(log_filter(tracing_subscriber::EnvFilter::new("trace")));
+    assert!(
+        everything
+            .iter()
+            .all(|(target, level)| !(target.starts_with("ureq") && *level == Level::TRACE)),
+        "{everything:?}"
+    );
+    assert!(
+        everything.contains(&("ureq_proto::client".to_string(), Level::DEBUG)),
+        "{everything:?}"
+    );
+    assert!(everything.contains(&("ureq::run".to_string(), Level::DEBUG)));
+    assert!(
+        everything.contains(&("kerf_app::agent".to_string(), Level::TRACE)),
+        "the app's own trace stays"
+    );
+
+    let named = logged_through(log_filter(tracing_subscriber::EnvFilter::new(
+        "info,ureq_proto=trace,ureq=trace",
+    )));
+    assert!(
+        named
+            .iter()
+            .all(|(target, level)| !(target.starts_with("ureq") && *level == Level::TRACE)),
+        "{named:?}"
+    );
+    assert!(
+        named.contains(&("ureq::run".to_string(), Level::DEBUG)),
+        "asked for more than debug, it still has debug"
+    );
+
+    let default = logged_through(log_filter(tracing_subscriber::EnvFilter::new("info")));
+    assert!(default.is_empty(), "the default stays as quiet as it was: {default:?}");
+    let ours = logged_through(log_filter(tracing_subscriber::EnvFilter::new("kerf_app=trace")));
+    assert!(ours.contains(&("kerf_app::agent".to_string(), Level::TRACE)), "{ours:?}");
+    assert!(
+        ours.iter()
+            .all(|(target, level)| !(target.starts_with("ureq") && *level == Level::TRACE)),
+        "{ours:?}"
     );
 }
 

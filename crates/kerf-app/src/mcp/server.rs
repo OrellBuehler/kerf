@@ -644,6 +644,24 @@ pub(crate) async fn finish_jobs(timeout: std::time::Duration) -> usize {
     jobs.running()
 }
 
+/// Ask the jobs `ids` to stop (the ones that are still running; the others are left as they are).
+pub(crate) fn cancel_jobs(ids: &[String]) {
+    let jobs = super::jobs::jobs();
+    for id in ids {
+        jobs.cancel(id);
+    }
+}
+
+/// A running job in the process-wide registry, for a test: its id, whether it was asked to stop, and what
+/// ends it (so it does not stay "running" for the other tests).
+#[cfg(test)]
+pub(crate) fn test_job() -> (String, impl Fn() -> bool, impl FnOnce()) {
+    let jobs = super::jobs::jobs();
+    let (id, run) = jobs.begin("test_tool").unwrap();
+    let ending = id.clone();
+    (id, move || run.cancelled(), move || jobs.finish(&ending, Ok(String::new())))
+}
+
 /// Tell the running server the settings moved. A patch that carries no `mcp_*` field changes
 /// nothing here. Called by [`crate::settings::update`] once the file is saved.
 pub fn settings_changed(settings: &Settings, patch: &serde_json::Value) {
@@ -683,7 +701,12 @@ static SEEN: Mutex<std::collections::VecDeque<String>> = Mutex::new(std::collect
 const SEEN_MAX: usize = 64;
 
 /// Note that the session `id` made a call (it exists, and from here on its disappearance is evidence).
+/// The in-app agent's and the stdio run's ids are not noted: [`session_alive`] answers for them without
+/// this list, and a conversation a day would push the HTTP sessions it holds out of its 64 places.
 pub fn note_session_seen(id: &str) {
+    if id.starts_with(APP_AGENT_PREFIX) || id.starts_with(STDIO_PREFIX) {
+        return;
+    }
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if !seen.iter().any(|s| s == id) {
         seen.push_back(id.to_string());
@@ -719,6 +742,9 @@ fn session_exists(id: &str) -> bool {
 pub fn session_alive(id: &str) -> bool {
     if id.starts_with(STDIO_PREFIX) {
         return STDIO_SESSION.get().is_some_and(|stdio| stdio == id);
+    }
+    if id.starts_with(APP_AGENT_PREFIX) {
+        return app_agent_open(id);
     }
     let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|s| s == id);
     !seen || session_exists(id)
@@ -788,6 +814,73 @@ impl Stdio {
         let reason = running.waiting().await.map_err(|e| e.to_string())?;
         tracing::info!(session = %self.id, ?reason, "MCP session on stdio ended");
         Ok(())
+    }
+}
+
+// ---- the in-app agent -------------------------------------------------------
+
+/// What every in-app agent session id starts with.
+const APP_AGENT_PREFIX: &str = "app-agent-";
+
+/// The in-app agent sessions that are open. Like a stdio session, one has no listener to be found on:
+/// its id is alive while its conversation is, and a proposal it owned (or one left in a file by an
+/// earlier run of the app) is released once it is not.
+static APP_AGENT_SESSIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn app_agent_open(id: &str) -> bool {
+    APP_AGENT_SESSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|open| open == id)
+}
+
+/// One conversation of the in-app agent as an MCP session: the owner of the proposal its edits open.
+/// It is open from [`AppSession::open`] until it is dropped.
+pub(crate) struct AppSession {
+    id: String,
+}
+
+impl AppSession {
+    pub(crate) fn open() -> Self {
+        let id = format!("{APP_AGENT_PREFIX}{}", uuid::Uuid::new_v4().simple());
+        APP_AGENT_SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).push(id.clone());
+        Self { id }
+    }
+
+    /// Serve this session's tools on `io` (one end of an in-process pipe) until `stop` is cancelled or the
+    /// client closes it. Every tool call on it is this session's: the same server the HTTP clients get,
+    /// with all its tool sets. The future owns what it needs, so it can be spawned.
+    pub(crate) fn serve<T>(
+        &self,
+        app: Shell,
+        project: Arc<Mutex<Project>>,
+        io: T,
+        stop: CancellationToken,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static
+    where
+        T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+    {
+        let id = self.id.clone();
+        async move {
+            use rmcp::service::{ServerInitializeError, ServiceExt};
+            let server = KerfMcp::over_stdio(project, app, id, super::toolsets::Selection::default());
+            let running = match server.serve_with_ct(io, stop).await {
+                Ok(running) => running,
+                Err(ServerInitializeError::ConnectionClosed(_) | ServerInitializeError::Cancelled) => return Ok(()),
+                Err(e) => return Err(format!("the in-app agent's tool session did not start: {e}")),
+            };
+            running.waiting().await.map(|_| ()).map_err(|e| e.to_string())
+        }
+    }
+}
+
+impl Drop for AppSession {
+    fn drop(&mut self) {
+        APP_AGENT_SESSIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|open| open != &self.id);
     }
 }
 
@@ -1320,6 +1413,26 @@ mod tests {
             require_token: true,
             ..config_for("127.0.0.1:7777", token, true)
         }
+    }
+
+    /// Conversations of the in-app agent make a session each, and every call notes its id: they must not
+    /// push the HTTP sessions the list holds out of it.
+    #[test]
+    fn app_agent_and_stdio_sessions_do_not_crowd_the_seen_list() {
+        let http = format!("http-session-{}", uuid::Uuid::new_v4());
+        note_session_seen(&http);
+        for _ in 0..(SEEN_MAX * 2) {
+            note_session_seen(&format!("{APP_AGENT_PREFIX}{}", uuid::Uuid::new_v4()));
+            note_session_seen(&format!("{STDIO_PREFIX}{}", uuid::Uuid::new_v4()));
+        }
+        let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(seen.iter().any(|s| *s == http), "the HTTP session was pushed out");
+        assert!(
+            !seen
+                .iter()
+                .any(|s| s.starts_with(APP_AGENT_PREFIX) || s.starts_with(STDIO_PREFIX)),
+            "{seen:?}"
+        );
     }
 
     #[test]
