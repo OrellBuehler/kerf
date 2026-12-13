@@ -59,8 +59,8 @@ describe('agent chat reducer', () => {
 
 	test('a final item with the whole text replaces what the deltas built', () => {
 		const state = fold([
-			{ type: 'item', seq: 1, item: assistant('a1', 'Hel') },
-			{ type: 'delta', seq: 2, id: 'a1', text: 'lo' },
+			{ type: 'item', seq: 1, item: assistant('a1', 'Hello th') },
+			{ type: 'delta', seq: 2, id: 'a1', text: 'ere' },
 			{ type: 'item', seq: 3, item: assistant('a1', 'Hello there.') }
 		]);
 		expect(state.items).toEqual([assistant('a1', 'Hello there.')]);

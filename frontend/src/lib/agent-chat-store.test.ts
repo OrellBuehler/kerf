@@ -36,6 +36,18 @@ describe('the in-app agent store', () => {
 		expect(chat.keySet).toBe(false);
 	});
 
+	test('a quick action is sent without touching a message the user has not finished', async () => {
+		expect(await setAgentApiKey('sk-ant-0123456789abcdefghijkl')).toBe(true);
+		await chat.load();
+		chat.draft = 'make the intro shor';
+		expect(await chat.sendText('Remove silences')).toBe(true);
+		expect(chat.draft).toBe('make the intro shor');
+		expect(chat.state.items.some((i) => i.kind === 'user' && i.text === 'Remove silences')).toBe(true);
+		await chat.stop();
+		await clearAgentApiKey();
+		await chat.load();
+	});
+
 	test('an empty draft is not sent and does not set an error', async () => {
 		chat.error = null;
 		chat.draft = '   ';

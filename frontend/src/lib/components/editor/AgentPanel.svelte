@@ -303,8 +303,7 @@
 	async function runPreset(p: string) {
 		if (!isLocalPreset(p)) {
 			if (asksAssistant) {
-				chat.draft = p;
-				if (!(await chat.send())) toast.error(chat.error ?? 'The assistant could not take that');
+				if (!(await chat.sendText(p))) toast.error(chat.error ?? 'The assistant could not take that');
 				return;
 			}
 			try {

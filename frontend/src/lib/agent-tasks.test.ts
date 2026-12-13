@@ -62,6 +62,18 @@ describe('Apply and Dismiss on a queue card', () => {
 		expect(shown).toEqual([{ kind: 'error', text: 'task not found: t7' }]);
 	});
 
+	test('only a replaced project re-reads the in-app conversation; every other refresh leaves it to its events', async () => {
+		const { chat } = await import('./agent-chat.svelte');
+		await chat.load();
+		chat.model = 'stale';
+		await agent.load();
+		await Bun.sleep(5);
+		expect(chat.model).toBe('stale');
+		await agent.loadForProject();
+		await Bun.sleep(5);
+		expect(chat.model).toBe('claude-sonnet-5-5');
+	});
+
 	test('on success it says nothing and the queue is the backend’s answer', async () => {
 		await agent.load();
 		await resolveReady('t3');

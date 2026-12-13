@@ -323,7 +323,7 @@
 			editor.selectedSvgOverlayId = null;
 			await editor.load();
 			ui.projectReplaced();
-			await agent.load();
+			await agent.loadForProject();
 			toast.agent(`The agent switched to ${editor.projectName}`);
 			void checkMissingOnOpen();
 		}
@@ -421,7 +421,7 @@
 				if (choice !== 'recover' || !(await okToReplace())) continue;
 				if (await editor.recoverProject(info.id)) {
 					ui.projectReplaced();
-					await agent.load();
+					await agent.loadForProject();
 					toast.success('Recovered the unsaved project', { description: 'Save it to keep it.' });
 					void checkMissingOnOpen();
 					return;
@@ -453,7 +453,7 @@
 		try {
 			if (await editor.newProject()) {
 				ui.projectReplaced();
-				await agent.load();
+				await agent.loadForProject();
 				toast.success('New project');
 			}
 		} catch (e) {
@@ -473,7 +473,7 @@
 		try {
 			if (await (recent && path ? editor.openRecent(path) : editor.openProject(path))) {
 				ui.projectReplaced();
-				await agent.load();
+				await agent.loadForProject();
 				toast.success(`Opened ${editor.projectName}`);
 				void checkMissingOnOpen();
 			}

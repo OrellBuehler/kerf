@@ -171,9 +171,15 @@ class AgentQueue {
 		return parts.length ? parts.join(' · ') : 'no tasks';
 	}
 
-	async load() {
-		// The in-app agent's conversation belongs to the open project: a project that was replaced reads as a new one.
+	/** The project was replaced: the queue is another project's, and so is the in-app agent's conversation (which
+	 *  belongs to the project it began in). Every other refresh leaves the conversation alone: it is news from its own
+	 *  events, and reading it costs the backend a snapshot, two settings files and the whole conversation. */
+	async loadForProject() {
 		void chat.sync();
+		await this.load();
+	}
+
+	async load() {
 		try {
 			this.set(await listTasks(this.limit));
 			this.error = null;

@@ -886,8 +886,8 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   group; the default half is `chat.modeFor(connected)` (the pick, else chat when a key is stored or no agent has spoken)
   (`The assistant's half of the agent panel`).
 - The chat is drawn from backend events: `agent-chat.ts` is the pure reducer (an event at or below the state's `seq` is
-  ignored; replaced rows by `id`), `agent-chat.svelte.ts` the `chat` singleton (`sync` after a project replace, never
-  mid-run); the page never holds the API key, only `key_set` (`The assistant's half`, `PRIVACY_NOTE`).
+  ignored; replaced rows by `id`), `agent-chat.svelte.ts` the `chat` singleton (`sync` after a project replace only, via `agent.loadForProject()`, never
+  mid-run; `sendText` leaves the draft alone, which a Quick edit chip relies on); the page never holds the API key, only `key_set` (`The assistant's half`, `PRIVACY_NOTE`).
 - In the chat half the status line is the assistant's (`chatLine`), not the endpoint's "last call", which the assistant's own
   tool calls stamp; the conversation sticks to the end unless scrolled up; Enter sends, Shift+Enter is a newline and is
   the field's own key, listed in `keymap.test.ts`; `controls.css` rings a `.k-field` around a focused `textarea` too

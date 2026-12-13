@@ -66,13 +66,20 @@ class AgentChatStore {
 		await this.load();
 	}
 
+	/** Send what the user typed, and clear it once the backend has taken it. */
 	async send(): Promise<boolean> {
-		const text = this.draft.trim();
-		if (!text) return false;
+		const sent = await this.sendText(this.draft);
+		if (sent) this.draft = '';
+		return sent;
+	}
+
+	/** Send `text` (a quick action's, say) and leave the draft alone: it may be a message the user has not finished. */
+	async sendText(text: string): Promise<boolean> {
+		const body = text.trim();
+		if (!body) return false;
 		this.error = null;
 		try {
-			await agentChatSend(text);
-			this.draft = '';
+			await agentChatSend(body);
 			return true;
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : String(e);
