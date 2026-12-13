@@ -174,7 +174,7 @@ touch an installed Kerf's settings — see `.claude/docs/build-and-ci.md`.
 
 ## Conventions
 
-- License is **PolyForm Noncommercial 1.0.0** (public repo). New crates inherit it via
+- License is **MIT** (public repo). New crates inherit it via
   `license.workspace = true`; don't add license headers.
 - Versions were pinned against the crates.io sparse index / npm; check there (not the
   blocked crates.io JSON API) before bumping.

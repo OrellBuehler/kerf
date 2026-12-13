@@ -34,8 +34,8 @@
     web page are refused, so a website you visit cannot reach it either.
 - q: Is Kerf free?
   a: >-
-    Yes, free to download and free for noncommercial use under the PolyForm Noncommercial
-    1.0.0 license. The full source is on GitHub, and installers for macOS, Windows and
+    Yes, free to download and free for any use, commercial included, under the MIT
+    license. The full source is on GitHub, and installers for macOS, Windows and
     Linux come straight from the latest release — no account needed.
 - q: Which platforms does Kerf run on?
   a: >-

@@ -11,7 +11,7 @@ welcome.
 - **Keep the types in sync across the boundary:** `kerf-core` serde structs ↔
   `frontend/src/lib/types.ts`. Field names are `snake_case` in JSON on both Tauri and MCP.
 - Match the surrounding style; `cargo fmt`, `cargo clippy` and `prek run --all-files` must be clean.
-- License is **PolyForm Noncommercial 1.0.0**. New files inherit it via
+- License is **MIT**. New files inherit it via
   `license.workspace = true` — don't add other license headers.
 
 ## Dev setup

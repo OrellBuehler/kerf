@@ -9,7 +9,7 @@ describe('the About dialog', () => {
 			{ label: 'Version', value: '0.24.0' },
 			{ label: 'Platform', value: 'Windows' },
 			{ label: 'Build', value: 'release' },
-			{ label: 'License', value: 'PolyForm Noncommercial 1.0.0' }
+			{ label: 'License', value: 'MIT' }
 		]);
 	});
 
@@ -24,7 +24,7 @@ describe('the About dialog', () => {
 
 	test('the copied text is what is on screen, plus where the project lives', () => {
 		expect(versionInfo(release)).toBe(
-			['Kerf', 'Version: 0.24.0', 'Platform: Windows', 'Build: release', 'License: PolyForm Noncommercial 1.0.0', REPOSITORY].join('\n')
+			['Kerf', 'Version: 0.24.0', 'Platform: Windows', 'Build: release', 'License: MIT', REPOSITORY].join('\n')
 		);
 	});
 
