@@ -3,11 +3,13 @@ import {
 	CONFIRM,
 	UNSAVED,
 	cancelProxyQueueCopy,
+	clearShotNotesCopy,
 	deleteWorkspaceCopy,
 	UPDATE_UNSAVED_NOTE,
 	installPrompt,
 	leaveAfter,
 	proceedAfter,
+	relinkDropsAnalysisCopy,
 	unsavedChoice
 } from './confirm-copy';
 
@@ -198,5 +200,21 @@ describe('before an update is installed', () => {
 		expect(installPrompt(everything, false)).toBeNull();
 		expect(installPrompt(none, false)).toBeNull();
 		expect(installPrompt(everything, true)).not.toBeNull();
+	});
+});
+
+describe('the shot notes prompts', () => {
+	test('clearing says how many descriptions go, in the singular too, and that it cannot be undone', () => {
+		expect(clearShotNotesCopy('a.mp4', 1).message).toContain('The one description of what a.mp4 shows is deleted');
+		const many = clearShotNotesCopy('a.mp4', 3);
+		expect(many.message).toContain('All 3 descriptions');
+		expect(many.message).toContain('cannot be undone');
+		expect([many.ok, many.cancel]).toEqual(['Clear shot notes', 'Cancel']);
+	});
+
+	test('a relink to a different recording says the shot descriptions go with the analysis', () => {
+		const copy = relinkDropsAnalysisCopy('a.mp4');
+		expect(copy.message).toContain('descriptions of its shots');
+		expect(copy.ok).toBe('Relink and drop them');
 	});
 });

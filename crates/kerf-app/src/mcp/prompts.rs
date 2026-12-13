@@ -155,6 +155,24 @@ const PROMPTS: &[Def] = &[
         ],
         text: deliver,
     },
+    Def {
+        name: "index_footage",
+        title: "Index footage",
+        description: "Look at each shot of the footage once and write down what it shows, so it can be searched later.",
+        args: &[
+            Arg {
+                name: "assets",
+                description: "Asset ids to index, comma-separated; omitted, every asset with undescribed shots",
+                required: false,
+            },
+            Arg {
+                name: "focus",
+                description: "What to note beyond the subject, e.g. the tricks, the people or the locations",
+                required: false,
+            },
+        ],
+        text: index_footage,
+    },
 ];
 
 const GUIDE_FIRST: &str = "Call `get_editing_guide` first if you have not this session, and check `get_ripple_mode` (pass \
@@ -325,6 +343,38 @@ fn deliver(args: &Args) -> String {
     )
 }
 
+fn index_footage(args: &Args) -> String {
+    let focus = args
+        .get("focus")
+        .map(|f| format!(" Note especially: {f}."))
+        .unwrap_or_default();
+    let assets = match args.get("assets") {
+        Some(ids) => format!("The media: {ids}."),
+        None => "Find the media: `list_assets` with fields: \"compact\" (the selected asset first: `get_editor_context`); \
+                 index each asset with a picture."
+            .to_string(),
+    };
+    format!(
+        "Index the footage: look at each shot once and write down what it shows, so `search_footage` finds it later \
+         without skimming again.{focus}\n\n\
+         1. Call `get_editing_guide` first if you have not this session.\n\
+         2. {assets}\n\
+         3. `analyze_asset` with steps [\"scenes\"] where scene detection has not run (`list_assets` shows the analysis \
+         per kind); without it an asset is one long stretch. background: true and `job_status` for long footage.\n\
+         4. `list_shots` with undescribed_only: true lists the stretches still to describe, each with a frame_time; \
+         page with next_offset.\n\
+         5. Look: `skim_asset` over a stretch gives a contact sheet, `get_frame` at a frame_time one moment up close. \
+         Describe what you saw, not what the file name suggests.\n\
+         6. Write: `set_shot_notes` takes many notes for one asset in one call, each with start and end from the list, \
+         a description of one or two sentences (the subject, what happens, the framing and the light) and a few short \
+         lower-case tags (shot size, subject, place, mood). Split a stretch that holds two things into two notes.\n\
+         7. Repeat until `list_shots` says undescribed is 0, then try `search_footage` with a word you wrote down: the \
+         hit should be that shot.\n\
+         8. Say how many shots and assets you described. Notes save at once and are no part of the cut or your \
+         proposal; `clear_shot_notes` takes them off. Finish a claimed task with `complete_task`."
+    )
+}
+
 /// Every prompt, for `prompts/list`.
 pub(super) fn list() -> Vec<Prompt> {
     PROMPTS
@@ -448,7 +498,8 @@ mod tests {
                 "social_reel",
                 "music_bed",
                 "sound_design",
-                "deliver"
+                "deliver",
+                "index_footage"
             ]
         );
         let reel = &listed[2];
@@ -486,6 +537,27 @@ mod tests {
         let (suggest, add, levels) = (at("`suggest_sound_effects`"), at("`add_sound_effects`"), at("`get_levels`"));
         assert!(suggest < add && add < levels, "suggest, review, add, check the mix");
         assert!(whole.contains("HIT"));
+    }
+
+    #[test]
+    fn index_footage_looks_then_writes_then_checks_the_search() {
+        let named = text_of(&get("index_footage", Some(&object(&[("assets", "abc"), ("focus", "the tricks")]))).unwrap());
+        assert!(named.contains("The media: abc") && named.contains("Note especially: the tricks"));
+        let whole = text_of(&get("index_footage", None).unwrap());
+        assert!(
+            whole.contains("`list_assets`") && !whole.contains("Note especially"),
+            "{whole}"
+        );
+        let at = |needle: &str| whole.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        let (list, look, write, check) = (
+            at("`list_shots`"),
+            at("`get_frame`"),
+            at("`set_shot_notes`"),
+            at("`search_footage` with"),
+        );
+        assert!(list < look && look < write && write < check, "list, look, write, check");
+        let err = get("index_footage", Some(&object(&[("asset", "abc")]))).unwrap_err();
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
     }
 
     #[test]

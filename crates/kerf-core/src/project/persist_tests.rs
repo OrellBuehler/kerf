@@ -255,7 +255,7 @@ fn a_v2_file_is_backed_up_once_then_gets_the_fonts_table() {
     let path = dir.join("cut.kerf");
     edited(2).0.save_as(&path).unwrap();
     make_v2(&path);
-    assert_eq!(SCHEMA_VERSION, 22);
+    assert_eq!(SCHEMA_VERSION, 23);
     assert!(!has_fonts_table(&path));
 
     let project = Project::open(&path).unwrap();
@@ -315,7 +315,7 @@ fn a_file_from_before_every_step_gets_each() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "DROP TABLE fonts; ALTER TABLE staged DROP COLUMN owner; ALTER TABLE staged DROP COLUMN assets; \
+            "DROP TABLE fonts; DROP TABLE shot_notes; ALTER TABLE staged DROP COLUMN owner; ALTER TABLE staged DROP COLUMN assets; \
              ALTER TABLE assets DROP COLUMN tags; ALTER TABLE assets DROP COLUMN sound_effect;",
         )
         .unwrap();
@@ -323,6 +323,7 @@ fn a_file_from_before_every_step_gets_each() {
     assert_eq!(version_of(&path), SCHEMA_VERSION);
     assert!(has_fonts_table(&path));
     let conn = Connection::open(&path).unwrap();
+    assert!(store::has_table(&conn, "shot_notes"));
     assert!(conn.prepare("SELECT voiceover, tags, sound_effect FROM assets").is_ok());
     assert!(conn.prepare("SELECT owner, assets FROM staged").is_ok());
     assert_eq!(version_of(&dir.join("cut (schema v0 backup).kerf")), 0);
@@ -1235,6 +1236,61 @@ fn a_v21_file_is_backed_up_stamped_v22_and_keeps_its_stretch() {
         21,
         "an older build drops the stretch, so the file as it was is kept"
     );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A v22 file has no table of shot notes. Opening it for writing copies it aside once and adds the table, so an
+/// asset reads with no notes and can take some; a file that cannot be written opens as it is, with no notes.
+#[test]
+fn a_v22_file_gains_the_shot_notes_table_and_keeps_a_backup() {
+    let dir = scratch();
+    let path = dir.join("cut.kerf");
+    let (project, asset_id) = edited(1);
+    project.save_as(&path).unwrap();
+    drop(project);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("DROP TABLE shot_notes").unwrap();
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        assert_eq!(store::pending_steps(&conn, 22), vec![22]);
+    }
+    let before = std::fs::read(&path).unwrap();
+
+    let uri = format!("file:{}?mode=ro", path.display());
+    let locked = Project::open(&uri).unwrap();
+    assert!(locked.shot_notes(asset_id).unwrap().is_empty());
+    assert!(locked.shot_list(asset_id).unwrap().shots.iter().all(|s| !s.described));
+    drop(locked);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "a file that cannot be written is left as it is"
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no backup");
+
+    let project = Project::open(&path).unwrap();
+    assert_eq!(version_of(&path), SCHEMA_VERSION);
+    assert_eq!(version_of(&schema_backup_path(&path, 22)), 22, "the file as it was is kept");
+    assert!(store::has_table(&Connection::open(&path).unwrap(), "shot_notes"));
+    assert!(project.shot_notes(asset_id).unwrap().is_empty());
+    project
+        .set_shot_notes(
+            asset_id,
+            &[crate::footage::ShotNoteInput {
+                start: 0.0,
+                end: 10.0,
+                description: "A rider".into(),
+                tags: vec![],
+            }],
+        )
+        .unwrap();
+    drop(project);
+    // Already there: opening again changes nothing and makes no second backup.
+    let files = std::fs::read_dir(&dir).unwrap().count();
+    let project = Project::open(&path).unwrap();
+    assert_eq!(project.shot_notes(asset_id).unwrap().len(), 1);
+    drop(project);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), files);
     std::fs::remove_dir_all(&dir).ok();
 }
 

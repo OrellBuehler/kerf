@@ -116,13 +116,17 @@ a clip of the cut or of a proposal uses the asset unless `force`; the proxies an
 released), `relink_asset { assetId, newPath }` → `Relinked` (`relink_inputs` under the lock, `probe_relink` — the probe and a
 comparison of both files' ends — with it released, `apply_relink_probed` under it, `forget_media_caches` released
 again; `cancel_import` stops the probe), `check_relink { assetId, newPath }` → `RelinkCheck {analysis_kept, has_analysis}` (the same
-lock-free probe and refusals, changing nothing: what a relink would cost, so the prompt can say a different recording drops the analysis first), `missing_assets` → `MissingAsset[]` (`missing_assets_inputs` under the lock,
+lock-free probe and refusals, changing nothing: what a relink would cost, so the prompt can say a different recording drops the analysis and shot notes first; `has_analysis` is true for an asset with either), `missing_assets` → `MissingAsset[]` (`missing_assets_inputs` under the lock,
 `find_missing_assets` stat-ing the files with it released: a share that went away can take long to say so), `asset_files` → `AssetFileInfo[]`
 (`{asset_id, size_bytes?, modified?, created?}`, what the file system says, nothing stored, a field absent when the file cannot be read or the
 platform keeps no such time: `asset_files_inputs` under the lock, `stat_asset_files` with it released; the library sorts by them; the MCP
 `get_asset_metadata` answers `size_bytes` and `modified` of the one file), `search_transcripts
 { query: TranscriptQuery }` → `TranscriptSearch` (the MCP tool's search over the user's cut: `transcript_search_inputs` under the
-lock, parsed and matched with it released), `paths_exist { paths }` → `boolean[]` (the export dialog's
+lock, parsed and matched with it released), `list_shots { assetId }` → `ShotList` (an asset's described shots and the undescribed stretches of
+its detected scenes, `Project::shot_list`: the Inspector's Shots section), `search_footage { query: FootageQuery }` → `FootageSearch` (the MCP
+tool's ranked search of the shot notes over the user's cut: `footage_search_inputs` under the lock, ranked with it released; no screen uses it
+yet, as `search_transcripts` has none) and `clear_shot_notes { assetId }` → how many were taken off (the Inspector's button; the page announces
+its own change, the backend's `shot-notes-changed` is an agent's), `paths_exist { paths }` → `boolean[]` (the export dialog's
 overwrite check), `recent_projects`, `open_recent { path }` (a vanished file is dropped from the list, never created —
 `open_project` refuses a path that names nothing too) and `clear_recent_projects`. Staged proposals:
 `apply_staged_subset { entryIds, force? }` → `SubsetApplied`, `undo_staged_edit` → `{label, staged}`,
@@ -565,7 +569,7 @@ comes back `ForbiddenUrl` and the "Release notes" button silently does nothing.
 *project* `project_path`, `new_project`, `open_project`, `save_project_as`, `recent_projects`, `open_recent`,
 `clear_recent_projects`, `take_launch_project`, `show_main_window`, `list_recoveries`, `recover_project`, `discard_recovery`,
 `discard_recovery_at_exit`; *library* `list_assets`, `get_asset_metadata`, `asset_files`,
-`list_fonts`, `import_asset`, `cancel_import`, `remove_asset`, `relink_asset`, `check_relink`, `missing_assets`, `search_transcripts`,
+`list_fonts`, `import_asset`, `cancel_import`, `remove_asset`, `relink_asset`, `check_relink`, `missing_assets`, `search_transcripts`, `list_shots`, `search_footage`, `clear_shot_notes`,
 `paths_exist`, `set_asset_projection`, `edit_asset_tags`, `list_tags`, `assemble_by_tag`; *analysis, proxies, transcription* `analyze_asset`, `cancel_analysis`, `analysis_statuses`,
 `proxy_statuses`, `rebuild_proxy`, `delete_proxy`, `get_proxy_queue`, `prioritize_proxy`, `cancel_proxy`,
 `cancel_proxy_queue`, `pause_proxy_queue`, `resume_proxy_queue`, `transcription_status`, `set_speech_model`, `download_speech_model`,
@@ -606,7 +610,7 @@ comes back `ForbiddenUrl` and the "Release notes" button silently does nothing.
 `gpu-preview-checked`, `popout-closed`, `open-project-file`, `launch-project-missing`, `agent-chat` (the in-app agent's conversation, change by change); from the MCP server also
 `project-replaced` (another project is open: reload everything), `settings-changed` (**payload: the full
 `SettingsView`**, as `get_settings` answers it, after an agent's `set_settings`), `ripple-mode-changed`,
-`speech-model-changed` and `templates-changed` (an agent saved, imported or deleted a template: refetch `list_templates`). `platform_targets` is wired: the
+`speech-model-changed`, `templates-changed` (an agent saved, imported or deleted a template: refetch `list_templates`) and `shot-notes-changed` (an agent wrote or cleared shot notes: the Inspector reads `list_shots` again). `platform_targets` is wired: the
 Deliver panel's verdict (`platform-verdict.ts`) takes the targets from it (`platformTargets()`, asked once) for the size a
 soft frame is made for; the browser harness answers with the mirror in `platforms.ts`.
 

@@ -55,6 +55,7 @@ mod prompts;
 mod reads;
 mod review;
 mod server;
+mod shots;
 mod sound;
 mod tasks;
 mod templates;
@@ -91,6 +92,8 @@ use library::*;
 use looking::*;
 #[cfg(test)]
 use music::*;
+#[cfg(test)]
+use shots::*;
 #[cfg(test)]
 use sound::*;
 #[cfg(test)]
@@ -1119,6 +1122,7 @@ fn router() -> &'static rmcp::handler::server::router::tool::ToolRouter<KerfMcp>
             + KerfMcp::tool_router_mix()
             + KerfMcp::tool_router_music()
             + KerfMcp::tool_router_review()
+            + KerfMcp::tool_router_shots()
             + KerfMcp::tool_router_sound()
             + KerfMcp::tool_router_tasks()
             + KerfMcp::tool_router_titles();
@@ -1200,10 +1204,10 @@ const INSTRUCTIONS: &str = "Kerf is the video editor open on this computer, and 
              The loop: claim_next_task takes the user's oldest queued task (list_tasks shows the queue). \
              See what is there with list_assets / get_timeline_state (import_asset adds a file by its \
              absolute path) and analyze_asset (silence, scenes, transcript, loudness, beats); \
-             search_transcripts finds where anything is said across the whole library. When the \
+             search_transcripts finds what is said and search_footage what the footage shows. When the \
              user says \"this clip\", \"here\" or \"the selection\", get_editor_context says what they \
              have selected and where the playhead and marks are. Look at the footage with skim_asset \
-             (a contact sheet), get_frame and preview_timeline (the cut you have built) before and after \
+             (a contact sheet), get_frame and preview_timeline before and after \
              you edit, and at a whole assembled cut with skim_timeline. Cut with split / trim / move_clip / remove / ripple_delete, then polish with \
              set_volume, set_fade, set_transition, set_transform, set_color, apply_motion_preset (an \
              entrance, exit or emphasis such as pop_in or slide_out_to_left, on top of the clip's own pose), \
@@ -1226,7 +1230,7 @@ const INSTRUCTIONS: &str = "Kerf is the video editor open on this computer, and 
              Long tools (analyze_asset, export, compose_music, generate_voiceover, smart_crop, ...) take \
              `background: true` and answer a job_id at once; follow it with job_status or subscribe to \
              kerf://jobs/{job_id}. \
-             The prompts (rough_cut_from_transcript, podcast_cleanup, social_reel, music_bed, sound_design, deliver) are \
+             The prompts (rough_cut_from_transcript, podcast_cleanup, social_reel, music_bed, sound_design, deliver, index_footage) are \
              these workflows as steps. A client may connect with ?tools=core,titles on the URL (--tools core,titles over \
              stdio) to list fewer tools; get_editing_guide then names the sets left out.";
 
@@ -1531,6 +1535,13 @@ const EDITING_GUIDE: &str = "How to edit with Kerf. The user queues editing task
              the clips already using it (empty when unused) — cut_clip / \
              add_clip_to_timeline that source window to use it, and \
              `assets_without_transcript` names what still needs analyze_asset; \
+             to find material by what is SEEN, search_footage searches the descriptions \
+             written with set_shot_notes (and their tags; hits carry `in_cut` too) — search it before you skim \
+             footage again, and write down what you skimmed so the next search finds it: \
+             list_shots lists an asset's shots (the scenes analyze_asset found, each with a `frame_time` \
+             for get_frame) and which are still undescribed, and set_shot_notes takes many notes for one \
+             asset in one call. Notes are the library's memory, not an edit: they land at once and are \
+             no part of your proposal, and `assets_without_notes` names what is not described yet; \
              get_timeline_state shows generated captions as a window \
              (captions_offset / captions_limit) and, for a very long cut, its clips \
              (clips_offset / clips_limit); history, list_tasks, list_assets, \
@@ -1610,8 +1621,8 @@ const EDITING_GUIDE: &str = "How to edit with Kerf. The user queues editing task
              export_markers / export_cover / export_thumbnail / export_variants all take an \
              absolute local output path and refuse to overwrite a file that's \
              already there unless you pass overwrite=true. \
-             The server's prompts — rough_cut_from_transcript, podcast_cleanup, social_reel, music_bed, sound_design and \
-             deliver — are these workflows as numbered steps the user can start. A connection may list only \
+             The server's prompts — rough_cut_from_transcript, podcast_cleanup, social_reel, music_bed, sound_design, \
+             index_footage and deliver — are these workflows as numbered steps the user can start. A connection may list only \
              some tool sets (`?tools=core,titles` on the server URL, `--tools core,titles` for a stdio server; the sets are core, analysis, clips, \
              keyframes, titles, audio, music, delivery, tasks and project), and this guide then ends by \
              saying which.";

@@ -168,6 +168,12 @@ const MIGRATIONS: &[Migration] = &[
         destructive: false,
         needed_to_read: false,
     },
+    Migration {
+        run: v22_to_v23,
+        needed: v22_to_v23_needed,
+        destructive: false,
+        needed_to_read: false,
+    },
 ];
 
 /// The schema this build writes and the newest it opens.
@@ -493,6 +499,28 @@ fn v21_to_v22(_: &Connection) -> rusqlite::Result<()> {
 
 fn v21_to_v22_needed(_: &Connection) -> bool {
     true
+}
+
+/// v23: the footage index, the table of the shots an asset's pictures were described as (`shot_notes`). Also in `SCHEMA` for a
+/// new file; `CREATE TABLE IF NOT EXISTS`, so it does not matter which ran first. Reads tolerate its absence (a
+/// write-protected v22 file opens as it is, with nothing described). No timeline JSON moves.
+fn v22_to_v23(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS shot_notes (
+            asset_id    TEXT NOT NULL,
+            start_secs  REAL NOT NULL,
+            end_secs    REAL NOT NULL,
+            description TEXT NOT NULL,
+            tags        TEXT NOT NULL,
+            written_at  TEXT NOT NULL,
+            PRIMARY KEY (asset_id, start_secs),
+            FOREIGN KEY (asset_id) REFERENCES assets (id) ON DELETE CASCADE
+        )",
+    )
+}
+
+fn v22_to_v23_needed(conn: &Connection) -> bool {
+    !has_table(conn, "shot_notes")
 }
 
 /// The index (the version each upgrades from) of every step from `found` on that would change this file.

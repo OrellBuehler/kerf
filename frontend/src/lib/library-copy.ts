@@ -12,7 +12,7 @@ export function clipsUsing(timeline: Pick<Timeline, 'tracks'> | null | undefined
 export function relinkLine(name: string, done: Pick<Relinked, 'analysis_kept'>): string {
 	return done.analysis_kept
 		? `Relinked ${name}`
-		: `Relinked ${name} — it is a different file, so its analysis was dropped; analyze it again if you need it`;
+		: `Relinked ${name} — it is a different file, so its analysis was dropped, and any shot descriptions with it; analyze it again if you need it`;
 }
 
 /** `2 media files can't be found`, for the toast and the banner. */

@@ -176,13 +176,23 @@ export function removeMediaCopy(name: string, uses: number, proposed = false): C
 	};
 }
 
+/** Taking every description off an asset's shots: an agent wrote them, and they are not kept anywhere else. */
+export function clearShotNotesCopy(name: string, count: number): ConfirmCopy {
+	return {
+		title: `Clear the shot notes of ${name}?`,
+		message: `${count === 1 ? 'The one description' : `All ${count} descriptions`} of what ${name} shows ${count === 1 ? 'is' : 'are'} deleted, and a search for footage no longer finds ${count === 1 ? 'it' : 'them'}. This cannot be undone; an agent can write them again.`,
+		ok: 'Clear shot notes',
+		cancel: 'Cancel'
+	};
+}
+
 /** Pointing media at a different recording drops what was analysed from the old one (its transcript, silences,
- *  beats …). The clips stay; the analysis would have to be run again. */
+ *  beats …) and what was written about its shots. The clips stay; the analysis would have to be run again. */
 export function relinkDropsAnalysisCopy(name: string): ConfirmCopy {
 	return {
 		title: `Relink ${name} to a different recording?`,
-		message: `That file is not ${name} moved — its length, streams or bytes differ. The clips stay as they are, but the analysis of ${name} (transcript, silences, beats …) would be wrong for it, so it is dropped and has to be run again.`,
-		ok: 'Relink and drop the analysis',
+		message: `That file is not ${name} moved — its length, streams or bytes differ. The clips stay as they are, but the analysis of ${name} (transcript, silences, beats …) and any descriptions of its shots would be wrong for it, so they are dropped: the analysis has to be run again and the shots described again.`,
+		ok: 'Relink and drop them',
 		cancel: 'Cancel'
 	};
 }

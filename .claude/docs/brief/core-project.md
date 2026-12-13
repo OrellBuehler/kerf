@@ -21,7 +21,7 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
 - **Motion templates**: Format, Controls, Text as glyph outlines, A text's box, Text animations, Curves,
   Lock-free shape,
   Library, Embedded fonts.
-- **Titles on tracks**, **Asset tags**, **Stabilization**, `analysis.rs`, `proxy.rs`, `cache_cap.rs`,
+- **Titles on tracks**, **Asset tags**, **Footage index**, **Stabilization**, `analysis.rs`, `proxy.rs`, `cache_cap.rs`,
   `error.rs`, **Thumbnails**.
 
 ## Persistence and edits
@@ -150,7 +150,7 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
 
 - `PRAGMA user_version` is the schema version; `MIGRATIONS` are one step each in its own transaction; never edit
   a shipped
-  step, append one (`brought forward by`). Current `SCHEMA_VERSION` is 21.
+  step, append one (`brought forward by`). Current `SCHEMA_VERSION` is 23.
 - The version covers the JSON in the tables too: any change an older build would drop (unknown field, at next
   write) or
   misread (unknown variant) is a step of its own: `run` a no-op or JSON rewrite, `needed` always (so the file is
@@ -166,8 +166,9 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   `Clip.stabilize`; v19 `assets.sound_effect`; v20 `Clip.behaviors`; v21 `StreamInfo.time_base`; v22 the stretch
   (`Transform.scale_x` / `scale_y`, `Property::ScaleX` / `ScaleY`; set by `Project::set_transform_patch` /
   `set_transform_at`, keyed by the channel ops).
-- `needed_to_read` is true where reads name the column (v1, v2, v4, v15, v19), false for `fonts` (reads tolerate
-  its
+  v23 the `shot_notes` table (footage index; tables-only, `needed` = `!has_table`, `needed_to_read` false, no `persisted/` file).
+- `needed_to_read` is true where reads name the column (v1, v2, v4, v15, v19), false for `fonts` and `shot_notes` (reads tolerate
+  their
   absence) so a write-protected v2 project opens as it is (`needed_to_read` says whether).
 - A new file is stamped `SCHEMA_VERSION`; a newer file is refused before any write (`Error::NewerProject`); an
   older file is
@@ -619,7 +620,7 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   a font-database build (`A title is drawn with the fonts it names`). `engine-cli.md` covers the SVG font
   database keys.
 
-## Titles on tracks, asset tags, stabilization
+## Titles on tracks, asset tags, footage index, stabilization
 
 - Title clips (`project/title_clips.rs`): `add_title_clip_parsed(SvgDoc, start, duration?, TitleClipPlacement)`,
   `apply_template_clip_parsed`, `update_title_clip_parsed`, one `edit_timeline` revision each, artwork read
@@ -651,6 +652,19 @@ Subsystem: kerf-core `Project` persistence (`project.rs`, `project/*.rs`: `store
   the cap of 50 refuses the whole assembly; preset titles are not retimed by a later trim; assets with no stream
   or length are
   skipped (`is three steps`).
+- Footage index (`footage.rs`, `footage/search.rs`, `project/footage.rs`): `shot_notes` rows keyed `(asset_id, start_secs)`,
+  FK cascade; notes are keyed by SOURCE range, never by scene index, so a new scene analysis orphans nothing
+  (`Keyed by range, never by a scene index`). The notes of an asset never overlap: `paint` gives a new note its range and cuts
+  back what it overlaps, keeping text, tags and `written_at` of the pieces, dropping pieces under `MIN_SHOT` 0.25 s
+  (`The notes of an asset never overlap`).
+- `set_shot_notes` is all or nothing in one transaction (`check_notes`: finite, ordered, inside the asset, <= 500 chars, <= 16
+  tags of <= 40, no control or bidi character, <= 200 a call, <= 2000 an asset, no picture = refused, also by `shot_list`; a still is `DEFAULT_IMAGE_DURATION` long at least) and **not an edit**: no
+  revision, nothing staged, even as the agent with review on (`It is not an edit`). `shot_list` lays the notes beside the cached
+  scene changes and reports the undescribed gaps with a `frame_time`. A relink to different media drops the notes with the
+  analysis; reads without the table answer no notes (`A relink to **different`).
+- `footage_search_inputs` reads under the lock (with `working_timeline()` for `in_cut`), `search_footage` ranks with it released:
+  complete notes first, then score (tag word 2, description word 1), library order, time; plural `s` / final `e` stemmed; small
+  words only when nothing else is left (`Search** (`).
 - Stabilization (`project/stabilize.rs`): `set_clip_stabilize` is one revision through `edit_timeline` (stages);
   refused for
   audio-track clips, titles, stills, no-picture clips and 360 footage (`why_not_stabilized`); a locked track

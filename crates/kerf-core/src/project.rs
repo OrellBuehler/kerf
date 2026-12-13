@@ -152,6 +152,21 @@ CREATE TABLE IF NOT EXISTS fonts (
     data   BLOB NOT NULL
 );
 
+-- What the pictures of an asset show, one row per described stretch of its source time (the footage index;
+-- `footage.rs`). Added by schema v23 (`store::MIGRATIONS`); older files get it from the migration. No two rows
+-- of an asset overlap. Written by no edit: it has no revision and no proposal.
+CREATE TABLE IF NOT EXISTS shot_notes (
+    asset_id    TEXT NOT NULL,
+    start_secs  REAL NOT NULL,
+    end_secs    REAL NOT NULL,
+    description TEXT NOT NULL,
+    -- JSON array of the note's tags.
+    tags        TEXT NOT NULL,
+    written_at  TEXT NOT NULL,
+    PRIMARY KEY (asset_id, start_secs),
+    FOREIGN KEY (asset_id) REFERENCES assets (id) ON DELETE CASCADE
+);
+
 -- Covers `claim_next_task` (WHERE status = 'queued' ORDER BY created_at LIMIT 1)
 -- and the queue/asset list sorts. Idempotent, so safe to apply to older files.
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks (status, created_at);
@@ -2374,6 +2389,7 @@ mod title_text;
 pub use title_text::{PreparedText, TitleTextForm, TitleTextInputs};
 mod stabilize;
 pub use stabilize::{StabilizeJob, StabilizeStatusInput};
+mod footage;
 mod thumbnails;
 pub use thumbnails::{prepare_thumbnail, PreparedThumbnail, ThumbnailBase, ThumbnailLayerSpec, ThumbnailResult, ThumbnailSpec};
 
@@ -2446,6 +2462,8 @@ mod motion_tests;
 #[cfg(test)]
 mod linked_corpus;
 
+#[cfg(test)]
+mod footage_tests;
 #[cfg(test)]
 mod persist_tests;
 #[cfg(test)]

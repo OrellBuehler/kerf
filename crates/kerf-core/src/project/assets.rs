@@ -448,6 +448,9 @@ impl Project {
         if !keep {
             self.conn
                 .execute("DELETE FROM analysis WHERE asset_id = ?1", params![asset_id.to_string()])?;
+            // What the old footage was described as is no more true of a different recording.
+            self.conn
+                .execute("DELETE FROM shot_notes WHERE asset_id = ?1", params![asset_id.to_string()])?;
         }
         self.set_proxy_declined(asset_id, false)?;
         tx.commit()?;
@@ -724,7 +727,7 @@ pub struct Relinked {
 pub struct RelinkCheck {
     /// The file is the old media moved, so the analysis would be kept ([`Relinked::analysis_kept`]).
     pub analysis_kept: bool,
-    /// The asset has analysis to lose: when it has none, a different recording costs nothing.
+    /// The asset has analysis or shot notes to lose: when it has neither, a different recording costs nothing.
     pub has_analysis: bool,
 }
 
