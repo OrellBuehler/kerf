@@ -1,7 +1,7 @@
 // What the About dialog says, as data so the "Copy version info" text and the lines on screen are
 // one thing: a person reporting an issue pastes exactly what they were looking at.
 
-export const LICENSE = 'PolyForm Noncommercial 1.0.0';
+export const LICENSE = 'MIT';
 export const REPOSITORY = 'github.com/OrellBuehler/kerf';
 export const TAGLINE = 'Non-destructive, AI-assisted video editing.';
 

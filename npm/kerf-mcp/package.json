@@ -2,7 +2,7 @@
 	"name": "kerf-mcp",
 	"version": "0.34.0",
 	"description": "Kerf's video-editing MCP server over stdio: downloads the matching Kerf release and runs it headless",
-	"license": "PolyForm-Noncommercial-1.0.0",
+	"license": "MIT",
 	"repository": { "type": "git", "url": "git+https://github.com/OrellBuehler/kerf.git", "directory": "npm/kerf-mcp" },
 	"homepage": "https://github.com/OrellBuehler/kerf#readme",
 	"type": "module",

@@ -11,7 +11,7 @@ The full, authoritative license text shipped with this build is in
 
 Kerf invokes these binaries as **separate external programs** (it does not
 link against FFmpeg's libraries). Kerf's own source remains licensed under
-PolyForm Noncommercial 1.0.0; the GPL applies to the bundled FFmpeg binaries.
+the MIT License; the GPL applies to the bundled FFmpeg binaries.
 
 ## Corresponding source
 
