@@ -1179,6 +1179,7 @@ mod tests {
         use std::io::Read;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+        let (done, wait) = std::sync::mpsc::channel::<()>();
         let silent = std::thread::spawn(move || {
             let mut held = Vec::new();
             for _ in 0..2 {
@@ -1187,7 +1188,7 @@ mod tests {
                 let _ = socket.read(&mut [0u8; 8192]);
                 held.push(socket);
             }
-            std::thread::sleep(Duration::from_millis(300));
+            let _ = wait.recv_timeout(Duration::from_secs(30));
         });
         let cancel = CancellationToken::new();
         let stopper = cancel.clone();
@@ -1207,6 +1208,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Timeout);
         assert!(error.retryable());
+        drop(done);
         silent.join().unwrap();
     }
 }
