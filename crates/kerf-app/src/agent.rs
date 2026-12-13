@@ -11,6 +11,8 @@
 mod api;
 mod chat;
 pub(crate) mod key;
+#[cfg(test)]
+mod smoke;
 mod state;
 mod tools;
 

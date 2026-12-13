@@ -41,6 +41,9 @@ const READ_TIMEOUT: Duration = Duration::from_secs(180);
 const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_STREAM_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ERROR_BODY: u64 = 64 * 1024;
+/// A `retry-after` is believed up to a day; a header that claims more (or is not a duration `Duration` can
+/// hold, which would panic) is the day.
+const RETRY_AFTER_MAX: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A model id as the settings may hold it: what the API accepts, nothing a header or a log line could be
 /// hurt by.
@@ -245,8 +248,8 @@ impl ApiError {
             message,
             retry_after: text("retry-after")
                 .and_then(|v| v.trim().parse::<f64>().ok())
-                .filter(|s| s.is_finite() && *s >= 0.0)
-                .map(Duration::from_secs_f64),
+                .filter(|s| *s >= 0.0)
+                .map(|s| Duration::try_from_secs_f64(s).unwrap_or(RETRY_AFTER_MAX).min(RETRY_AFTER_MAX)),
             should_retry: text("x-should-retry").and_then(|v| match v.trim() {
                 "true" => Some(true),
                 "false" => Some(false),
@@ -991,6 +994,22 @@ mod tests {
         assert!(error.user_message().contains("12 s"), "{}", error.user_message());
         let told_not = ApiError::from_response(529, &headers(&[("x-should-retry", "false")]), "{}");
         assert!(!told_not.retryable());
+    }
+
+    #[test]
+    fn a_retry_after_no_duration_can_hold_is_capped_and_never_panics() {
+        for huge in ["1e30", "99999999999999999999", "1.8446744073709552e19"] {
+            let error = ApiError::from_response(429, &headers(&[("retry-after", huge)]), "{}");
+            assert_eq!(error.retry_after, Some(RETRY_AFTER_MAX), "{huge}");
+        }
+        let forever = ApiError::from_response(429, &headers(&[("retry-after", "inf")]), "{}");
+        assert_eq!(forever.retry_after, Some(RETRY_AFTER_MAX));
+        for odd in ["-5", "NaN", "soon", ""] {
+            let error = ApiError::from_response(429, &headers(&[("retry-after", odd)]), "{}");
+            assert_eq!(error.retry_after, None, "{odd:?}");
+        }
+        let day_and_a_bit = ApiError::from_response(429, &headers(&[("retry-after", "100000")]), "{}");
+        assert_eq!(day_and_a_bit.retry_after, Some(RETRY_AFTER_MAX));
     }
 
     #[test]

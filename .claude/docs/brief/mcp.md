@@ -124,7 +124,7 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
   on a `tokio::io::duplex` pipe (no listener, no token), session id `app-agent-<uuid>`; `session_alive` is true for that
   prefix only while the `AppSession` lives, so a reset conversation's proposal is orphaned and released to the user
   (`In process (the in-app agent`). It is not given the task queue tools or `open_project` / `new_project` /
-  `save_project_as` (`agent::tools::DENIED`; a test pins that each name is a real tool). Its `initialize` handshake stamps
+  `save_project_as` (`agent::tools::DENIED`; a test pins that each name is a real tool); the loop and `McpTools::call` refuse those names if the model calls them anyway, and its tool list is read at each send's connect (`In process (the in-app agent`). `note_session_seen` skips `app-agent-` / `stdio-` ids so they cannot evict HTTP sessions from the 64-id list. Its `initialize` handshake stamps
   `LAST_AGENT_ACTIVITY`, so "last call" in the panel is not proof of an external agent.
 
 ## Visual and measuring tools

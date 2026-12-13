@@ -1236,8 +1236,9 @@ fn init_logging(log_dir: Option<std::path::PathBuf>, to_stderr: bool) {
     use tracing_subscriber::fmt::writer::BoxMakeWriter;
     use tracing_subscriber::prelude::*;
 
-    let filter =
-        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let filter = log_filter(
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+    );
     let stdout = if to_stderr {
         tracing_subscriber::fmt::layer()
             .with_ansi(std::io::stderr().is_terminal())
@@ -1261,6 +1262,23 @@ fn init_logging(log_dir: Option<std::path::PathBuf>, to_stderr: bool) {
             tracing::warn!("file logging unavailable; logging to stdout only");
         }
     }
+}
+
+/// `filter`, with the HTTP client's logs held to `debug`. At `trace` ureq-proto logs the bytes it writes to
+/// the connection, request headers and the in-app agent's API key among them, and `RUST_LOG=trace` writes
+/// that to the logfile users are asked to attach to a bug report. At `debug` ureq logs the request with its
+/// headers redacted. Only a filter that asks for `trace` somewhere is touched: capping the others would
+/// turn the client's `debug` on where nobody asked for it.
+fn log_filter(filter: tracing_subscriber::EnvFilter) -> tracing_subscriber::EnvFilter {
+    use tracing_subscriber::filter::LevelFilter;
+    let hint = tracing_subscriber::Layer::<tracing_subscriber::Registry>::max_level_hint(&filter);
+    if hint.is_some_and(|level| level != LevelFilter::TRACE) {
+        return filter;
+    }
+    ["ureq=debug", "ureq_proto=debug"]
+        .into_iter()
+        .filter_map(|directive| directive.parse().ok())
+        .fold(filter, |filter, directive| filter.add_directive(directive))
 }
 
 /// Where a panic happened and what it said, for its log line.

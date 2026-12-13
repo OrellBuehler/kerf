@@ -8,7 +8,8 @@
 //! written to disk: the review of what the agent staged is the project's own state, and it outlives the
 //! chat.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::Duration;
 
 use kerf_core::Project;
 use serde::Serialize;
@@ -22,6 +23,9 @@ use crate::mcp::AppSession;
 use crate::shell::{Host, Shell};
 
 pub(crate) const EVENT: &str = "agent-chat";
+
+/// How often a run in flight looks at whether another project was opened under it.
+const WATCH_EVERY: Duration = Duration::from_millis(250);
 
 /// A model the settings offer by name.
 #[derive(Debug, Clone, Serialize)]
@@ -91,7 +95,24 @@ impl Shared {
     }
 
     /// The run `id` is over: free the slot, and clear the conversation if the project changed under it.
-    fn finish(&self, id: u64, sink: &dyn Sink) {
+    /// `abandoned`: the task ended without finishing (a panic in the loop), so the conversation says so.
+    fn finish(&self, id: u64, sink: &dyn Sink, abandoned: bool) {
+        if abandoned {
+            let events = {
+                let mut convo = locked(&self.convo);
+                let mut events = convo.abandon_running();
+                events.push(convo.notice(
+                    ChatLevel::Error,
+                    "The assistant stopped unexpectedly. What its tools already did stays as it is; send your message again.",
+                ));
+                events
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for event in events {
+                    sink.event(event);
+                }
+            }));
+        }
         let mut inner = locked(&self.inner);
         if inner.run.as_ref().is_some_and(|run| run.id == id) {
             inner.run = None;
@@ -135,6 +156,32 @@ fn generation_of(project: &Mutex<Project>) -> u64 {
     locked(project).generation()
 }
 
+/// The open project's generation, or `None` while something else holds the project (the next look will
+/// do: a watcher never waits on the lock, and a tool in the middle of an edit is not a switch).
+fn try_generation(project: &Mutex<Project>) -> Option<u64> {
+    match project.try_lock() {
+        Ok(project) => Some(project.generation()),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner().generation()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+/// Holds a run's place for the length of its task. Dropped without `completed` (the loop panicked, or the
+/// task was dropped) it still frees the place, so one failure does not leave the assistant "still working"
+/// until the app is restarted.
+struct RunSlot<'a> {
+    shared: &'a Shared,
+    id: u64,
+    sink: &'a dyn Sink,
+    completed: bool,
+}
+
+impl Drop for RunSlot<'_> {
+    fn drop(&mut self) {
+        self.shared.finish(self.id, self.sink, !self.completed);
+    }
+}
+
 impl AgentChat {
     pub(crate) fn snapshot(&self, app: &Shell, project: &Mutex<Project>) -> ChatSnapshot {
         self.shared.follow_project(&EventSink(app.clone()), generation_of(project));
@@ -172,7 +219,8 @@ impl AgentChat {
         }
         let model = crate::settings::load(&app).agent_model;
         let sink = EventSink(app.clone());
-        self.shared.follow_project(&sink, generation_of(&project));
+        let generation = generation_of(&project);
+        self.shared.follow_project(&sink, generation);
         let (id, cancel, session) = {
             let mut inner = locked(&self.shared.inner);
             if inner.run.is_some() {
@@ -191,8 +239,33 @@ impl AgentChat {
         let shared = self.shared.clone();
         tauri::async_runtime::spawn(async move {
             let sink = EventSink(app.clone());
-            work(&shared, &sink, app, project, &session, transport, model, text, &cancel).await;
-            shared.finish(id, &sink);
+            let mut slot = RunSlot {
+                shared: &shared,
+                id,
+                sink: &sink,
+                completed: false,
+            };
+            let watched = project.clone();
+            let moved = {
+                let project = project.clone();
+                move || try_generation(&project).is_some_and(|now| now != generation)
+            };
+            let watch = async {
+                loop {
+                    tokio::time::sleep(WATCH_EVERY).await;
+                    if let Some(now) = try_generation(&watched) {
+                        shared.follow_project(&sink, now);
+                    }
+                }
+            };
+            tokio::select! {
+                _ = work(&shared, &sink, app, project, &session, transport, model, text, &cancel, &moved) => {}
+                _ = watch => {}
+            }
+            if let Some(now) = try_generation(&watched) {
+                shared.follow_project(&sink, now);
+            }
+            slot.completed = true;
         });
         Ok(())
     }
@@ -218,9 +291,13 @@ impl AgentChat {
         Ok(())
     }
 
-    /// The app is closing: nothing the agent started may keep going.
+    /// The app is closing: the run is stopped and the background jobs the assistant started (the ones
+    /// still going) are asked to stop, so an export it began does not outlive the window. Jobs an external
+    /// agent started are not ours to touch.
     pub(crate) fn shutdown(&self) {
         self.stop();
+        let jobs = locked(&self.shared.convo).jobs.clone();
+        crate::mcp::cancel_jobs(&jobs);
     }
 }
 
@@ -237,6 +314,7 @@ async fn work<T: Transport>(
     model: String,
     text: String,
     cancel: &CancellationToken,
+    moved: &(dyn Fn() -> bool + Send + Sync),
 ) -> Option<Outcome> {
     let tools = match McpTools::connect(app, project, session).await {
         Ok(tools) => tools,
@@ -263,6 +341,7 @@ async fn work<T: Transport>(
         convo: &shared.convo,
         sink,
         cancel,
+        moved,
     };
     Some(run.send(&text).await)
 }
@@ -412,23 +491,173 @@ mod tests {
         assert!(matches!(snapshot.items.last(), Some(ChatItem::Notice { text, .. }) if text == "Stopped."));
     }
 
+    /// Nothing here asks the chat for a snapshot (which would notice the switch itself): the run's own
+    /// watcher has to, and the conversation has to be gone when the run is.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn another_project_ends_the_conversation_even_mid_run() {
         let (app, project) = headless();
         let chat = AgentChat::default();
         chat.send_with(app.clone(), project.clone(), "hello", Scripted::new(vec![Step::Hang]))
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        for _ in 0..400 {
+            if !locked(&chat.shared.convo).items.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(
+            !locked(&chat.shared.convo).items.is_empty(),
+            "the message is in the conversation"
+        );
         {
             let mut guard = project.lock().unwrap();
             let fresh = Project::open_in_memory().unwrap();
             let _replaced = guard.replace_with(fresh);
         }
-        chat.snapshot(&app, &project);
         idle(&chat).await;
-        let after = chat.snapshot(&app, &project);
-        assert!(after.items.is_empty(), "{:?}", after.items);
-        assert!(!after.running);
+        let convo = locked(&chat.shared.convo);
+        assert!(convo.items.is_empty(), "{:?}", convo.items);
+        assert!(!convo.running);
+        assert!(
+            locked(&chat.shared.inner).session.is_none(),
+            "the session of the old project is let go"
+        );
+    }
+
+    #[test]
+    fn the_page_is_told_when_a_project_change_clears_a_conversation_that_was_running() {
+        let shared = Shared::default();
+        let sink: Mutex<Vec<ChatEvent>> = Mutex::new(Vec::new());
+        shared.follow_project(&sink, 1);
+        let cancel = CancellationToken::new();
+        locked(&shared.inner).run = Some(ActiveRun {
+            id: 7,
+            cancel: cancel.clone(),
+        });
+        {
+            let mut convo = locked(&shared.convo);
+            let id = convo.new_id("u");
+            convo.upsert(ChatItem::User { id, text: "hi".into() });
+        }
+        shared.follow_project(&sink, 2);
+        assert!(cancel.is_cancelled(), "the run is told to stop");
+        assert!(
+            sink.lock().unwrap().is_empty(),
+            "nothing is cleared under a run that is still going"
+        );
+        shared.finish(7, &sink, false);
+        let events = sink.lock().unwrap().clone();
+        assert!(matches!(events.last(), Some(ChatEvent::Reset { .. })), "{events:?}");
+        assert!(locked(&shared.convo).items.is_empty());
+    }
+
+    struct Panics;
+
+    impl Transport for Panics {
+        async fn stream(
+            &self,
+            _: &serde_json::Value,
+            _: &mut (dyn FnMut(serde_json::Value) + Send),
+            _: &CancellationToken,
+        ) -> Result<(), super::super::api::ApiError> {
+            panic!("the transport blew up");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_panic_in_a_run_frees_the_place_and_says_so() {
+        let (app, project) = headless();
+        let chat = AgentChat::default();
+        chat.send_with(app.clone(), project.clone(), "this will panic", Panics)
+            .unwrap();
+        idle(&chat).await;
+        {
+            let convo = locked(&chat.shared.convo);
+            assert!(!convo.running, "the page is not left showing a run");
+            assert!(
+                convo.items.iter().any(|i| matches!(i, ChatItem::Notice { level: ChatLevel::Error, text, .. } if text.contains("stopped unexpectedly"))),
+                "{:?}",
+                convo.items
+            );
+        }
+        let again = Scripted::new(vec![Step::Events(text("Back."))]);
+        chat.send_with(app.clone(), project.clone(), "try again", again).unwrap();
+        idle(&chat).await;
+        let snapshot = chat.snapshot(&app, &project);
+        assert!(
+            matches!(snapshot.items.last(), Some(ChatItem::Assistant { text, .. }) if text == "Back."),
+            "{:?}",
+            snapshot.items
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_assistant_cannot_claim_a_task_or_replace_the_project_even_when_it_asks_to() {
+        let (app, project) = headless();
+        let clip = with_clip(&project);
+        project.lock().unwrap().add_task("trim the intro").unwrap();
+        let state = |project: &Mutex<Project>| {
+            let project = project.lock().unwrap();
+            (
+                project.generation(),
+                serde_json::to_string(&project.list_tasks().unwrap()).unwrap(),
+                serde_json::to_string(&project.timeline().unwrap()).unwrap(),
+            )
+        };
+        let before = state(&project);
+        let chat = AgentChat::default();
+        let transport = Scripted::new(vec![
+            Step::Events(tools(vec![
+                call("toolu_1", "claim_next_task", json!({})),
+                call("toolu_2", "new_project", json!({ "discard_unsaved": true })),
+                call(
+                    "toolu_3",
+                    "open_project",
+                    json!({ "path": "/nowhere.kerf", "discard_unsaved": true }),
+                ),
+                call("toolu_4", "complete_task", json!({ "task_id": "x", "summary": "done" })),
+            ])),
+            Step::Events(text("I cannot do that here.")),
+        ]);
+        chat.send_with(app.clone(), project.clone(), "take the next task and start fresh", transport)
+            .unwrap();
+        idle(&chat).await;
+        let snapshot = chat.snapshot(&app, &project);
+        let rows: Vec<(String, super::super::chat::ChatToolStatus, String)> = snapshot
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                ChatItem::Tool {
+                    name, status, output, ..
+                } => Some((name.clone(), *status, output.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        for (name, status, output) in &rows {
+            assert_eq!(*status, super::super::chat::ChatToolStatus::Failed, "{name}");
+            assert!(output.contains("not available"), "{name}: {output}");
+        }
+        assert_eq!(
+            state(&project),
+            before,
+            "no task was claimed, no project replaced, nothing edited"
+        );
+        assert_eq!(clips(&project, true), 1);
+        let _ = clip;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn closing_the_app_stops_the_background_jobs_the_assistant_started() {
+        let chat = AgentChat::default();
+        let (started, started_stopped, end_started) = crate::mcp::test_job();
+        let (_other, other_stopped, end_other) = crate::mcp::test_job();
+        locked(&chat.shared.convo).jobs.push(started);
+        chat.shutdown();
+        assert!(started_stopped(), "the job the assistant started was asked to stop");
+        assert!(!other_stopped(), "a job it did not start is left alone");
+        end_started();
+        end_other();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

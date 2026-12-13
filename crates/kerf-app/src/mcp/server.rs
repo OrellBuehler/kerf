@@ -644,6 +644,24 @@ pub(crate) async fn finish_jobs(timeout: std::time::Duration) -> usize {
     jobs.running()
 }
 
+/// Ask the jobs `ids` to stop (the ones that are still running; the others are left as they are).
+pub(crate) fn cancel_jobs(ids: &[String]) {
+    let jobs = super::jobs::jobs();
+    for id in ids {
+        jobs.cancel(id);
+    }
+}
+
+/// A running job in the process-wide registry, for a test: its id, whether it was asked to stop, and what
+/// ends it (so it does not stay "running" for the other tests).
+#[cfg(test)]
+pub(crate) fn test_job() -> (String, impl Fn() -> bool, impl FnOnce()) {
+    let jobs = super::jobs::jobs();
+    let (id, run) = jobs.begin("test_tool").unwrap();
+    let ending = id.clone();
+    (id, move || run.cancelled(), move || jobs.finish(&ending, Ok(String::new())))
+}
+
 /// Tell the running server the settings moved. A patch that carries no `mcp_*` field changes
 /// nothing here. Called by [`crate::settings::update`] once the file is saved.
 pub fn settings_changed(settings: &Settings, patch: &serde_json::Value) {
@@ -683,7 +701,12 @@ static SEEN: Mutex<std::collections::VecDeque<String>> = Mutex::new(std::collect
 const SEEN_MAX: usize = 64;
 
 /// Note that the session `id` made a call (it exists, and from here on its disappearance is evidence).
+/// The in-app agent's and the stdio run's ids are not noted: [`session_alive`] answers for them without
+/// this list, and a conversation a day would push the HTTP sessions it holds out of its 64 places.
 pub fn note_session_seen(id: &str) {
+    if id.starts_with(APP_AGENT_PREFIX) || id.starts_with(STDIO_PREFIX) {
+        return;
+    }
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if !seen.iter().any(|s| s == id) {
         seen.push_back(id.to_string());
@@ -1390,6 +1413,26 @@ mod tests {
             require_token: true,
             ..config_for("127.0.0.1:7777", token, true)
         }
+    }
+
+    /// Conversations of the in-app agent make a session each, and every call notes its id: they must not
+    /// push the HTTP sessions the list holds out of it.
+    #[test]
+    fn app_agent_and_stdio_sessions_do_not_crowd_the_seen_list() {
+        let http = format!("http-session-{}", uuid::Uuid::new_v4());
+        note_session_seen(&http);
+        for _ in 0..(SEEN_MAX * 2) {
+            note_session_seen(&format!("{APP_AGENT_PREFIX}{}", uuid::Uuid::new_v4()));
+            note_session_seen(&format!("{STDIO_PREFIX}{}", uuid::Uuid::new_v4()));
+        }
+        let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(seen.iter().any(|s| *s == http), "the HTTP session was pushed out");
+        assert!(
+            !seen
+                .iter()
+                .any(|s| s.starts_with(APP_AGENT_PREFIX) || s.starts_with(STDIO_PREFIX)),
+            "{seen:?}"
+        );
     }
 
     #[test]

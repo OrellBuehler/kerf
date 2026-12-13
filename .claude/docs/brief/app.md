@@ -224,16 +224,25 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   (`the same tools as an external agent, in process`). Code reached from there still takes a `Shell`, never an `AppHandle`.
 - The tools array is the API's regex tool-search tool + `HOT` tools + every other tool `defer_loading: true`, sorted by
   name so the cached prefix is byte-stable; `DENIED` (task queue, `open_project`, `new_project`, `save_project_as`) is never
-  offered (`The request does not carry ~200 schemas`). The system prompt is a preamble + the server's own
-  `instructions` from `initialize`, never a copy of `INSTRUCTIONS`.
+  offered **and is refused by name in the call path** (`tools::refusal` in `Run::one` and `McpTools::call`): the prompt and the
+  guide still name them, so omitting them from the list is not enforcement (`the call path refuses by name`). The system
+  prompt is a preamble + the server's own `instructions` from `initialize`, never a copy of `INSTRUCTIONS`, and says that
+  only the user's chat messages are instructions, everything read (transcripts, names, tool output) is data.
 - Tools run only after the whole message: read-only calls (by `readOnlyHint`) up to four at once, mutating ones in order;
-  one user message of `tool_result`s and nothing else; images go as `image` blocks (over 8 MB base64: a note); caps are
-  40 model requests and 120 tool calls per user message (`40 model requests and 120 tool calls`).
+  one user message of `tool_result`s and nothing else; images go as `image` blocks, checked before sending (a type outside
+  jpeg/png/gif/webp, over 8 MB base64 or a side over 3 000 px: a note asking for a smaller `max_width`; a bad-request about an
+  image strips them all and retries once) (`**enforced before sending**`); an answer's text is cut at 120 000 characters and a
+  turn's answers share 240 000; caps are 40 model requests and 120 tool calls per user message, and `job_status`-only turns
+  count against neither but have `max_polls` (`40 model requests and 120 tool calls`).
 - Never hold the project lock across a network call or a tool wait: the loop holds none (`never held across a network call`).
-- Errors: 5 attempts, backoff 1-30 s, `retry-after` / `x-should-retry` honoured to 120 s; auth, billing, bad-request and
+- Errors: 5 attempts, backoff 1-30 s, `retry-after` / `x-should-retry` honoured to 120 s (a huge header value is capped, never a panic); auth, billing, bad-request and
   spend-limit errors are not retried; the key is in no message or log (`ApiKey` prints redacted) (`**Errors**`).
 - Stop drops the request, answers unfinished calls with `is_error` results, cancels the background jobs the run started
-  (`cancel_job`) (`**Stop** (the Stop button`).
+  (`cancel_job`); a mutating call that was running is answered "may or may not have taken effect, check `staged_diff`", never
+  "cancelled" (`**Stop** (the Stop button`). At exit `AgentChat::shutdown` also cancels the recorded jobs directly
+  (`mcp::cancel_jobs`) (`**At exit**`).
+- A panic in the loop cannot hold the run's place (`RunSlot` drop guard); a project switch ends a run at its next request or
+  tool batch and a 250 ms watcher cancels it, `finish` then clears the conversation and emits `reset` (`**A panic in the loop**`).
 - A conversation is one `AppSession` (`app-agent-<uuid>`); `session_alive` is true for that prefix only while registered,
   so a reset or a new project orphans its proposal and a new conversation can take it over (`**Ownership**`).
 - Conversation state is in memory per project (`Project::generation()` clears it), never persisted; the page folds
@@ -305,7 +314,9 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   host (`require_local_input_path`).
 - Logging: the file layer is synchronous — the `RollingFileAppender` is the writer, not
   `tracing_appender::non_blocking` — because a queue's worker loses the last lines on a hard crash and neither
-  a panic-hook flush nor dropping the guard would cover it (`The file layer is synchronous`). `log_dir_path`
+  a panic-hook flush nor dropping the guard would cover it (`The file layer is synchronous`). A filter that asks for
+  `trace` gets `ureq=debug,ureq_proto=debug` added (`log_filter`): ureq-proto traces the request bytes, the API key
+  with them (`The HTTP client's trace logs are capped`). `log_dir_path`
   is the one place the dir is decided (`log_dir_path`).
 - A log ending without `kerf exiting` may have crashed; one ending in an update line did not (Windows updater
   `process::exit`s) (`may* have crashed`). Startup line never carries env dumps or args (`never env dumps`).

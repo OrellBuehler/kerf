@@ -50,6 +50,10 @@ pub(crate) const DENIED: [&str; 10] = [
     "save_project_as",
 ];
 
+/// Put before the editing guide's text: the guide is written for an external agent and names tools this
+/// assistant does not have.
+const GUIDE_NOTE: &str = "[Written for external agents. In this chat the task queue (list_tasks, add_task, claim_next_task, complete_task, fail_task, resolve_task, remove_task) and open_project, new_project and save_project_as are not available: the user's messages are your tasks, you finish one by replying, and the project that is open stays open.]";
+
 const SEARCH_TOOL: &str = "tool_search_tool_regex";
 const SEARCH_TOOL_TYPE: &str = "tool_search_tool_regex_20251119";
 
@@ -58,9 +62,21 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// What one tool answer may put in the conversation as text, the rest cut with a note.
 const MAX_RESULT_CHARS: usize = 120_000;
-/// Anthropic takes images up to 10 MB of base64; stay under it.
+/// What one turn's tool answers may put in the conversation as text between them, shared out evenly
+/// (four parallel reads of 120,000 characters each would be a quarter of a million in one message).
+const MAX_TURN_CHARS: usize = 240_000;
+/// A turn with many calls still gives each answer this much.
+const MIN_RESULT_CHARS: usize = 4_000;
+/// The API takes an image up to 10 MB of base64 (a Bedrock or Vertex endpoint 5 MB, which this app does not
+/// use); stay under it.
 const MAX_IMAGE_BASE64: usize = 8 * 1024 * 1024;
+/// The longest side of an image sent. The API takes 8,000 px, but a request with more than 20 images
+/// (this conversation keeps up to 48, tool results included) applies a stricter limit to every one of them,
+/// which the docs advise meeting with 3,000 px; the model downscales to under 2,600 px anyway.
+const MAX_IMAGE_SIDE: u32 = 3_000;
 const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+/// How much of an image is decoded to read its size from the header.
+const HEADER_BYTES: usize = 192 * 1024;
 const PIPE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,14 +148,55 @@ fn fine_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Whether the conversation is given `spec`'s tool, to be told of and to call.
+fn listed(spec: &ToolSpec) -> bool {
+    fine_name(&spec.name) && !DENIED.contains(&spec.name.as_str()) && spec.name != SEARCH_TOOL
+}
+
 /// The tools the model may use, in a fixed order (the cache is keyed on the exact bytes of the request).
 pub(crate) fn offered(specs: &[ToolSpec]) -> Vec<&ToolSpec> {
-    let mut list: Vec<&ToolSpec> = specs
-        .iter()
-        .filter(|spec| fine_name(&spec.name) && !DENIED.contains(&spec.name.as_str()) && spec.name != SEARCH_TOOL)
-        .collect();
+    let mut list: Vec<&ToolSpec> = specs.iter().filter(|spec| listed(spec)).collect();
     list.sort_by(|a, b| a.name.cmp(&b.name));
     list
+}
+
+/// The answer to a call of `name` when the conversation was not offered it (a tool that is denied, that
+/// the server does not have, or whose name the API would not take), or `None` when it may run. Leaving a
+/// tool out of the request only keeps the model from reaching for it; this is what keeps it from calling it
+/// anyway, by name, from the system prompt or the editing guide.
+pub(crate) fn refusal(specs: &[ToolSpec], name: &str) -> Option<ToolOutput> {
+    if specs.iter().any(|spec| spec.name == name && listed(spec)) {
+        return None;
+    }
+    Some(ToolOutput::error(if DENIED.contains(&name) {
+        format!(
+            "{name} is not available in the built-in assistant, and nothing was run: the user's chat messages are your tasks and the project that is open stays open. Do not try it again; say what you need from the user instead."
+        )
+    } else {
+        format!("there is no tool named {name} for this assistant, and nothing was run. Search for the one you need with the tool search tool.")
+    }))
+}
+
+/// The answer to a call that Stop cut short. A read changed nothing; anything else may have gone through
+/// before the answer was given up on, and saying "cancelled" would have the model redo it.
+pub(crate) fn stopped_answer(read_only: bool) -> ToolOutput {
+    ToolOutput::error(if read_only {
+        "cancelled before the tool finished"
+    } else {
+        "stopped while this tool was running: it may or may not have taken effect. Check staged_diff and get_timeline_state before assuming either, and do not repeat it blindly."
+    })
+}
+
+fn timed_out_answer(name: &str, read_only: bool) -> ToolOutput {
+    let minutes = TOOL_TIMEOUT.as_secs() / 60;
+    let unsure = if read_only {
+        ""
+    } else {
+        " It may or may not have taken effect: check staged_diff and get_timeline_state before assuming either."
+    };
+    ToolOutput::error(format!(
+        "{name} did not finish in {minutes} minutes and was given up on; a long tool takes `background: true` and answers a job_id.{unsure}"
+    ))
 }
 
 /// The `tools` of a request: the search tool, the [`HOT`] tools in full, then every other tool deferred
@@ -173,11 +230,107 @@ pub(crate) fn definitions(specs: &[ToolSpec]) -> Vec<Value> {
     tools
 }
 
+/// The pixel size an image's header declares, for the formats the API takes. `None` when it cannot be
+/// read from the first [`HEADER_BYTES`] (the image is sent as it is, and the API has the last word).
+fn image_size(media_type: &str, base64: &str) -> Option<(u32, u32)> {
+    use base64::Engine as _;
+    let take = (HEADER_BYTES / 3 * 4).min(base64.len());
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&base64.as_bytes()[..take - take % 4])
+        .ok()?;
+    let be16 = |at: usize| Some(u32::from(*bytes.get(at)?) << 8 | u32::from(*bytes.get(at + 1)?));
+    let be32 = |at: usize| Some(be16(at)? << 16 | be16(at + 2)?);
+    let le16 = |at: usize| Some(u32::from(*bytes.get(at)?) | u32::from(*bytes.get(at + 1)?) << 8);
+    let le24 = |at: usize| Some(le16(at)? | u32::from(*bytes.get(at + 2)?) << 16);
+    let le32 = |at: usize| Some(le16(at)? | le16(at + 2)? << 16);
+    match media_type {
+        "image/png" => {
+            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.get(12..16)? != b"IHDR" {
+                return None;
+            }
+            Some((be32(16)?, be32(20)?))
+        }
+        "image/gif" => {
+            if !bytes.starts_with(b"GIF8") {
+                return None;
+            }
+            Some((le16(6)?, le16(8)?))
+        }
+        "image/webp" => {
+            if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WEBP" {
+                return None;
+            }
+            match bytes.get(12..16)? {
+                b"VP8 " => Some((le16(26)? & 0x3fff, le16(28)? & 0x3fff)),
+                b"VP8L" => {
+                    let bits = le32(21)?;
+                    Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+                }
+                b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+                _ => None,
+            }
+        }
+        "image/jpeg" => {
+            if !bytes.starts_with(&[0xff, 0xd8]) {
+                return None;
+            }
+            let mut at = 2;
+            loop {
+                while *bytes.get(at)? != 0xff {
+                    at += 1;
+                }
+                while *bytes.get(at)? == 0xff {
+                    at += 1;
+                }
+                let marker = *bytes.get(at)?;
+                at += 1;
+                match marker {
+                    0x01 | 0xd0..=0xd8 => {}
+                    0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => return Some((be16(at + 5)?, be16(at + 3)?)),
+                    0xd9 | 0xda => return None,
+                    _ => at += be16(at)? as usize,
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Why `image` cannot be sent, as the note that stands in its place, or `None` when it can.
+fn image_problem(media_type: &str, data: &str) -> Option<String> {
+    if !IMAGE_TYPES.contains(&media_type) {
+        return Some(format!("[an image of type {media_type} was left out]"));
+    }
+    if data.len() > MAX_IMAGE_BASE64 {
+        return Some(format!(
+            "[an image was left out: it is too large to send ({} MB; the limit is {} MB). Ask again for a smaller one, with a smaller max_width.]",
+            data.len() / (1024 * 1024),
+            MAX_IMAGE_BASE64 / (1024 * 1024)
+        ));
+    }
+    match image_size(media_type, data) {
+        Some((width, height)) if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE => Some(format!(
+            "[an image was left out: it is too large to send ({width}x{height} px; the longest side may be {MAX_IMAGE_SIDE} px). Ask again for a smaller one, with a smaller max_width.]"
+        )),
+        _ => None,
+    }
+}
+
 /// `output` as a `tool_result` block for the call `id`: text and images as the API takes them, text
 /// cut at [`MAX_RESULT_CHARS`], and never an empty `content`.
 pub(crate) fn result_block(id: &str, output: &ToolOutput) -> Value {
+    result_block_within(id, output, MAX_RESULT_CHARS)
+}
+
+/// How much text each of `calls` answers of one turn may put in the conversation.
+pub(crate) fn text_share(calls: usize) -> usize {
+    (MAX_TURN_CHARS / calls.max(1)).clamp(MIN_RESULT_CHARS, MAX_RESULT_CHARS)
+}
+
+/// [`result_block`] with room for `limit` characters of text.
+pub(crate) fn result_block_within(id: &str, output: &ToolOutput, limit: usize) -> Value {
     let mut content = Vec::new();
-    let mut room = MAX_RESULT_CHARS;
+    let mut room = limit;
     for part in &output.parts {
         match part {
             Part::Text(text) if text.is_empty() => {}
@@ -195,18 +348,13 @@ pub(crate) fn result_block(id: &str, output: &ToolOutput) -> Value {
                     room = 0;
                 }
             }
-            Part::Image { media_type, data } => {
-                if !IMAGE_TYPES.contains(&media_type.as_str()) {
-                    content.push(json!({ "type": "text", "text": format!("[an image of type {media_type} was left out]") }));
-                } else if data.len() > MAX_IMAGE_BASE64 {
-                    content.push(json!({ "type": "text", "text": "[an image was left out: it is too large to send]" }));
-                } else {
-                    content.push(json!({
-                        "type": "image",
-                        "source": { "type": "base64", "media_type": media_type, "data": data },
-                    }));
-                }
-            }
+            Part::Image { media_type, data } => match image_problem(media_type, data) {
+                Some(note) => content.push(json!({ "type": "text", "text": note })),
+                None => content.push(json!({
+                    "type": "image",
+                    "source": { "type": "base64", "media_type": media_type, "data": data },
+                })),
+            },
         }
     }
     if content.is_empty() {
@@ -343,24 +491,31 @@ impl ToolHost for McpTools {
     }
 
     async fn call(&self, name: &str, input: Value, cancel: &CancellationToken) -> ToolOutput {
+        if let Some(refused) = refusal(&self.specs, name) {
+            return refused;
+        }
         let arguments = match input {
             Value::Object(map) => Some(map),
             Value::Null => None,
             _ => return ToolOutput::error("the tool's arguments must be a JSON object"),
         };
+        let read_only = self.specs.iter().any(|s| s.name == name && s.read_only);
         let mut params = CallToolRequestParams::new(name.to_string());
         if let Some(arguments) = arguments {
             params = params.with_arguments(arguments);
         }
         let call = self.client.peer().call_tool(params);
         tokio::select! {
-            _ = cancel.cancelled() => ToolOutput::error("cancelled before the tool finished"),
+            _ = cancel.cancelled() => stopped_answer(read_only),
             done = tokio::time::timeout(TOOL_TIMEOUT, call) => match done {
-                Err(_) => ToolOutput::error(format!(
-                    "{name} did not finish in {} minutes and was given up on; a long tool takes `background: true` and answers a job_id",
-                    TOOL_TIMEOUT.as_secs() / 60
-                )),
-                Ok(Ok(result)) => output_of(result),
+                Err(_) => timed_out_answer(name, read_only),
+                Ok(Ok(result)) => {
+                    let mut output = output_of(result);
+                    if name == "get_editing_guide" && !output.is_error {
+                        output.parts.insert(0, Part::Text(GUIDE_NOTE.to_string()));
+                    }
+                    output
+                }
                 Ok(Err(e)) => ToolOutput::error(error_text(&e)),
             },
         }
@@ -435,8 +590,9 @@ pub(crate) mod fake {
             self.calls.lock().unwrap().push((name.to_string(), input.clone()));
             let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
             self.most_at_once.fetch_max(now, Ordering::SeqCst);
+            let read_only = self.specs.iter().any(|s| s.name == name && s.read_only);
             let out = tokio::select! {
-                _ = cancel.cancelled() => ToolOutput::error("cancelled before the tool finished"),
+                _ = cancel.cancelled() => stopped_answer(read_only),
                 _ = tokio::time::sleep(self.delay) => match self.handlers.get(name) {
                     Some(handler) => handler(&input),
                     None => ToolOutput::error(format!("tool not found: {name}")),
@@ -616,6 +772,175 @@ mod tests {
         assert_eq!(output_of(structured).plain(), "{\"a\":1}");
     }
 
+    fn b64(bytes: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    fn png(width: u32, height: u32) -> String {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(height.to_be_bytes());
+        bytes.extend([8, 2, 0, 0, 0]);
+        b64(&bytes)
+    }
+
+    fn gif(width: u16, height: u16) -> String {
+        let mut bytes = b"GIF89a".to_vec();
+        bytes.extend(width.to_le_bytes());
+        bytes.extend(height.to_le_bytes());
+        b64(&bytes)
+    }
+
+    /// A JPEG's start: JFIF and an EXIF block a header scan has to step over, then the frame header.
+    fn jpeg(width: u16, height: u16) -> String {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe0, 0, 16];
+        bytes.extend(b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+        bytes.extend([0xff, 0xe1, 0x01, 0x00]);
+        bytes.extend(vec![0x41; 0x100 - 2]);
+        bytes.extend([0xff, 0xdb, 0, 3, 0]);
+        bytes.extend([0xff, 0xc0, 0, 17, 8]);
+        bytes.extend(height.to_be_bytes());
+        bytes.extend(width.to_be_bytes());
+        bytes.extend([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        b64(&bytes)
+    }
+
+    fn riff(chunk: &[u8]) -> Vec<u8> {
+        let mut bytes = b"RIFF\0\0\0\0WEBP".to_vec();
+        bytes.extend(chunk);
+        bytes
+    }
+
+    fn webp_lossy(width: u16, height: u16) -> String {
+        let mut chunk = b"VP8 \0\0\0\0\0\0\0\x9d\x01\x2a".to_vec();
+        chunk.extend(width.to_le_bytes());
+        chunk.extend(height.to_le_bytes());
+        b64(&riff(&chunk))
+    }
+
+    fn webp_lossless(width: u32, height: u32) -> String {
+        let bits = (width - 1) | ((height - 1) << 14);
+        let mut chunk = b"VP8L\0\0\0\0\x2f".to_vec();
+        chunk.extend(bits.to_le_bytes());
+        b64(&riff(&chunk))
+    }
+
+    fn webp_extended(width: u32, height: u32) -> String {
+        let mut chunk = b"VP8X\x0a\0\0\0\0\0\0\0".to_vec();
+        chunk.extend(&(width - 1).to_le_bytes()[..3]);
+        chunk.extend(&(height - 1).to_le_bytes()[..3]);
+        b64(&riff(&chunk))
+    }
+
+    #[test]
+    fn an_images_size_is_read_from_its_header_in_every_format_the_api_takes() {
+        assert_eq!(image_size("image/png", &png(1920, 1080)), Some((1920, 1080)));
+        assert_eq!(
+            image_size("image/png", &png(70_000, 5)),
+            Some((70_000, 5)),
+            "a width over 16 bits"
+        );
+        let one_pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        assert_eq!(image_size("image/png", one_pixel), Some((1, 1)), "a real file");
+        assert_eq!(image_size("image/gif", &gif(640, 480)), Some((640, 480)));
+        assert_eq!(image_size("image/jpeg", &jpeg(4000, 3000)), Some((4000, 3000)));
+        assert_eq!(image_size("image/webp", &webp_lossy(800, 600)), Some((800, 600)));
+        assert_eq!(image_size("image/webp", &webp_lossless(4096, 17)), Some((4096, 17)));
+        assert_eq!(image_size("image/webp", &webp_extended(5000, 2000)), Some((5000, 2000)));
+        for bad in ["", "QUJD", "not base64 at all!", &png(1, 1)[..8]] {
+            for kind in ["image/png", "image/gif", "image/jpeg", "image/webp"] {
+                assert_eq!(image_size(kind, bad), None, "{kind} {bad:?}");
+            }
+        }
+        assert_eq!(
+            image_size("image/png", &jpeg(10, 10)),
+            None,
+            "the type says png and the bytes are not"
+        );
+    }
+
+    #[test]
+    fn an_image_over_the_longest_side_is_replaced_by_a_note_that_says_how_to_ask_again() {
+        let sent = |data: String| {
+            result_block(
+                "t",
+                &ToolOutput {
+                    parts: vec![Part::Image {
+                        media_type: "image/png".into(),
+                        data,
+                    }],
+                    is_error: false,
+                },
+            )["content"][0]
+                .clone()
+        };
+        assert_eq!(sent(png(3000, 1500))["type"], "image", "3000 px is allowed");
+        let note = sent(png(3840, 2160));
+        let said = note["text"].as_str().unwrap();
+        assert!(
+            said.contains("too large") && said.contains("3840x2160") && said.contains("max_width"),
+            "{said}"
+        );
+        let tall = sent(png(100, 8001));
+        assert_eq!(tall["type"], "text");
+        assert_eq!(
+            sent("QUJD".into())["type"],
+            "image",
+            "a size that cannot be read is left to the API"
+        );
+    }
+
+    #[test]
+    fn four_answers_of_one_turn_share_the_text_budget() {
+        assert_eq!(text_share(1), MAX_RESULT_CHARS);
+        assert_eq!(text_share(4), MAX_TURN_CHARS / 4);
+        assert_eq!(text_share(500), MIN_RESULT_CHARS);
+        assert_eq!(text_share(0), MAX_RESULT_CHARS);
+        let long = ToolOutput::text("y".repeat(10_000));
+        let block = result_block_within("t", &long, 1_000);
+        assert!(block["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("[cut: 9000 more characters]"));
+    }
+
+    #[test]
+    fn a_tool_the_conversation_was_not_offered_is_refused_by_name() {
+        let specs: Vec<ToolSpec> = [
+            "split",
+            "claim_next_task",
+            "new_project",
+            "bad name",
+            "tool_search_tool_regex",
+        ]
+        .iter()
+        .map(|n| spec(n))
+        .collect();
+        assert!(refusal(&specs, "split").is_none());
+        for denied in DENIED {
+            let said = refusal(&specs, denied).expect(denied);
+            assert!(said.is_error && said.plain().contains("not available") && said.plain().contains("nothing was run"));
+        }
+        for unknown in ["no_such_tool", "bad name", "tool_search_tool_regex", ""] {
+            let said = refusal(&specs, unknown).expect(unknown);
+            assert!(said.is_error && said.plain().contains("no tool named"), "{}", said.plain());
+        }
+    }
+
+    #[test]
+    fn a_stopped_edit_is_not_reported_as_cancelled() {
+        assert_eq!(stopped_answer(true).plain(), "cancelled before the tool finished");
+        let edit = stopped_answer(false).plain();
+        assert!(
+            edit.contains("may or may not have taken effect") && edit.contains("staged_diff"),
+            "{edit}"
+        );
+        assert!(!edit.contains("cancelled"));
+        assert!(timed_out_answer("split_at", false).plain().contains("may or may not"));
+        assert!(!timed_out_answer("get_frame", true).plain().contains("may or may not"));
+    }
+
     // ---- against the real server ----------------------------------------------
 
     fn headless() -> (Shell, Arc<Mutex<Project>>) {
@@ -678,5 +1003,65 @@ mod tests {
         let stopped = CancellationToken::new();
         stopped.cancel();
         assert!(tools.call("timeline_summary", json!({}), &stopped).await.is_error);
+    }
+
+    #[tokio::test]
+    async fn the_real_server_never_runs_a_tool_the_conversation_was_not_offered() {
+        let (app, project) = headless();
+        project.lock().unwrap().add_task("trim the intro").unwrap();
+        let observe = |project: &Mutex<Project>| {
+            let project = project.lock().unwrap();
+            (
+                project.generation(),
+                serde_json::to_string(&project.list_tasks().unwrap()).unwrap(),
+            )
+        };
+        let before = observe(&project);
+        let session = AppSession::open();
+        let tools = McpTools::connect(app, project.clone(), &session).await.unwrap();
+        let cancel = CancellationToken::new();
+        for (name, input) in [
+            ("claim_next_task", json!({})),
+            ("list_tasks", json!({})),
+            ("new_project", json!({ "discard_unsaved": true })),
+            ("open_project", json!({ "path": "/nowhere.kerf" })),
+            ("save_project_as", json!({ "path": "/tmp/x.kerf" })),
+        ] {
+            let out = tools.call(name, input, &cancel).await;
+            assert!(
+                out.is_error && out.plain().contains("not available"),
+                "{name}: {}",
+                out.plain()
+            );
+        }
+        let after = observe(&project);
+        assert_eq!(before, after, "no task was claimed and no project was replaced");
+        assert!(after.1.contains("queued") || after.1.contains("Queued"), "{}", after.1);
+    }
+
+    #[tokio::test]
+    async fn the_editing_guide_arrives_with_a_note_about_the_tools_this_chat_does_not_have() {
+        let (app, project) = headless();
+        let session = AppSession::open();
+        let tools = McpTools::connect(app, project, &session).await.unwrap();
+        let guide = tools.call("get_editing_guide", json!({}), &CancellationToken::new()).await;
+        assert!(!guide.is_error);
+        let text = guide.plain();
+        assert!(text.starts_with("[Written for external agents."), "{}", &text[..80]);
+        assert!(text.contains("claim_next_task") && text.contains("not available"));
+        assert!(text.len() > 3000, "the guide itself follows the note");
+    }
+
+    #[tokio::test]
+    async fn stop_on_a_running_edit_says_it_may_have_gone_through_and_on_a_read_says_cancelled() {
+        let (app, project) = headless();
+        let session = AppSession::open();
+        let tools = McpTools::connect(app, project, &session).await.unwrap();
+        let stopped = CancellationToken::new();
+        stopped.cancel();
+        let edit = tools.call("split_at", json!({ "clip_id": "x", "at": 1.0 }), &stopped).await;
+        assert!(edit.plain().contains("may or may not have taken effect"), "{}", edit.plain());
+        let read = tools.call("timeline_summary", json!({}), &stopped).await;
+        assert_eq!(read.plain(), "cancelled before the tool finished");
     }
 }
