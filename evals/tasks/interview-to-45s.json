@@ -1,0 +1,12 @@
+{
+  "id": "interview-to-45s",
+  "title": "Cut a 90 second interview down to about 45 seconds",
+  "fixture": "interview",
+  "prompt": "The interview with the bakery owner (interview.mp4) is in the Kerf library. Cut it down to a version of about 45 seconds that tells how the bakery started: the grandmother's kitchen in Lisbon and the first shop. Leave out the small talk at the start, the football tangent and the sign-off. The result should play straight through, with no black frames or gaps.",
+  "assertions": [
+    { "kind": "duration", "min": 38, "max": 52 },
+    { "kind": "transcript", "keeps": ["grandmother's kitchen in Lisbon", "opened a tiny shop"], "drops": ["are we recording", "football", "thank you so much"] },
+    { "kind": "gaps", "max": 0 },
+    { "kind": "review", "max_warnings": 0 }
+  ]
+}

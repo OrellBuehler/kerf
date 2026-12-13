@@ -1,0 +1,20 @@
+{
+  "id": "music-bed",
+  "title": "Lay a music bed under a narrated video",
+  "fixture": ["tutorial", "music-bed"],
+  "timeline": [{ "asset": "tutorial.mp4", "start": 0, "end": 60, "at": 0 }],
+  "prompt": "tutorial.mp4 is already on the Kerf timeline. Add the music track bed.m4a from the library underneath the narration so that it plays for the whole video and ends together with the picture. It must never drown out the presenter, and the video must not get any longer.",
+  "assertions": [
+    { "kind": "asset_use", "asset": "bed.m4a", "min_secs": 55, "max_secs": 61, "ends_within": 1.0 },
+    {
+      "kind": "any_of",
+      "of": [
+        { "kind": "ducked", "asset": "bed.m4a" },
+        { "kind": "asset_use", "asset": "bed.m4a", "max_gain": 0.4 }
+      ]
+    },
+    { "kind": "duration", "min": 58, "max": 61 },
+    { "kind": "clips", "track": "video", "min": 1, "max": 1 },
+    { "kind": "review", "max_warnings": 0 }
+  ]
+}

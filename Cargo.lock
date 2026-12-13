@@ -2581,6 +2581,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kerf-evals"
+version = "0.34.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "kerf-core",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "kerf-gpu"
 version = "0.34.0"
 dependencies = [

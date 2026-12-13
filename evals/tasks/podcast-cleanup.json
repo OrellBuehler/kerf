@@ -1,0 +1,22 @@
+{
+  "id": "podcast-cleanup",
+  "title": "Clean up and master a raw podcast recording",
+  "fixture": "podcast",
+  "prompt": "podcast.wav in the Kerf library is a raw interview recording. Clean it up for release: take out the ums and uhs, cut the long pauses so none is longer than a second, and give the voice a little polish with some EQ or compression. Keep every real sentence. Then export the finished episode to {out}/episode.m4a at podcast loudness (-16 LUFS integrated) with the peaks safely under -1 dBTP.",
+  "assertions": [
+    { "kind": "transcript", "keeps": ["community gardens", "tomatoes at the street market", "gate always open"], "drops": ["um", "uh"] },
+    { "kind": "silence", "max_secs": 1.0 },
+    { "kind": "duration", "min": 62, "max": 76 },
+    { "kind": "audio_effects", "min_clips": 1 },
+    { "kind": "review", "checks": ["hard_audio_cut", "mid_word_cut"], "max_warnings": 0 },
+    {
+      "kind": "export",
+      "path": "episode.m4a",
+      "audio": true,
+      "min_secs": 62,
+      "max_secs": 76,
+      "loudness": { "lufs": -16, "tolerance": 1.5 },
+      "max_true_peak_dbtp": -1.0
+    }
+  ]
+}

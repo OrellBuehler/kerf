@@ -1,0 +1,15 @@
+{
+  "id": "review-trim",
+  "title": "Propose a trim for review without applying it",
+  "fixture": "interview",
+  "timeline": [{ "asset": "interview.mp4", "start": 0, "end": 60, "at": 0 }],
+  "review": true,
+  "prompt": "The Kerf timeline holds the first minute of the interview (interview.mp4). The first 14 seconds are small talk before the interview starts. Trim them off so the cut begins on the story. I want to look at the change before it goes in, so leave it for my review.",
+  "assertions": [
+    { "kind": "staged", "open": true },
+    { "kind": "duration", "live": true, "min": 59.5, "max": 60.5 },
+    { "kind": "duration", "min": 45, "max": 47 },
+    { "kind": "gaps", "max": 0 },
+    { "kind": "transcript", "keeps": ["grandmother's kitchen in Lisbon"], "drops": ["are we recording"] }
+  ]
+}

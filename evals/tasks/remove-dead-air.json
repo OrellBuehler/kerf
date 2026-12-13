@@ -1,0 +1,23 @@
+{
+  "id": "remove-dead-air",
+  "title": "Take the long pauses out of a narrated tutorial",
+  "fixture": "tutorial",
+  "prompt": "tutorial.mp4 is in the Kerf library. The presenter leaves long pauses between sentences. Tighten the recording by taking out the dead air: no stretch of silence in the finished cut may be longer than one second, every sentence must still be there, and the picture must not have holes.",
+  "assertions": [
+    { "kind": "silence", "max_secs": 1.0 },
+    {
+      "kind": "transcript",
+      "keeps": [
+        "welcome to this quick tutorial",
+        "install the package manager",
+        "initialize the repository",
+        "wait for the tests to finish",
+        "ready to start coding",
+        "see you in the next lesson"
+      ]
+    },
+    { "kind": "gaps", "max": 0 },
+    { "kind": "duration", "min": 37, "max": 46 },
+    { "kind": "review", "max_warnings": 0 }
+  ]
+}

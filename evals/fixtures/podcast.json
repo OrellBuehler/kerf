@@ -1,0 +1,26 @@
+{
+  "id": "podcast",
+  "description": "A 100 second audio-only interview recording with four filler words (each its own transcript line, so its times are exact) and long pauses. The transcript is seeded from these lines.",
+  "assets": [
+    {
+      "name": "podcast.wav",
+      "duration": 100,
+      "audio": { "kind": "speech" },
+      "speech": [
+        { "start": 1.0, "end": 6.0, "text": "Welcome back to the show, today we are talking about community gardens." },
+        { "start": 6.0, "end": 6.5, "text": "Um," },
+        { "start": 6.5, "end": 9.0, "text": "my guest runs three of them." },
+        { "start": 16.0, "end": 22.0, "text": "So tell me, what got you started with the garden project?" },
+        { "start": 22.0, "end": 22.5, "text": "Uh," },
+        { "start": 22.5, "end": 32.0, "text": "well it began with an empty lot behind our building that nobody used for years." },
+        { "start": 39.0, "end": 48.0, "text": "We cleaned it up one weekend and the neighbours brought seeds and tools." },
+        { "start": 48.0, "end": 48.5, "text": "Um," },
+        { "start": 48.5, "end": 58.0, "text": "and by the summer we were selling tomatoes at the street market." },
+        { "start": 64.0, "end": 75.0, "text": "The biggest lesson was that people want to belong to something they can see growing." },
+        { "start": 75.0, "end": 75.5, "text": "Uh," },
+        { "start": 75.5, "end": 85.0, "text": "so we kept the beds low and the gate always open." },
+        { "start": 92.0, "end": 99.0, "text": "Thanks for listening, and see you next week." }
+      ]
+    }
+  ]
+}
