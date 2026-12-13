@@ -800,12 +800,38 @@ before → after) — a dry run keeps nothing and emits no `project-changed`. Th
 `app.md`) runs the same ops through `check` (with `MAX_USER_OPS`, 300, in place of the agent's 200), `read_luts` (with the GUI
 `set_grade`'s check, `inspect_lut`) and `run_ops` (with `USER_DEADLINE`, 4 s), as the user: live, never staged, answering the timeline and `results` instead of `timeline_brief` / `staged`.
 
+## The footage index (`mcp/shots.rs`)
+
+Four tools over `kerf-core`'s footage index (`core-project.md` "Footage index"), all in the `core` tool set beside `skim_asset`
+(the agent that looks writes down what it saw): `list_shots { asset_id, undescribed_only?, offset?, limit? }` (`limit` 100, <= 500;
+`reads::page_of` / `paged`, the page's `items` renamed `shots`; `described` / `undescribed` / `scenes_analyzed` / `duration`
+count the whole asset, and a `note` says scene detection has not run) — each shot is `{start, end, frame_time, described,
+description?, tags?, written_at?}` in SOURCE seconds, the undescribed stretches being the work still to do;
+`set_shot_notes { asset_id, notes: [{start, end, description, tags?}] }` (`ShotNoteInput`, `deny_unknown_fields`; one asset a
+call, <= 200 notes, all or nothing; answers `written`, `trimmed`, `removed`, `total`, `undescribed`); `search_footage { query?,
+asset_ids?, tags?, all_words?, offset?, limit? }` (`limit` 50, <= 500; `query` is optional so a search may be by tag alone;
+`footage_search_inputs` under `lock_agent_as` on `blocking`, ranked with the lock released, so `in_cut` reads the agent's own
+proposal like `search_transcripts` does); `clear_shot_notes { asset_id, range? }` (`Erase`: all of an asset's notes, or those
+overlapping a SOURCE range; answers `removed`).
+**None of it is an edit of the cut**: `set_shot_notes` and `clear_shot_notes` take `self.lock()` (no `lock_agent_edit`, so no
+proposal opens, nothing stages, no revision) and tell the webview with their own event, **`shot-notes-changed`** (not
+`project-changed`; `clear_shot_notes` only when something went), after the lock is released, so the Inspector's Shots section reads
+again; a refused call emits nothing. The tool descriptions say so, and name each other's neighbours: `search_footage` ends "What is
+SAID is search_transcripts", `search_transcripts` "What the footage SHOWS is search_footage" — transcript hits are not folded into
+the footage search (different ranking, different paging). The prompt `index_footage { assets?, focus? }` is the workflow (list the
+shots to describe, look with `skim_asset` / `get_frame` at each `frame_time`, write them in one call per asset, check with a
+search); the guide and `INSTRUCTIONS` say to search the index before skimming footage again (`INSTRUCTIONS` has no room for more
+than a clause: the workspace test needs it under the budget with a 64-character root). Tests:
+`an_agent_describes_footage_and_finds_it_again_and_none_of_it_is_an_edit` (review on: nothing staged, no revision, the right event
+and not `project-changed`, a refused call tells nothing, a search sees the proposal) and
+`the_footage_index_tools_are_hinted_and_strict`.
+
 ## Prompts and tool sets (`mcp/prompts.rs`, `mcp/toolsets.rs`)
 
 **Prompts.** `get_info` advertises `prompts`; `list_prompts` / `get_prompt` (written by hand, not rmcp's prompt macros)
 serve `prompts::list` / `prompts::get`: `rough_cut_from_transcript { assets?, target_length?, brief? }`, `podcast_cleanup
-{ asset?, loudness? }` (its voice chain is highpass, denoise, compressor, gate, in that order), `social_reel { platform, length?, aspect? }`, `music_bed { music?, style? }`, `sound_design { density?, range? }` and `deliver { output?,
-platform? }` — the guide's workflows as a numbered step list in one user message (Claude Code offers them as
+{ asset?, loudness? }` (its voice chain is highpass, denoise, compressor, gate, in that order), `social_reel { platform, length?, aspect? }`, `music_bed { music?, style? }`, `sound_design { density?, range? }`, `deliver { output?,
+platform? }` and `index_footage { assets?, focus? }` — the guide's workflows as a numbered step list in one user message (Claude Code offers them as
 `/mcp__kerf__<name>`). Each step is the guide's own rule (staging, captions last, `get_ripple_mode` first, platform_check
 and get_levels before done, export reads the proposal), not new behaviour. A prompt names its tools in **backticks** and only
 tools: `every_tool_a_prompt_names_is_registered` renders each with only its required arguments and with all of them and
@@ -1011,6 +1037,7 @@ Every tool, by purpose (a test pins that this list names each registered tool, a
   `get_music_structure`.
 - **Looking and measuring**: `get_editing_guide`, `timeline_summary`, `get_timeline_state`, `get_editor_context`, `get_scopes`, `skim_asset`, `get_frame`, `preview_timeline`, `skim_timeline`,
   `get_waveform`, `get_waveform_range`, `get_energy`, `get_levels`, `get_band_balance`, `platform_check`, `review_cut`.
+- **Footage index**: `list_shots`, `set_shot_notes`, `search_footage`, `clear_shot_notes`.
 - **Editing the cut**: `cut_clip`, `add_clip_to_timeline`, `split_at`, `trim`, `reorder`, `move_clip`, `move_clips`,
   `ripple_delete`, `cut_clip_range`, `restore_source_range`, `roll_edit`, `slip_clip`, `slide_clip`, `split_remove`, `split_remove_clips`, `split_all_tracks`,
   `lift_range`, `extract_range`, `ripple_delete_gap`, `remove`,

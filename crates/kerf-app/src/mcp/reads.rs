@@ -1466,7 +1466,8 @@ impl KerfMcp {
                        only part); empty means unused. To use a hit, cut_clip / add_clip_to_timeline its asset with \
                        source_in/out around start/end. Ordered by asset (library order), then time; paged with \
                        `total` and `next_offset`. `searched_assets` and `assets_without_transcript` (count, first ids: \
-                       run analyze_asset with `transcript` on them) say what was covered."
+                       run analyze_asset with `transcript` on them) say what was covered. What the footage SHOWS \
+                       is search_footage."
     )]
     async fn search_transcripts(&self, Parameters(p): Parameters<SearchTranscriptsParams>) -> Result<String, McpError> {
         let asset_ids = p

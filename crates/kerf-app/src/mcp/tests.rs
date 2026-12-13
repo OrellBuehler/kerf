@@ -5,6 +5,7 @@ use super::{
     variants_message, with_frame, AtomicI64, ClipMoveParams, EditAssetTagsParams, KerfMcp, Ordering, Parameters, Shell,
     SkimTimelineParams, SvgMoments, SvgOverlaySummary, SvgPreviewTitle, SvgValidation, TagArg,
 };
+use super::{ClearShotNotesParams, ListShotsParams, SearchFootageParams, SetShotNotesParams};
 
 /// The resources read what the polling tools answer: the project's brief, the queue's first
 /// page, the jobs, one job; a job the registry does not know is not found.
@@ -5303,4 +5304,273 @@ async fn an_agent_sets_and_bakes_behaviors_and_it_stages() {
         1,
         "a refused bake keeps the behaviours"
     );
+}
+
+fn shot_asset(project: &kerf_core::Project, name: &str, seconds: f64) -> kerf_core::Asset {
+    footage(project, name, seconds, "2026-01-01T00:00:00Z")
+}
+
+fn shot_note(start: f64, end: f64, description: &str, tags: &[&str]) -> kerf_core::footage::ShotNoteInput {
+    kerf_core::footage::ShotNoteInput {
+        start,
+        end,
+        description: description.to_string(),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+    }
+}
+
+fn shots_of(asset: &kerf_core::Asset, undescribed_only: bool, offset: Option<usize>, limit: Option<usize>) -> ListShotsParams {
+    ListShotsParams {
+        asset_id: asset.id.to_string(),
+        undescribed_only: Some(undescribed_only),
+        offset,
+        limit,
+    }
+}
+
+fn find_footage(query: &str) -> SearchFootageParams {
+    SearchFootageParams {
+        query: Some(query.to_string()),
+        asset_ids: None,
+        tags: None,
+        all_words: None,
+        offset: None,
+        limit: None,
+    }
+}
+
+/// An agent describes footage and finds it again. None of it is an edit: with review on nothing is staged, no
+/// revision is made, the webview is told with its own event (not `project-changed`), and a search reads the
+/// cut as this agent sees it, its proposal included.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_describes_footage_and_finds_it_again_and_none_of_it_is_an_edit() {
+    use rmcp::model::ErrorCode;
+    let (server, shared) = headless_server();
+    let (a, b) = {
+        let project = shared.lock().unwrap();
+        (shot_asset(&project, "a.mp4", 60.0), shot_asset(&project, "b.mp4", 30.0))
+    };
+    assert!(
+        crate::lock_user(&shared).agent_review(),
+        "review is on, so an edit would be staged"
+    );
+    let count = |event: &str| {
+        let seen = std::sync::Arc::new(AtomicI64::new(0));
+        let hits = seen.clone();
+        server.app.listen(event, move |_| {
+            hits.fetch_add(1, Ordering::Relaxed);
+        });
+        seen
+    };
+    let (described, changed) = (count("shot-notes-changed"), count("project-changed"));
+    let history = crate::lock_user(&shared).history().unwrap().len();
+
+    let list = answer(server.list_shots(Parameters(shots_of(&a, false, None, None))).unwrap());
+    assert_eq!((list["total"].as_u64(), list["undescribed"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(list["scenes_analyzed"], false);
+    assert!(list["note"].as_str().unwrap().contains("analyze_asset"), "{list}");
+    assert_eq!(list["shots"][0]["frame_time"], 30.0);
+    assert_eq!(list["shots"][0]["described"], false);
+
+    shared
+        .lock()
+        .unwrap()
+        .merge_analysis(&kerf_core::AssetAnalysis {
+            asset_id: a.id,
+            scene_changes: vec![20.0, 45.0],
+            ran: vec![kerf_core::AnalysisKind::Scenes],
+            ..kerf_core::AssetAnalysis::default()
+        })
+        .unwrap();
+    let list = answer(server.list_shots(Parameters(shots_of(&a, false, None, None))).unwrap());
+    assert_eq!(
+        (list["scenes_analyzed"].as_bool(), list["undescribed"].as_u64()),
+        (Some(true), Some(3))
+    );
+    assert!(list.get("note").is_none());
+
+    let done = answer(
+        server
+            .set_shot_notes(Parameters(SetShotNotesParams {
+                asset_id: a.id.to_string(),
+                notes: vec![
+                    shot_note(0.0, 20.0, "A kite surfer jumps off a wave in bright sun", &["Kite", "jump"]),
+                    shot_note(20.0, 45.0, "Empty beach at dawn", &[]),
+                ],
+            }))
+            .unwrap(),
+    );
+    assert_eq!(
+        (done["written"].as_u64(), done["total"].as_u64(), done["undescribed"].as_u64()),
+        (Some(2), Some(2), Some(1))
+    );
+    assert_eq!(described.load(Ordering::Relaxed), 1, "the webview hears its own event");
+    assert_eq!(changed.load(Ordering::Relaxed), 0, "and not that the cut changed");
+    {
+        let user = crate::lock_user(&shared);
+        assert!(user.staged().unwrap().is_none(), "nothing is held back as a proposal");
+        assert_eq!(user.history().unwrap().len(), history, "and no revision is made");
+        assert_eq!(user.shot_notes(a.id).unwrap().len(), 2, "the notes are on the live project");
+    }
+
+    let todo = answer(server.list_shots(Parameters(shots_of(&a, true, None, None))).unwrap());
+    assert_eq!(
+        (todo["total"].as_u64(), todo["shots"][0]["start"].as_f64()),
+        (Some(1), Some(45.0))
+    );
+    let page = answer(server.list_shots(Parameters(shots_of(&a, false, None, Some(2)))).unwrap());
+    assert_eq!(
+        (
+            page["returned"].as_u64(),
+            page["next_offset"].as_u64(),
+            page["total"].as_u64()
+        ),
+        (Some(2), Some(2), Some(3))
+    );
+    assert_eq!(page["shots"][0]["tags"], serde_json::json!(["kite", "jump"]));
+
+    let found = answer(server.search_footage(Parameters(find_footage("kite jumps"))).await.unwrap());
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["hits"][0]["asset_id"], a.id.to_string());
+    assert_eq!(found["hits"][0]["complete"], true);
+    assert_eq!(found["indexed_assets"], 1);
+    assert_eq!(found["assets_without_notes"]["asset_ids"], serde_json::json!([b.id]));
+    assert!(found["hits"][0]["in_cut"].as_array().unwrap().is_empty());
+
+    server.edit(|p| p.cut_clip(a.id, 5.0, 10.0).map_err(core_err)).unwrap();
+    assert!(crate::lock_user(&shared)
+        .timeline()
+        .unwrap()
+        .tracks
+        .iter()
+        .all(|t| t.clips.is_empty()));
+    let found = answer(server.search_footage(Parameters(find_footage("kite"))).await.unwrap());
+    assert_eq!(
+        found["hits"][0]["in_cut"].as_array().unwrap().len(),
+        1,
+        "the agent's own proposal counts as the cut"
+    );
+
+    let mut by_tag = find_footage("");
+    by_tag.query = None;
+    by_tag.tags = Some(vec!["JUMP".to_string()]);
+    assert_eq!(answer(server.search_footage(Parameters(by_tag)).await.unwrap())["total"], 1);
+
+    let before = described.load(Ordering::Relaxed);
+    for bad in [
+        server.set_shot_notes(Parameters(SetShotNotesParams {
+            asset_id: a.id.to_string(),
+            notes: vec![shot_note(0.0, 5.0, "fine", &[]), shot_note(10.0, 90.0, "past the end", &[])],
+        })),
+        server.set_shot_notes(Parameters(SetShotNotesParams {
+            asset_id: uuid::Uuid::new_v4().to_string(),
+            notes: vec![shot_note(0.0, 5.0, "fine", &[])],
+        })),
+        server.set_shot_notes(Parameters(SetShotNotesParams {
+            asset_id: "a.mp4".to_string(),
+            notes: vec![shot_note(0.0, 5.0, "fine", &[])],
+        })),
+        server.list_shots(Parameters(ListShotsParams {
+            asset_id: uuid::Uuid::new_v4().to_string(),
+            undescribed_only: None,
+            offset: None,
+            limit: None,
+        })),
+    ] {
+        assert_eq!(bad.unwrap_err().code, ErrorCode::INVALID_PARAMS);
+    }
+    assert_eq!(
+        described.load(Ordering::Relaxed),
+        before,
+        "a refused call tells the webview nothing"
+    );
+    assert_eq!(
+        crate::lock_user(&shared).shot_notes(a.id).unwrap().len(),
+        2,
+        "and changes nothing"
+    );
+    let empty = server.search_footage(Parameters(find_footage("   "))).await.unwrap_err();
+    assert_eq!(empty.code, ErrorCode::INVALID_PARAMS);
+
+    let cleared = answer(
+        server
+            .clear_shot_notes(Parameters(ClearShotNotesParams {
+                asset_id: a.id.to_string(),
+                range: Some(kerf_core::TimeRange { start: 0.0, end: 10.0 }),
+            }))
+            .unwrap(),
+    );
+    assert_eq!(cleared["removed"], 1);
+    assert_eq!(described.load(Ordering::Relaxed), before + 1);
+    let none = answer(server.search_footage(Parameters(find_footage("kite"))).await.unwrap());
+    assert_eq!(none["total"], 0);
+    let nothing = answer(
+        server
+            .clear_shot_notes(Parameters(ClearShotNotesParams {
+                asset_id: b.id.to_string(),
+                range: None,
+            }))
+            .unwrap(),
+    );
+    assert_eq!(nothing["removed"], 0);
+    assert_eq!(
+        described.load(Ordering::Relaxed),
+        before + 1,
+        "nothing removed, nothing to refresh"
+    );
+}
+
+/// The four tools are named, titled and hinted for what they do, share one set with `skim_asset`, and a
+/// misspelt member of a note is refused rather than dropped.
+#[test]
+fn the_footage_index_tools_are_hinted_and_strict() {
+    let tools = router().list_all();
+    let tool = |name: &str| {
+        tools
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("`{name}` is registered"))
+    };
+    for read in ["list_shots", "search_footage"] {
+        let hint = tool(read).annotations.clone().unwrap();
+        assert_eq!(
+            (hint.read_only_hint, hint.destructive_hint),
+            (Some(true), Some(false)),
+            "{read}"
+        );
+    }
+    let write = tool("set_shot_notes").annotations.clone().unwrap();
+    assert_eq!((write.read_only_hint, write.idempotent_hint), (Some(false), Some(true)));
+    let clear = tool("clear_shot_notes").annotations.clone().unwrap();
+    assert_eq!((clear.destructive_hint, clear.idempotent_hint), (Some(true), Some(true)));
+    for name in ["list_shots", "set_shot_notes", "search_footage", "clear_shot_notes"] {
+        assert_eq!(super::toolsets::set_of(name), super::toolsets::set_of("skim_asset"), "{name}");
+        assert!(!super::batch::BATCHABLE.contains(&name), "{name} is not an edit of the cut");
+    }
+    let text = |name: &str| tool(name).description.clone().unwrap().to_string();
+    assert!(text("search_footage").contains("search_transcripts") && text("search_transcripts").contains("search_footage"));
+    assert!(text("set_shot_notes").contains("not part of your staged proposal"));
+    let required = |name: &str| -> Vec<String> {
+        tool(name)
+            .input_schema
+            .get("required")
+            .and_then(|r| r.as_array())
+            .map(|r| r.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(required("list_shots"), ["asset_id"]);
+    assert_eq!(required("set_shot_notes"), ["asset_id", "notes"]);
+    assert!(required("search_footage").is_empty(), "a search may be by tag alone");
+
+    let parse = |v: serde_json::Value| serde_json::from_value::<SetShotNotesParams>(v);
+    let note = serde_json::json!({"start": 0, "end": 5, "description": "x"});
+    assert!(parse(serde_json::json!({"asset_id": "a", "notes": [note]})).is_ok());
+    for bad in [
+        serde_json::json!({"asset_id": "a", "notes": [{"start": 0, "end": 5, "text": "x"}]}),
+        serde_json::json!({"asset_id": "a", "notes": [{"start": 0, "end": 5, "description": "x", "tag": ["a"]}]}),
+        serde_json::json!({"asset_id": "a", "notes": [{"start": 0, "description": "x"}]}),
+        serde_json::json!({"asset_id": "a"}),
+    ] {
+        assert!(parse(bad.clone()).is_err(), "{bad}");
+    }
 }
