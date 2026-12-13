@@ -1,0 +1,12 @@
+{
+  "id": "music-bed",
+  "description": "A 90 second instrumental bed at 120 bpm (a kick and a pad), analysed for loudness and rhythm when the fixture is built.",
+  "assets": [
+    {
+      "name": "bed.m4a",
+      "duration": 90,
+      "audio": { "kind": "music", "bpm": 120 },
+      "analyze": ["loudness", "rhythm"]
+    }
+  ]
+}

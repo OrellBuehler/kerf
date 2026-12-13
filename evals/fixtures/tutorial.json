@@ -1,0 +1,20 @@
+{
+  "id": "tutorial",
+  "description": "A 60 second 640x360 screen-tutorial narration with long pauses between the sentences. The transcript is seeded from these lines.",
+  "assets": [
+    {
+      "name": "tutorial.mp4",
+      "duration": 60,
+      "video": { "width": 640, "height": 360, "fps": 25 },
+      "audio": { "kind": "speech" },
+      "speech": [
+        { "start": 0.5, "end": 6.0, "text": "Welcome to this quick tutorial on setting up a development environment." },
+        { "start": 12.0, "end": 20.0, "text": "First, install the package manager and open a new terminal window." },
+        { "start": 21.0, "end": 28.0, "text": "Next, create a project folder and initialize the repository." },
+        { "start": 36.0, "end": 44.0, "text": "Now run the build command and wait for the tests to finish." },
+        { "start": 45.0, "end": 52.0, "text": "If everything is green, you are ready to start coding." },
+        { "start": 57.0, "end": 60.0, "text": "See you in the next lesson." }
+      ]
+    }
+  ]
+}

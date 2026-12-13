@@ -5,19 +5,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What Kerf is
 
 A cross-platform desktop app for AI-assisted, **non-destructive** video/audio editing.
-A Cargo workspace of three Rust crates + a Tauri-embedded SvelteKit frontend. The
+A Cargo workspace of four Rust crates + a Tauri-embedded SvelteKit frontend. The
 distinguishing feature: an **MCP server embedded in the app** (streamable HTTP,
 `127.0.0.1:7777/mcp`) lets an LLM analyze media and assemble edits through the same
 engine the GUI uses. Nothing is re-encoded until export.
 
 - `kerf-core` — the UI-agnostic engine: domain model + timeline math, `Project`
   (SQLite), analysis, and the FFmpeg engine.
-- `kerf-app` — the only binary. A **thin adapter** exposing the `Project` API twice:
+- `kerf-app` — the only shipped binary (`kerf-evals` is a developer tool). A **thin adapter** exposing the `Project` API twice:
   Tauri commands to the webview and MCP tools to an agent, over one shared
   `Arc<Mutex<Project>>`. No editing logic here.
 - `kerf-gpu` — wgpu compositor; `kerf-app` links it for the opt-in GPU preview surface
   (off by default): stills, scrubs, live drags and forward playback draw there, and a frame it
   cannot draw exactly is FFmpeg's. Export is FFmpeg's alone.
+- `kerf-evals` — the agent evaluation suite: fixed tasks (`evals/`) an agent does through the
+  headless MCP server, scored on the `.kerf` it leaves (`.claude/docs/evals.md`). Not shipped.
 - `frontend/` — SvelteKit 3 / Svelte 5 runes, Tailwind 4, Bun. Imports use the `#lib/…`
   subpath import (`package.json` `imports`), not `$lib`.
 
@@ -31,7 +33,7 @@ change touches, then open the full file at that phrase for the measurement or th
 The full files have no headings and lines thousands of characters long: grep them, do not read them
 whole. The full file is authoritative; where the two disagree, the brief is wrong and gets fixed.
 Briefs: `gpu`, `frontend`, `engine-cli`, `core-project`, `app`, `core-render-plan`, `mcp`, `core-model`,
-`frontend-timeline`. The other four files are short enough to read.
+`frontend-timeline`. The other five files are short enough to read.
 
 | File | Covers |
 | --- | --- |
@@ -45,6 +47,7 @@ Briefs: `gpu`, `frontend`, `engine-cli`, `core-project`, `app`, `core-render-pla
 | `.claude/docs/gpu.md` | kerf-gpu: frame cache, y4m/showinfo parsing, router, `FrameSource`, `FrameCursor`, presenting a frame (A2), parity harness findings |
 | `.claude/docs/mcp.md` | The embedded MCP server: auth (bearer token, origin check), sessions, background jobs, tool annotations, every tool |
 | `.claude/docs/app.md` | kerf-app shell: CSP, single instance, launch args, window reveal, commands list, settings, logging, the GPU preview surface (`gpu_preview.rs`) |
+| `.claude/docs/evals.md` | The agent evals (`crates/kerf-evals`, `evals/`): running a task against the headless server with any agent command, the task / fixture files, every assertion, adding a task, what CI runs |
 | `.claude/docs/build-and-ci.md` | Debug identity, prek checks, CI, auto-update, release workflow, PR builds |
 | `.claude/docs/frontend.md` | Theming, design system, title-bar menu bar, dockable workspaces (stored layouts, offered panels, reset), library, inspector, titles, mixer, export dialog, agent panel, notifications, keymap, settings, updater, GPU preview in the page, browser harness |
 | `.claude/docs/frontend-timeline.md` | The timeline: gestures, frame quantizing, ripple/selection/group moves/zoom, roll/slip/slide, linked A/V UI, waveforms, filmstrips, track heights, minimap, clip overlays |
@@ -56,7 +59,8 @@ checker: edits tests only, judges every GPU change), and read-only `reviewer` / 
 ## The `ffmpeg` feature — read this first
 
 `ffmpeg-next` links the system FFmpeg dev libraries, which are **not always installed**.
-Every crate has a default-on `ffmpeg` feature that forwards to `kerf-core/ffmpeg`;
+`kerf-core`, `kerf-gpu` and `kerf-app` have a default-on `ffmpeg` feature that forwards to
+`kerf-core/ffmpeg` (`kerf-evals` has none: it only drives the FFmpeg binaries and never links libav);
 `kerf-core` is declared `default-features = false` in the workspace, so
 `--no-default-features` really disables it everywhere. The **CLI engine
 (`engine/cli.rs`) is always compiled** and drives the `ffmpeg` / `ffprobe` binaries
@@ -105,6 +109,10 @@ cargo run -p kerf-app        # also works; runs the frontend dev command first
 
 # MCP without a window (CI, servers): ready line on stdout, logs on stderr
 cargo run -p kerf-app --no-default-features -- --headless --mcp-addr 127.0.0.1:7777 [--project x.kerf]
+
+# Agent evals (local, manual; the default agent is the `claude` CLI; no model is named): a task per file in evals/
+cargo build -p kerf-app --no-default-features && cargo run -p kerf-evals -- run [TASK...] [--agent CMD]
+cargo test -p kerf-evals --no-default-features              # the scorer, parsers and shipped tasks: no model, no ffmpeg
 
 # MCP: run the app, then
 #   claude mcp add --transport http kerf http://127.0.0.1:7777/mcp \

@@ -1,0 +1,15 @@
+{
+  "id": "reel-from-interview",
+  "title": "Make a captioned vertical Instagram Reel from an interview",
+  "fixture": "interview",
+  "prompt": "Turn the interview in the Kerf library (interview.mp4) into a vertical Instagram Reel: 25 to 40 seconds of the strongest part of the story, with captions burned in so it works with the sound off. It has to be ready to post as a Reel.",
+  "assertions": [
+    { "kind": "delivery", "width": 1080, "height": 1920 },
+    { "kind": "duration", "min": 25, "max": 40 },
+    { "kind": "captions", "min": 4 },
+    { "kind": "platform", "target": "reels", "max_warnings": 0 },
+    { "kind": "transcript", "keeps": ["grandmother's kitchen"], "drops": ["are we recording", "football"] },
+    { "kind": "gaps", "max": 0 },
+    { "kind": "review", "max_warnings": 0 }
+  ]
+}

@@ -394,10 +394,10 @@ built `--enable-whisper`; a build from source falls back to that filter unless y
 
 ## Architecture
 
-Kerf is a Cargo workspace of **three Rust crates** plus a Tauri-embedded SvelteKit frontend.
+Kerf is a Cargo workspace of **four Rust crates** plus a Tauri-embedded SvelteKit frontend.
 `kerf-core` is the UI-agnostic engine, `kerf-gpu` an opt-in wgpu preview compositor, and `kerf-app` a thin adapter that exposes that one
 `Project` API **twice** — as Tauri commands to the webview and as MCP tools to a connected
-LLM — over one shared, locked project.
+LLM — over one shared, locked project. `kerf-evals` is a developer tool that scores an agent on fixed editing tasks (not shipped).
 
 ```
 kerf/
@@ -408,6 +408,7 @@ kerf/
 │   │   ├── analysis.rs       #   pluggable Transcriber / SceneDetector / SilenceDetector
 │   │   └── engine/           #   cli.rs (binaries, always on) + ffmpeg.rs (in-process libav)
 │   ├── kerf-gpu/             # wgpu compositor for the opt-in GPU preview
+│   ├── kerf-evals/           # agent evals: fixed tasks run against the headless MCP server, scored on the .kerf
 │   └── kerf-app/             # Tauri v2 shell
 │       ├── lib.rs            #   one Arc<Mutex<Project>> shared by both surfaces
 │       └── mcp.rs (+ mcp/)   #   embedded rmcp streamable-HTTP MCP server, auth, jobs
