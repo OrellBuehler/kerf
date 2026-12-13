@@ -23,7 +23,7 @@ describe('who uses a piece of media', () => {
 describe('the words', () => {
 	test('a relink says what it cost when the file is a different recording', () => {
 		expect(relinkLine('a.mp4', { analysis_kept: true })).toBe('Relinked a.mp4');
-		expect(relinkLine('a.mp4', { analysis_kept: false })).toContain('analysis was dropped');
+		expect(relinkLine('a.mp4', { analysis_kept: false })).toContain('analysis was dropped, and any shot descriptions with it');
 	});
 
 	test('missing media is counted', () => {

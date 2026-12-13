@@ -208,7 +208,7 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
 - GUI-only (no MCP twin): `get_filmstrip`, `preview_sound_effect`, `set_preview_bounds`, `gpu_preview_status`,
   popout commands (`GUI-only on purpose`).
 - New commands go into the Command index; events from the MCP server: `project-replaced`, `settings-changed`
-  (payload the full `SettingsView`), `ripple-mode-changed`, `speech-model-changed`, `templates-changed` (`from
+  (payload the full `SettingsView`), `ripple-mode-changed`, `speech-model-changed`, `templates-changed`, `shot-notes-changed` (`from
   the MCP server also`). `platform_targets` is mirrored for the harness in `platforms.ts` (`is wired: the`).
 
 ## Settings (`settings.rs`)

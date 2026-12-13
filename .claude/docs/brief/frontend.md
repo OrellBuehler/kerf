@@ -533,6 +533,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
 - With no clip or title selected the bin asset is the Inspector's subject (`AssetInspector`,
   `asset-facts.ts`): Media / Analysis / Proxy sections, `Relink…` / `Remove…` last (Relink is the missing
   callout's alone while the file is gone) (`is the Inspector's subject`).
+- The Inspector's **Shots** section (`ShotNotes.svelte`, `shot-notes.ts`) lists an asset's described shots (50, then a count) and has one
+  *Clear shot notes* button that asks first; otherwise read-only. It reads `listShots` again on `onShotNotesChanged` (the backend's
+  `shot-notes-changed` for an agent's write, and the page's own `clearShotNotes`) and when the analysis changes (`Shots** (`). The bin's name
+  filter does not match notes: a substring on the name is not the ranked search (`does **not** match the notes`).
 - A click in the bin, a right-click there or a click on a template card drops the timeline's selection
   (`editor.pickAsset` clears it; the timeline's own `editor.select(asset)` does not): the Inspector is on what
   was clicked last (`drops the timeline's`).

@@ -80,7 +80,7 @@ pub(crate) fn table_area(table: &str) -> u32 {
         "timeline" | "history" => TIMELINE,
         "staged" | "staged_undo" => PROPOSAL,
         "tasks" => TASKS,
-        "assets" | "analysis" => ASSETS,
+        "assets" | "analysis" | "shot_notes" => ASSETS,
         _ => PROJECT,
     }
 }
@@ -103,6 +103,7 @@ mod tests {
         assert_eq!(table_area("staged_undo"), PROPOSAL);
         assert_eq!(table_area("tasks"), TASKS);
         assert_eq!(table_area("analysis"), ASSETS);
+        assert_eq!(table_area("shot_notes"), ASSETS);
         assert_eq!(table_area("meta"), PROJECT);
         assert_eq!(names(TASKS | TIMELINE), ["timeline", "tasks"]);
         assert_eq!(names(ALL).len(), 5);

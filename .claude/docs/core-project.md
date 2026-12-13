@@ -280,7 +280,11 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   gets a key, an unkeyed one its static value); per-axis keys go through `set_property_keyframes` / `set_property_tracks` /
   `copy_keyframes` (`Property::check`), `clear_keyframes` and `set_keyframe_easing` without a property take them with the transform's
   (`project/stretch_tests.rs`).
-  The schema is at **v22** (`SCHEMA_VERSION`). `persist_tests` pins which steps a file has pending with
+  v22→v23 adds a table, **`shot_notes`** (the footage index, below): `run` creates it, `needed` is `!has_table`, `needed_to_read` false (reads
+  answer no notes without the table, so a write-protected v22 file opens as it is); no timeline JSON moves, so there is no `persisted/` file
+  for v23 (`a_v22_file_gains_the_shot_notes_table_and_keeps_a_backup`). The table is a quiet one for `plan_epoch::table_moves_plan` (a
+  description moves no preview) and maps to `ASSETS` in `project_activity::table_area`.
+  The schema is at **v23** (`SCHEMA_VERSION`). `persist_tests` pins which steps a file has pending with
   `store::pending_steps` (a legacy file that has every column: `[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 19, 20, 21]`). A step's `needed_to_read` says whether a build that
   cannot write must still refuse a file lacking what it adds: true for the v1, v2, v4, v15 and v19 columns (the reads
   name them), false for the `fonts` table (reads tolerate its absence), so a write-protected v2 project
@@ -965,6 +969,33 @@ two of these call is `pub(super)`. `SFX_TRACK` stays in `project.rs` (`frontend/
   dropped), so a span inside a silent title tail is refused (`range_past_the_sound`) rather than widened to the whole cut. At
   most `MAX_TITLE_CLIPS` (50) titles on tracks: `put_title` refuses the 51st, and the invariant net refuses an op (a split)
   that would make one.
+- **Footage index** (`footage.rs` pure, `footage/search.rs` pure, `project/footage.rs` the `Project` half, tests in `footage.rs`,
+  `footage/search.rs` and `project/footage_tests.rs`). What the pictures show, written once by whoever looked (an agent, through the MCP
+  tools `list_shots` / `set_shot_notes` / `search_footage` / `clear_shot_notes`, `mcp.md`) and searched later. A `ShotNote` is `asset_id`,
+  a SOURCE range, a description (<= 500 chars), tags (<= 16 of <= 40, lower case) and `written_at`; the `shot_notes` table is keyed
+  `(asset_id, start_secs)`, `ON DELETE CASCADE`, so removing an asset takes its notes. **Keyed by range, never by a scene index**, so
+  running scene detection again orphans nothing: `Project::shot_list(asset)` reads the notes and the cached `scene_changes`
+  (`AssetAnalysis::done(Scenes)`; none run = the whole asset is one stretch, `scenes_analyzed: false`) and lays them side by side
+  (`footage::shots`): every note, plus the parts of each scene range no note covers (a gap under `MIN_SHOT` = 0.25 s is not reported),
+  each with a `frame_time` (its middle, ms-rounded) to hand to `get_frame`. **The notes of an asset never overlap**: `footage::paint`
+  gives a new note its range and cuts back what it overlaps (a split keeps the text, tags and `written_at` of the old note; a piece under
+  `MIN_SHOT` is dropped), `ShotNotesWritten` says how many were `trimmed` / `removed`. `set_shot_notes(asset, &[ShotNoteInput])` is all
+  or nothing (`footage::check_notes`: finite, `0 <= start < duration`, `end` <= duration + 0.05 s (clamped), >= `MIN_SHOT`, a description
+  that is non-empty and has no control or bidi-override character, <= 200 notes a call, none overlapping another in the call, <= 2000
+  an asset; an asset with no picture takes none and has no `shot_list`) in one transaction. A still is as long as it is placed for
+  (`shot_length`: its probed length, at least `DEFAULT_IMAGE_DURATION`; the probe reports none or one frame's worth), so it can be
+  described as one shot. **It is not an edit**: no revision, nothing staged, not undoable (derived data, like the analysis cache);
+  an agent's note lands live even with review on (`a_write_is_no_edit_and_an_agents_goes_in_no_proposal`). A relink to **different
+  media** drops the notes with the analysis (`apply_relink_probed`, the same `keep` rule; the relink prompt counts them in
+  `has_analysis`); the same media moved keeps them. A row a hand edit made unreadable (no range, tags that are not a list) is skipped on
+  read, never an error. **Search** (`footage::search_footage(FootageSearchInputs, &FootageQuery)`, inputs read under the lock by
+  `Project::footage_search_inputs`, ranked with it released): the words of the query and of a note fold as `transcript::search::terms`
+  does, then lose a plural `s` and a final `e` (`jumps` finds `jump`, `beaches` finds `beach`); small words (`the`, `of`) are looked
+  for only when nothing else is left; a note scores 1 per query word in its description and 2 per word in a tag; notes holding every
+  word (`complete`) come first, then score, then library order and time; `tags` filter (all must be on the note, folded), `all_words`
+  drops partial notes; hits carry `in_cut` (the working timeline's clips, `transcript::search::cut_uses`); `indexed_assets` and
+  `assets_without_notes` (count + first ten ids, only assets with a picture) say what the search could not see. Transcript hits are
+  not mixed in: paging and ranking differ, so the two tools point at each other.
 - **Asset tags** (`project/tags.rs`, tests in `tags_tests.rs`; the model is `core-model.md` "Asset tags"). `Asset.tags` is the
   `assets.tags` JSON column (NULL when empty); a relink or a mark-as-360 rewrites the asset from the stored row, and importing
   a file already in the library returns that asset (`insert_or_get_asset`), so tags survive both. `edit_asset_tags(ids, &TagEdit)

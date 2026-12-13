@@ -110,7 +110,7 @@ export function matches(
 	return spans;
 }
 
-function cutUses(timeline: Timeline, assetId: string, start: number, end: number): CutUse[] {
+export function cutUses(timeline: Timeline, assetId: string, start: number, end: number): CutUse[] {
 	const out: CutUse[] = [];
 	for (const track of timeline.tracks) {
 		for (const c of track.clips) {

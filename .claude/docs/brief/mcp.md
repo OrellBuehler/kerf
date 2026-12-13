@@ -20,7 +20,7 @@ Top part (no heading, in order): router / instructions / auth / workspace / medi
 then per-tool-family paragraphs (visual, ripple, links, locks, grade, blend, keyframes, motion, behaviours, edit modes,
 delivery format, stabilize, variants, captions, voiceover, SVG titles, templates, title clips, title text, import,
 export, music, sound effects, master, thumbnails, review_cut, transcript reads, proxies, strict args, batches). Then
-`## Prompts and tool sets`, `## Review, ownership and the live cut`, `## Background jobs`, `## Live activity stream`,
+`## The footage index`, `## Prompts and tool sets`, `## Review, ownership and the live cut`, `## Background jobs`, `## Live activity stream`,
 `## Small answers, paged reads`, `## Project and settings tools`, `## Tool index`.
 
 ## Server shape and rmcp patterns
@@ -42,7 +42,7 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
   `EditSource::Agent`. `act()` is `edit()` without agent staging, for non-edits (tasks, apply/discard/undo, history).
   Blocking-pool edits take `lock_agent_edit` (`The blocking-pool edits`).
 - Non-cut-edit tools emit their own event, not `project-changed`: `speech-model-changed`, `ripple-mode-changed`,
-  `templates-changed` (`which the webview listens for`).
+  `templates-changed`, `shot-notes-changed` (`which the webview listens for`).
 - Under review, read tools (`get_timeline_state`, `timeline_summary`, `preview_timeline`, `export`) go through
   `working_timeline` (`so the agent sees the cut it is building`).
 - `core_err` maps caller mistakes (stale id, out-of-range value, stale staged edit) to `invalid_params`, not
@@ -355,6 +355,21 @@ export, music, sound effects, master, thumbnails, review_cut, transcript reads, 
 - `run_ops` takes a deadline, checked between ops (the agent's `AGENT_DEADLINE` 10 s, the GUI's 4 s): past it the batch is refused
   whole and rolled back. The tool is `async` over `blocking()`. References copy at most `MAX_REFERENCE_BYTES` per batch, digits
   only after `$`; a `label` is cut at `MAX_LABEL_CHARS`; a user's text starting with `$` is sent as `$$…` (`MAX_REFERENCE_BYTES`).
+
+## The footage index (`mcp/shots.rs`)
+
+- `list_shots`, `set_shot_notes`, `search_footage`, `clear_shot_notes`: tool set `core` beside `skim_asset`; not batchable
+  (`The footage index`).
+- Not edits of the cut: `self.lock()` and no `lock_agent_edit`, so nothing stages, opens a proposal or makes a revision, even
+  with review on; the webview hears `shot-notes-changed` after the lock is released, and not for a refused call
+  (`None of it is an edit of the cut`).
+- `set_shot_notes` takes one asset and <= 200 notes, all or nothing; `ShotNoteInput` denies unknown fields, `tags` may be null;
+  hinted `Destroy` (it overwrites, nothing stages it)
+  (`one asset a call`). `search_footage` reads under `lock_agent_as`, ranks on `blocking` with the lock released, and its
+  `query` is optional (a search by tag) (`` `footage_search_inputs` under ``).
+- Transcript hits are not folded into the footage search; each tool's description names the other
+  (`not folded into`). `INSTRUCTIONS` is within a few characters of its budget (the workspace test with a 64-character root):
+  say a new tool in a clause or not at all (`no room for more`).
 
 ## Prompts and tool sets
 
