@@ -3,10 +3,10 @@
 Rules only. The full file `.claude/docs/app.md` is authoritative and holds the measurements and the story behind each rule: grep it for the phrase in parentheses.
 
 kerf-app is the Tauri v2 shell: `crates/kerf-app/src/lib.rs` (`run()`, commands), `main.rs`, `headless.rs`, `shell.rs`,
-`settings.rs`, `recovery.rs`, `popout.rs`, `editor_context.rs`, `thumbnail_commands.rs`, `mcp_commands.rs`, `proxy_queue.rs`,
+`settings.rs`, `agent.rs` + `agent/` (the in-app agent), `recovery.rs`, `popout.rs`, `editor_context.rs`, `thumbnail_commands.rs`, `mcp_commands.rs`, `proxy_queue.rs`,
 `gpu_preview.rs` + `gpu_preview/`. It owns the `Arc<Mutex<Project>>` shared with the MCP server; no editing logic here.
 Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voiceover`, `music`, `sound_effects`, `editing`, `linked_av`,
-`motion_templates`, `review`, `media`, `tasks`, `export`, `app_settings`): `pub(crate)`, listed in `generate_handler!` as
+`motion_templates`, `review`, `media`, `tasks`, `export`, `app_settings`, `agent_chat`): `pub(crate)`, listed in `generate_handler!` as
 `commands::<module>::name`. `lib.rs` keeps the shell, shared helpers, logging / launch, `run()` and `get_render_bar` (a kerf-gpu test reads it).
 
 ## Map of the full file (grep these)
@@ -17,6 +17,7 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   templates, captions, media, delivery, settings, MCP settings, export, output paths, playback, logging,
   blocking, config)
 - `Command index` (every `generate_handler!` name) and `Events`
+- `The in-app agent (` (the Agent panel's chat: transport, tool presentation, loop, errors, Stop, ownership, key, model)
 - `Editor context` / `Crash recovery` / `Scrubbed frames.`
 - `GPU preview (A2` / `Scrubbing and hardening (WP-5)` / `Drag frames and forward scrubs (A3` / `GPU playback
   (A4`
@@ -211,6 +212,37 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   (payload the full `SettingsView`), `ripple-mode-changed`, `speech-model-changed`, `templates-changed` (`from
   the MCP server also`). `platform_targets` is mirrored for the harness in `platforms.ts` (`is wired: the`).
 
+## In-app agent (`agent.rs`, `agent/`, `commands/agent_chat.rs`)
+
+- The loop is Rust in kerf-app, not the webview: the key never enters the page and the CSP is unchanged
+  (`so the key never enters the page`). The HTTP client is **ureq** (blocking, on a thread per request), behind the
+  `Transport` trait so every loop test is scripted and no test calls the API (`behind the `Transport``).
+- Every request has timeouts (connect 15 s, first byte 120 s, per read 180 s, body 30 min, a 120 s stall timer on the async
+  side) and is dropped on Stop and on app exit (`AgentChat::shutdown` in `RunEvent::Exit`) (`stall timer`).
+- Tools are the external agent's, called in process: one `KerfMcp::over_stdio` on a `tokio::io::duplex` pipe
+  (`mcp::AppSession::serve`) and an rmcp client, so `edit()`, staging, review, jobs and annotations are the same code
+  (`the same tools as an external agent, in process`). Code reached from there still takes a `Shell`, never an `AppHandle`.
+- The tools array is the API's regex tool-search tool + `HOT` tools + every other tool `defer_loading: true`, sorted by
+  name so the cached prefix is byte-stable; `DENIED` (task queue, `open_project`, `new_project`, `save_project_as`) is never
+  offered (`The request does not carry ~200 schemas`). The system prompt is a preamble + the server's own
+  `instructions` from `initialize`, never a copy of `INSTRUCTIONS`.
+- Tools run only after the whole message: read-only calls (by `readOnlyHint`) up to four at once, mutating ones in order;
+  one user message of `tool_result`s and nothing else; images go as `image` blocks (over 8 MB base64: a note); caps are
+  40 model requests and 120 tool calls per user message (`40 model requests and 120 tool calls`).
+- Never hold the project lock across a network call or a tool wait: the loop holds none (`never held across a network call`).
+- Errors: 5 attempts, backoff 1-30 s, `retry-after` / `x-should-retry` honoured to 120 s; auth, billing, bad-request and
+  spend-limit errors are not retried; the key is in no message or log (`ApiKey` prints redacted) (`**Errors**`).
+- Stop drops the request, answers unfinished calls with `is_error` results, cancels the background jobs the run started
+  (`cancel_job`) (`**Stop** (the Stop button`).
+- A conversation is one `AppSession` (`app-agent-<uuid>`); `session_alive` is true for that prefix only while registered,
+  so a reset or a new project orphans its proposal and a new conversation can take it over (`**Ownership**`).
+- Conversation state is in memory per project (`Project::generation()` clears it), never persisted; the page folds
+  `agent-chat` events by `seq` over the `agent_chat_state` snapshot (`**State**`: an event at or below the snapshot's `seq` is
+  ignored).
+- The key is the file `anthropic-api-key` (0600 on Unix), never a `Settings` field, so no settings read, event or MCP tool
+  can return it; the page learns only `key_set`. No OS keychain (`**The key** is one file`). The model is the `agent_model`
+  setting (default `claude-sonnet-5-5`), read per send (`**The model** is the`).
+
 ## Settings (`settings.rs`)
 
 - Preferences live in the platform config dir, not in a `.kerf`; `KERF_CPU_PERCENT` wins at launch, a moved
@@ -226,6 +258,8 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   defaults load, so a save cannot destroy an imported theme; a parseable file is read field by field via
   `parse`: a bad value defaults only its field, and the raw value plus unknown keys are kept in
   `Settings::kept` and written back unchanged (`moved aside to`).
+- `agent_model` is the in-app agent's model (validated by `agent::check_model`, an invalid stored value resets to the default); the API key is
+  not a setting (`In-app agent` below).
 - A new `Settings` field must be listed in `STORED_KEYS`, or it lands in `kept` and is lost on restart
   (`STORED_KEYS`).
 - At most five `settings.corrupt-*` and five `settings.reset-*` stay (`prune_backups`). The recent list is

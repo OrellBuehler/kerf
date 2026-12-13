@@ -43,8 +43,8 @@ Briefs: `gpu`, `frontend`, `engine-cli`, `core-project`, `app`, `core-render-pla
 | `.claude/docs/core-golden.md` | The golden argv oracle and how to bless it |
 | `.claude/docs/core-project.md` | `project.rs` and `project/*.rs`: persistence, ripple flag, smart crop, multi-format delivery, task queue, staged agent edits (owners, partial accept, restore), schema versions and migrations, crash recovery, motion templates and embedded fonts, `analysis.rs` (analysis steps, per-kind status), `proxy.rs` (proxy status / queue / settings), `cache_cap.rs` (opt-in headless disk cap, cache inventory) |
 | `.claude/docs/gpu.md` | kerf-gpu: frame cache, y4m/showinfo parsing, router, `FrameSource`, `FrameCursor`, presenting a frame (A2), parity harness findings |
-| `.claude/docs/mcp.md` | The embedded MCP server: auth (bearer token, origin check), sessions, background jobs, tool annotations, every tool |
-| `.claude/docs/app.md` | kerf-app shell: CSP, single instance, launch args, window reveal, commands list, settings, logging, the GPU preview surface (`gpu_preview.rs`) |
+| `.claude/docs/mcp.md` | The embedded MCP server: auth (bearer token, origin check), sessions (HTTP, stdio, the in-app agent's in-process one), background jobs, tool annotations, every tool |
+| `.claude/docs/app.md` | kerf-app shell: CSP, single instance, launch args, window reveal, commands list, settings, logging, the GPU preview surface (`gpu_preview.rs`), the in-app agent (`agent/`: key, transport, loop) |
 | `.claude/docs/build-and-ci.md` | Debug identity, prek checks, CI, auto-update, release workflow, PR builds |
 | `.claude/docs/frontend.md` | Theming, design system, title-bar menu bar, dockable workspaces (stored layouts, offered panels, reset), library, inspector, titles, mixer, export dialog, agent panel, notifications, keymap, settings, updater, GPU preview in the page, browser harness |
 | `.claude/docs/frontend-timeline.md` | The timeline: gestures, frame quantizing, ripple/selection/group moves/zoom, roll/slip/slide, linked A/V UI, waveforms, filmstrips, track heights, minimap, clip overlays |
