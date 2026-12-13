@@ -264,9 +264,9 @@ pub(super) fn export_review(
         .collect();
     Some(serde_json::json!({
         "found": found,
-        "message": "These are warnings only (review_cut also lists tips; times are timeline seconds); review_cut \
-                    gives each one with the tool that fixes it, and the file was written anyway, so fix them and \
-                    export again.",
+        "message": "The file was written with these in it: fix them and export again. review_cut gives each one \
+                    with the tool that fixes it (it also lists tips, which are not counted here; times are \
+                    timeline seconds).",
     }))
 }
 

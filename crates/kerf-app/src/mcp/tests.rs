@@ -1657,7 +1657,7 @@ fn an_export_says_what_review_cut_would_flag() {
     );
     let words = review["message"].as_str().unwrap();
     assert!(
-        words.contains("review_cut") && words.contains("tips") && words.contains("written anyway"),
+        words.contains("review_cut") && words.contains("tips") && words.contains("fix them and export again"),
         "{words}"
     );
     assert_eq!(
@@ -1944,7 +1944,10 @@ async fn export_tells_an_agent_what_review_cut_would_before_it_fixes_the_cut() {
     assert!(dir.join("first.mp4").is_file(), "{first}");
     assert_eq!(first["review"]["found"], said, "{first}");
     let words = first["review"]["message"].as_str().unwrap();
-    assert!(words.contains("review_cut") && words.contains("written anyway"), "{words}");
+    assert!(
+        words.contains("review_cut") && words.contains("fix them and export again"),
+        "{words}"
+    );
     assert!(
         first["report"]["duration_secs"].is_number() && first.get("warnings").is_none(),
         "{first}"
