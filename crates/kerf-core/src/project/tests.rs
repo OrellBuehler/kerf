@@ -178,6 +178,9 @@ fn review_cut_reads_the_working_cut_and_its_analysis() {
     let inputs = project.review_inputs().unwrap();
     assert_eq!(inputs.timeline.duration(), timeline.duration());
     assert!(inputs.analyses.contains_key(&clip.asset_id));
+    let analyses = project.review_analyses(&timeline).unwrap();
+    assert_eq!(analyses.len(), inputs.analyses.len());
+    assert_eq!(analyses[&clip.asset_id].scene_changes, vec![1.0]);
     let review = project.review_cut(None, &["flash_frame".to_string()]).unwrap();
     assert_eq!(review.checked, vec![crate::review::Check::FlashFrame]);
     assert!(matches!(

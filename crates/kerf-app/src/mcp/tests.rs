@@ -1,9 +1,10 @@
 use super::{
-    caption_source, clip_moves, core_err, elide_large_svg, export_fps_of, export_message, fmt_ts, image_result, log_tool_error,
-    png_result, refuse_overwrite, reject_unknown_arguments, require_window, router, server_identity, sheet_grid, svg_moments,
-    svg_preview, svg_sheet_caption, svg_sheet_times, svg_source, timeline_sheet_caption, track_gaps, variant_output,
-    variants_message, with_frame, AtomicI64, ClipMoveParams, EditAssetTagsParams, KerfMcp, Ordering, Parameters, Shell,
-    SkimTimelineParams, SvgMoments, SvgOverlaySummary, SvgPreviewTitle, SvgValidation, TagArg,
+    caption_source, clip_moves, core_err, elide_large_svg, export_checks, export_fps_of, export_message, export_review, fmt_ts,
+    image_result, log_tool_error, png_result, refuse_overwrite, reject_unknown_arguments, require_window, router,
+    server_identity, sheet_grid, svg_moments, svg_preview, svg_sheet_caption, svg_sheet_times, svg_source,
+    timeline_sheet_caption, track_gaps, variant_output, variants_message, with_frame, with_review, AtomicI64, ClipMoveParams,
+    EditAssetTagsParams, KerfMcp, Ordering, Parameters, Shell, SkimTimelineParams, SvgMoments, SvgOverlaySummary,
+    SvgPreviewTitle, SvgValidation, TagArg,
 };
 use super::{ClearShotNotesParams, ListShotsParams, SearchFootageParams, SetShotNotesParams};
 
@@ -1597,6 +1598,434 @@ fn an_exported_variant_is_judged_over_the_span_it_wrote() {
         "{span}"
     );
     assert_eq!(span["format"], "9:16");
+}
+
+/// A voice recording cut into five clips that meet one another, so four cuts of sound into sound (the first
+/// at 5 s); with `picture`, two clips of a video with a hole between them as well (12 s to 18 s). `fade` is every voice clip's fade
+/// (none is a hard cut); `analyzed` says whether the recording has the silence analysis that judges them.
+fn five_voice_clips(fade: f64, picture: bool, analyzed: bool) -> kerf_core::ReviewInputs {
+    let project = kerf_core::Project::open_in_memory().unwrap();
+    let voice: kerf_core::Asset = serde_json::from_value(serde_json::json!({
+        "id": uuid::Uuid::new_v4(), "path": "/footage/voice.wav", "name": "voice.wav", "duration": 60.0,
+        "streams": [{ "index": 0, "kind": "audio", "codec": "pcm_s16le", "sample_rate": 48000, "channels": 2 }],
+        "imported_at": "2026-01-01T00:00:00Z",
+    }))
+    .unwrap();
+    project.insert_or_get_asset(&voice).unwrap();
+    if analyzed {
+        project
+            .set_analysis(&kerf_core::AssetAnalysis {
+                asset_id: voice.id,
+                ran: vec![kerf_core::AnalysisKind::Silence],
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    for i in 0..5 {
+        let start = 10.0 * f64::from(i);
+        let clip = project
+            .add_clip_to_timeline(voice.id, None, start, start + 5.0, Some(5.0 * f64::from(i)))
+            .unwrap();
+        if fade > 0.0 {
+            project.set_fade(clip.id, Some(fade), Some(fade)).unwrap();
+        }
+    }
+    if picture {
+        let video = footage(&project, "a.mp4", 60.0, "2026-01-01T00:00:00Z");
+        project.add_clip_to_timeline(video.id, None, 0.0, 12.0, Some(0.0)).unwrap();
+        project.add_clip_to_timeline(video.id, None, 20.0, 22.0, Some(18.0)).unwrap();
+    }
+    project.review_inputs().unwrap()
+}
+
+/// What `review_cut` would flag in a cut an export wrote comes back with the export: each kind of
+/// problem with how many and where it first is, in the order they first happen (the hard cuts at 5 s before
+/// the hole at 12 s, which alphabetical order would put the other way round), never the issues themselves
+/// and never a tip (the picture ends at 20 s with sound running on, a tip; the hole before it is a warning).
+#[test]
+fn an_export_says_what_review_cut_would_flag() {
+    let inputs = five_voice_clips(0.0, true, true);
+    let checks = export_checks(&kerf_core::ExportOptions::default(), false);
+    let review = export_review(&inputs, None, &checks).expect("four hard cuts and a hole");
+    assert_eq!(
+        review["found"],
+        serde_json::json!([
+            { "kind": "hard_audio_cut", "count": 4, "first_time": 5.0 },
+            { "kind": "black_gap", "count": 1, "first_time": 12.0 },
+        ]),
+        "{review}"
+    );
+    let words = review["message"].as_str().unwrap();
+    assert!(
+        words.contains("review_cut") && words.contains("tips") && words.contains("fix them and export again"),
+        "{words}"
+    );
+    assert_eq!(
+        review.as_object().unwrap().len(),
+        2,
+        "a summary, not the issue list: {review}"
+    );
+
+    let whole = kerf_core::review::review(&inputs, None, &checks);
+    let tips = whole
+        .issues
+        .iter()
+        .filter(|i| i.severity == kerf_core::platform::Severity::Tip)
+        .count();
+    assert!(tips > 0, "the cut has a tip the summary leaves out: {:?}", whole.issues);
+    assert_eq!(whole.issues.len() - tips, 5);
+
+    // Over the span an export wrote: the cut at 20 s, not the hole or the ones before.
+    let span = export_review(&inputs, Some((19.0, 30.0)), &checks).unwrap();
+    assert_eq!(
+        span["found"],
+        serde_json::json!([{ "kind": "hard_audio_cut", "count": 1, "first_time": 20.0 }]),
+        "{span}"
+    );
+    assert!(export_review(&inputs, Some((0.5, 2.5)), &checks).is_none());
+
+    let answer = serde_json::json!({ "output": "/out/cut.mp4", "report": { "container": "mp4" } });
+    let said = with_review(answer.clone(), Some(review.clone()));
+    assert_eq!(said["review"], review);
+    assert_eq!(said["output"], answer["output"]);
+    assert_eq!(said["report"], answer["report"]);
+}
+
+/// A cut with nothing to flag, one whose checks could not run for want of analysis and one with only
+/// tips leave the answer exactly as it was.
+#[test]
+fn an_export_of_a_clean_cut_says_nothing_of_review() {
+    let checks = export_checks(&kerf_core::ExportOptions::default(), false);
+    let fixed = five_voice_clips(0.03, false, true);
+    assert!(export_review(&fixed, None, &checks).is_none());
+
+    let unanalyzed = five_voice_clips(0.0, false, false);
+    let whole = kerf_core::review::review(&unanalyzed, None, &checks);
+    assert!(
+        whole.skipped.iter().any(|c| c.check == kerf_core::ReviewCheck::HardAudioCut),
+        "the hard cuts could not be judged: {whole:?}"
+    );
+    assert!(export_review(&unanalyzed, None, &checks).is_none());
+
+    let project = kerf_core::Project::open_in_memory().unwrap();
+    let video = footage(&project, "a.mp4", 60.0, "2026-01-01T00:00:00Z");
+    project.add_clip_to_timeline(video.id, None, 0.0, 3.0, Some(0.0)).unwrap();
+    project.add_clip_to_timeline(video.id, None, 5.0, 8.0, Some(3.0)).unwrap();
+    let tipped = project.review_inputs().unwrap();
+    let whole = kerf_core::review::review(&tipped, None, &checks);
+    assert!(
+        whole.issues.iter().any(|i| i.kind == kerf_core::ReviewCheck::JumpCut),
+        "{:?}",
+        whole.issues
+    );
+    assert!(export_review(&tipped, None, &checks).is_none());
+
+    let answer = serde_json::json!({ "output": "/out/cut.mp4", "report": null, "warnings": ["a clip"] });
+    assert_eq!(
+        serde_json::to_string(&with_review(answer.clone(), None)).unwrap(),
+        serde_json::to_string(&answer).unwrap()
+    );
+}
+
+/// A file with no picture is not told of a hole in the picture, and a file with no sound is not told of a
+/// click: an audio container (a cut that still has the hole and the hard cuts), a silent mp4 and a gif.
+#[test]
+fn an_export_reports_only_what_the_file_it_wrote_can_contain() {
+    use kerf_core::{Container, ExportOptions};
+    let inputs = five_voice_clips(0.0, true, true);
+    let kinds = |opts: &ExportOptions| -> Vec<String> {
+        export_review(&inputs, None, &export_checks(opts, false))
+            .map(|r| {
+                r["found"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| f["kind"].as_str().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(kinds(&ExportOptions::default()), ["hard_audio_cut", "black_gap"]);
+    for container in [Container::M4a, Container::Mp3, Container::Wav, Container::Flac] {
+        let audio = ExportOptions {
+            container,
+            ..Default::default()
+        };
+        assert_eq!(kinds(&audio), ["hard_audio_cut"], "{container:?}");
+    }
+    let silent = ExportOptions {
+        include_audio: false,
+        ..Default::default()
+    };
+    assert_eq!(kinds(&silent), ["black_gap"]);
+    let gif = ExportOptions {
+        container: Container::Gif,
+        ..Default::default()
+    };
+    assert_eq!(kinds(&gif), ["black_gap"]);
+    let silent_audio_file = ExportOptions {
+        container: Container::Wav,
+        include_audio: false,
+        ..Default::default()
+    };
+    assert!(kinds(&silent_audio_file).is_empty());
+}
+
+/// Which checks each kind of file asks for: picture checks need a picture, sound checks sound, captions a place
+/// to be (burned into a picture, muxed in or beside the file), `unstabilized` a picture and a caller that does
+/// not say it already (`export` has `warnings`, `export_variants` does not).
+#[test]
+fn the_checks_an_export_runs_follow_the_file_it_writes() {
+    use kerf_core::ReviewCheck as Check;
+    use kerf_core::{Container, ExportOptions, SubtitleFormat};
+    let has = |opts: &ExportOptions, check: Check, unstabilized: bool| export_checks(opts, unstabilized).contains(&check);
+    let mp4 = ExportOptions::default();
+    for check in Check::ALL {
+        assert!(has(&mp4, check, true), "{check:?}");
+        assert_eq!(has(&mp4, check, false), check != Check::Unstabilized, "{check:?}");
+    }
+
+    let audio = ExportOptions {
+        container: Container::M4a,
+        ..Default::default()
+    };
+    for check in [
+        Check::FlashFrame,
+        Check::BlackGap,
+        Check::JumpCut,
+        Check::Unstabilized,
+        Check::StaleCaptions,
+    ] {
+        assert!(!has(&audio, check, true), "{check:?}");
+    }
+    for check in [Check::MidWordCut, Check::HardAudioCut] {
+        assert!(has(&audio, check, true), "{check:?}");
+    }
+    let sidecar = ExportOptions {
+        caption_sidecars: vec![SubtitleFormat::Srt],
+        ..audio
+    };
+    assert!(has(&sidecar, Check::StaleCaptions, false));
+
+    let silent = ExportOptions {
+        include_audio: false,
+        ..Default::default()
+    };
+    for check in [Check::MidWordCut, Check::HardAudioCut] {
+        assert!(!has(&silent, check, true), "{check:?}");
+    }
+    assert!(has(&silent, Check::StaleCaptions, true));
+
+    let beside = ExportOptions {
+        skip_burned_captions: true,
+        ..Default::default()
+    };
+    assert!(!has(&beside, Check::StaleCaptions, true));
+    for kept in [
+        ExportOptions {
+            embed_captions: true,
+            ..beside.clone()
+        },
+        ExportOptions {
+            caption_sidecars: vec![SubtitleFormat::Vtt],
+            ..beside
+        },
+    ] {
+        assert!(has(&kept, Check::StaleCaptions, true));
+    }
+}
+
+/// The real thing, through the tools an agent calls: a cut of three clips with no fade between them is
+/// exported without `review_cut` ever being called, and the answer (a background job's result included, and
+/// `export_variants`') says what `review_cut` says of it; once the clips are faded the answer carries no
+/// `review` at all. `cargo test -p kerf-app --no-default-features -- --ignored export_tells`.
+#[ignore = "renders with the real engine and probes with ffprobe"]
+#[tokio::test(flavor = "multi_thread")]
+async fn export_tells_an_agent_what_review_cut_would_before_it_fixes_the_cut() {
+    use rmcp::model::{CallToolRequestParams, ContentBlock};
+    use rmcp::ServiceExt;
+
+    async fn call(
+        client: &rmcp::service::RunningService<rmcp::service::RoleClient, ()>,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> serde_json::Value {
+        let mut params = CallToolRequestParams::new(name.to_string());
+        if let serde_json::Value::Object(map) = arguments {
+            params = params.with_arguments(map);
+        }
+        let result = client.peer().call_tool(params).await.unwrap();
+        let text = result
+            .content
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        assert_ne!(result.is_error, Some(true), "{name}: {text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    struct Cleanup(std::path::PathBuf, tokio_util::sync::CancellationToken);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            self.1.cancel();
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    let (server, shared) = headless_server();
+    let dir = std::env::temp_dir().join(format!("kerf-export-review-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stop = tokio_util::sync::CancellationToken::new();
+    let _cleanup = Cleanup(dir.clone(), stop.clone());
+    let talk = dir.join("talk.mp4");
+    let made = kerf_core::ffmpeg_command()
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=320x240:rate=25:duration=20")
+        .args(["-f", "lavfi", "-i"])
+        .arg("sine=frequency=330:sample_rate=48000:duration=20")
+        .args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(&talk)
+        .output()
+        .expect("run ffmpeg");
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    {
+        let project = shared.lock().unwrap();
+        let asset = project.import_asset(&talk).unwrap();
+        project
+            .set_analysis(&kerf_core::AssetAnalysis {
+                asset_id: asset.id,
+                ran: vec![kerf_core::AnalysisKind::Silence],
+                ..Default::default()
+            })
+            .unwrap();
+        for (start, end, at) in [(0.0, 4.0, 0.0), (6.0, 10.0, 4.0), (12.0, 16.0, 8.0)] {
+            project.add_clip_to_timeline(asset.id, None, start, end, Some(at)).unwrap();
+        }
+    }
+
+    let session = crate::mcp::AppSession::open();
+    let (client_io, server_io) = tokio::io::duplex(1 << 20);
+    tokio::spawn(session.serve(server.app.clone(), shared.clone(), server_io, stop.clone()));
+    let client = ().serve(client_io).await.unwrap();
+    let fast = serde_json::json!({ "preset": "ultrafast" });
+    let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+
+    let flagged = call(&client, "review_cut", serde_json::json!({})).await;
+    let hard: Vec<&serde_json::Value> = flagged["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "hard_audio_cut" && i["severity"] == "warning")
+        .collect();
+    assert!(!hard.is_empty(), "the cut has hard audio cuts: {flagged}");
+    let said = serde_json::json!([{
+        "kind": "hard_audio_cut", "count": hard.len(), "first_time": hard[0]["time"],
+    }]);
+
+    let first = call(
+        &client,
+        "export",
+        serde_json::json!({ "output_path": path("first.mp4"), "options": fast }),
+    )
+    .await;
+    assert!(dir.join("first.mp4").is_file(), "{first}");
+    assert_eq!(first["review"]["found"], said, "{first}");
+    let words = first["review"]["message"].as_str().unwrap();
+    assert!(
+        words.contains("review_cut") && words.contains("fix them and export again"),
+        "{words}"
+    );
+    assert!(
+        first["report"]["duration_secs"].is_number() && first.get("warnings").is_none(),
+        "{first}"
+    );
+
+    // A background export's result is the same answer.
+    let started = call(
+        &client,
+        "export",
+        serde_json::json!({ "output_path": path("job.mp4"), "options": fast, "background": true }),
+    )
+    .await;
+    let id = started["job_id"].as_str().unwrap().to_string();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        loop {
+            let job = call(&client, "job_status", serde_json::json!({ "job_id": id })).await;
+            match job["state"].as_str().unwrap() {
+                "running" => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+                "done" => break job["result"].clone(),
+                other => panic!("the job {other}: {job}"),
+            }
+        }
+    })
+    .await
+    .expect("the background export finished within two minutes");
+    assert_eq!(result["review"]["found"], said, "{result}");
+
+    let variants = call(
+        &client,
+        "export_variants",
+        serde_json::json!({ "output_path": path("v.mp4"), "formats": ["240x240"], "smart_crop": false, "options": fast }),
+    )
+    .await;
+    assert_eq!(variants["review"]["found"], said, "{variants}");
+    assert_eq!(variants["outputs"].as_array().unwrap().len(), 1, "{variants}");
+
+    // A file with no sound has no click to report, whatever the cut holds.
+    let silent = call(
+        &client,
+        "export",
+        serde_json::json!({
+            "output_path": path("silent.mp4"), "options": { "preset": "ultrafast", "include_audio": false },
+        }),
+    )
+    .await;
+    assert!(silent.get("review").is_none(), "{silent}");
+
+    // Fixed with the tool the review names, the same export answers nothing of the sort.
+    {
+        let project = shared.lock().unwrap();
+        for clip in project.working_timeline().unwrap().tracks.iter().flat_map(|t| t.clips.iter()) {
+            project.set_fade(clip.id, Some(0.03), Some(0.03)).unwrap();
+        }
+    }
+    assert!(call(&client, "review_cut", serde_json::json!({})).await["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["kind"] != "hard_audio_cut"));
+    let again = call(
+        &client,
+        "export",
+        serde_json::json!({ "output_path": path("again.mp4"), "options": fast }),
+    )
+    .await;
+    let keys = |answer: &serde_json::Value| -> Vec<String> { answer.as_object().unwrap().keys().cloned().collect() };
+    let mut expected = keys(&first);
+    expected.retain(|k| k != "review");
+    assert_eq!(keys(&again), expected, "{again}");
+    let variants = call(
+        &client,
+        "export_variants",
+        serde_json::json!({
+            "output_path": path("w.mp4"), "formats": ["240x240"], "smart_crop": false, "options": fast,
+        }),
+    )
+    .await;
+    assert!(variants.get("review").is_none(), "{variants}");
 }
 
 /// Claude Code shows a server's instructions up to 4096 characters and drops the rest.

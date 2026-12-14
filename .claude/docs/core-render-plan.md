@@ -52,8 +52,9 @@
   the dialog passing `bounds` is the other half.
 - `review.rs` — **whether the editing is clean** (the MCP `review_cut`, Tauri `review_cut`). Pure `review(inputs,
   range, checks)` over `ReviewInputs` (`Project::review_inputs`: the working timeline, the assets and the cached
-  analysis of the assets it uses, resolved under the lock; the review runs without it), on `for_render` at the
-  export rate (`delivery_rate`). Issues reuse `platform::Severity` and carry `kind` (the `Check`), `time` / `end`,
+  analysis of the assets it uses, resolved under the lock; the review runs without it; `Project::review_analyses` is the
+  analysis part, for a caller that has read the rest, as the MCP `export` has), on `for_render` at the
+  export rate (`delivery_rate`, not an `options.fps` override: `review` takes no rate). Issues reuse `platform::Severity` and carry `kind` (the `Check`), `time` / `end`,
   `clip_ids`, `message` and a `fix` naming the tools. Each check is tuned to stay quiet on ordinary edits, thresholds
   as constants: **`flash_frame`** a visible clip (footage, still or title) on a video track under `FLASH_FRAMES` (3);
   **`mid_word_cut`** a *sounding* clip's edge (`source_audio` and an audio stream, so a detached picture leaves it to its
