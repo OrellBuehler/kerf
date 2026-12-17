@@ -224,7 +224,7 @@ fn shape(chars: &[(usize, char, usize, usize)], rtl: bool, runs: &[Run], faces: 
             .variations(
                 variations
                     .iter()
-                    .map(|(tag, value)| skrifa::font::Variation::new(Tag::new(tag), *value)),
+                    .map(|(tag, value)| harfrust::font::Variation::new(Tag::new(tag), *value)),
             )
             .build()
     });

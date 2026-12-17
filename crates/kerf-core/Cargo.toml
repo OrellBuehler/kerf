@@ -73,8 +73,9 @@ png = "0.18"
 imagesize = "0.15"
 data-url = "0.3"
 # The text engine (see text): the shaper, font reader, bidi and CSS cascade usvg already links, at
-# its versions, plus UAX #14 line breaking. Template text is set as glyph outlines with them.
-harfrust = "0.15"
+# its versions (`harfrust` a release ahead: the shaper's font is its own `Font`, never skrifa's),
+# plus UAX #14 line breaking. Template text is set as glyph outlines with them.
+harfrust = "0.16"
 skrifa = { version = "0.49", default-features = false, features = ["std"] }
 unicode-bidi = "0.3"
 unicode-script = "0.5"
