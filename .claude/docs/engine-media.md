@@ -276,7 +276,8 @@ the library path for the fetch **and** the extract, which also goes through a pi
 tests interleaving one SoundFont's `.part` and failing on the 416. Static linking
 was ruled out: pyke's prebuilt runtime needs glibc 2.38 and the Linux bundles build
 on Ubuntu 22.04. Phonemes come from **`misaki-rs` without its espeak-ng fallback**
-(espeak-ng is GPL-3), so unknown words are spelled out and only the English (`a*` /
+(espeak-ng is GPL-3; since 0.12 the British lexicons and the silver tier are the `gb` and `silver` features, both on: 0.11 always
+had them, and `b*` voices need `Language::EnglishGB`), so unknown words are spelled out and only the English (`a*` /
 `b*`) voices are offered; misaki-rs writes espeak-flavoured IPA (ZWJ-joined
 diphthongs, length marks), which `to_kokoro_phonemes` (pure + unit-tested) maps onto
 Kokoro's own single-symbol set. **Each sentence is synthesized on its own**
@@ -415,14 +416,14 @@ URL) draws animated SVG titles: kerf-core's `svg/` evaluates the SMIL to a stati
 resvg rasterises it, so no build needs a system library for it (`core-model.md` has the model, `engine-cli.md`
 the frame paths). `imagesize` and `data-url` are direct dependencies only because resvg already carries them: an embedded
 image's size is read from its header and held to 16 Mpx before any decoder (which allocates what the header claims) sees it.
-`harfrust` and `skrifa` are direct dependencies for the text engine. `skrifa` (outlines, metrics) is held to the version the `usvg`
-of the pinned `resvg` links (`cargo tree -i skrifa`), so the glyphs kerf draws are the ones resvg draws (`resvg` 0.50 is `skrifa`
-0.49). The shaper's font is `harfrust::Font` (`Face::shaper_font`, `harfrust::font::Variation`), never `skrifa::Font`: harfrust
-re-exports the `read-fonts` it is built on, and a `skrifa::Font` on another `read-fonts` is the `E0308` that stopped the plain
-`harfrust` 0.16 bump. So `harfrust` runs a release ahead of usvg's 0.15 and the tree holds two copies of it and of `read-fonts`.
-`resvg` 0.51 links `harfrust` 0.16 and `skrifa` 0.50 and would bring the copies back to one, but it replaces usvg's `fontdb`
-option with a `FontResolver` and `Resolvers` and its filters with `filtra`'s (the `svg/cost.rs` estimate walks the filter
-primitives): a migration of its own, with `skrifa` moving to 0.50 in the same change.
+`harfrust` and `skrifa` are direct dependencies for the text engine, held to the versions the `usvg` of the pinned `resvg` links
+(`cargo tree -i skrifa`), so the glyphs kerf draws are the ones resvg draws (`resvg` 0.51 is `harfrust` 0.16 and `skrifa` 0.50: one
+copy of each and of `read-fonts`). The shaper's font is `harfrust::Font` (`Face::shaper_font`, `harfrust::font::Variation`), never
+`skrifa::Font`: harfrust re-exports the `read-fonts` it is built on, and a `skrifa::Font` on another `read-fonts` is the `E0308`
+that stopped a plain `harfrust` bump once (0.16 ran a release ahead of usvg 0.50's 0.15 until resvg 0.51). Since 0.51 usvg takes
+its fonts and the image resolver in a `Resolvers` (the third argument of `Tree::from_str` / `from_xmltree`): `svg/raster.rs` wraps
+the planned `fontdb::Database` in a `FontdbResolver` per picture, and the filters are `filtra`'s (`usvg::filtra_types::Primitive`,
+what `svg/cost.rs` walks).
 
 - **With FFmpeg dev libs** (full build): `cargo build` / `cargo run -p kerf-app`.
 - **Without them** (CI, UI work): pass `--no-default-features`; everything but the

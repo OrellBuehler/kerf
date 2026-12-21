@@ -2,10 +2,12 @@
 //! proportional to the size of the document.
 //!
 //! The expansion guard counts nodes, the image guard counts pixels, and both are about the
-//! *document*. A filter is about the *picture*: `feMorphology` visits `(2 r_x + 1) x (2 r_y + 1)` pixels
-//! for every pixel of its region, so a single `radius="40"` on a full-frame title is minutes a frame
-//! out of a document of a hundred bytes, and `feConvolveMatrix` and `feTurbulence` multiply by their
-//! `order` and `numOctaves` the same way. What that costs depends on the size the title is drawn at.
+//! *document*. A filter is about the *picture*: `feConvolveMatrix` and `feTurbulence` multiply every
+//! pixel of their region by their `order` and `numOctaves`, so a document of a hundred bytes can be
+//! seconds a frame. `feMorphology` is still counted at its `(2 r_x + 1) x (2 r_y + 1)` window although
+//! resvg 0.51 (`filtra`) erodes and dilates in a time independent of the radius: an upper bound, kept
+//! so no document read before is judged differently. What that costs depends on the size the title is
+//! drawn at.
 //!
 //! **The walk is resvg's, transform for transform.** A radius or a region is in the user space of
 //! the group it hangs on, and the scale that carries it to pixels is every group's `transform`
@@ -27,7 +29,7 @@
 //! aborts the process, it is not an error). Together they bound one picture to seconds, which is
 //! what bounds a preparation: resvg cannot be stopped half way through a picture.
 
-use resvg::usvg::filter::Kind;
+use resvg::usvg::filtra_types::Primitive;
 use resvg::usvg::{self, Group, Node, Paint, Transform};
 
 use super::{invalid, raster};
@@ -216,13 +218,10 @@ impl Walk {
         );
         let px = rw * rh;
         let (sx, sy) = ts.get_scale();
-        for primitive in filter.primitives() {
-            self.ops += match primitive.kind() {
-                Kind::Morphology(m) => {
-                    let (rx, ry) = (
-                        f64::from(m.radius_x().get()) * f64::from(sx),
-                        f64::from(m.radius_y().get()) * f64::from(sy),
-                    );
+        for node in filter.nodes() {
+            self.ops += match &node.primitive {
+                Primitive::Morphology(m) => {
+                    let (rx, ry) = (f64::from(m.radius_x) * f64::from(sx), f64::from(m.radius_y) * f64::from(sy));
                     if rx > 0.0 && ry > 0.0 {
                         // resvg's window, clipped to the region: `min(2 * round(r) + 1, size)`.
                         px * (rx.round() * 2.0 + 1.0).min(rw) * (ry.round() * 2.0 + 1.0).min(rh)
@@ -230,9 +229,9 @@ impl Walk {
                         0.0
                     }
                 }
-                Kind::ConvolveMatrix(c) => px * f64::from(c.matrix().columns()) * f64::from(c.matrix().rows()),
-                Kind::Turbulence(t) => px * f64::from(t.num_octaves()) * PER_PIXEL,
-                Kind::Image(image) => {
+                Primitive::ConvolveMatrix(c) => px * f64::from(c.order_x) * f64::from(c.order_y),
+                Primitive::Turbulence(t) => px * f64::from(t.num_octaves.max(0)) * PER_PIXEL,
+                Primitive::Image(root) => {
                     // `apply_image`: the content drawn at the group's scale into a region-sized
                     // pixmap, and held to that pixmap rather than to the canvas.
                     let inside = Surface {
@@ -241,7 +240,7 @@ impl Walk {
                         limit_w: rw,
                         limit_h: rh,
                     };
-                    self.children(image.root(), Transform::from_scale(sx, sy), inside, depth + 1);
+                    self.children(root, Transform::from_scale(sx, sy), inside, depth + 1);
                     px * PER_PIXEL
                 }
                 _ => px * PER_PIXEL,
@@ -271,7 +270,7 @@ mod tests {
 
     fn tree_in(root_attrs: &str, inner: &str) -> usvg::Tree {
         let src = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" {root_attrs}>{inner}</svg>");
-        usvg::Tree::from_str(&src, &usvg::Options::default()).unwrap()
+        usvg::Tree::from_str(&src, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap()
     }
 
     fn tree(inner: &str) -> usvg::Tree {
