@@ -28,6 +28,8 @@
 		FIRST_SHOTS,
 		NOTES_PROBE,
 		SEARCH_DELAY_MS,
+		addShot,
+		hitKey,
 		loadShots,
 		newestOnly,
 		noShotsLine,
@@ -136,21 +138,24 @@
 		const k = key;
 		if (!k) return;
 		expanded = k;
-		const held = found?.key === k ? found.search : null;
-		void ask(k, () => loadShots(searchFootage, JSON.parse(k) as FootageQuery, Infinity, held));
+		void ask(k, () => loadShots(searchFootage, JSON.parse(k) as FootageQuery, Infinity));
+	}
+
+	/** A pointer click must not leave focus on a button: a focused one swallows Space, the transport's key. */
+	function release(e: MouseEvent) {
+		if (e.detail > 0) (e.currentTarget as HTMLElement | null)?.blur();
 	}
 
 	function open(hit: FootageHit) {
 		ui.selectTemplate(null);
 		editor.clearSelection();
-		ui.sourceCue = { assetId: hit.asset_id, time: hit.start };
+		ui.sourceCue = { assetId: hit.asset_id, time: hit.start, epoch: editor.loadEpoch };
 		void editor.select(hit.asset_id);
 		workspace.surface('inspector', 'library');
 	}
 
 	function add(hit: FootageHit) {
-		void editor
-			.add(hit.asset_id, hit.start, hit.end, undefined, ui.time)
+		void addShot((...args) => editor.add(...args), hit, ui.time)
 			.then(() => toast.success(`Added ${hit.asset_name}`))
 			.catch(report);
 	}
@@ -202,7 +207,10 @@
 				aria-expanded={ui.shotsOpen}
 				aria-controls={ui.shotsOpen ? 'bin-shot-list' : undefined}
 				aria-label="Shots, {total} found"
-				onclick={() => (ui.shotsOpen = !ui.shotsOpen)}
+				onclick={(e) => {
+					release(e);
+					ui.shotsOpen = !ui.shotsOpen;
+				}}
 			>
 				<SectionHead label="Shots" as="span">
 					<span class="count" data-testid="shots-count">{total}</span>
@@ -211,7 +219,7 @@
 			</button>
 			{#if ui.shotsOpen}
 				<ul id="bin-shot-list">
-					{#each hits as hit (`${hit.asset_id}|${hit.start}|${hit.end}`)}
+					{#each hits as hit (hitKey(hit))}
 						{@const chips = rowChips(hit.tags.map((value) => ({ value })))}
 						{@const assetId = hit.asset_id}
 						{@const time = shotMiddle(hit)}
@@ -222,9 +230,11 @@
 								type="button"
 								class="row"
 								data-testid="shot-hit"
-								data-tip-named
 								use:tip={{ text: hit.description, detail: 'Click to look at it in the Inspector · right-click for actions' }}
-								onclick={() => open(hit)}
+								onclick={(e) => {
+									release(e);
+									open(hit);
+								}}
 							>
 								<span class="thumb" style="background:{VIDEO_THUMB_BG}" {@attach thumbnail(at, assetId, time)}>
 									{#if thumbs[at]}
@@ -257,14 +267,25 @@
 								title={editor.previewingStaged ? { text: 'Add at playhead', detail: PREVIEW_READ_ONLY_REASON } : 'Add at playhead'}
 								aria-label="Add at playhead: {hit.asset_name} {clockRange(hit.start, hit.end)}"
 								data-testid="shot-add"
-								onclick={() => add(hit)}><Icon n="plus" s={14} /></IconBtn
+								onclick={(e: MouseEvent) => {
+									release(e);
+									add(hit);
+								}}><Icon n="plus" s={14} /></IconBtn
 							>
 						</li>
 					{/each}
 				</ul>
 				{#if total > hits.length}
 					<div>
-						<Btn variant="ghost" size="sm" data-testid="shots-all" onclick={showAll}>{showAllLabel(total)}</Btn>
+						<Btn
+							variant="ghost"
+							size="sm"
+							data-testid="shots-all"
+							onclick={(e: MouseEvent) => {
+								release(e);
+								showAll();
+							}}>{showAllLabel(total)}</Btn
+						>
 					</div>
 				{/if}
 			{/if}

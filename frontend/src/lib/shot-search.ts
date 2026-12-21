@@ -53,23 +53,44 @@ export function shotView(s: { searching: boolean; found: FootageSearch | null; f
 	return s.found.total > 0 ? 'hits' : 'none';
 }
 
-/** The first `want` hits, asked a page at a time and no further than `want`; `held` are the ones already in hand. */
+/** What names a hit: a new note cuts back the ones it overlaps, so a stretch of an asset holds one. */
+export const hitKey = (h: Pick<FootageHit, 'asset_id' | 'start' | 'end'>) => `${h.asset_id}|${h.start}|${h.end}`;
+
+/** The first `want` hits, asked a page at a time from the top and no further than `want`. A note written between two
+ *  pages moves the order, so a hit can come twice: it is listed once (the list is keyed by it). */
 export async function loadShots(
 	search: (q: FootageQuery) => Promise<FootageSearch>,
 	query: FootageQuery,
-	want: number,
-	held: FootageSearch | null = null
+	want: number
 ): Promise<FootageSearch> {
-	let out = held;
-	let offset = held?.hits.length ?? 0;
-	while (!out || offset < want) {
+	const hits = new Map<string, FootageHit>();
+	let offset = 0;
+	for (;;) {
 		const page = await search({ ...query, offset, limit: Math.min(PAGE, want - offset) });
-		const hits = [...(out?.hits ?? []), ...page.hits];
-		out = { ...page, offset: 0, returned: hits.length, hits };
-		if (page.next_offset === undefined) break;
+		for (const h of page.hits) hits.set(hitKey(h), h);
+		if (page.next_offset === undefined || page.next_offset >= want) {
+			return { ...page, offset: 0, returned: hits.size, hits: [...hits.values()] };
+		}
 		offset = page.next_offset;
 	}
-	return out;
+}
+
+/** A shot onto the timeline: just its stretch of the source, at the playhead, on the track the backend picks (as a
+ *  tile's *Add at playhead*). */
+export function addShot<T>(
+	add: (assetId: string, sourceIn: number, sourceOut: number, trackId: undefined, timelineStart: number) => T,
+	hit: Pick<FootageHit, 'asset_id' | 'start' | 'end'>,
+	at: number
+): T {
+	return add(hit.asset_id, hit.start, hit.end, undefined, at);
+}
+
+/** A time the asset Inspector's preview is asked to stand at: a shot picked in the search. */
+export type SourceCue = { assetId: string; time: number; epoch: number };
+
+/** The cue while it still holds: the Inspector is on its asset, in the project the shot was picked in. */
+export function heldCue(cue: SourceCue | null, subject: string | null, epoch: number): SourceCue | null {
+	return cue && cue.assetId === subject && cue.epoch === epoch ? cue : null;
 }
 
 /** Newest wins: the answer of a search that a later one (or `drop`) overtook is `undefined`, failure included. */

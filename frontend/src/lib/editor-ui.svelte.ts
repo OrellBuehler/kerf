@@ -40,7 +40,7 @@ import type { CutMemo } from './transcript-select';
 import { mediaStatus } from './media-status.svelte';
 import { DEFAULT_SORT, NO_FILTER, binView, filterActive, type BinFilter, type BinSort } from './bin-view';
 import { filterByTags } from './tag-ui';
-import { shotPool } from './shot-search';
+import { heldCue, shotPool, type SourceCue } from './shot-search';
 import { isLevelsCancelled, measureRange, type MeasureStamp } from './levels-view';
 import type { ExportDraft } from './export-draft';
 import { remember, type ExportOutcome } from './export-outcomes';
@@ -200,7 +200,19 @@ class EditorUi {
 	hasShotNotes = $state(false);
 	shotsOpen = $state(true);
 	/** A time the asset Inspector's preview is asked to stand at, taken once by the preview of that asset. */
-	sourceCue = $state.raw<{ assetId: string; time: number } | null>(null);
+	sourceCue = $state.raw<SourceCue | null>(null);
+	/** The time cued for `assetId`, once; a cue for another asset is out of date and goes too. */
+	takeCue(assetId: string): number | null {
+		const cue = this.sourceCue;
+		if (!cue) return null;
+		this.sourceCue = null;
+		return cue.assetId === assetId ? cue.time : null;
+	}
+	/** Drop a cue still waiting (the Inspector closed) once anything else is picked or another project loads. */
+	dropStaleCue() {
+		const other = this.selectedTemplate || editor.selectedClipId || editor.selectedOverlayId || editor.selectedSvgOverlayId;
+		this.sourceCue = heldCue(this.sourceCue, other ? null : editor.selectedAssetId, editor.loadEpoch);
+	}
 	/** The motion template selected in the library's Titles tab: the Inspector's subject until something else is. */
 	selectedTemplate = $state<TemplateInfo | null>(null);
 	/** The Save-as-template dialog: `null` while closed, else the animated title being kept as a template. */

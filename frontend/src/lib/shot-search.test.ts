@@ -4,7 +4,10 @@ import { NO_FILTER } from './bin-view';
 import {
 	FIRST_SHOTS,
 	NOTES_PROBE,
+	addShot,
 	emptyBinLine,
+	heldCue,
+	hitKey,
 	limit,
 	loadShots,
 	newestOnly,
@@ -101,16 +104,33 @@ describe('the pages', () => {
 		return searchFootage(library, notes, empty, q);
 	};
 
-	test('the first five are asked for and no more, then only the rest', async () => {
+	test('the first five are asked for and no more; all of them are asked for again from the top', async () => {
 		asked.length = 0;
 		const first = await loadShots(search, { query: 'surfer' }, FIRST_SHOTS);
 		expect([first.total, first.hits.length]).toEqual([12, 5]);
 		expect(asked.map((q) => [q.offset, q.limit])).toEqual([[0, 5]]);
 		asked.length = 0;
-		const all = await loadShots(search, { query: 'surfer' }, Infinity, first);
+		const all = await loadShots(search, { query: 'surfer' }, Infinity);
 		expect([all.total, all.hits.length, all.returned]).toEqual([12, 12, 12]);
 		expect(all.hits.map((h) => h.start)).toEqual(Array.from({ length: 12 }, (_, i) => i * 2));
-		expect(asked.map((q) => [q.offset, q.limit])).toEqual([[5, 500]]);
+		expect(asked.map((q) => [q.offset, q.limit])).toEqual([[0, 500]]);
+	});
+
+	test('a note written between two pages moves the order: a hit that comes twice is listed once', async () => {
+		const growing = { a: [10, 20, 30].map((s) => note('a', s, s + 2, 'A surfer')) };
+		let pages = 0;
+		const got = await loadShots(
+			async (q) => {
+				const page = searchFootage(library, growing, empty, { ...q, limit: 2 });
+				if (pages++ === 0) growing.a.push(note('a', 0, 2, 'A surfer'));
+				return page;
+			},
+			{ query: 'surfer' },
+			Infinity
+		);
+		expect(pages).toBe(2);
+		expect(got.hits.map(hitKey)).toEqual(['a|10|12', 'a|20|22', 'a|30|32']);
+		expect(got.returned).toBe(3);
 	});
 
 	test('a list longer than a page is followed to its end', async () => {
@@ -190,6 +210,23 @@ describe('the decode slots', () => {
 		);
 		expect(await Promise.all(jobs)).toEqual([0, -1, 2, 3, 4]);
 		expect([most, order]).toEqual([2, [0, 1, 2, 3, 4]]);
+	});
+});
+
+describe('a picked shot', () => {
+	const hit = { asset_id: 'a', start: 9, end: 12 };
+
+	test('goes onto the timeline as its own stretch, at the playhead, on no named track', () => {
+		expect(addShot((...args) => args, hit, 30)).toEqual(['a', 9, 12, undefined, 30]);
+	});
+
+	test('cues the preview only while the Inspector is on its asset, in the project it was picked in', () => {
+		const cue = { assetId: 'a', time: 9, epoch: 1 };
+		expect(heldCue(cue, 'a', 1)).toBe(cue);
+		expect(heldCue(cue, 'b', 1)).toBeNull();
+		expect(heldCue(cue, null, 1)).toBeNull();
+		expect(heldCue(cue, 'a', 2)).toBeNull();
+		expect(heldCue(null, 'a', 1)).toBeNull();
 	});
 });
 

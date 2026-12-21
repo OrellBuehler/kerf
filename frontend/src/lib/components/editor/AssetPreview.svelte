@@ -29,24 +29,16 @@
 	const sound = $derived(!!audioStream(asset));
 	const fps = $derived(v?.fps ?? 0);
 
-	/** The time a shot picked in the library's search asks for, taken once; a cue for another asset is out of date. */
-	function takeCue(assetId: string): number | null {
-		const cue = ui.sourceCue;
-		if (!cue) return null;
-		ui.sourceCue = null;
-		return cue.assetId === assetId ? cue.time : null;
-	}
-
 	$effect(() => {
 		const source = missing ? null : { id, duration, video: kind === 'video', audio: sound, fps };
-		untrack(() => player.load(source, thumbnails.peek(id) ?? null, takeCue(id) ?? 0));
+		untrack(() => player.load(source, thumbnails.peek(id) ?? null, ui.takeCue(id) ?? 0));
 	});
 
 	// Another shot of the asset already shown: after the load above, which takes the cue of a new one.
 	$effect(() => {
 		if (!ui.sourceCue) return;
 		untrack(() => {
-			const at = takeCue(id);
+			const at = ui.takeCue(id);
 			if (at === null) return;
 			player.pause();
 			player.seek(at);

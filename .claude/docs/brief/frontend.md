@@ -540,7 +540,10 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   (`matchesFilter` unchanged) and, once any asset has notes, a Shots section **under** the tiles lists `searchFootage`'s hits; kind / property /
   date / tag filters limit the shots, the name text never does; debounced, a stale answer dropped, no notes anywhere = no section, and the panel
   is as before (`**Shot search**`).
-- A shot picked there stands the Inspector's preview at its start, paused (`ui.sourceCue`, taken once) (`stands it at the shot`).
+- A shot picked there stands the Inspector's preview at its start, paused (`ui.sourceCue`, taken once); a cue still waiting is dropped once
+  anything else is picked or a project loads (`ui.dropStaleCue`) (`stands it at the shot`).
+- The Shots list is loaded from the top, *Show all* included, and a repeat is listed once: notes change under it, and the keyed list throws on a
+  repeat. A pointer click there leaves no focus behind; no `data-tip-named` on a row, or the tip's text becomes its whole name (`**Shot search**`).
 - A click in the bin, a right-click there or a click on a template card drops the timeline's selection
   (`editor.pickAsset` clears it; the timeline's own `editor.select(asset)` does not): the Inspector is on what
   was clicked last (`drops the timeline's`).

@@ -811,8 +811,10 @@ quarter of the rate), the sound is `getAudio` in 12 s windows on a context of it
 window is decoded (the picture leads; an audio-only asset runs off the context's clock). Starting it pauses the transport and the
 transport starting pauses it (`ui.playing`); a drag of the scrub bar shows stills and restarts the stream once, on release; the
 component's inputs are primitives (`id`, `duration`, …) because a tag edit hands over a new asset object and must not stop playback;
-a shot picked in the library's search stands it at the shot's start, paused (`ui.sourceCue`, taken once: the load takes it for another
-asset via `SourcePlayer.load(…, at)`, a second effect seeks the one already shown);
+a shot picked in the library's search stands it at the shot's start, paused (`ui.sourceCue`, taken once by `ui.takeCue`: the load takes it for another
+asset via `SourcePlayer.load(…, at)`, a second effect seeks the one already shown). With the Inspector closed the cue waits, and is dropped once
+anything else is picked (another asset, a clip, a title, a template card) or a project loads (`ui.dropStaleCue`, `heldCue`): it used to be
+applied whenever the Inspector next opened;
 a stream with frames and then none for 0.4 s near the end has ended (the bridge has no end event). Then name and kind, *Add at playhead* / *Append* as one row of two, then — **only while the proxy or the analysis is going,
 waiting or has failed** — **the status strip** (`assetWork`, `background-work.ts`): **one line each** — `Proxy` / `Analysis`, what it is doing
 (`building 42% · about 7 s left`, `step 1 of 4 · detecting silence 35%`, `waiting its turn — one file is analyzed at a time`, `failed`) and a small
@@ -2638,13 +2640,18 @@ other's results. It sits **under** the tiles: above them, five rows pushed a nam
 (`NOTES_PROBE`: `indexed_assets` counts every asset with notes whatever matched) on each library or notes change, and the field's placeholder / label names the shots only then
 (`ui.hasShotNotes`). The kind / property / date / tag filters in force hold the shots to the assets that pass them, the **name text does not** (`ui.shotAssetIds`, `shotPool`, sent as
 `asset_ids` only when such a filter is active). The search is debounced 200 ms, an older answer is dropped (`newestOnly`), and it runs again on note, library and cut changes (`in cut`
-is the backend's `in_cut`, of the live cut). Five hits, then *Show all N* (`loadShots` pages with `offset` / `limit`, asking only for the rest). A row: a thumbnail of the shot's middle (`getFrame` at
+is the backend's `in_cut`, of the live cut). Five hits, then *Show all N*, which asks again from the top (`loadShots` pages with `offset` / `limit`):
+a note written meanwhile moves the order, so asking only for the rest listed a hit twice, the keyed list threw `each_key_duplicate` and the new first
+hit was missing. A hit that comes twice between two pages is listed once (`hitKey`). A row: a thumbnail of the shot's middle (`getFrame` at
 160 px, exact seek so it is the shot itself, two at a time, only once scrolled into view, cached by file and time in `shotThumbnails`), the description on two lines, `clockRange`,
 the asset's name, *in cut*, compact tags; under 240 px of row the time, name and tags take the full width. A click or Enter drops the timeline selection, selects the asset, brings an open
 Inspector forward and stands its preview at the shot; the **+** over the thumbnail (hover or keyboard focus) and the context menu's *Add at playhead* add exactly `start`..`end` in source
 seconds through `editor.add` (off while a proposal is previewed). No hits is one line with how many videos nobody has described; no notes anywhere is no section at all. While shots
 are searched the empty tile line says *No file name matches…* and offers no *Clear the filter* (it would take the shots away). The header collapses (`ui.shotsOpen`). A failed search
-is one quiet line. Tests: `shot-search`.
+is one quiet line. A pointer click on the header,
+a row, the **+** or *Show all* gives the focus back (a focused button swallows Space); a key press keeps it. A row is named by everything it shows:
+no `data-tip-named`, which is the `tip` action's marker for a name it may replace with the tip's text.
+Tests: `shot-search`, `shot-cue`, `shot-search-wiring`.
 **Stem separation** (Demucs: drums / bass / other / vocals). One modal, `StemsDialog` (`ui.stemsDialog`,
 `ui.openStems(assetId, clipId?)`, inert-behind like the voiceover's), reached from the bin's **Separate
 stems…** (the stems join the library as `<name> · drums` …, the cut is untouched) and the clip menu's
