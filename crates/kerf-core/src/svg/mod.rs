@@ -1997,10 +1997,14 @@ mod tests {
 
     #[test]
     fn a_filter_too_slow_to_draw_a_frame_is_refused_when_the_document_is_read() {
-        let heavy = "<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feMorphology radius=\"2\"/></filter><rect width=\"100\" height=\"100\" filter=\"url(#f)\"/>";
-        let e = SvgDoc::parse(&svg(heavy)).unwrap_err().to_string();
-        assert!(e.contains("feMorphology"), "{e}");
-        let light = "<filter id=\"f\"><feGaussianBlur stdDeviation=\"4\"/><feMorphology radius=\"0.05\"/></filter><rect width=\"100\" height=\"100\" filter=\"url(#f)\"/>";
+        let heavy = format!(
+            "{}<rect width=\"100\" height=\"100\" filter=\"url(#f)\"/>",
+            cost::filter_f(&cost::convolution(51))
+        );
+        let e = SvgDoc::parse(&svg(&heavy)).unwrap_err().to_string();
+        assert!(e.contains(cost::TOO_SLOW), "{e}");
+        // A morphology's radius is not its cost: 40 units are 432 px at 1080p.
+        let light = "<filter id=\"f\"><feGaussianBlur stdDeviation=\"4\"/><feMorphology radius=\"40\"/></filter><rect width=\"100\" height=\"100\" filter=\"url(#f)\"/>";
         assert!(SvgDoc::parse(&svg(light)).is_ok());
     }
 

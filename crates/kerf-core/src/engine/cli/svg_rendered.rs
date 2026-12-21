@@ -50,12 +50,16 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// A lossless four second clip at `fps` (the text ffmpeg is given): blue-ish left, green-ish right.
 fn background(dir: &Path, fps: &str) -> Asset {
-    let path = dir.join(format!("bg-{fps}.mp4"));
+    background_of(dir, fps, W, H)
+}
+
+fn background_of(dir: &Path, fps: &str, w: u32, h: u32) -> Asset {
+    let path = dir.join(format!("bg-{fps}-{w}x{h}.mp4"));
     if !path.exists() {
         let chain = format!(
-            "color=c=0x303060:s={W}x{H}:r={fps}:d=4,drawbox=x={}:y=0:w={}:h={H}:color=0x306030:t=fill,format=yuv420p",
-            W / 2,
-            W / 2
+            "color=c=0x303060:s={w}x{h}:r={fps}:d=4,drawbox=x={}:y=0:w={}:h={h}:color=0x306030:t=fill,format=yuv420p",
+            w / 2,
+            w / 2
         );
         let made = command(&ffmpeg_bin())
             .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
@@ -66,7 +70,7 @@ fn background(dir: &Path, fps: &str) -> Asset {
             .expect("run ffmpeg");
         assert!(made.success());
     }
-    let mut asset = test_asset(vec![video_stream(W, H, fps.parse().unwrap())]);
+    let mut asset = test_asset(vec![video_stream(w, h, fps.parse().unwrap())]);
     asset.path = path.to_string_lossy().into_owned();
     asset.duration = 4.0;
     asset
@@ -152,14 +156,16 @@ fn export_rgb(timeline: &Timeline, assets: &[Asset], opts: &ExportOptions, dir: 
     run_ok(&args);
     let raw = std::fs::read(&out).unwrap();
     let _ = std::fs::remove_file(&out);
-    raw.chunks((W * H * 3) as usize).map(<[u8]>::to_vec).collect()
+    let (w, h) = opts.resolution.unwrap_or((W, H));
+    raw.chunks((w * h * 3) as usize).map(<[u8]>::to_vec).collect()
 }
 
 /// The scrubbed still of `timeline` at `t` as raw rgb24, through `run_still` (so its titles are
 /// drawn first, as an agent's `preview_timeline` has them).
 fn still_rgb(timeline: &Timeline, assets: &[Asset], opts: &ExportOptions, t: f64) -> Vec<u8> {
-    let out = run_still(timeline, assets, opts, t, W, None, &StillOutput::RgbPipe, &|| false).unwrap();
-    assert_eq!(out.len(), (W * H * 3) as usize);
+    let (w, h) = opts.resolution.unwrap_or((W, H));
+    let out = run_still(timeline, assets, opts, t, w, None, &StillOutput::RgbPipe, &|| false).unwrap();
+    assert_eq!(out.len(), (w * h * 3) as usize);
     out
 }
 
@@ -226,6 +232,65 @@ fn every_export_frame_is_the_scrubbed_still_of_its_moment() {
             assert_eq!(present, want_frames);
             assert!(present > 40, "{text}: {present}");
         }
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+#[ignore = "drives the real ffmpeg"]
+fn a_morphology_with_a_large_radius_is_exported_as_the_square_it_should_be() {
+    // Over the whole frame: a red 40 px square dilated by 100 px, and a blue 200 x 240 one eroded
+    // by 60 px. Either window was refused before the estimate stopped charging by the radius.
+    const WIDE: u32 = 640;
+    const TALL: u32 = 360;
+    let morph = |id: &str, op: &str, radius: u32| {
+        format!(
+            "<filter id=\"{id}\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{WIDE}\" height=\"{TALL}\">\
+             <feMorphology operator=\"{op}\" radius=\"{radius}\"/></filter>"
+        )
+    };
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {WIDE} {TALL}\">{}{}\
+         <rect x=\"130\" y=\"160\" width=\"40\" height=\"40\" fill=\"#ff0000\" filter=\"url(#d)\"/>\
+         <rect x=\"400\" y=\"60\" width=\"200\" height=\"240\" fill=\"#0000ff\" filter=\"url(#e)\"/></svg>",
+        morph("d", "dilate", 100),
+        morph("e", "erode", 60)
+    );
+    let svg = crate::svg::SvgDoc::parse(&svg).unwrap().sanitized().to_string();
+    let dir = scratch("morphology");
+    with_pinned_dir(dir.join("cache").to_str().unwrap(), || {
+        let bg = background_of(&dir, "30", WIDE, TALL);
+        let assets = [bg.clone()];
+        let with = cut(&bg, vec![title(svg.clone(), 0.5, 2.5)]);
+        let opts = ExportOptions {
+            resolution: Some((WIDE, TALL)),
+            ..options(30.0)
+        };
+        let frames = export_rgb(&with, &assets, &opts, &dir, "morphology");
+        let frame = &frames[30];
+        let at = |x: u32, y: u32| -> [u8; 3] {
+            let p = &frame[((y * WIDE + x) * 3) as usize..][..3];
+            [p[0], p[1], p[2]]
+        };
+        let red = |x, y| matches!(at(x, y), [r, g, b] if r > 200 && g < 60 && b < 60);
+        let blue = |x, y| matches!(at(x, y), [r, g, b] if b > 200 && r < 60 && g < 60);
+        // Dilated: 30..270 by 60..300.
+        for (x, y) in [(33, 180), (266, 180), (150, 63), (150, 296), (33, 63), (266, 296)] {
+            assert!(red(x, y), "{x},{y}: {:?}", at(x, y));
+        }
+        for (x, y) in [(26, 180), (274, 180), (150, 56), (150, 304), (26, 56), (274, 304)] {
+            assert!(!red(x, y), "{x},{y}: {:?}", at(x, y));
+        }
+        // Eroded: 460..540 by 120..240.
+        for (x, y) in [(463, 180), (536, 180), (500, 123), (500, 236)] {
+            assert!(blue(x, y), "{x},{y}: {:?}", at(x, y));
+        }
+        for (x, y) in [(456, 180), (544, 180), (500, 116), (500, 244), (404, 64)] {
+            assert!(!blue(x, y), "{x},{y}: {:?}", at(x, y));
+        }
+        let still = still_rgb(&with, &assets, &opts, 1.0);
+        let worst = distance(frame, &still);
+        assert!(worst <= 2, "the scrubbed still is {worst} levels off the export");
     });
     let _ = std::fs::remove_dir_all(dir);
 }

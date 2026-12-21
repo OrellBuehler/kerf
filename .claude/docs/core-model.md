@@ -920,7 +920,8 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   (warning): usvg reaches the *last* element of an id through `url(#id)` and an href chain and the first through `<use>`, the guard
   one, so the sanitiser leaves one — the first, which is also the browser's. A document whose filters, layers or overdraw
   would take seconds a frame is refused when it is read
-  (`svg/cost.rs`: `feMorphology` radius, `feConvolveMatrix` order and `feTurbulence` octaves times the region, plus a pixmap per
+  (`svg/cost.rs`: `feConvolveMatrix` order and `feTurbulence` octaves times the region (`feMorphology` a flat price a pixel,
+  whatever its radius), plus a pixmap per
   isolated group and the pixels each path covers, all **at the scale resvg really draws with — every group's `transform`
   multiplied on the way down, the `viewBox` one usvg puts on the root and an animated one included — and a region held to
   resvg's own 5x canvas**; at a nominal 1080p when read, and again by the rasteriser on each moment's tree at the real size).
