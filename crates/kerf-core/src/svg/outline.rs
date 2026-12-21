@@ -1792,10 +1792,14 @@ mod tests {
         }
         let opt = usvg::Options {
             font_family: fonts::DEFAULT_FAMILY.to_string(),
-            fontdb: db(),
             ..usvg::Options::default()
         };
-        let tree = usvg::Tree::from_str(src, &opt).unwrap();
+        let font = usvg::FontdbResolver::new(db);
+        let resolvers = usvg::Resolvers {
+            font: &font,
+            ..usvg::Resolvers::default()
+        };
+        let tree = usvg::Tree::from_str(src, &opt, &resolvers).unwrap();
         let mut out = Vec::new();
         walk(tree.root(), &mut out);
         out
@@ -1871,10 +1875,17 @@ mod tests {
             let [x0, y0, x1, y1] = set(&mut cx, node).unwrap().unwrap().lay.bounds.unwrap();
             let opt = usvg::Options {
                 font_family: fonts::DEFAULT_FAMILY.to_string(),
-                fontdb: db.clone(),
                 ..usvg::Options::default()
             };
-            let tree = usvg::Tree::from_str(&src, &opt).unwrap();
+            let font = usvg::FontdbResolver::new({
+                let db = db.clone();
+                move || db
+            });
+            let resolvers = usvg::Resolvers {
+                font: &font,
+                ..usvg::Resolvers::default()
+            };
+            let tree = usvg::Tree::from_str(&src, &opt, &resolvers).unwrap();
             let Some(usvg::Node::Text(t)) = tree.root().children().first() else {
                 panic!("a text")
             };

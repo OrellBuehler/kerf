@@ -270,11 +270,12 @@ impl SvgDoc {
             }
         }
         let widest_image = check_expansion(&doc, &by_id)?;
-        let usvg_opts = resvg::usvg::Options {
-            image_href_resolver: raster::image_resolver(),
-            ..resvg::usvg::Options::default()
+        let resolvers = resvg::usvg::Resolvers {
+            image_href: raster::image_resolver(),
+            ..resvg::usvg::Resolvers::default()
         };
-        let tree = resvg::usvg::Tree::from_xmltree(&doc, &usvg_opts).map_err(|e| invalid(format!("not a drawable SVG: {e}")))?;
+        let tree = resvg::usvg::Tree::from_xmltree(&doc, &resvg::usvg::Options::default(), &resolvers)
+            .map_err(|e| invalid(format!("not a drawable SVG: {e}")))?;
         cost::check_nominal(&tree)?;
 
         let mut reader = Reader {
@@ -1629,7 +1630,7 @@ mod tests {
                     "{out}"
                 );
                 let parsed = Document::parse(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
-                resvg::usvg::Tree::from_xmltree(&parsed, &resvg::usvg::Options::default())
+                resvg::usvg::Tree::from_xmltree(&parsed, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
                     .unwrap_or_else(|e| panic!("{e}: {out}"));
                 t += 0.37;
             }
@@ -1908,7 +1909,12 @@ mod tests {
         let d = SvgDoc::parse(&svg(&cheap_first)).unwrap();
         assert_eq!(d.sanitized().matches("id=\"m\"").count(), 1, "{}", d.sanitized());
         assert!(d.warnings().iter().any(|w| w.contains("repeated")), "{:?}", d.warnings());
-        let tree = resvg::usvg::Tree::from_str(d.sanitized(), &resvg::usvg::Options::default()).unwrap();
+        let tree = resvg::usvg::Tree::from_str(
+            d.sanitized(),
+            &resvg::usvg::Options::default(),
+            &resvg::usvg::Resolvers::default(),
+        )
+        .unwrap();
         assert!(
             drawn(tree.root()) < 1000,
             "what is drawn is what was counted: {}",
@@ -2014,7 +2020,8 @@ mod tests {
         // The frame reads: resvg keeps the declaration (it is the group's opacity).
         let out = doc(&format!("<rect style=\"\" width=\"9\" height=\"9\">{anim}</rect>")).at(1.0);
         let parsed = Document::parse(&out).unwrap();
-        let tree = resvg::usvg::Tree::from_xmltree(&parsed, &resvg::usvg::Options::default()).unwrap();
+        let tree = resvg::usvg::Tree::from_xmltree(&parsed, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
+            .unwrap();
         assert!(
             tree.root()
                 .children()

@@ -517,11 +517,18 @@ mod tests {
     }
 
     fn draw(svg: &str) -> tiny_skia::Pixmap {
-        let mut opt = resvg::usvg::Options::default();
-        let db = opt.fontdb_mut();
-        db.load_font_data(include_bytes!("../../assets/fonts/Geist-Regular.ttf").to_vec());
-        db.load_font_data(include_bytes!("../../assets/fonts/Geist-Bold.ttf").to_vec());
-        let tree = resvg::usvg::Tree::from_str(svg, &opt).unwrap_or_else(|e| panic!("{e}: {svg}"));
+        let font = resvg::usvg::FontdbResolver::new(|| {
+            let mut db = fontdb::Database::new();
+            db.load_font_data(include_bytes!("../../assets/fonts/Geist-Regular.ttf").to_vec());
+            db.load_font_data(include_bytes!("../../assets/fonts/Geist-Bold.ttf").to_vec());
+            db
+        });
+        let resolvers = resvg::usvg::Resolvers {
+            font: &font,
+            ..resvg::usvg::Resolvers::default()
+        };
+        let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default(), &resolvers)
+            .unwrap_or_else(|e| panic!("{e}: {svg}"));
         let size = tree.size().to_int_size();
         let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
         resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());

@@ -1896,7 +1896,8 @@ so the feature is **only** activated through these forwards — which is what ma
   is within 16 Mpx (`svg/images.rs`: `imagesize`, the crate usvg sizes with; the decoders allocate what the header claims, so
   60,000 x 60,000 bytes-of-header aborted the process) — the resolver answers "nothing" for one that is not, whatever the
   document says. `render` also refuses a picture that would cost more than `cost::MAX_FRAME_OPS` (2e9 per-pixel operations:
-  `feMorphology` is `(2r)^2` a pixel, `feConvolveMatrix` its order, `feTurbulence` its octaves, plus a pixmap per isolated group and
+  `feMorphology` is `(2r)^2` a pixel — an upper bound since resvg 0.51, whose `filtra` erodes and dilates in a time independent of
+  the radius; kept so no document read before is judged differently — `feConvolveMatrix` its order, `feTurbulence` its octaves, plus a pixmap per isolated group and
   the pixels each path covers). **The estimate walks usvg's tree as resvg draws it**: the transform carried down is the root
   transform given to `resvg::render` times every group's own `transform` (a `viewBox` bigger or smaller than the size is a transform
   on usvg's root group; `<g transform="scale(1000)">` and an `animateTransform` count), a mask / pattern / `feImage` restarts from
@@ -1966,7 +1967,8 @@ so the feature is **only** activated through these forwards — which is what ma
     budget test from 3.9 s to 0.7 s on 4 cores). `encode_png` stays for the agent's contact sheet, where size matters. The parsed
     documents are kept (`DocCache`, last 6 by digest of the source) so a scrub or a replay reads a title once.
   - **The cache** (`<cache>/kerf/svg/<pid>/<key>/NNNNNN.png` + a `complete` marker, else a private `kerf-svg-<uid>` directory in the
-    temp one, else a unique `0700` `kerf-svg-<pid>-<nanos>-<n>` made with a plain `mkdir`): `key` = SHA-256 of `RASTER_VERSION`, the
+    temp one, else a unique `0700` `kerf-svg-<pid>-<nanos>-<n>` made with a plain `mkdir`): `key` = SHA-256 of `RASTER_VERSION` (2 since resvg 0.51's
+    `filtra` filters and layer bounds: the bump moved exactly the golden `svg-*` / `still-svg*` / `preview-svg-*` blocks, 60-71), the
     sanitised source, the document clock at the first picture, the rate, the picture count, the pixel size and the opacity —
     **not the position** (moving a title keeps its frames) and **not the installed fonts**: the system's database and this
     directory are both built once per process and the directory is emptied at the first use (`claim_dir`: a pid is reused, and a

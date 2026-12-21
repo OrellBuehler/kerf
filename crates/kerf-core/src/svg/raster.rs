@@ -42,7 +42,7 @@ use crate::fonts;
 
 /// Bumped whenever the pixels a document draws to could change (a resvg upgrade that moves
 /// anti-aliasing, a change to the fit or the opacity): it is part of every cache key.
-pub const RASTER_VERSION: u32 = 1;
+pub const RASTER_VERSION: u32 = 2;
 
 /// The most pixels one rendered picture may have (an 8K frame is 33 million).
 pub const MAX_PIXELS: u64 = 50_000_000;
@@ -54,13 +54,11 @@ const MARKER: &str = "complete";
 
 // ---- drawing ----------------------------------------------------------------------------------
 
-fn options(fontdb: Arc<fontdb::Database>) -> usvg::Options<'static> {
+fn options() -> usvg::Options {
     usvg::Options {
         // The face text gets when it names none: the shipped one, on every machine.
         font_family: fonts::DEFAULT_FAMILY.to_string(),
-        fontdb,
         resources_dir: None,
-        image_href_resolver: image_resolver(),
         ..usvg::Options::default()
     }
 }
@@ -72,7 +70,7 @@ fn options(fontdb: Arc<fontdb::Database>) -> usvg::Options<'static> {
 /// claims, so a stored document from before that limit existed is held to it here too.
 pub(super) fn image_resolver() -> ImageHrefResolver<'static> {
     ImageHrefResolver {
-        resolve_data: Box::new(|mime, data, _| {
+        resolve_data: Box::new(|mime, data, _, _| {
             let format = Format::of_mime(mime)?;
             if let Err(why) = images::check(mime, &data) {
                 tracing::warn!("an embedded image was not drawn: {why}");
@@ -85,7 +83,7 @@ pub(super) fn image_resolver() -> ImageHrefResolver<'static> {
                 Format::Webp => ImageKind::WEBP(data),
             })
         }),
-        resolve_string: Box::new(|_, _| None),
+        resolve_string: Box::new(|_, _, _| None),
     }
 }
 
@@ -107,7 +105,12 @@ pub fn render_with(svg: &str, pw: u32, ph: u32, opacity: f64, fontdb: Arc<fontdb
             "an animated title of {pw} x {ph} pixels is too large to draw"
         )));
     }
-    let tree = usvg::Tree::from_str(svg, &options(fontdb)).map_err(|e| invalid(format!("not a drawable SVG: {e}")))?;
+    let font = usvg::FontdbResolver::new(move || fontdb);
+    let resolvers = usvg::Resolvers {
+        image_href: image_resolver(),
+        font: &font,
+    };
+    let tree = usvg::Tree::from_str(svg, &options(), &resolvers).map_err(|e| invalid(format!("not a drawable SVG: {e}")))?;
     let (w, h) = (tree.size().width(), tree.size().height());
     let (fw, fh) = fit_contain(w, h, pw, ph);
     let into = Transform::from_scale(fw as f32 / w, fh as f32 / h);
