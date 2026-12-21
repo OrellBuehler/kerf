@@ -30,6 +30,10 @@ const MAX_IMAGES: usize = 48;
 const MAX_IMAGE_BYTES: usize = 48 * 1024 * 1024;
 const IMAGE_LEFT_OUT: &str = "[an earlier image was removed to keep the conversation small]";
 const IMAGE_REFUSED: &str = "[an image was removed: the API refused it]";
+/// Stands in for a turn whose every block was taken out: the API refuses an empty message.
+const TURN_LEFT_EMPTY: &str = "[part of this turn was removed]";
+/// What the API says of a `thinking` block replayed after something before it changed.
+const BOUND_ELSEWHERE: &str = "bound to a different conversation";
 /// Job ids remembered for shutdown.
 const MAX_JOBS_KEPT: usize = 200;
 const SHOWN_INPUT_CHARS: usize = 400;
@@ -440,6 +444,53 @@ fn close_dangling(messages: &mut Vec<Value>) {
     }
 }
 
+/// Keep the blocks of `message` that are `wanted`, and say how many went.
+fn retain_blocks(message: &mut Value, wanted: impl Fn(&Value) -> bool) -> usize {
+    let Some(blocks) = message["content"].as_array_mut() else {
+        return 0;
+    };
+    let before = blocks.len();
+    blocks.retain(wanted);
+    let gone = before - blocks.len();
+    if gone > 0 && blocks.is_empty() {
+        blocks.push(json!({ "type": "text", "text": TURN_LEFT_EMPTY }));
+    }
+    gone
+}
+
+/// Take all the thinking out of the conversation. A `thinking` block is bound to the system prompt, the tools and
+/// every message before it, and the API refuses it once any of those is not as it was. It takes a history with none,
+/// though not one with some gone from the middle, so whatever edits something already sent calls this.
+fn drop_thinking(messages: &mut [Value]) -> usize {
+    messages
+        .iter_mut()
+        .map(|m| retain_blocks(m, |b| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking"))))
+        .sum()
+}
+
+/// A tool search runs on the API's side, and a run can end before its result is there (a paused turn, or a search
+/// beside calls of ours). While one is open the API takes nothing but tool results from the user, so it comes out
+/// of the last assistant turn before their next words go in.
+fn drop_unfinished_searches(messages: &mut [Value]) {
+    let answered: Vec<String> = messages
+        .iter()
+        .flat_map(|m| m["content"].as_array().into_iter().flatten())
+        .filter(|b| b["type"].as_str().is_some_and(|t| t.ends_with("_tool_result")))
+        .filter_map(|b| b["tool_use_id"].as_str().map(str::to_string))
+        .collect();
+    let open = |b: &Value| b["type"] == "server_tool_use" && !answered.iter().any(|id| b["id"] == id.as_str());
+    let gone: usize = messages
+        .iter_mut()
+        .rev()
+        .skip_while(|m| m["role"] != "assistant")
+        .take_while(|m| m["role"] == "assistant")
+        .map(|m| retain_blocks(m, |b| !open(b)))
+        .sum();
+    if gone > 0 {
+        drop_thinking(messages);
+    }
+}
+
 /// The base64 length of every image in `message`, in order.
 fn image_sizes(message: &Value) -> Vec<usize> {
     fn in_blocks(blocks: &Value, into: &mut Vec<usize>) {
@@ -458,6 +509,9 @@ fn image_sizes(message: &Value) -> Vec<usize> {
 
 /// Replace the first `count` images of the conversation (the oldest) with `note`.
 fn drop_images(messages: &mut [Value], mut count: usize, note: &str) {
+    if count == 0 {
+        return;
+    }
     fn walk(blocks: &mut Value, count: &mut usize, note: &str) {
         let Some(list) = blocks.as_array_mut() else { return };
         for block in list {
@@ -480,11 +534,12 @@ fn drop_images(messages: &mut [Value], mut count: usize, note: &str) {
         }
         walk(&mut message["content"], &mut count, note);
     }
+    drop_thinking(messages);
 }
 
 /// Replace the oldest images with a note once there are more than [`MAX_IMAGES`], or they weigh more than
-/// [`MAX_IMAGE_BYTES`]. It changes the start of the conversation, so the cache is rebuilt after it; that is
-/// why it drops down to half and not by one.
+/// [`MAX_IMAGE_BYTES`]. It changes the start of the conversation, so the cache is rebuilt and the thinking is
+/// lost after it; that is why it drops down to half and not by one.
 pub(crate) fn trim_images(messages: &mut [Value]) {
     let sizes: Vec<usize> = messages.iter().flat_map(image_sizes).collect();
     let bytes: usize = sizes.iter().sum();
@@ -573,6 +628,7 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
     async fn drive(&self, text: &str) -> Outcome {
         self.edit(|c| {
             close_dangling(&mut c.messages);
+            drop_unfinished_searches(&mut c.messages);
             push_user_text(&mut c.messages, text);
             let id = c.new_id("u");
             (
@@ -821,6 +877,13 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
             match self.attempt().await {
                 Ok(turn) => return Ok(turn),
                 Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
+                Err(e) if e.kind == ErrorKind::BadRequest && e.message.contains(BOUND_ELSEWHERE) => {
+                    // Once the thinking is out there is none left to take, so this cannot go round twice.
+                    if drop_thinking(&mut self.convo.lock().unwrap_or_else(|e| e.into_inner()).messages) == 0 {
+                        return Err(e);
+                    }
+                    tracing::warn!(error = %e.message, "sending the conversation again without its thinking blocks");
+                }
                 Err(e) if e.kind == ErrorKind::BadRequest && !images_stripped && e.message.to_lowercase().contains("image") => {
                     images_stripped = true;
                     let stripped = strip_images(&mut self.convo.lock().unwrap_or_else(|e| e.into_inner()).messages);
@@ -1607,7 +1670,7 @@ mod tests {
         );
         rig.convo.lock().unwrap().messages = vec![
             json!({ "role": "user", "content": "look" }),
-            json!({ "role": "assistant", "content": [call("toolu_1", "get_frame", json!({}))] }),
+            json!({ "role": "assistant", "content": [thinking("a"), call("toolu_1", "get_frame", json!({}))] }),
             json!({ "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_1", "content": [image("QUJD")] }] }),
         ];
         assert_eq!(rig.send("what is in it?").await, Outcome::Done);
@@ -1615,6 +1678,11 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0]["messages"][2]["content"][0]["content"][0]["type"], "image");
         assert_eq!(sent[1]["messages"][2]["content"][0]["content"][0]["text"], IMAGE_REFUSED);
+        assert!(holds(&sent[0]["messages"], "thinking"));
+        assert_eq!(
+            sent[1]["messages"][1]["content"],
+            json!([call("toolu_1", "get_frame", json!({}))])
+        );
         assert!(rig.notices()[0].1.contains("image"), "{:?}", rig.notices());
 
         let again = error(400, "invalid_request_error", "messages.0: image exceeds the limit");
@@ -2080,6 +2148,322 @@ mod tests {
         assert_eq!(messages.iter().flat_map(image_sizes).count(), 0);
         assert_eq!(messages[1]["content"][0]["content"][1]["text"], IMAGE_REFUSED);
         assert_eq!(strip_images(&mut messages), 0);
+    }
+
+    fn thinking(signature: &str) -> Value {
+        json!({ "type": "thinking", "thinking": "", "signature": signature })
+    }
+
+    fn search(id: &str) -> Value {
+        json!({ "type": "server_tool_use", "id": id, "name": "tool_search_tool_regex", "input": { "pattern": "split" } })
+    }
+
+    fn found(id: &str) -> Value {
+        json!({ "type": "tool_search_tool_result", "tool_use_id": id, "content": { "type": "tool_search_tool_search_result", "tool_references": [{ "type": "tool_reference", "tool_name": "split" }] } })
+    }
+
+    fn said(text: &str) -> Value {
+        json!({ "type": "text", "text": text })
+    }
+
+    fn image() -> Value {
+        json!({ "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": "QUJD" } })
+    }
+
+    fn holds(messages: &Value, kind: &str) -> bool {
+        messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().into_iter().flatten())
+            .any(|b| b["type"] == kind)
+    }
+
+    fn bytes(messages: &[Value]) -> Vec<String> {
+        messages.iter().map(Value::to_string).collect()
+    }
+
+    /// A `thinking` block is bound to the system prompt, the tools and every message before it, and the API
+    /// refuses it once any of those is not as it was, so an ordinary conversation only ever appends.
+    #[tokio::test]
+    async fn an_ordinary_conversation_only_ever_appends_to_what_was_sent() {
+        let rig = Rig::new(
+            vec![
+                Step::Events(answer(
+                    vec![
+                        thinking("a"),
+                        search("srvtoolu_1"),
+                        found("srvtoolu_1"),
+                        call("toolu_1", "split", json!({})),
+                    ],
+                    "tool_use",
+                )),
+                Step::Events(tools_turn(vec![
+                    thinking("b"),
+                    call("toolu_2", "get_frame", json!({ "at": 2.0 })),
+                ])),
+                Step::Events(answer(vec![thinking("c"), said("Split.")], "end_turn")),
+                Step::Events(tools_turn(vec![
+                    thinking("d"),
+                    search("srvtoolu_2"),
+                    call("toolu_3", "timeline_summary", json!({})),
+                ])),
+                Step::Events(answer(
+                    vec![found("srvtoolu_2"), thinking("e"), said("Three clips.")],
+                    "end_turn",
+                )),
+                Step::Events(text("Any time.")),
+            ],
+            timeline_tools(),
+        );
+        for words in ["split the clip", "how many clips?", "thanks"] {
+            assert_eq!(rig.send(words).await, Outcome::Done);
+        }
+        let sent = rig.transport.sent();
+        assert_eq!(sent.len(), 6);
+        for pair in sent.windows(2) {
+            let (before, after) = (
+                pair[0]["messages"].as_array().unwrap(),
+                pair[1]["messages"].as_array().unwrap(),
+            );
+            assert!(after.len() > before.len());
+            assert_eq!(bytes(&after[..before.len()]), bytes(before));
+            assert_eq!(pair[1]["system"].to_string(), pair[0]["system"].to_string());
+            assert_eq!(pair[1]["tools"].to_string(), pair[0]["tools"].to_string());
+        }
+        let signatures: Vec<&str> = sent[5]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().into_iter().flatten())
+            .filter_map(|b| b["signature"].as_str())
+            .collect();
+        assert_eq!(signatures, ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn trimming_images_takes_the_thinking_out_and_nothing_else() {
+        let turn = |i: usize| {
+            [
+                json!({ "role": "assistant", "content": [
+                    thinking("a"),
+                    { "type": "redacted_thinking", "data": "x" },
+                    said("Looking."),
+                    call(&format!("toolu_{i}"), "get_frame", json!({ "at": i })),
+                ] }),
+                json!({ "role": "user", "content": [
+                    { "type": "tool_result", "tool_use_id": format!("toolu_{i}"), "content": [said("frame"), image()] },
+                ] }),
+            ]
+        };
+        let mut messages = vec![json!({ "role": "user", "content": "look" })];
+        messages.extend((0..MAX_IMAGES).flat_map(turn));
+        let under = messages.clone();
+        trim_images(&mut messages);
+        assert_eq!(
+            bytes(&messages),
+            bytes(&under),
+            "under the limits nothing is touched, thinking included"
+        );
+
+        messages.extend(turn(MAX_IMAGES));
+        let mut expected = messages.clone();
+        for i in 0..=MAX_IMAGES {
+            expected[1 + 2 * i]["content"].as_array_mut().unwrap().drain(..2);
+            if i < MAX_IMAGES + 1 - MAX_IMAGES / 2 {
+                expected[2 + 2 * i]["content"][0]["content"][1] = said(IMAGE_LEFT_OUT);
+            }
+        }
+        trim_images(&mut messages);
+        assert_eq!(bytes(&messages), bytes(&expected));
+    }
+
+    #[test]
+    fn an_assistant_turn_of_thinking_alone_is_never_left_empty() {
+        let mut messages = vec![
+            json!({ "role": "user", "content": [image(), said("look")] }),
+            json!({ "role": "assistant", "content": [thinking("a"), { "type": "redacted_thinking", "data": "x" }] }),
+        ];
+        strip_images(&mut messages);
+        let left = messages[1]["content"].as_array().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["type"], "text");
+        assert!(!left[0]["text"].as_str().unwrap().trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_thinking_block_bound_to_another_conversation_is_dropped_and_the_request_sent_again_once() {
+        let bound = || {
+            error(
+                400,
+                "invalid_request_error",
+                "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".",
+            )
+        };
+        let history = || {
+            vec![
+                json!({ "role": "user", "content": "hi" }),
+                json!({ "role": "assistant", "content": [thinking("a"), said("Hello.")] }),
+            ]
+        };
+        let rig = Rig::new(vec![Step::Fail(bound()), Step::Events(text("Back."))], timeline_tools());
+        rig.convo.lock().unwrap().messages = history();
+        assert_eq!(rig.send("go on").await, Outcome::Done);
+        let sent = rig.transport.sent();
+        assert_eq!(sent.len(), 2);
+        assert!(holds(&sent[0]["messages"], "thinking"));
+        assert!(!holds(&sent[1]["messages"], "thinking"));
+        assert_eq!(sent[1]["messages"][1]["content"], json!([said("Hello.")]));
+        assert!(rig.notices().is_empty(), "there is nothing for the user to do about it");
+
+        let rig = Rig::new(vec![Step::Fail(bound()), Step::Fail(bound())], timeline_tools());
+        rig.convo.lock().unwrap().messages = history();
+        assert_eq!(rig.send("go on").await, Outcome::Failed);
+        assert_eq!(rig.transport.sent().len(), 2);
+        assert_eq!(rig.notices()[0].0, ChatLevel::Error);
+        assert!(
+            rig.notices()[0].1.contains("bound to a different conversation"),
+            "{:?}",
+            rig.notices()
+        );
+
+        let rig = Rig::new(vec![Step::Fail(bound())], timeline_tools());
+        assert_eq!(rig.send("hi").await, Outcome::Failed);
+        assert_eq!(
+            rig.transport.sent().len(),
+            1,
+            "with no thinking to take out, the same request is not sent twice"
+        );
+
+        let rig = Rig::new(
+            vec![
+                Step::Fail(bound()),
+                Step::Events(tools_turn(vec![thinking("b"), call("toolu_1", "split", json!({}))])),
+                Step::Fail(bound()),
+                Step::Events(text("Done.")),
+            ],
+            timeline_tools(),
+        );
+        rig.convo.lock().unwrap().messages = history();
+        assert_eq!(
+            rig.send("split").await,
+            Outcome::Done,
+            "once for each request, not once for the run"
+        );
+        assert_eq!(rig.transport.sent().len(), 4);
+    }
+
+    /// While a tool search has no result the API takes nothing but tool results from the user.
+    #[tokio::test]
+    async fn a_tool_search_still_open_when_a_run_ends_is_taken_out_before_the_next_message() {
+        // Beside a call of ours, stopped while the call runs.
+        let stop = CancellationToken::new();
+        let pressed = stop.clone();
+        let tools = FakeTools::new().with(spec("split", false), move |_| {
+            pressed.cancel();
+            reply("{\"ok\":true}")
+        });
+        let mut rig = Rig::new(
+            vec![
+                Step::Events(tools_turn(vec![
+                    thinking("a"),
+                    search("srvtoolu_1"),
+                    call("toolu_1", "split", json!({})),
+                ])),
+                Step::Events(text("Back.")),
+            ],
+            tools,
+        );
+        rig.cancel = stop;
+        assert_eq!(rig.send("split").await, Outcome::Stopped);
+        rig.cancel = CancellationToken::new();
+        assert_eq!(rig.send("again").await, Outcome::Done);
+        let messages = rig.transport.sent()[1]["messages"].clone();
+        assert!(!holds(&messages, "server_tool_use") && !holds(&messages, "thinking"));
+        assert_eq!(messages[1]["content"], json!([call("toolu_1", "split", json!({}))]));
+        assert_eq!(messages[2]["content"][0]["type"], "tool_result");
+        assert_eq!(messages[2]["content"][1], said("again"));
+
+        // A paused turn the run did not go on with.
+        let mut rig = Rig::new(
+            vec![
+                Step::Events(answer(vec![thinking("a"), search("srvtoolu_1")], "pause_turn")),
+                Step::Events(text("Back.")),
+            ],
+            timeline_tools(),
+        );
+        rig.cfg.max_requests = 1;
+        assert_eq!(rig.send("split").await, Outcome::CapReached);
+        rig.cfg.max_requests = 40;
+        assert_eq!(rig.send("again").await, Outcome::Done);
+        let messages = rig.transport.sent()[1]["messages"].clone();
+        assert!(!holds(&messages, "server_tool_use") && !holds(&messages, "thinking"));
+        assert_eq!(messages.as_array().unwrap().len(), 3);
+        assert_eq!(messages[1]["content"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            messages[1]["content"][0]["type"], "text",
+            "the turn held nothing else and is not left empty"
+        );
+        assert_eq!(messages[2], json!({ "role": "user", "content": "again" }));
+
+        // The request that carried the results failed.
+        let rig = Rig::new(
+            vec![
+                Step::Events(tools_turn(vec![
+                    said("Finding it."),
+                    search("srvtoolu_1"),
+                    call("toolu_1", "split", json!({})),
+                ])),
+                Step::Fail(error(401, "authentication_error", "invalid x-api-key")),
+                Step::Events(text("Back.")),
+            ],
+            timeline_tools(),
+        );
+        assert_eq!(rig.send("split").await, Outcome::Failed);
+        assert_eq!(rig.send("again").await, Outcome::Done);
+        let messages = rig.transport.sent()[2]["messages"].clone();
+        assert_eq!(
+            messages[1]["content"],
+            json!([said("Finding it."), call("toolu_1", "split", json!({}))])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tool_search_that_has_its_result_is_left_as_it_was() {
+        let first = vec![
+            thinking("a"),
+            search("srvtoolu_1"),
+            found("srvtoolu_1"),
+            call("toolu_1", "split", json!({})),
+        ];
+        let mut rig = Rig::new(
+            vec![Step::Events(tools_turn(first.clone())), Step::Events(text("Back."))],
+            timeline_tools(),
+        );
+        rig.cfg.max_requests = 1;
+        assert_eq!(rig.send("split").await, Outcome::CapReached);
+        rig.cfg.max_requests = 40;
+        assert_eq!(rig.send("again").await, Outcome::Done);
+        assert_eq!(rig.transport.sent()[1]["messages"][1]["content"], json!(first));
+
+        // Its result came with the answer after the one that asked.
+        let first = vec![thinking("a"), search("srvtoolu_1"), call("toolu_1", "split", json!({}))];
+        let second = vec![found("srvtoolu_1"), thinking("b"), said("Found it.")];
+        let mut rig = Rig::new(
+            vec![
+                Step::Events(tools_turn(first.clone())),
+                Step::Events(answer(second.clone(), "pause_turn")),
+                Step::Events(text("Back.")),
+            ],
+            timeline_tools(),
+        );
+        rig.cfg.max_requests = 2;
+        assert_eq!(rig.send("split").await, Outcome::CapReached);
+        rig.cfg.max_requests = 40;
+        assert_eq!(rig.send("again").await, Outcome::Done);
+        let messages = rig.transport.sent()[2]["messages"].clone();
+        assert_eq!(messages[1]["content"], json!(first));
+        assert_eq!(messages[3]["content"], json!(second));
     }
 
     #[test]

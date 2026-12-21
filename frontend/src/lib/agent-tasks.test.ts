@@ -71,7 +71,7 @@ describe('Apply and Dismiss on a queue card', () => {
 		expect(chat.model).toBe('stale');
 		await agent.loadForProject();
 		await Bun.sleep(5);
-		expect(chat.model).toBe('claude-sonnet-5-5');
+		expect(chat.model).toBe('claude-sonnet-5-6');
 	});
 
 	test('on success it says nothing and the queue is the backend’s answer', async () => {

@@ -3001,7 +3001,7 @@ export interface AppSettings {
 	/** Whether a request must carry `Authorization: Bearer <token>`. The token itself is never in the
 	 *  settings view: ask `mcpConnectionInfo`. */
 	mcp_require_token: boolean;
-	/** The model the in-app agent calls (`claude-sonnet-5-5` unless changed). The API key is not a setting: it has a file of
+	/** The model the in-app agent calls (`claude-sonnet-5-6` unless changed). The API key is not a setting: it has a file of
 	 *  its own, and the page only ever learns whether one is set (`ChatSnapshot.key_set`). */
 	agent_model: string;
 	/** The editing defaults — `{ snap, still_seconds, title_seconds, park_playhead }` — read by `editing-prefs.ts`, which

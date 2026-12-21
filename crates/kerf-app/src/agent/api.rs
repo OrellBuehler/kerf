@@ -19,14 +19,16 @@ pub(crate) const ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
 /// The API version header. `2026-10-21` is the one the reference recommends; it drops `temperature`,
 /// `top_p` and `top_k`, which nothing here sends.
 pub(crate) const API_VERSION: &str = "2026-10-21";
-pub(crate) const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+pub(crate) const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
 /// Room for a long answer and the tool calls inside it; the models allow far more.
 pub(crate) const MAX_OUTPUT_TOKENS: u32 = 32_000;
 
 /// The models the settings offer by name (a custom id is allowed too): id, label.
-pub(crate) const MODELS: [(&str, &str); 4] = [
+pub(crate) const MODELS: [(&str, &str); 6] = [
     ("claude-fable-5-2", "Fable 5.2"),
+    ("claude-opus-5-6", "Opus 5.6"),
     ("claude-opus-5-5", "Opus 5.5"),
+    ("claude-sonnet-5-6", "Sonnet 5.6"),
     ("claude-sonnet-5-5", "Sonnet 5.5"),
     ("claude-haiku-5-5", "Haiku 5.5"),
 ];
@@ -57,7 +59,7 @@ pub(crate) fn check_model(raw: &str) -> Result<String, String> {
     if fine {
         Ok(id.to_string())
     } else {
-        Err("a model id is letters, digits and - . _ : only (claude-sonnet-5-5)".to_string())
+        Err("a model id is letters, digits and - . _ : only (claude-sonnet-5-6)".to_string())
     }
 }
 

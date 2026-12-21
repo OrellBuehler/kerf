@@ -11,7 +11,7 @@ describe('the in-app agent store', () => {
 		await chat.load();
 		expect(chat.loaded).toBe(true);
 		expect(chat.keySet).toBe(false);
-		expect(chat.models.map((m) => m.id)).toContain('claude-sonnet-5-5');
+		expect(chat.models.map((m) => m.id)).toContain('claude-sonnet-5-6');
 		chat.draft = 'cut the silences';
 		expect(chat.canSend).toBe(false);
 		expect(await chat.send()).toBe(false);
@@ -60,6 +60,6 @@ describe('the model setting in the harness', () => {
 	test('is refused when it is not a model id, like the backend refuses it', async () => {
 		const { setHarnessAgentModel, harnessAgentModel } = await import('./agent-chat-harness');
 		expect(() => setHarnessAgentModel('bad id!')).toThrow(/letters, digits/);
-		expect(harnessAgentModel()).toBe('claude-sonnet-5-5');
+		expect(harnessAgentModel()).toBe('claude-sonnet-5-6');
 	});
 });
