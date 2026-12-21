@@ -45,6 +45,7 @@
 	import { rowChips } from '#lib/tag-ui';
 	import { shotThumbnails } from '#lib/thumbnails';
 	import { tip } from '#lib/tip';
+	import { windows } from '#lib/windows.svelte';
 	import { workspace } from '#lib/workspace.svelte';
 	import type { FootageHit, FootageQuery, FootageSearch } from '#lib/types';
 
@@ -176,6 +177,8 @@
 	/** Decode a row's picture once it is scrolled into view; `at` is its key, empty for an asset that is gone. */
 	function thumbnail(at: string, assetId: string, time: number) {
 		return (node: Element) => {
+			// Popped out, the row is another window's: watch it with that window's observer.
+			void windows.version;
 			if (!at) return;
 			const known = shotThumbnails.peek(at);
 			if (known !== undefined) {
