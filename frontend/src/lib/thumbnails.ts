@@ -70,3 +70,6 @@ export class ThumbCache {
 }
 
 export const thumbnails = new ThumbCache();
+
+/** The shot search's rows, keyed by file and time: apart from the bin's, whose `prune` keeps asset ids only. */
+export const shotThumbnails = new ThumbCache();

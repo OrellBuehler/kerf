@@ -535,8 +535,12 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   callout's alone while the file is gone) (`is the Inspector's subject`).
 - The Inspector's **Shots** section (`ShotNotes.svelte`, `shot-notes.ts`) lists an asset's described shots (50, then a count) and has one
   *Clear shot notes* button that asks first; otherwise read-only. It reads `listShots` again on `onShotNotesChanged` (the backend's
-  `shot-notes-changed` for an agent's write, and the page's own `clearShotNotes`) and when the analysis changes (`Shots** (`). The bin's name
-  filter does not match notes: a substring on the name is not the ranked search (`does **not** match the notes`).
+  `shot-notes-changed` for an agent's write, and the page's own `clearShotNotes`) and when the analysis changes (`Shots** (`).
+- Library **Shot search** (`ShotResults.svelte`, `shot-search.ts`): one box, two answers — the filter text filters tiles by name
+  (`matchesFilter` unchanged) and, once any asset has notes, a Shots section **under** the tiles lists `searchFootage`'s hits; kind / property /
+  date / tag filters limit the shots, the name text never does; debounced, a stale answer dropped, no notes anywhere = no section, and the panel
+  is as before (`**Shot search**`).
+- A shot picked there stands the Inspector's preview at its start, paused (`ui.sourceCue`, taken once) (`stands it at the shot`).
 - A click in the bin, a right-click there or a click on a template card drops the timeline's selection
   (`editor.pickAsset` clears it; the timeline's own `editor.select(asset)` does not): the Inspector is on what
   was clicked last (`drops the timeline's`).

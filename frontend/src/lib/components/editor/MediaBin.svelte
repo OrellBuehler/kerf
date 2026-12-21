@@ -8,6 +8,7 @@
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import TagChip from './TagChip.svelte';
+	import ShotResults from './ShotResults.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { mediaStatus } from '#lib/media-status.svelte';
@@ -42,6 +43,7 @@
 	} from '#lib/bin-view';
 	import { appendAllLabel, rowChips, termKey, termLabel, toggleTerm } from '#lib/tag-ui';
 	import { selectOnlyLabel } from '#lib/bin-selection';
+	import { emptyBinLine, searchWords, searchesShots } from '#lib/shot-search';
 
 	type BinAsset = { asset: Asset; info: MediaInfo };
 
@@ -60,6 +62,9 @@
 	/** The date range's two fields are shown while it is being set, and for as long as it holds. */
 	let dateOpen = $state(false);
 	const dated = $derived(ui.binFilter.from !== '' || ui.binFilter.to !== '');
+	/** The field's words, and whether its text is searched in the shot notes as well. */
+	const field = $derived(searchWords(ui.hasShotNotes));
+	const searching = $derived(searchesShots(ui.hasShotNotes, ui.binFilter.text));
 
 	function anchored(e: MouseEvent, items: MenuItem[]) {
 		const button = e.currentTarget as HTMLElement;
@@ -444,8 +449,8 @@
 							ui.setBinFilter({ ...ui.binFilter, text: '' });
 						}
 					}}
-					placeholder="Filter by name"
-					aria-label="Filter the media by file name"
+					placeholder={field.placeholder}
+					aria-label={field.label}
 					data-testid="bin-search"
 					spellcheck="false"
 					autocomplete="off"
@@ -626,23 +631,26 @@
 			{#if shown.length === 0}
 				<div
 					data-testid="tag-filter-empty"
-					style="padding:20px 12px;text-align:center;font-size:12px;line-height:1.5;color:var(--text-muted)"
+					style="padding:{searching ? '2px 0' : '20px 12px'};text-align:center;font-size:12px;line-height:1.5;color:var(--text-muted)"
 				>
 					{#if filterActive(ui.binFilter)}
-						Nothing in the library matches{ui.tagFilter.length > 0 ? ' these filters and tags' : ' these filters'}.
+						{emptyBinLine(searching, ui.tagFilter.length > 0)}
 					{:else}
 						No asset has {ui.tagFilter.length === 1 ? 'that tag' : 'all of those tags'}.
 					{/if}
-					<div style="margin-top:8px">
-						<Btn
-							variant="secondary"
-							size="sm"
-							onclick={() => {
-								ui.clearBinFilters();
-								dateOpen = false;
-							}}>Clear the filter</Btn
-						>
-					</div>
+					<!-- While shots are searched the button would take them away too: the field and the filter bar clear. -->
+					{#if !searching}
+						<div style="margin-top:8px">
+							<Btn
+								variant="secondary"
+								size="sm"
+								onclick={() => {
+									ui.clearBinFilters();
+									dateOpen = false;
+								}}>Clear the filter</Btn
+							>
+						</div>
+					{/if}
 				</div>
 			{/if}
 			<div style="display:flex;flex-direction:column;gap:8px">
@@ -761,11 +769,20 @@ Drag onto a timeline track to add a clip · ${settings.modLabel('primary')}-clic
 					</div>
 				{/each}
 			</div>
+			<!-- Under the tiles: what the name finds stays where it was, and the shots follow it. -->
+			<div class="shots-slot"><ShotResults /></div>
 		{/if}
 	</div>
 </div>
 
 <style>
+	/* Holds the section's screen-reader line, which is positioned out of sight. */
+	.shots-slot {
+		position: relative;
+	}
+	.shots-slot:has(> :global(section)) {
+		margin-top: 12px;
+	}
 	/* A bin row is the container its state pills and its use count answer to (`MediaChips`): under 240 px of content the use
 	   count is a mark and a number, so the row keeps to one line of state. */
 	.uses-short {
