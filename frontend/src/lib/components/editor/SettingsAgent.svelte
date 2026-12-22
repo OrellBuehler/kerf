@@ -598,9 +598,16 @@
 	</SettingRow>
 
 	<SettingRow id="assistant-format" label="Server format" stacked hint="The API the server speaks. Most servers speak the first one.">
-		<ChoiceChips label="Server format" testid="assistant-format" value={settings.agentCustomFormat} options={FORMATS} onpick={(f: AgentFormat) => void pickFormat(f)} />
+		<ChoiceChips
+			label="Server format"
+			testid="assistant-format"
+			describedby={formatError ? `${uid}-format-error` : undefined}
+			value={settings.agentCustomFormat}
+			options={FORMATS}
+			onpick={(f: AgentFormat) => void pickFormat(f)}
+		/>
 		{#if formatError}
-			<div role="alert" data-testid="assistant-format-error" class="refused">{formatError}</div>
+			<div id="{uid}-format-error" role="alert" data-testid="assistant-format-error" class="refused">{formatError}</div>
 		{/if}
 	</SettingRow>
 
