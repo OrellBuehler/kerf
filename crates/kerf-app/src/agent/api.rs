@@ -1074,12 +1074,16 @@ pub(crate) mod script {
         }
     }
 
-    /// An address nothing listens on: a port that is bound, so no other test is given it, and never listened to.
-    pub(crate) fn nobody() -> (tokio::net::TcpSocket, String) {
+    /// An address nothing listens on: a port that is bound, so no other test is given it, and never listened to. macOS
+    /// drops what is sent to such a port instead of refusing it, so there it is one the system never gives out.
+    pub(crate) fn nobody() -> (Option<tokio::net::TcpSocket>, String) {
+        if cfg!(target_os = "macos") {
+            return (None, "http://127.0.0.1:1".to_string());
+        }
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let url = format!("http://{}", socket.local_addr().unwrap());
-        (socket, url)
+        (Some(socket), url)
     }
 
     /// A server on a local socket that answers one request with each of `answers`, in order, and then stops
