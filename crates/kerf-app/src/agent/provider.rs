@@ -105,6 +105,20 @@ impl Translator {
     }
 }
 
+/// A function name a server takes back; a model can make one up that it would then refuse.
+pub(crate) fn name_for_wire(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect()
+}
+
 /// An `error` object a server put in its stream, as the Messages API's `error` event.
 pub(crate) fn stream_error(error: &Value) -> Value {
     let message = error["message"]

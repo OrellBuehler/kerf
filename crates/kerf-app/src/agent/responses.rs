@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde_json::{json, Value};
 
 use super::api::RequestSpec;
-use super::provider::stream_error;
+use super::provider::{name_for_wire, stream_error};
 
 const ITEM: &str = "responses_item";
 
@@ -97,7 +97,13 @@ fn assistant_items(message: &Value, input: &mut Vec<Value>) {
     if !kept.is_empty() {
         // Reasoning is refused without what it led to: one that ends a turn (an answer cut short) is left out.
         let upto = kept.iter().rposition(|i| i["type"] != "reasoning").map_or(0, |at| at + 1);
-        input.extend(kept[..upto].iter().map(|item| (*item).clone()));
+        input.extend(kept[..upto].iter().map(|item| {
+            let mut item = (*item).clone();
+            if item["type"] == "function_call" {
+                item["name"] = Value::String(name_for_wire(item["name"].as_str().unwrap_or("")));
+            }
+            item
+        }));
         return;
     }
     for block in blocks {
@@ -106,7 +112,7 @@ fn assistant_items(message: &Value, input: &mut Vec<Value>) {
             Some("tool_use") => input.push(json!({
                 "type": "function_call",
                 "call_id": block["id"],
-                "name": block["name"],
+                "name": name_for_wire(block["name"].as_str().unwrap_or("")),
                 "arguments": block.get("input").cloned().unwrap_or_else(|| json!({})).to_string(),
             })),
             _ => {}
@@ -505,6 +511,17 @@ mod tests {
             })
         );
         assert!(request_body(&spec(&messages, &[])).get("tools").is_none());
+    }
+
+    #[test]
+    fn a_tool_name_the_model_made_up_is_replayed_as_one_a_server_takes() {
+        let call = json!({ "type": "function_call", "call_id": "c1", "name": "multi_tool_use.parallel", "arguments": "{}" });
+        let block = json!({ "type": "tool_use", "id": "c1", "name": "multi_tool_use.parallel", "input": {} });
+        for content in [vec![block.clone(), kept(call)], vec![block]] {
+            let messages = [json!({ "role": "assistant", "content": content })];
+            let input = request_body(&spec(&messages, &[]))["input"].clone();
+            assert_eq!(input[0]["name"], "multi_tool_use_parallel", "{input}");
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use serde_json::{json, Map, Value};
 
 use super::api::RequestSpec;
-use super::provider::stream_error;
+use super::provider::{name_for_wire, stream_error};
 
 const REASONING: &str = "chat_reasoning";
 /// The places of an answer's blocks: reasoning first, as it comes first, then the words, then the calls.
@@ -93,20 +93,6 @@ fn user_message(message: &Value, out: &mut Vec<Value>) {
     }
     pictures.extend(own);
     out.push(json!({ "role": "user", "content": pictures }));
-}
-
-/// A function name a server takes back; a model can make one up that it would then refuse.
-fn name_for_wire(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(64)
-        .collect()
 }
 
 fn assistant_message(message: &Value) -> Value {
