@@ -783,7 +783,7 @@ fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], t
         if !(200..300).contains(&status) {
             let mut text = String::new();
             let _ = body.into_reader().take(MAX_ERROR_BODY).read_to_string(&mut text);
-            return Err(ApiError::from_response(status, &parts.headers, &text).scrubbed(key));
+            return Err(ApiError::from_response(status, &parts.headers, &scrub(text, key)).scrubbed(key));
         }
         let reader = body.into_with_config().limit(MAX_STREAM_BYTES).reader();
         let mut sse = SseLines::default();
@@ -794,7 +794,8 @@ fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], t
                 if data.trim() == "[DONE]" {
                     break;
                 }
-                if let Ok(mut event) = serde_json::from_str::<Value>(&data) {
+                if let Ok(mut event) = serde_json::from_str::<Value>(&scrub(data, key)) {
+                    // Once more over what parsing made of it: a key in JSON escapes was not there to be found.
                     scrub_strings(&mut event, key);
                     // Messages and Responses say it is over in an event, and a server may keep the connection open
                     // past it.
