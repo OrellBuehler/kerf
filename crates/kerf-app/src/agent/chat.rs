@@ -434,7 +434,7 @@ pub(crate) struct Run<'a, T: Transport, H: ToolHost> {
     pub moved: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
-fn cut(text: &str, limit: usize) -> String {
+pub(crate) fn cut(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
     }

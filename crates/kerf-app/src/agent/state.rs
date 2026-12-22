@@ -1020,8 +1020,8 @@ mod tests {
         let server = Server::start(vec![
             Answer::ok(list),
             Answer {
-                status: 401,
-                body: json!({ "error": "no key local-key here" }).to_string(),
+                status: 403,
+                body: r#"{ "error": "no key local\u002dkey here" }"#.to_string(),
             },
             Answer {
                 status: 302,
@@ -1043,7 +1043,7 @@ mod tests {
 
         let refused = models(&app).error.unwrap();
         assert!(
-            refused.contains("rejected the API key") && !refused.contains("local-key"),
+            refused.contains("no key <API key> here") && !refused.contains("local-key"),
             "{refused}"
         );
         let moved = models(&app).error.unwrap();

@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
+use super::chat::cut;
 use super::key::ApiKey;
 use super::provider::{AgentProvider, Place};
 
@@ -51,6 +52,8 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const LINGER: Duration = Duration::from_secs(2);
 const MAX_STREAM_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ERROR_BODY: u64 = 64 * 1024;
+/// As much of what another server says went wrong as a notice holds.
+const SAID_CHARS: usize = 500;
 /// A `retry-after` is believed up to a day; a header that claims more (or is not a duration `Duration` can
 /// hold, which would panic) is the day.
 const RETRY_AFTER_MAX: Duration = Duration::from_secs(24 * 60 * 60);
@@ -294,6 +297,14 @@ impl ApiError {
         }
     }
 
+    /// With the key taken out of the server's words as they read once parsed: escaped in the body, it was not
+    /// there to be found.
+    pub(crate) fn scrubbed(mut self, key: Option<&ApiKey>) -> Self {
+        self.message = scrub(self.message, key);
+        self.request_id = self.request_id.map(|id| scrub(id, key));
+        self
+    }
+
     /// An `error` event in the middle of a stream (`overloaded_error` is the usual one).
     fn from_stream(event: &Value) -> Self {
         let kind = match event["error"]["type"].as_str().unwrap_or("") {
@@ -361,7 +372,7 @@ impl ApiError {
             .map(|id| format!(" (request {id})"))
             .unwrap_or_default();
         if place.kind != AgentProvider::Anthropic {
-            return self.other_provider_message(place, said, &id);
+            return self.other_provider_message(place, &cut(said, SAID_CHARS), &cut(&id, SAID_CHARS));
         }
         match self.kind {
             ErrorKind::InvalidKey => "Anthropic rejected the API key. Check it in Settings > Agent.".to_string(),
@@ -744,6 +755,16 @@ pub(crate) fn scrub(text: String, key: Option<&ApiKey>) -> String {
     }
 }
 
+/// [`scrub`] over every string of a parsed event.
+fn scrub_strings(value: &mut Value, key: Option<&ApiKey>) {
+    match value {
+        Value::String(text) => *text = scrub(std::mem::take(text), key),
+        Value::Array(list) => list.iter_mut().for_each(|v| scrub_strings(v, key)),
+        Value::Object(map) => map.values_mut().for_each(|v| scrub_strings(v, key)),
+        _ => {}
+    }
+}
+
 /// The request, on its own thread: events go to `tx` as they arrive.
 fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], tx: &tokio::sync::mpsc::UnboundedSender<Msg>) {
     let key = transport.key.as_ref();
@@ -762,7 +783,7 @@ fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], t
         if !(200..300).contains(&status) {
             let mut text = String::new();
             let _ = body.into_reader().take(MAX_ERROR_BODY).read_to_string(&mut text);
-            return Err(ApiError::from_response(status, &parts.headers, &scrub(text, key)));
+            return Err(ApiError::from_response(status, &parts.headers, &text).scrubbed(key));
         }
         let reader = body.into_with_config().limit(MAX_STREAM_BYTES).reader();
         let mut sse = SseLines::default();
@@ -773,7 +794,8 @@ fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], t
                 if data.trim() == "[DONE]" {
                     break;
                 }
-                if let Ok(event) = serde_json::from_str::<Value>(&scrub(data, key)) {
+                if let Ok(mut event) = serde_json::from_str::<Value>(&data) {
+                    scrub_strings(&mut event, key);
                     // Messages and Responses say it is over in an event, and a server may keep the connection open
                     // past it.
                     let last = matches!(
@@ -1769,5 +1791,43 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.message, "<API key>");
+    }
+
+    #[tokio::test]
+    async fn a_key_repeated_in_json_escapes_is_taken_out_once_parsed() {
+        const KEY: &str = "local/secret-key";
+        let key = || ApiKey::parse(AgentProvider::Custom, KEY).unwrap();
+        // Two spellings of the key that are not the key's own letters.
+        let in_stream = r#"data: {"error":{"message":"local\/secret-key is odd"},"id":"\u006cocal/secret-key"}"#;
+        let (addr, server) = serve_once("200 OK", "content-type: text/event-stream\r\n", format!("{in_stream}\n\n"));
+        let mut heard = Vec::new();
+        HttpTransport::pointed_at(key(), addr, Duration::from_secs(10))
+            .stream(&json!({}), &mut |event| heard.push(event), &CancellationToken::new())
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(heard, [json!({ "error": { "message": "<API key> is odd" }, "id": "<API key>" })]);
+
+        let (addr, server) = serve_once(
+            "401 Unauthorized",
+            &format!("x-request-id: {KEY}\r\n"),
+            r#"{"error":{"message":"no key local\/secret-key here"}}"#.to_string(),
+        );
+        let error = HttpTransport::pointed_at(key(), addr, Duration::from_secs(10))
+            .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        server.join().unwrap();
+        assert_eq!(error.message, "no key <API key> here");
+        assert_eq!(error.request_id.as_deref(), Some("<API key>"));
+    }
+
+    #[test]
+    fn a_server_that_says_a_great_deal_fills_no_notice() {
+        let body = json!({ "error": { "message": "no ".repeat(20_000) } }).to_string();
+        let mut error = ApiError::from_response(500, &ureq::http::HeaderMap::new(), &body);
+        error.request_id = Some("r".repeat(20_000));
+        let said = error.user_message(&own_server("http://localhost:11434/v1", AgentFormat::ChatCompletions));
+        assert!(said.len() < 2 * SAID_CHARS + 200 && said.contains("no no no"), "{}", said.len());
     }
 }

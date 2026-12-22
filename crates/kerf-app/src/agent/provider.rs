@@ -492,7 +492,7 @@ fn ask_models(place: &Place, key: Option<&ApiKey>) -> Result<Vec<ModelChoice>, A
         .map_err(|e| ApiError::network(e.to_string()))?;
     let text = api::scrub(String::from_utf8_lossy(&text).into_owned(), key);
     if !(200..300).contains(&status) {
-        return Err(ApiError::from_response(status, &parts.headers, &text));
+        return Err(ApiError::from_response(status, &parts.headers, &text).scrubbed(key));
     }
     let body: Value = serde_json::from_str(&text).map_err(|_| ApiError::network("the server did not answer with a list"))?;
     Ok(listed_models(&body))
