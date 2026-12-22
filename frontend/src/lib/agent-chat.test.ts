@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
 	NO_USAGE,
-	PRIVACY_NOTE,
 	assistantChipLegend,
 	applyChatEvent,
 	canSend,
@@ -12,12 +11,14 @@ import {
 	hasDetail,
 	picturesNote,
 	snapshotIsNewer,
+	toolDetail,
 	toolLabel,
 	type ChatState
 } from './agent-chat';
 import type { ChatEvent, ChatItem, ChatProvider, ChatSnapshot } from './types';
 
 const ANTHROPIC: ChatProvider = { kind: 'anthropic', name: 'Anthropic', host: 'api.anthropic.com', local: false, missing: null };
+const LOCAL: ChatProvider = { kind: 'custom', name: 'localhost', host: 'localhost:11434', local: true, missing: null };
 const user = (id: string, text: string): ChatItem => ({ kind: 'user', id, text });
 const assistant = (id: string, text: string): ChatItem => ({ kind: 'assistant', id, text });
 const tool = (id: string, status: 'running' | 'done' | 'failed' | 'cancelled', extra: Partial<Extract<ChatItem, { kind: 'tool' }>> = {}): ChatItem => ({
@@ -152,25 +153,67 @@ describe('agent chat helpers', () => {
 		expect(contextLabel({ ...NO_USAGE, context_tokens: 250_000 })).toBe('250k tokens');
 	});
 
-	test('sending needs words, a key and no run in flight', () => {
+	test('sending needs words, a provider with nothing missing and no run in flight', () => {
 		const idle = emptyChat();
-		expect(canSend('  ', idle, true)).toBe(false);
-		expect(canSend('hello', idle, false)).toBe(false);
-		expect(canSend('hello', { ...idle, running: true }, true)).toBe(false);
-		expect(canSend('hello', idle, true)).toBe(true);
+		expect(canSend('  ', idle, ANTHROPIC)).toBe(false);
+		for (const missing of ['key', 'url', 'model'] as const) expect(canSend('hello', idle, { ...ANTHROPIC, missing })).toBe(false);
+		// Unknown while the settings are read: nothing goes to a server that has not been named.
+		expect(canSend('hello', idle, null)).toBe(false);
+		expect(canSend('hello', { ...idle, running: true }, ANTHROPIC)).toBe(false);
+		expect(canSend('hello', idle, ANTHROPIC)).toBe(true);
+		// A server of the user's own needs no key.
+		expect(canSend('hello', idle, LOCAL)).toBe(true);
+	});
+});
+
+describe('a tool row opens to what was asked and answered', () => {
+	const found = (input: string, output: string) =>
+		toolDetail({ kind: 'tool', id: 't', name: 'find_tools', title: 'Searching the tools', input, status: 'done', output, images: 0 });
+
+	test('Kerf’s own search reads like the built-in one: the words, then the names', () => {
+		const answer = 'Found, and yours to call from your next step on:\nsplit_at: Split a clip\ntrim_clip: Trim a clip: both ends';
+		expect(found('{"query":"split|trim"}', answer)).toEqual({ input: 'split|trim', output: 'split_at, trim_clip' });
+	});
+
+	test('what it cannot read is shown as it came', () => {
+		expect(found('{"query":"cut', 'No tool matches "zebra". Try other words.')).toEqual({
+			input: '{"query":"cut',
+			output: 'No tool matches "zebra". Try other words.'
+		});
+		expect(found('{"limit":2}', 'find_tools needs a `query`')).toEqual({ input: '{"limit":2}', output: 'find_tools needs a `query`' });
+	});
+
+	test('another tool’s row is left alone', () => {
+		const item = tool('t', 'done', { input: '{"query":"x"}', output: 'Found, and:\nsplit_at: Split' }) as Extract<ChatItem, { kind: 'tool' }>;
+		expect(toolDetail(item)).toEqual({ input: item.input, output: item.output });
 	});
 });
 
 describe('the status line of the chat half', () => {
-	test('no key, ready and working', () => {
-		expect(chatLine({ keySet: false, running: false, model: 'm', status: null }).text).toBe('No API key set');
-		expect(chatLine({ keySet: true, running: false, model: 'claude-sonnet-5-5', status: null })).toEqual({
+	const line = (provider: ChatProvider | null, model = 'm') => chatLine({ provider, running: false, model, status: null });
+
+	test('each missing thing has its own words', () => {
+		expect(line({ ...ANTHROPIC, missing: 'key' }).text).toBe('No API key set');
+		expect(line({ ...LOCAL, host: '', missing: 'url' }).text).toBe('No server address');
+		expect(line({ ...LOCAL, missing: 'model' }).text).toBe('No model chosen');
+		expect(line(null)).toEqual({ text: 'Assistant', detail: null, tone: 'muted', working: false });
+	});
+
+	test('ready names the model, and the host for anything but Anthropic', () => {
+		expect(line(ANTHROPIC, 'claude-sonnet-5-5')).toEqual({
 			text: 'Assistant ready',
 			detail: 'claude-sonnet-5-5',
 			tone: 'agent',
 			working: false
 		});
-		const busy = chatLine({ keySet: true, running: true, model: 'm', status: 'Retrying in 4 s' });
+		expect(line(LOCAL, 'qwen3:4b').detail).toBe('qwen3:4b on localhost:11434');
+		expect(line({ kind: 'openai', name: 'OpenAI', host: 'api.openai.com', local: false, missing: null }, 'gpt-6.2-sol').detail).toBe(
+			'gpt-6.2-sol on api.openai.com'
+		);
+	});
+
+	test('a run is said first, whatever is known of the provider', () => {
+		const busy = chatLine({ provider: null, running: true, model: 'm', status: 'Retrying in 4 s' });
 		expect(busy.working).toBe(true);
 		expect(busy.detail).toBe('Retrying in 4 s');
 	});
@@ -195,10 +238,6 @@ describe('the status line of the chat half', () => {
 		expect(picturesNote(3)).toBe('3 pictures went to the model');
 	});
 
-	test('the privacy sentence names what leaves the computer', () => {
-		expect(PRIVACY_NOTE).toContain('Frames and transcripts');
-		expect(PRIVACY_NOTE).toContain('Anthropic');
-	});
 });
 
 describe('the Quick edits legend for the assistant', () => {

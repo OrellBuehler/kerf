@@ -64,6 +64,41 @@ describe('the model setting in the harness', () => {
 	});
 });
 
+describe('what the chat holds while the provider changes', () => {
+	test('nothing of the old provider is shown while the write is on its way, and a read begun before it is dropped', async () => {
+		await setAgentApiKey('anthropic', 'sk-ant-0123456789abcdefghijkl');
+		await chat.load();
+		expect(chat.provider?.kind).toBe('anthropic');
+		expect(chat.keySet).toBe(true);
+		const early = chat.load();
+		let written = () => {};
+		const write = chat.reconfigure(async () => {
+			await new Promise<void>((resolve) => (written = resolve));
+			await setSettings({ agent_provider: 'openai' });
+		});
+		expect(chat.provider).toBeNull();
+		expect(chat.keySet).toBe(false);
+		expect(chat.models).toEqual([]);
+		await early;
+		await chat.load();
+		expect(chat.provider).toBeNull();
+		expect(chat.keySet).toBe(false);
+		written();
+		await write;
+		expect(chat.provider).toMatchObject({ kind: 'openai', missing: 'key' });
+		expect(chat.keySet).toBe(false);
+	});
+
+	test('a refused write reads back what is in force', async () => {
+		await expect(chat.reconfigure(() => setSettings({ agent_custom_url: 'http://example.com' }))).rejects.toThrow(/https/);
+		expect(chat.provider?.kind).toBe('openai');
+		await setSettings({ agent_provider: 'anthropic' });
+		await clearAgentApiKey('anthropic');
+		await chat.reload();
+		expect(chat.provider?.kind).toBe('anthropic');
+	});
+});
+
 describe('the providers in the harness', () => {
 	const ran = async () => {
 		await agentChatStop();
@@ -74,7 +109,7 @@ describe('the providers in the harness', () => {
 		await setSettings({ agent_provider: 'custom', agent_custom_url: '', agent_custom_model: '' });
 		expect((await agentChatState()).provider).toEqual({ kind: 'custom', name: 'Custom server', host: '', local: false, missing: 'url' });
 		await expect(agentChatSend('hi')).rejects.toThrow('Set the server URL in Settings > Agent first.');
-		await expect(setAgentApiKey('custom', 'local-key')).rejects.toThrow(/server URL/);
+		await expect(setAgentApiKey('custom', 'local-key')).rejects.toThrow(/server's address first/);
 		await expect(setSettings({ agent_custom_url: 'http://example.com/v1' })).rejects.toThrow(/https/);
 		await expect(setSettings({ agent_custom_url: 'http://me@localhost' })).rejects.toThrow(/user name/);
 		await expect(setSettings({ agent_custom_model: 'two words' })).rejects.toThrow(/letters, digits/);
@@ -89,13 +124,23 @@ describe('the providers in the harness', () => {
 	});
 
 	test('a custom key is for the server it was saved for', async () => {
-		expect(await setAgentApiKey('custom', 'local-key')).toBe(true);
+		expect(await setAgentApiKey('custom', 'local-key', 'http://localhost:11434/v1')).toBe(true);
 		expect((await agentChatState()).key_set).toBe(true);
 		await setSettings({ agent_custom_url: 'http://localhost:1234/v1' });
 		expect((await agentChatState()).key_set).toBe(false);
 		await setSettings({ agent_custom_url: 'http://localhost:11434/v1' });
 		expect((await agentChatState()).key_set).toBe(true);
 		expect(await clearAgentApiKey('custom')).toBe(false);
+	});
+
+	test('a key that names another address than the saved one, or none, is refused and not kept', async () => {
+		for (const url of [undefined, 'http://localhost:1234/v1', 'https://openrouter.ai/api/v1', 'not an address']) {
+			await expect(setAgentApiKey('custom', 'local-key', url)).rejects.toThrow(/server's address first/);
+		}
+		expect((await agentChatState()).key_set).toBe(false);
+		// The same origin on another path is the same server.
+		expect(await setAgentApiKey('custom', 'local-key', 'http://localhost:11434/api')).toBe(true);
+		await clearAgentApiKey('custom');
 	});
 
 	test('OpenAI needs a key of its own, and another provider starts the history over', async () => {

@@ -6872,11 +6872,12 @@ export async function agentChatReset(): Promise<void> {
 	await invoke('agent_chat_reset');
 }
 
-/** Keep `key` as the API key of `provider` (a custom server's is saved for the address set now); resolves to whether
- *  one is set. The key goes to the backend and no further: nothing reads it back. */
-export async function setAgentApiKey(provider: AgentProvider, key: string): Promise<boolean> {
-	if (!inTauri()) return harnessChat.setKey(provider, key);
-	return invoke<boolean>('set_agent_api_key', { provider, key });
+/** Keep `key` as the API key of `provider`; resolves to whether one is set. A custom server's is for `url`, the address
+ *  the page shows: refused, and nothing stored, when that is another server than the saved one. The key goes to the
+ *  backend and no further: nothing reads it back. */
+export async function setAgentApiKey(provider: AgentProvider, key: string, url?: string): Promise<boolean> {
+	if (!inTauri()) return harnessChat.setKey(provider, key, url);
+	return invoke<boolean>('set_agent_api_key', { provider, key, url });
 }
 
 /** Forget the stored API key of `provider`; resolves to whether one is set (never). */

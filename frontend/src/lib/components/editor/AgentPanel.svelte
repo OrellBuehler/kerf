@@ -16,6 +16,7 @@
 	import { agent } from '#lib/agent.svelte';
 	import { chat, type AgentMode } from '#lib/agent-chat.svelte';
 	import { assistantChipLegend, chatLine } from '#lib/agent-chat';
+	import { workWithHint } from '#lib/agent-provider';
 	import { settings } from '#lib/settings.svelte';
 	import { timeDisplay } from '#lib/time-display.svelte';
 	import { dismissTask, readyCard, resolveReady } from '#lib/agent-tasks';
@@ -70,21 +71,27 @@
 	// Polled, because an agent arriving is not an event the app hears.
 	$effect(() => agent.watch());
 
-	// Two ways to work: the assistant Kerf runs itself with the user's own API key (a chat), or an agent that connects over MCP
-	// and takes tasks from the queue. Both edit through the same staging, so the proposal card below serves either.
-	$effect(() => void chat.load());
+	// Two ways to work: the assistant Kerf runs itself with the provider the settings name (a chat), or an agent that connects
+	// over MCP and takes tasks from the queue. Both edit through the same staging, so the proposal card below serves either.
+	// The provider's settings can change without the chat asking (Settings › Advanced › Reset all), so they are read again.
+	$effect(() => {
+		void [settings.agentProvider, settings.agentModel, settings.agentOpenaiModel, settings.agentCustomUrl, settings.agentCustomFormat, settings.agentCustomModel];
+		untrack(() => void chat.load());
+	});
 	const serverError = $derived(agent.serverError);
 	const connected = $derived(agent.connected);
 	const mode = $derived(chat.modeFor(connected));
 	const chatMode = $derived(mode === 'chat');
-	/** A Quick edit that is not run here goes to the assistant while the chat shows and can run (it has a key), else to the queue. */
-	const asksAssistant = $derived(chatMode && chat.keySet);
+	/** A Quick edit that is not run here goes to the assistant while the chat shows and can be sent to, else to the queue. */
+	const asksAssistant = $derived(chatMode && chat.provider !== null && chat.provider.missing === null);
 	const handOff = $derived(asksAssistant ? 'Ask the assistant' : 'Queue for agent');
 	const line = $derived(
 		chatMode
-			? chatLine({ keySet: chat.keySet, running: chat.running, model: chat.model, status: chat.state.status })
+			? chatLine({ provider: chat.provider, running: chat.running, model: chat.model, status: chat.state.status })
 			: agentLine({ serverError, connected, lastSeen: agent.lastSeen, working })
 	);
+	/** The external agent's line reads in lower case after its text; a model id, a host and a provider's name read as they are. */
+	const lineDetail = $derived(chatMode ? line.detail : (line.detail?.toLowerCase() ?? null));
 	const link = $derived(connectState({ serverError, connected, lastSeen: agent.lastSeen }));
 	const composerHint = $derived(
 		connected ? 'Queued tasks run when your agent picks them up.' : 'Queued tasks wait here until you connect an agent.'
@@ -514,8 +521,8 @@
 			role={line.tone === 'danger' ? 'alert' : 'status'}
 			data-testid="agent-line"
 			style="flex:1;min-width:0;font-size:12px;color:{line.tone === 'danger' ? 'var(--text-primary)' : 'var(--text-secondary)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
-			use:tip={line.detail ? `${line.text} — ${line.detail.toLowerCase()}` : line.text}
-			>{line.text}{#if line.detail}<span style="color:var(--text-muted)">{` · ${line.detail.toLowerCase()}`}</span>{/if}</span
+			use:tip={lineDetail ? `${line.text} — ${lineDetail}` : line.text}
+			>{line.text}{#if lineDetail}<span style="color:var(--text-muted)">{` · ${lineDetail}`}</span>{/if}</span
 		>
 		{#if serverError && !chatMode}
 			<!-- The endpoint is down: the setup card cannot help, the address and the switch are in Settings. -->
@@ -788,7 +795,7 @@
 			</div>
 		{/if}
 
-		<!-- who does the work: the assistant Kerf runs with the user's own key, or an agent that connects and takes tasks -->
+		<!-- who does the work: the assistant Kerf runs itself, or an agent that connects and takes tasks -->
 		<div style="flex:none;display:flex;align-items:center;gap:8px">
 			<span style="font-size:12px;color:var(--text-muted)">Work with</span>
 			<ChoiceChips
@@ -796,7 +803,7 @@
 				testid="agent-mode"
 				value={mode}
 				options={[
-					{ value: 'chat', label: 'Kerf’s assistant', hint: 'Chat here; Kerf runs the model with your own Anthropic API key' },
+					{ value: 'chat', label: 'Kerf’s assistant', hint: workWithHint(chat.provider) },
 					{ value: 'queue', label: 'External agent', hint: 'Queue tasks for an agent that connects over MCP' }
 				]}
 				onpick={(m: AgentMode) => (chat.choice = m)}

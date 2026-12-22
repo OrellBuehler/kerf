@@ -9,6 +9,7 @@
 //   ?agenturl=…              the custom server's address (`http://localhost:11434/v1` on `custom`; empty: none set)
 //   ?agentmodel=…            the custom server's model (`qwen3:4b` on `custom`; empty: none chosen)
 //   ?agentserver=refused     the custom server refuses the connection: the run and the model list say so
+//   ?agentserver=many        the custom server lists several hundred models, as a gateway does
 
 import { applyChatEvent, emptyChat, type ChatState } from './agent-chat';
 import type {
@@ -43,6 +44,12 @@ export const HARNESS_OPENAI_MODELS: ModelChoice[] = [
 ];
 /** What the stand-in custom server lists. */
 const SERVER_MODELS: ModelChoice[] = ['qwen3:4b', 'qwen2.5vl:7b', 'llama3.2-vision:11b'].map((id) => ({ id, label: id }));
+/** What a gateway lists (`?agentserver=many`): ids with slashes and tags, some with a name of their own. */
+const GATEWAY_MODELS: ModelChoice[] = Array.from({ length: 420 }, (_, i) => {
+	const maker = ['meta-llama', 'mistralai', 'qwen', 'google', 'deepseek'][i % 5];
+	const id = `${maker}/model-${String(i).padStart(3, '0')}${i % 7 === 0 ? ':free' : ''}`;
+	return { id, label: i % 3 === 0 ? `${maker} model ${i}` : id };
+});
 
 const MODEL_KEY = 'kerf.settings.agentModel';
 const PROVIDER_KEY = 'kerf.settings.agentProviders';
@@ -235,7 +242,7 @@ class HarnessChat {
 		await sleep(300);
 		if (kind === 'openai') return { models: [...HARNESS_OPENAI_MODELS, { id: 'gpt-5.5', label: 'gpt-5.5' }] };
 		if (flag('agentserver', 'refused')) return { models: [], error: `Nothing is listening at ${host}. Start the server, then send your message again.` };
-		return { models: SERVER_MODELS };
+		return { models: flag('agentserver', 'many') ? GATEWAY_MODELS : SERVER_MODELS };
 	}
 
 	listen(cb: (event: ChatEvent) => void): () => void {
@@ -243,10 +250,16 @@ class HarnessChat {
 		return () => void this.#listeners.delete(cb);
 	}
 
-	setKey(kind: AgentProvider, key: string): boolean {
+	setKey(kind: AgentProvider, key: string, url?: string): boolean {
 		if (kind === 'custom') {
 			const origin = address()?.origin;
-			if (!origin) throw new Error('Set the server URL first: its key is saved for that server alone.');
+			let shown: string | undefined;
+			try {
+				shown = url === undefined ? undefined : harnessAddress(url).origin;
+			} catch {
+				/* not an address: refused below, like one of another server */
+			}
+			if (!origin || shown !== origin) throw new Error("Save the server's address first: its key is saved for that server alone.");
 			if (!OWN_KEY_PATTERN.test(key.trim())) throw new Error('that does not look like an API key (one line, no spaces)');
 			this.#ownKeyFor = origin;
 			return true;
@@ -363,7 +376,10 @@ class HarnessChat {
 			title: 'Searching the tools',
 			input: kind === 'anthropic' ? 'skim_asset|split_at' : '{"query":"skim_asset|split_at"}',
 			status: 'done',
-			output: 'skim_asset, split_at',
+			output:
+				kind === 'anthropic'
+					? 'skim_asset, split_at'
+					: 'Found, and yours to call from your next step on:\nskim_asset: A contact sheet of an asset\nsplit_at: Split a clip at a time',
 			images: 0
 		});
 		if (!(await this.#call('skim_asset', 'Skim an asset', '{"asset_id":"a1","columns":4}', 'A contact sheet of 16 frames, 0:00 to 0:24', 1))) return void stopped();

@@ -5,6 +5,7 @@
 
 import { ANALYSIS_KINDS } from './analysis-steps';
 import { COLOR_GROUPS, SHAPE_TOKENS } from './theme';
+import type { AgentProvider } from './types';
 
 export type SectionId =
 	| 'general'
@@ -33,7 +34,7 @@ export const SECTIONS: readonly SectionInfo[] = [
 	{ id: 'preview', label: 'Preview & playback', icon: 'eye', blurb: 'Proxies, which file the preview decodes, guides and the GPU preview.' },
 	{ id: 'performance', label: 'Performance', icon: 'sliders-horizontal', blurb: 'How much of the machine a heavy job may take.' },
 	{ id: 'analysis', label: 'Analysis', icon: 'scan-line', blurb: 'What runs on imported media, and the speech models.' },
-	{ id: 'agent', label: 'Agent', icon: 'plug', blurb: 'Kerf’s own assistant and its API key, agents that connect, and review of what they propose.' },
+	{ id: 'agent', label: 'Agent', icon: 'plug', blurb: 'Kerf’s own assistant and whose model it runs on, agents that connect, and review of what they propose.' },
 	{ id: 'keyboard', label: 'Keyboard', icon: 'keyboard', blurb: 'Every shortcut, and how to change it.' },
 	{ id: 'advanced', label: 'Advanced', icon: 'code-xml', blurb: 'Logs, the settings file and starting over.' }
 ];
@@ -45,9 +46,15 @@ export interface SettingEntry {
 	label: string;
 	/** Other words that should find it. */
 	keywords: readonly string[];
+	/** The row shows only while this provider is chosen, so a search finds it only then; the provider's row carries its
+	 *  words. */
+	only?: AgentProvider;
 }
 
 const e = (id: string, section: SectionId, label: string, ...keywords: string[]): SettingEntry => ({ id, section, label, keywords });
+const custom = (entry: SettingEntry): SettingEntry => ({ ...entry, only: 'custom' });
+/** The words of a server of the user's own, on its own rows and on the choice that shows them. */
+const SERVER_WORDS = ['custom server', 'own server', 'local model', 'ollama', 'lm studio', 'vllm', 'openrouter', 'gateway', 'openai compatible', 'base url', 'server url', 'endpoint'];
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -130,8 +137,11 @@ export const ENTRIES: readonly SettingEntry[] = [
 	e('speech-model', 'analysis', 'Speech-to-text model', 'whisper', 'transcribe', 'transcription', 'download', 'model', 'language'),
 	e('voiceover-model', 'analysis', 'Voiceover model', 'voice', 'tts', 'text to speech', 'kokoro', 'download', 'narration'),
 
-	e('assistant-key', 'agent', 'Anthropic API key', 'assistant', 'chat', 'in-app', 'api key', 'secret', 'sk-ant', 'privacy', 'frames', 'transcripts', 'remove', 'replace', 'claude'),
-	e('assistant-model', 'agent', 'Assistant model', 'assistant', 'chat', 'in-app', 'claude', 'fable', 'opus', 'sonnet', 'haiku', 'model id', 'cost'),
+	e('assistant-provider', 'agent', 'Assistant provider', 'assistant', 'chat', 'in-app', 'anthropic', 'claude', 'openai', 'gpt', 'privacy', 'frames', 'transcripts', ...SERVER_WORDS),
+	custom(e('assistant-url', 'agent', 'Server address', 'assistant', 'http', 'https', 'host', 'port', ...SERVER_WORDS)),
+	custom(e('assistant-format', 'agent', 'Server format', 'assistant', 'chat completions', 'responses', 'messages', 'protocol', 'api', ...SERVER_WORDS)),
+	e('assistant-model', 'agent', 'Assistant model', 'assistant', 'chat', 'in-app', 'claude', 'fable', 'opus', 'sonnet', 'haiku', 'openai', 'gpt', 'model id', 'cost', 'local model', 'ollama', 'lm studio', 'openrouter'),
+	e('assistant-key', 'agent', 'API key', 'assistant', 'chat', 'in-app', 'anthropic', 'claude', 'openai', 'gpt', 'server', 'local model', 'ollama', 'lm studio', 'openrouter', 'secret', 'sk-ant', 'sk-', 'token', 'optional', 'privacy', 'remove', 'replace'),
 	e('agent-review', 'agent', 'Review the agent’s edits', 'approve', 'proposal', 'staged', 'apply', 'safety', 'auto-apply'),
 	e('mcp-enabled', 'agent', 'Agent connections', 'mcp', 'server', 'enable', 'disable', 'on', 'off'),
 	e('mcp-address', 'agent', 'Address', 'mcp', 'port', 'host', 'url', 'localhost', '127.0.0.1', '7777', 'endpoint'),
@@ -145,6 +155,9 @@ export const ENTRIES: readonly SettingEntry[] = [
 	e('reset-layout', 'advanced', 'Reset the window layout', 'workspace', 'panels', 'dock', 'arrangement', 'layout'),
 	e('reset-all', 'advanced', 'Reset all settings', 'defaults', 'factory', 'start over', 'restore', 'clear')
 ];
+
+/** The entries whose rows are there to be found while the assistant runs on `provider`. */
+export const entriesFor = (provider: AgentProvider): SettingEntry[] => ENTRIES.filter((e) => !e.only || e.only === provider);
 
 /** Whether `entry` answers to `query`: every word of the query is in its label, its section's name or a keyword. */
 export function matches(entry: SettingEntry, query: string): boolean {

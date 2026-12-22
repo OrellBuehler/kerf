@@ -22,6 +22,7 @@ import { blockNotice, told } from './gpu-block';
 import type { Theme } from './theme';
 import { ThemeBookState } from './theme-book.svelte';
 import { singleFlight } from './single-flight';
+import { SerialQueue } from './serial-queue';
 import {
 	addBlocked,
 	addWorkspace,
@@ -74,7 +75,7 @@ import {
 	type ResetPlan,
 	type Resolution
 } from './keymap';
-import type { AnalysisKind, AutoAnalysis, PreviewSource, ProxyEncoder, ProxySize, SettingsPatch, SettingsView, TimeDisplay } from './types';
+import type { AgentFormat, AgentProvider, AnalysisKind, AutoAnalysis, PreviewSource, ProxyEncoder, ProxySize, SettingsPatch, SettingsView, TimeDisplay } from './types';
 import type { TipSpec } from './tip';
 
 /** The named budgets. The slider still offers everything in between; these are
@@ -117,6 +118,8 @@ class SettingsStore {
 	/** The section the dialog opens on, when something other than the first was
 	 *  asked for (Help › Keyboard shortcuts); the dialog takes it once. */
 	wantSection = $state<SettingsSection | null>(null);
+	/** The row of that section whose field takes focus, taken once too. */
+	wantRow = $state<string | null>(null);
 	loaded = $state(false);
 	saving = $state(false);
 
@@ -167,9 +170,18 @@ class SettingsStore {
 	/** Whether an agent's edits wait for the user's review. Written through `setMcpSettings` (the Agent
 	 *  section), read back here so the panels can say when it is off. */
 	agentReview = $state(true);
-	/** The model the in-app assistant runs on (Settings › Agent); empty until the settings are read. The API key it runs with
-	 *  is not here: the page only learns whether one is stored (`chat.keySet`). */
+	/** The in-app assistant (Settings › Agent): whose model it is, each provider's own model (empty until the settings are
+	 *  read) and, for a server of the user's own, its address and format. An API key is not a setting: the page only learns
+	 *  whether one is stored (`chat.keySet`). */
+	agentProvider = $state<AgentProvider>('anthropic');
 	agentModel = $state('');
+	agentOpenaiModel = $state('');
+	agentCustomUrl = $state('');
+	agentCustomFormat = $state<AgentFormat>('chat_completions');
+	agentCustomModel = $state('');
+	/** The assistant's writes (settings and keys), one at a time in the order asked for, so a key is never saved against
+	 *  an address a queued write replaces. */
+	readonly assistantQueue = new SerialQueue();
 	cpuCores = $state(1);
 	cpuThreads = $state(1);
 	cpuMinPercent = $state(10);
@@ -236,7 +248,15 @@ class SettingsStore {
 		this.reopenLast = view.reopen_last_project ?? false;
 		this.askTagsOnImport = view.ask_tags_on_import ?? false;
 		this.agentReview = view.agent_review ?? true;
-		this.agentModel = view.agent_model ?? '';
+		// While more of the assistant's writes are queued, a view is older than what is on screen.
+		if (!this.assistantQueue.busy) {
+			this.agentProvider = view.agent_provider ?? 'anthropic';
+			this.agentModel = view.agent_model ?? '';
+			this.agentOpenaiModel = view.agent_openai_model ?? '';
+			this.agentCustomUrl = view.agent_custom_url ?? '';
+			this.agentCustomFormat = view.agent_custom_format ?? 'chat_completions';
+			this.agentCustomModel = view.agent_custom_model ?? '';
+		}
 		this.editing = parseEditing(view.editing);
 		if (!this.editingRead) {
 			// The timeline starts with snapping as the preference says; what it is toggled to after that is the session's.
@@ -466,11 +486,44 @@ class SettingsStore {
 		this.writeLooks.request();
 	}
 
-	/** Choose the model the in-app assistant runs on. An id the backend does not accept is refused, and the model in force
-	 *  is what is shown. */
-	async setAgentModel(model: string): Promise<boolean> {
-		if (model === this.agentModel) return true;
-		return this.write({ agent_model: model }, 'assistant model');
+	/** Write the assistant's settings. Unlike `write` a refusal is the caller's to show, in the backend's words, beside the
+	 *  field it came from. */
+	private async writeAssistant(patch: SettingsPatch) {
+		try {
+			this.absorb(await this.assistantQueue.run(() => setSettings(patch)));
+		} catch (e) {
+			await this.load();
+			throw e;
+		}
+	}
+
+	setAgentProvider(kind: AgentProvider) {
+		this.agentProvider = kind;
+		return this.writeAssistant({ agent_provider: kind });
+	}
+
+	setAgentCustomFormat(format: AgentFormat) {
+		this.agentCustomFormat = format;
+		return this.writeAssistant({ agent_custom_format: format });
+	}
+
+	/** Not shown before it is saved: the backend refuses some addresses and tidies the others. */
+	setAgentCustomUrl(url: string) {
+		return this.writeAssistant({ agent_custom_url: url });
+	}
+
+	/** Choose the model of `kind`. An id the backend does not accept is refused, and the model in force is what is shown. */
+	setAgentModel(kind: AgentProvider, model: string) {
+		if (kind === 'openai') {
+			this.agentOpenaiModel = model;
+			return this.writeAssistant({ agent_openai_model: model });
+		}
+		if (kind === 'custom') {
+			this.agentCustomModel = model;
+			return this.writeAssistant({ agent_custom_model: model });
+		}
+		this.agentModel = model;
+		return this.writeAssistant({ agent_model: model });
 	}
 
 	/** Hold an agent's edits for review (the default) or let them land directly. The write goes through the agent
@@ -703,8 +756,9 @@ class SettingsStore {
 	}
 
 	/** Open the dialog on `section`. */
-	openSection(section: SettingsSection) {
+	openSection(section: SettingsSection, row: string | null = null) {
 		this.wantSection = section;
+		this.wantRow = row;
 		if (!this.open) this.toggle();
 	}
 
