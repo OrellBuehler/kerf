@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "kerf-app"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "kerf-core"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "chrono",
  "data-url",
@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "kerf-evals"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "kerf-gpu"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "bytemuck",
  "chrono",

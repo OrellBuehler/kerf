@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/kerf-core", "crates/kerf-gpu", "crates/kerf-app", "crates/kerf-evals"]
 
 [workspace.package]
-version = "0.34.0"
+version = "0.35.0"
 edition = "2021"
 rust-version = "1.95"
 license = "MIT"
