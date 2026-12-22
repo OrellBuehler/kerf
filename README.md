@@ -112,16 +112,21 @@ and (for the default `ffmpeg` feature) the FFmpeg development libraries + `clang
 
 ## The built-in assistant
 
-No agent to set up? Open the **Agent** panel, add your own Anthropic API key in Settings › Agent
+No agent to set up? Open the **Agent** panel, add your own API key in Settings › Agent
 (or click *Add an API key* in the panel), and describe what you want in the chat. Kerf runs the
-model and the tool loop itself, with the same tools an external agent gets, and its edits stage
-into a proposal you review exactly like any agent's. The model is a setting (Sonnet 5.6 by default).
+tool loop itself, with the same tools an external agent gets, and its edits stage into a proposal
+you review exactly like any agent's. The provider is a setting: Anthropic (the default, with
+Sonnet 5.6), OpenAI, or a server of your own, on this computer or elsewhere, that speaks the
+Chat Completions, Responses or Messages format.
 
-- **Your key, your bill.** Requests go from the app straight to `api.anthropic.com` on your
-  account. The key lives in a file in Kerf's settings folder that only your user can read; it never
-  reaches the webview, `get_settings` or the logs.
+- **Your key, your bill.** Requests go from the app straight to the provider you picked, on your
+  account: `api.anthropic.com`, `api.openai.com` or the address you typed. A key lives in a file in
+  Kerf's settings folder that only your user can read; it never reaches the webview, `get_settings`
+  or the logs. A server of your own needs no key unless it asks for one, and its key is sent only to
+  the address it was saved for. Plain `http` is accepted only for this computer and your network.
 - **What leaves your computer.** To look at your footage the assistant sends frames and transcripts
-  of it to Anthropic. Nothing else is uploaded, and without a key nothing is sent.
+  of it to that provider. Nothing else is uploaded; with a server on this computer they are sent to
+  that server, and what it passes on is up to it.
 - **Stop** ends a run at any time; closing the app does too. A run is capped in requests and tool calls.
 - The conversation is kept in memory for the open project and is not saved with it.
 
@@ -431,7 +436,7 @@ kerf/
 │   └── kerf-app/             # Tauri v2 shell
 │       ├── lib.rs            #   one Arc<Mutex<Project>> shared by both surfaces
 │       ├── mcp.rs (+ mcp/)   #   embedded rmcp streamable-HTTP MCP server, auth, jobs
-│       └── agent/            #   the built-in assistant: Messages API loop, in-process tool calls
+│       └── agent/            #   the built-in assistant: tool loop, provider formats, in-process tool calls
 ├── frontend/                 # SvelteKit 3 / Svelte 5 (runes) / Tailwind 4 / shadcn-svelte
 └── site/                     # Hugo landing site (deployed to GitHub Pages)
 ```
