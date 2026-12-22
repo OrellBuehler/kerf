@@ -279,7 +279,10 @@ impl Translator {
     pub(crate) fn push(&mut self, chunk: &Value) -> Vec<Value> {
         let mut out = Vec::new();
         if let Some(error) = chunk.get("error").filter(|e| !e.is_null()) {
-            out.push(stream_error(error));
+            // Once the answer has said it is over, there is nothing left of it to lose.
+            if self.finish_reason.is_none() {
+                out.push(stream_error(error));
+            }
             return out;
         }
         if !self.started {
@@ -302,7 +305,8 @@ impl Translator {
         if delta["function_call"].is_object() {
             self.call(&json!({ "index": 0, "function": delta["function_call"] }));
         }
-        if let Some(reason) = choice["finish_reason"].as_str() {
+        // An empty one says nothing: some servers put it in every chunk.
+        if let Some(reason) = choice["finish_reason"].as_str().filter(|r| !r.is_empty()) {
             if reason == "error" {
                 out.push(stream_error(
                     &json!({ "message": "the server ended the answer with an error" }),
@@ -587,6 +591,16 @@ mod tests {
 
     fn delta(delta: Value) -> Value {
         json!({ "choices": [{ "index": 0, "delta": delta, "finish_reason": null }] })
+    }
+
+    #[test]
+    fn what_follows_a_finish_reason_cannot_spoil_the_answer_and_an_empty_one_is_none() {
+        let late = json!({ "error": { "message": "late" } });
+        let (turn, shown) = answer(&[], vec![delta(json!({ "content": "Done." })), finish("stop"), late]);
+        assert_eq!((turn.unwrap().stop_reason, shown.as_str()), (StopReason::EndTurn, "Done."));
+        let half = json!({ "choices": [{ "delta": { "content": "half" }, "finish_reason": "" }] });
+        let (turn, _) = answer(&[], vec![half]);
+        assert_eq!(turn.unwrap_err(), ErrorKind::CutOff);
     }
 
     fn finish(reason: &str) -> Value {

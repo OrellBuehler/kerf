@@ -1057,15 +1057,15 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
             };
             self.transport.stream(&body, &mut on_event, self.cancel).await
         };
-        if result.is_ok() {
-            for event in translator.finish() {
-                self.fold(&mut acc, &mut shown, &mut failure, &event);
-            }
+        for event in translator.finish() {
+            self.fold(&mut acc, &mut shown, &mut failure, &event);
         }
         self.flush(&mut shown);
+        // An answer that said it was over is kept, however its stream ended after that.
         let turn = match (result, failure) {
-            (Err(e), _) | (Ok(()), Some(e)) => Err(e),
-            (Ok(()), None) => acc.finish(),
+            (Err(e), _) if e.kind == ErrorKind::Cancelled || !acc.is_done() => Err(e),
+            (_, Some(e)) => Err(e),
+            (_, None) => acc.finish(),
         };
         match turn {
             Ok(turn) => {
@@ -2633,6 +2633,32 @@ mod tests {
         assert!(convo.items.is_empty() && !convo.running);
         let ToolSpec { name, .. } = spec("x", false);
         assert_eq!(name, "x");
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_said_it_was_over_is_kept_however_its_stream_ends() {
+        let broke = || ApiError::network("connection reset");
+        let chunk = |delta: Value, finish: Value| json!({ "choices": [{ "delta": delta, "finish_reason": finish }] });
+        let completions = vec![
+            chunk(json!({ "content": "All of it." }), Value::Null),
+            chunk(json!({}), json!("stop")),
+        ];
+        let late = json!({ "type": "error", "error": { "type": "api_error", "message": "late" } });
+        let mut messages_then_error = text("All of it.");
+        messages_then_error.push(late);
+        for (format, step) in [
+            (AgentFormat::Messages, Step::Broken(text("All of it."), broke())),
+            (AgentFormat::Messages, Step::Events(messages_then_error)),
+            (AgentFormat::ChatCompletions, Step::Broken(completions, broke())),
+        ] {
+            let mut rig = own_rig(vec![step]);
+            rig.cfg.place = own_place("http://localhost:11434/v1", format);
+            assert_eq!(rig.send("hi").await, Outcome::Done, "{format:?}");
+            assert_eq!(rig.transport.sent().len(), 1, "it is not asked again");
+            let last = rig.messages().pop().unwrap();
+            assert_eq!(last["content"], json!([{ "type": "text", "text": "All of it." }]), "{format:?}");
+            assert!(rig.notices().is_empty(), "{:?}", rig.notices());
+        }
     }
 
     fn own_place(url: &str, format: AgentFormat) -> Place {

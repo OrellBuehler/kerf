@@ -45,6 +45,9 @@ const OWN_SERVER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// ureq's own backstop for one read lies this far behind the stall timer (which cuts the request itself).
 const READ_MARGIN: Duration = Duration::from_secs(60);
 const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How long a stream is still read once a Chat Completions answer has said why it finished: its token counts may
+/// follow, but a server that sends no `[DONE]` and keeps the connection open is not waited on.
+const LINGER: Duration = Duration::from_secs(2);
 const MAX_STREAM_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ERROR_BODY: u64 = 64 * 1024;
 /// A `retry-after` is believed up to a day; a header that claims more (or is not a duration `Duration` can
@@ -517,7 +520,15 @@ fn append(block: &mut Value, field: &str, text: &str) {
 }
 
 impl Accumulator {
+    /// Whether the answer has ended: what comes after it changes nothing.
+    pub(crate) fn is_done(&self) -> bool {
+        self.done
+    }
+
     pub(crate) fn push(&mut self, event: &Value) -> Result<Option<Delta>, ApiError> {
+        if self.done {
+            return Ok(None);
+        }
         let index = event["index"].as_u64().map(|i| i as usize);
         match event["type"].as_str().unwrap_or("") {
             "message_start" => {
@@ -748,10 +759,11 @@ fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], t
                     break;
                 }
                 if let Ok(event) = serde_json::from_str::<Value>(&scrub(data, key)) {
-                    // Responses says it is over in an event, and a server may keep the connection open past it.
+                    // Messages and Responses say it is over in an event, and a server may keep the connection open
+                    // past it.
                     let last = matches!(
                         event["type"].as_str(),
-                        Some("response.completed" | "response.incomplete" | "response.failed")
+                        Some("message_stop" | "response.completed" | "response.incomplete" | "response.failed")
                     );
                     if tx.send(Msg::Event(event)).is_err() {
                         return Ok(());
@@ -787,15 +799,21 @@ impl Transport for HttpTransport {
                 .spawn(move || run_request(&agent, &transport, &payload, &tx))
                 .map_err(|e| ApiError::network(format!("could not start the request: {e}")))?;
         }
+        let mut linger: Option<tokio::time::Instant> = None;
         loop {
+            let wait = linger.map_or(self.stall, |end| end.saturating_duration_since(tokio::time::Instant::now()));
             let next = tokio::select! {
                 _ = cancel.cancelled() => {
                     agent.shutdown();
                     return Err(ApiError::cancelled());
                 }
-                next = tokio::time::timeout(self.stall, rx.recv()) => next,
+                next = tokio::time::timeout(wait, rx.recv()) => next,
             };
             match next {
+                Err(_) if linger.is_some() => {
+                    agent.shutdown();
+                    return Ok(());
+                }
                 Err(_) => {
                     agent.shutdown();
                     return Err(ApiError::new(
@@ -805,7 +823,13 @@ impl Transport for HttpTransport {
                 }
                 Ok(None) | Ok(Some(Msg::Done)) => return Ok(()),
                 Ok(Some(Msg::Failed(e))) => return Err(e),
-                Ok(Some(Msg::Event(event))) => on_event(event),
+                Ok(Some(Msg::Event(event))) => {
+                    let finished = event["choices"][0]["finish_reason"].as_str().is_some_and(|r| !r.is_empty());
+                    if linger.is_none() && finished {
+                        linger = Some(tokio::time::Instant::now() + LINGER);
+                    }
+                    on_event(event)
+                }
             }
         }
     }
@@ -1561,6 +1585,57 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
+    }
+
+    /// Answers one request with `pieces`, a moment apart, and then neither ends the stream nor closes the
+    /// connection. Says when the client gave the connection up.
+    fn serve_and_stay(pieces: Vec<String>) -> (String, std::sync::mpsc::Receiver<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (tx, left) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut chunk = [0u8; 4096];
+            let _ = socket.read(&mut chunk);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n");
+            for piece in pieces {
+                let _ = socket.write_all(piece.as_bytes());
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            while socket.read(&mut chunk).is_ok_and(|n| n > 0) {}
+            let _ = tx.send(());
+        });
+        (url, left)
+    }
+
+    #[tokio::test]
+    async fn a_server_that_keeps_the_connection_open_after_its_last_word_is_not_waited_on() {
+        let data = |event: Value| format!("data: {event}\n\n");
+        // Chat Completions without `[DONE]`: the token counts still come in.
+        let completions = vec![
+            data(json!({ "choices": [{ "delta": { "content": "Hi." }, "finish_reason": "stop" }] })),
+            data(json!({ "choices": [], "usage": { "prompt_tokens": 5 } })),
+        ];
+        let messages = vec![text("Hi.").into_iter().map(data).collect::<String>()];
+        let whole = text("Hi.").len();
+        for (format, pieces, events) in [
+            (AgentFormat::ChatCompletions, completions, 2),
+            (AgentFormat::Messages, messages, whole),
+        ] {
+            let (url, left) = serve_and_stay(pieces);
+            let transport = HttpTransport::to(&own_server(&url, format), None);
+            let body = json!({});
+            let mut seen = Vec::new();
+            let mut on_event = |event| seen.push(event);
+            let cancel = CancellationToken::new();
+            tokio::time::timeout(Duration::from_secs(15), transport.stream(&body, &mut on_event, &cancel))
+                .await
+                .unwrap_or_else(|_| panic!("{format:?}: still waiting"))
+                .unwrap();
+            assert_eq!(seen.len(), events, "{format:?}: {seen:?}");
+            left.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
     }
 
     #[tokio::test]
