@@ -73,7 +73,8 @@ pub fn chroma_reset() -> &'static str {
         "whether ffmpeg's scaler honours a frame's chroma location",
         || measure(&ffmpeg_bin(), PROBE_TIMEOUT),
     );
-    if honoured {
+    // (One that could not be measured writes the argv of the builds before, and is asked again.)
+    if honoured == Some(true) {
         RESET
     } else {
         ""

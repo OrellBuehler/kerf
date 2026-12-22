@@ -198,6 +198,8 @@ real filter on every build, not assumed from a version number.
 - `cursor.pick` answers `Pick::select` over the whole file only where `-ss` lands on the frame the timestamps
   say; otherwise (late keyframe landing) it answers over the frames it was given, not proven against the export;
   `FrameSource::cursor` refuses files a router run marked. (`where `-ss` lands on the frame`)
+- An end-of-stream probe that could not tell (`FpsPick::keeps_eof_frame: None`) refuses only the output frame the two
+  answers differ on (`refuse_undecided`, cursor and copied stills). (`refuses that one output frame`)
 - Keeps every timestamp but only pixels a later pick can show; reversed clips hold their whole window, capped by
   `window_cap_bytes` (512 MiB; past it `Unsupported`). FORWARD ONLY (a dropped frame's pick is an error).
   (`**Forward only**`)

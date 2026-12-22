@@ -356,7 +356,9 @@ say**: a seek that lands on a later keyframe (a seek into the frames an open GOP
 a long-GOP transport stream, which `FrameSource::cursor` refuses up front along with the other
 containers that are not MP4 / Matroska) starts the run late, as the export's own `-ss` does, and the
 cursor answers over the frames it was given — the export's, not `select`'s over the whole file, and
-not proven against the export. `FrameSource::cursor` refuses a file a router run has already marked
+not proven against the export. Where the end-of-stream probe could not tell (`FpsPick::keeps_eof_frame: None`), the
+cursor, and `MotionFrames` for a copied still, refuses that one output frame on which the two answers differ
+(`Pick::undecided`) and draws the rest. `FrameSource::cursor` refuses a file a router run has already marked
 (it cannot know of an open-GOP mp4 whose sync samples the decoder shows as keyframes before a run
 has read its B-frames): the same known limit as the still's. It
 keeps every timestamp read but only the pixels a later pick can show: `keep_from` once decided and,

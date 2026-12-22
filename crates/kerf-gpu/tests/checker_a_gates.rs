@@ -839,7 +839,7 @@ fn hostile_sweep(file_at_the_ends: bool, in_at_the_ends: bool, rounds: u32) -> S
             lead: rng.pick(leads),
             image: image.map(|(num, den)| Rational { num, den }),
             pinned: rng.next().is_multiple_of(2),
-            keeps_eof_frame: rng.next().is_multiple_of(2),
+            keeps_eof_frame: Some(rng.next().is_multiple_of(2)),
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             let shown = fps_pick(&p, &src);
@@ -1050,7 +1050,7 @@ fn checker_a_frame_picks_do_not_depend_on_where_the_timestamps_start() {
                     lead: 0.0,
                     image: None,
                     pinned: rng.next().is_multiple_of(2),
-                    keeps_eof_frame: rng.next().is_multiple_of(2),
+                    keeps_eof_frame: Some(rng.next().is_multiple_of(2)),
                 };
                 let at = |pts: &[i64]| {
                     fps_pick(

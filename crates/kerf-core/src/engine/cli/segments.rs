@@ -497,7 +497,7 @@ pub(super) fn part_contents(plan: &PartsPlan, part: &Part) -> PartContents {
             // (A still that restarts here is a plain one: a moving still's `fps` is pinned, and it is FFmpeg's whole.)
             pinned: false,
             // (The same answer either way: an empty run and a one-frame one are both over before this part.)
-            keeps_eof_frame: false,
+            keeps_eof_frame: Some(false),
         };
         let Some((first, end)) = fps_span(&pick, &SourceFrames::NONE) else {
             continue;

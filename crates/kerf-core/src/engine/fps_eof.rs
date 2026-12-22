@@ -18,8 +18,31 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 static STATE: Probed = Probed::new();
 
-/// Whether a stream that ends on its first output slot still gets that frame from `fps`.
-pub fn fps_keeps_eof_frame() -> bool {
+#[cfg(test)]
+thread_local! {
+    static OVERRIDE: std::cell::Cell<Option<Option<bool>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` as on a machine whose probe answered `answer` (`None`: it could not tell), on this thread.
+#[cfg(test)]
+pub(crate) fn with_fps_eof<R>(answer: Option<bool>, f: impl FnOnce() -> R) -> R {
+    struct Pin(Option<Option<bool>>);
+    impl Drop for Pin {
+        fn drop(&mut self) {
+            OVERRIDE.with(|c| c.set(self.0));
+        }
+    }
+    let _pin = Pin(OVERRIDE.with(|c| c.replace(Some(answer))));
+    f()
+}
+
+/// Whether a stream that ends on its first output slot still gets that frame from `fps`; `None` while that could not
+/// be measured.
+pub fn fps_keeps_eof_frame() -> Option<bool> {
+    #[cfg(test)]
+    if let Some(forced) = OVERRIDE.with(std::cell::Cell::get) {
+        return forced;
+    }
     STATE.get(Instant::now(), "whether ffmpeg's fps keeps a stream's sole frame", || {
         measure(&ffmpeg_bin(), PROBE_TIMEOUT)
     })
@@ -70,6 +93,6 @@ mod tests {
     #[ignore = "needs ffmpeg"]
     fn the_real_ffmpeg_answers_the_probe() {
         let keeps = measure(&ffmpeg_bin(), PROBE_TIMEOUT).expect("an answer");
-        assert_eq!(fps_keeps_eof_frame(), keeps);
+        assert_eq!(fps_keeps_eof_frame(), Some(keeps));
     }
 }

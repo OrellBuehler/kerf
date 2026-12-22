@@ -88,7 +88,7 @@ fn pick(frame: u64) -> FpsPick {
         lead: 0.0,
         image: None,
         pinned: false,
-        keeps_eof_frame: false,
+        keeps_eof_frame: Some(false),
     }
 }
 
@@ -131,6 +131,36 @@ fn skipped_output_frames_are_not_held_by_a_forward_cursor() {
     let mut lumas = Vec::new();
     picks_through(&mut cursor, first, 120..126, |_, frame| lumas.push(frame.map(|f| f.y[0]))).expect("picks");
     assert_eq!(lumas, (120..126).map(Some).collect::<Vec<_>>());
+}
+
+/// Where it could not be measured whether `fps` keeps the sole frame of a stream that ends where it starts, the output
+/// frame the two answers differ on is refused, and no other.
+#[test]
+fn an_unmeasured_end_of_stream_is_refused_only_on_the_frame_it_decides() {
+    let shown = |window, keeps_eof_frame, frame| {
+        let p = Pick::Fps(FpsPick {
+            window,
+            keeps_eof_frame,
+            frame,
+            fps: Rational::new(1, 1).unwrap(),
+            ..pick(0)
+        });
+        let mut cursor = FrameCursor::open(&path("many.mp4"), (2, 2), &p, config(10)).expect("open");
+        cursor.pick(&p).map(|f| f.map(|f| f.y[0]))
+    };
+    // 20 ms of a 30 fps file: one frame, which ends in the 1 fps slot it starts in.
+    let sole = (0.0, 0.02);
+    let refused = shown(sole, None, 0);
+    assert!(
+        matches!(&refused, Err(GpuError::Unsupported(why)) if why.contains("output frame 0")),
+        "{refused:?}"
+    );
+    assert_eq!(shown(sole, Some(true), 0).unwrap(), Some(0));
+    assert_eq!(shown(sole, Some(false), 0).unwrap(), None);
+    assert_eq!(shown(sole, None, 1).unwrap(), None);
+    // A stream of several slots ends the same under either answer.
+    assert_eq!(shown((0.0, 3.0), None, 1).unwrap(), shown((0.0, 3.0), Some(true), 1).unwrap());
+    assert!(shown((0.0, 3.0), None, 1).unwrap().is_some());
 }
 
 #[test]

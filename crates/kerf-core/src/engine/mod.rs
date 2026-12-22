@@ -36,6 +36,8 @@ mod probed;
 // Whether this ffmpeg's `fps` puts out the one frame of a stream that ends where it starts: measured, once.
 mod fps_eof;
 pub use fps_eof::fps_keeps_eof_frame;
+#[cfg(test)]
+pub(crate) use fps_eof::with_fps_eof;
 
 // Whether this ffmpeg's scaler honours a frame's chroma location: measured, once.
 mod chroma_location;

@@ -1,5 +1,5 @@
 //! A yes/no fact about the ffmpeg this process runs, measured by behaviour once and kept. A probe that cannot
-//! tell (it would not run, or timed out) answers `false` and is retried after a backoff.
+//! tell (it would not run, or timed out) answers nothing and is retried after a backoff.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,30 +24,30 @@ impl Probed {
     }
 
     /// The answer, `measure`d by the first caller with no lock held (callers that arrive meanwhile measure
-    /// too, and the first answer stored wins). `what` names the fact in the log.
-    pub(super) fn get(&self, now: Instant, what: &str, measure: impl FnOnce() -> Option<bool>) -> bool {
+    /// too, and the first answer stored wins). `what` names the fact in the log. `None` while it could not be measured.
+    pub(super) fn get(&self, now: Instant, what: &str, measure: impl FnOnce() -> Option<bool>) -> Option<bool> {
         {
             let s = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(answer) = s.measured {
-                return answer;
+                return Some(answer);
             }
             if s.retry_at.is_some_and(|t| now < t) {
-                return false;
+                return None;
             }
         }
         let measured = measure();
         let mut s = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(answer) = s.measured {
-            return answer;
+            return Some(answer);
         }
         match measured {
             Some(answer) => {
                 tracing::debug!(answer, "probed {what}");
                 s.measured = Some(answer);
-                answer
+                Some(answer)
             }
             // (A failure another caller recorded while this probe ran is this one, not another.)
-            None if s.retry_at.is_some_and(|t| t > now) => false,
+            None if s.retry_at.is_some_and(|t| t > now) => None,
             None => {
                 s.failures += 1;
                 let wait = backoff(s.failures);
@@ -55,9 +55,9 @@ impl Probed {
                 tracing::warn!(
                     failures = s.failures,
                     retry_in_secs = wait.as_secs(),
-                    "could not measure {what}; it is taken not to be so until it can be"
+                    "could not measure {what}; asked again after the backoff"
                 );
-                false
+                None
             }
         }
     }
@@ -72,21 +72,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_probe_that_cannot_tell_is_false_and_is_retried() {
+    fn a_probe_that_cannot_tell_has_no_answer_and_is_retried() {
         let state = Probed::new();
         let t0 = Instant::now();
-        assert!(!state.get(t0, "x", || None));
-        assert!(!state.get(t0, "x", || panic!("probed again inside the backoff")));
+        assert_eq!(state.get(t0, "x", || None), None);
+        assert_eq!(state.get(t0, "x", || panic!("probed again inside the backoff")), None);
         let later = t0 + Duration::from_secs(60);
-        assert!(state.get(later, "x", || Some(true)));
-        assert!(state.get(later, "x", || panic!("a measured answer is kept")));
+        assert_eq!(state.get(later, "x", || Some(true)), Some(true));
+        assert_eq!(state.get(later, "x", || panic!("a measured answer is kept")), Some(true));
         // The probe runs with no lock held, and the first answer stored wins.
         let state = Probed::new();
         let got = state.get(t0, "x", || {
             assert!(state.0.try_lock().is_ok(), "the state is locked while the probe runs");
-            assert!(state.get(t0, "x", || Some(true)));
+            assert_eq!(state.get(t0, "x", || Some(true)), Some(true));
             Some(false)
         });
-        assert!(got);
+        assert_eq!(got, Some(true));
     }
 }

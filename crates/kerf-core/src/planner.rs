@@ -95,7 +95,8 @@ pub struct PlanRequest<'a> {
     pub alone: bool,
     /// Whether the FFmpeg in use puts out the sole frame of a stream that ends where it starts
     /// ([`FpsPick::keeps_eof_frame`](crate::frame_pick::FpsPick)), for a Motion plan: `None` measures it
-    /// (`fps_keeps_eof_frame()`, which blocks on its first call), a test pins it.
+    /// (`fps_keeps_eof_frame()`, which blocks on its first call), a test pins it. One that cannot be measured
+    /// leaves the picks not knowing ([`Pick::undecided`](crate::frame_pick::Pick::undecided)).
     pub keeps_eof_frame: Option<bool>,
 }
 
@@ -222,7 +223,7 @@ pub struct Planner {
     /// The floating animated SVG titles: their windows and what draws their pictures (`RenderPlan::svg`).
     svg: Vec<PlannedSvg>,
     /// What a Motion pick is made with ([`PlanRequest::keeps_eof_frame`]).
-    keeps_eof_frame: bool,
+    keeps_eof_frame: Option<bool>,
 }
 
 /// A floating animated SVG title with what is worked out once for the cut: the fonts it is drawn with, and in an export the output
@@ -610,7 +611,9 @@ impl Planner {
             tracks,
             overlays,
             svg,
-            keeps_eof_frame: motion && req.keeps_eof_frame.unwrap_or_else(crate::engine::fps_keeps_eof_frame),
+            keeps_eof_frame: req
+                .keeps_eof_frame
+                .or_else(|| motion.then(crate::engine::fps_keeps_eof_frame).flatten()),
         })
     }
 
@@ -4557,6 +4560,25 @@ mod tests {
     // ---- picks, the media a plan describes, spans and the hand-over ----------------------
 
     #[test]
+    fn an_export_pick_carries_the_end_of_stream_answer_the_probe_gave() {
+        let assets = [asset()];
+        let tl = single(vec![make_clip(assets[0].id, 0.0, 2.0, 0.0)]);
+        for answer in [None, Some(false), Some(true)] {
+            let plan = crate::engine::with_fps_eof(answer, || {
+                Planner::new(&tl, &assets, &opts(30.0), PlanRequest::motion(FIXED))
+                    .unwrap()
+                    .at_frame(0)
+                    .unwrap()
+            });
+            assert!(
+                matches!(plan.layers[0].pick, Pick::Fps(p) if p.keeps_eof_frame == answer),
+                "{answer:?}: {:?}",
+                plan.layers[0].pick
+            );
+        }
+    }
+
+    #[test]
     fn a_still_asks_for_the_frame_ss_lands_on_and_an_export_frame_carries_the_fps_pick() {
         let (a, img) = (asset(), crate::engine::test_support::img_asset(Uuid::new_v4()));
         let mut back = make_clip(a.id, 2.0, 6.0, 1.0);
@@ -4583,7 +4605,7 @@ mod tests {
             lead: 0.0,
             image: None,
             pinned: false,
-            keeps_eof_frame: false,
+            keeps_eof_frame: Some(false),
         };
         assert_eq!(export.layers[0].pick, Pick::Fps(want));
         // A still image is a run of frames made up from the delivery rate (`-loop 1 -framerate`).

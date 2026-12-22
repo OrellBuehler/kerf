@@ -178,6 +178,7 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
 - A stream that ends on its first slot is empty before FFmpeg 9.1 and puts that frame out from it:
   `FpsPick::keeps_eof_frame`, from a PROBE (`fps_keeps_eof_frame()`), measured by the planner for a Motion plan
   unless `PlanRequest::keeps_eof_frame` pins it. A new `FpsPick` maker takes it from the plan, not a constant.
+  `None` = the probe could not tell: not "does not keep"; whoever draws the frame refuses it where `Pick::undecided`.
   (`A stream that ends on the slot it starts on`)
 - A still image is a stream: export reads it `-loop 1 -framerate <fps> -t <end>`; `Pick::Fps` carries `image: Some(fps)`,
   `SourceFrames::NONE`; not drawn on the frame its window closes on; `source_in` 0.25 starts at the first frame at or

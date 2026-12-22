@@ -227,8 +227,10 @@
   output frame) is empty up to FFmpeg 9.0 and puts its last frame out once from 9.1 (upstream 361174e5ea,
   `vf_fps.c`'s `first_output_due`), unless its last frame ends at or before a pinned `start_time`. It is **selected
   by probe, never by version** (`engine/fps_eof.rs`, `fps_keeps_eof_frame()`: one frame of 1/100 s through `fps=1`,
-  once per process, no lock held; a probe that cannot tell reads as the old builds) and carried as
-  `FpsPick::keeps_eof_frame`: the planner measures it for a Motion plan unless the request pins it
+  once per process, no lock held) and carried as
+  `FpsPick::keeps_eof_frame`, `None` where the probe could not tell (asked again after a backoff): `fps_pick` then
+  answers as the old builds and the GPU cursor refuses the one output frame on which the two answers differ
+  (`Pick::undecided`). The planner measures it for a Motion plan unless the request pins it
   (`PlanRequest::keeps_eof_frame`, what the pure tests do). Held to a step-by-step run of the filter with the rule
   and without (`frame_pick.rs`) and to the export's frames on both builds (`picked.rs`). **A still image is a stream too**: the export reads it
   as `-loop 1 -framerate <fps> -t <end>`, so `Pick::Fps` carries `image: Some(<fps>)` and
