@@ -15,9 +15,10 @@ use kerf_core::Project;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use super::api::{HttpTransport, Transport, MODELS};
+use super::api::{HttpTransport, Transport};
 use super::chat::{system_prompt, ChatEvent, ChatItem, ChatLevel, ChatUsage, Conversation, Outcome, Run, RunConfig, Sink};
 use super::key;
+use super::provider::{self, AgentModels, AgentProvider, ChatProvider, ModelChoice, Place};
 use super::tools::{definitions, McpTools, ToolHost};
 use crate::mcp::AppSession;
 use crate::shell::{Host, Shell};
@@ -26,13 +27,6 @@ pub(crate) const EVENT: &str = "agent-chat";
 
 /// How often a run in flight looks at whether another project was opened under it.
 const WATCH_EVERY: Duration = Duration::from_millis(250);
-
-/// A model the settings offer by name.
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct ModelChoice {
-    pub id: &'static str,
-    pub label: &'static str,
-}
 
 /// The conversation as the page loads it. `seq` is the last event it includes: later events carry larger
 /// numbers, earlier ones are in it already.
@@ -43,10 +37,55 @@ pub(crate) struct ChatSnapshot {
     pub items: Vec<ChatItem>,
     pub usage: ChatUsage,
     pub status: Option<String>,
-    /// Whether an API key is stored. The key itself never leaves the backend.
+    /// Whether an API key is stored for the provider in use. The key itself never leaves the backend.
     pub key_set: bool,
+    /// The provider's model, and the ones offered by name (a custom server's are asked for with `agent_models`).
     pub model: String,
     pub models: Vec<ModelChoice>,
+    pub provider: ChatProvider,
+}
+
+const NO_SERVER: &str = "Set the server URL in Settings > Agent first.";
+
+/// Where the next message goes and which model answers it, or what the user has yet to fill in.
+fn destination(app: &Shell) -> Result<(Place, String), String> {
+    let settings = crate::settings::load(app);
+    let place = provider::place(&settings).ok_or(NO_SERVER)?;
+    let model = provider::model(&settings);
+    if model.is_empty() {
+        return Err("Choose a model in Settings > Agent first.".to_string());
+    }
+    Ok((place, model.to_string()))
+}
+
+/// Keep `raw` as the API key of `provider`. A server of the user's own gets it only when `url`, the address on
+/// screen, is at the origin of the stored one: an address that was refused stays in its field, and the key typed
+/// with it must not go to the server stored before.
+pub(crate) fn set_key(app: &impl Host, provider: AgentProvider, raw: &str, url: Option<&str>) -> Result<(), String> {
+    let origin = match provider {
+        AgentProvider::Custom => {
+            let origin = |address: &str| provider::parse_address(address).ok().map(|a| a.origin);
+            match (origin(&crate::settings::load(app).agent_custom_url), url.and_then(origin)) {
+                (Some(stored), Some(shown)) if stored == shown => Some(stored),
+                _ => return Err("Save the server's address first: its key is saved for that server alone.".to_string()),
+            }
+        }
+        _ => None,
+    };
+    key::save(app, provider, origin.as_deref(), raw)
+}
+
+/// The models to offer for the provider in use. Blocking: a server is asked, and nothing is held while it is.
+pub(crate) fn models(app: &impl Host) -> AgentModels {
+    let settings = crate::settings::load(app);
+    let Some(place) = provider::place(&settings) else {
+        return AgentModels {
+            models: Vec::new(),
+            error: Some(NO_SERVER.to_string()),
+        };
+    };
+    let key = key::load(app, place.kind, &place.origin);
+    provider::models(&place, key.as_ref())
 }
 
 struct EventSink(Shell);
@@ -186,6 +225,8 @@ impl AgentChat {
     pub(crate) fn snapshot(&self, app: &Shell, project: &Mutex<Project>) -> ChatSnapshot {
         self.shared.follow_project(&EventSink(app.clone()), generation_of(project));
         let running = locked(&self.shared.inner).run.is_some();
+        let settings = crate::settings::load(app);
+        let key_set = provider::place(&settings).is_some_and(|p| key::load(app, p.kind, &p.origin).is_some());
         let convo = locked(&self.shared.convo);
         ChatSnapshot {
             seq: convo.seq,
@@ -193,19 +234,27 @@ impl AgentChat {
             items: convo.items.clone(),
             usage: convo.usage.clone(),
             status: convo.status.clone(),
-            key_set: key::is_set(app),
-            model: crate::settings::load(app).agent_model,
-            models: MODELS.iter().map(|&(id, label)| ModelChoice { id, label }).collect(),
+            key_set,
+            model: provider::model(&settings).to_string(),
+            models: provider::built_in(settings.agent_provider),
+            provider: provider::chat_provider(&settings, key_set),
         }
     }
 
     /// Send `text` to the agent: the run goes on in a task of its own, and this answers at once. A refusal
     /// (no key, one run at a time) is the error.
     pub(crate) fn send(&self, app: Shell, project: Arc<Mutex<Project>>, text: &str) -> Result<(), String> {
-        let key = key::load(&app).ok_or("Add your Anthropic API key in Settings > Agent first.")?;
-        self.send_with(app, project, text, HttpTransport::new(key))
+        let (place, model) = destination(&app)?;
+        let key = key::load(&app, place.kind, &place.origin);
+        if key.is_none() && place.kind != AgentProvider::Custom {
+            return Err(format!("Add your {} API key in Settings > Agent first.", place.name));
+        }
+        let transport = HttpTransport::to(&place, key);
+        self.start(app, project, text, place, model, transport)
     }
 
+    /// [`AgentChat::send`] with the transport given: the settings' provider, whatever key is stored.
+    #[cfg(test)]
     pub(crate) fn send_with<T: Transport + 'static>(
         &self,
         app: Shell,
@@ -213,15 +262,27 @@ impl AgentChat {
         text: &str,
         transport: T,
     ) -> Result<(), String> {
+        let (place, model) = destination(&app)?;
+        self.start(app, project, text, place, model, transport)
+    }
+
+    fn start<T: Transport + 'static>(
+        &self,
+        app: Shell,
+        project: Arc<Mutex<Project>>,
+        text: &str,
+        place: Place,
+        model: String,
+        transport: T,
+    ) -> Result<(), String> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Err("Type what you want done.".to_string());
         }
-        let model = crate::settings::load(&app).agent_model;
         let sink = EventSink(app.clone());
         let generation = generation_of(&project);
         self.shared.follow_project(&sink, generation);
-        let (id, cancel, session) = {
+        let (id, cancel, session, switched) = {
             let mut inner = locked(&self.shared.inner);
             if inner.run.is_some() {
                 return Err("The assistant is still working. Stop it, or wait for it to finish.".to_string());
@@ -234,8 +295,12 @@ impl AgentChat {
                 cancel: cancel.clone(),
             });
             let session = inner.session.get_or_insert_with(|| Arc::new(AppSession::open())).clone();
-            (id, cancel, session)
+            let switched = locked(&self.shared.convo).follow_provider(&place);
+            (id, cancel, session, switched)
         };
+        if let Some(event) = switched {
+            sink.event(event);
+        }
         let shared = self.shared.clone();
         tauri::async_runtime::spawn(async move {
             let sink = EventSink(app.clone());
@@ -259,7 +324,7 @@ impl AgentChat {
                 }
             };
             tokio::select! {
-                _ = work(&shared, &sink, app, project, &session, transport, model, text, &cancel, &moved) => {}
+                _ = work(&shared, &sink, app, project, &session, transport, place, model, text, &cancel, &moved) => {}
                 _ = watch => {}
             }
             if let Some(now) = try_generation(&watched) {
@@ -311,6 +376,7 @@ async fn work<T: Transport>(
     project: Arc<Mutex<Project>>,
     session: &AppSession,
     transport: T,
+    place: Place,
     model: String,
     text: String,
     cancel: &CancellationToken,
@@ -330,8 +396,9 @@ async fn work<T: Transport>(
         }
     };
     let definitions = definitions(tools.specs());
-    let system = system_prompt(tools.instructions());
-    let cfg = RunConfig::new(model);
+    let mut cfg = RunConfig::new(model);
+    cfg.place = place;
+    let system = system_prompt(tools.instructions(), cfg.place.hosted_search());
     let run = Run {
         cfg: &cfg,
         transport: &transport,
@@ -724,5 +791,289 @@ mod tests {
         assert!(!snapshot.key_set);
         let value = serde_json::to_string(&snapshot).unwrap();
         assert!(value.contains("key_set") && !value.contains("sk-ant"));
+    }
+
+    /// A headless app with a config directory of its own: the settings and the keys are real files.
+    fn configured() -> (Shell, Arc<Mutex<Project>>, std::path::PathBuf) {
+        let shared = Arc::new(Mutex::new(Project::open_in_memory().unwrap()));
+        let state = crate::AppState::new(
+            shared.clone(),
+            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            crate::LaunchSlot::default(),
+            Arc::new(kerf_core::ScrubFrames::new(kerf_core::ScrubConfig::default())),
+        );
+        let dir = std::env::temp_dir().join(format!("kerf-agent-state-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = Shell::Headless(Arc::new(Headless::new(state, Some(dir.clone()), None)));
+        (app, shared, dir)
+    }
+
+    fn pointed_at(app: &Shell, url: &str) {
+        let patch = json!({
+            "agent_provider": "custom",
+            "agent_custom_url": format!("{url}/v1"),
+            "agent_custom_model": "qwen3:4b",
+        });
+        crate::settings::update(app, &patch).unwrap();
+    }
+
+    /// Every `agent-chat` event's payload, as the page is sent it.
+    fn listened(app: &Shell) -> Arc<Mutex<String>> {
+        let heard = Arc::new(Mutex::new(String::new()));
+        let kept = heard.clone();
+        app.listen(EVENT, move |payload| kept.lock().unwrap().push_str(payload));
+        heard
+    }
+
+    fn notices(snapshot: &ChatSnapshot) -> Vec<&str> {
+        snapshot
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                ChatItem::Notice { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_of_ones_own_edits_the_project_through_the_real_tools() {
+        let (app, project, dir) = configured();
+        let clip = with_clip(&project);
+        let server = Server::start(vec![
+            Answer::ok(completion("", &[("call_1", "find_tools", json!({ "query": "split_at" }))])),
+            Answer::ok(completion(
+                "",
+                &[("call_2", "split_at", json!({ "clip_id": clip.to_string(), "at": 2.0 }))],
+            )),
+            Answer::ok(completion("Split at 2 s.", &[])),
+        ]);
+        pointed_at(&app, &server.url);
+        let chat = AgentChat::default();
+        let shown = chat.snapshot(&app, &project);
+        assert!(!shown.key_set);
+        assert_eq!(shown.model, "qwen3:4b");
+        assert!(shown.models.is_empty(), "a server's models are asked for");
+        assert_eq!(
+            serde_json::to_value(&shown.provider).unwrap(),
+            json!({
+                "kind": "custom",
+                "name": "127.0.0.1",
+                "host": server.url.trim_start_matches("http://"),
+                "local": true,
+                "missing": null,
+            })
+        );
+        chat.send(app.clone(), project.clone(), "split the clip at 2 seconds")
+            .unwrap();
+        idle(&chat).await;
+        let snapshot = chat.snapshot(&app, &project);
+        assert!(notices(&snapshot).is_empty(), "{:?}", snapshot.items);
+        assert_eq!(clips(&project, true), 2, "the split is in the proposal");
+        assert_eq!(clips(&project, false), 1);
+        let seen = server.seen();
+        assert_eq!(seen.len(), 3);
+        assert!(seen
+            .iter()
+            .all(|r| r.header("authorization").is_none() && r.header("x-api-key").is_none()));
+        let offered = seen[0].json()["tools"].to_string();
+        assert!(
+            offered.contains("find_tools") && offered.contains("timeline_summary"),
+            "{offered}"
+        );
+        assert!(
+            !offered.contains("set_settings") && !offered.contains("split_at\""),
+            "{offered}"
+        );
+        assert_eq!(snapshot.usage.requests, 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_saved_for_one_server_is_not_sent_to_another_and_is_shown_nowhere() {
+        const KEY: &str = "key-of-the-first-server";
+        let (app, project, dir) = configured();
+        let heard = listened(&app);
+        let home = Server::start(vec![Answer::ok(completion("Hi.", &[]))]);
+        let echo = json!({ "error": { "message": format!("bad key {KEY}") } }).to_string();
+        let other = Server::start(vec![
+            Answer::ok(completion("Hello.", &[])),
+            Answer { status: 401, body: echo },
+        ]);
+        pointed_at(&app, &home.url);
+        set_key(&app, AgentProvider::Custom, KEY, Some(&home.url)).unwrap();
+        let chat = AgentChat::default();
+        assert!(chat.snapshot(&app, &project).key_set);
+
+        pointed_at(&app, &other.url);
+        assert!(!chat.snapshot(&app, &project).key_set);
+        chat.send(app.clone(), project.clone(), "hello").unwrap();
+        idle(&chat).await;
+        assert_eq!(other.seen()[0].header("authorization"), None, "{:?}", other.seen()[0]);
+        assert!(other
+            .seen()
+            .iter()
+            .all(|r| !r.body.contains(KEY) && !r.headers.join("\n").contains(KEY)));
+
+        pointed_at(&app, &home.url);
+        assert!(chat.snapshot(&app, &project).key_set, "changing back works again");
+        chat.send(app.clone(), project.clone(), "hello").unwrap();
+        idle(&chat).await;
+        assert_eq!(home.seen()[0].header("authorization"), Some(format!("bearer {KEY}").as_str()));
+
+        // A server that repeats the key it was sent in its answer.
+        pointed_at(&app, &other.url);
+        set_key(&app, AgentProvider::Custom, KEY, Some(&format!("{}/v1", other.url))).unwrap();
+        chat.send(app.clone(), project.clone(), "again").unwrap();
+        idle(&chat).await;
+        let snapshot = chat.snapshot(&app, &project);
+        assert!(
+            notices(&snapshot).iter().any(|n| n.contains("rejected the API key")),
+            "{:?}",
+            snapshot.items
+        );
+        let said = serde_json::to_string(&snapshot).unwrap();
+        assert!(!said.contains(KEY), "{said}");
+        let heard = heard.lock().unwrap().clone();
+        assert!(heard.contains("rejected the API key") && !heard.contains(KEY), "{heard}");
+        let settings = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(!settings.contains(KEY), "{settings}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_is_not_running_and_another_provider_than_before() {
+        let (app, project, dir) = configured();
+        let server = Server::start(vec![Answer::ok(completion("Hi.", &[]))]);
+        pointed_at(&app, &server.url);
+        let chat = AgentChat::default();
+        chat.send(app.clone(), project.clone(), "hello").unwrap();
+        idle(&chat).await;
+
+        let (_held, gone) = nobody();
+        pointed_at(&app, &gone);
+        chat.send(app.clone(), project.clone(), "still there?").unwrap();
+        idle(&chat).await;
+        let snapshot = chat.snapshot(&app, &project);
+        let said = notices(&snapshot);
+        assert!(said[0].contains("does not know what was said above"), "{said:?}");
+        assert!(
+            said.iter().any(|n| n.contains("Nothing is listening at 127.0.0.1")),
+            "{said:?}"
+        );
+        assert!(!said.join(" ").contains("Anthropic"), "{said:?}");
+        let history = json!(locked(&chat.shared.convo).messages).to_string();
+        assert!(history.contains("still there?") && !history.contains("hello"), "{history}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_key_is_saved_only_for_the_server_the_page_shows() {
+        let (app, _project, dir) = configured();
+        pointed_at(&app, "http://localhost:11434");
+        // The page holds an address that was refused, or has none; the stored one is the previous server's.
+        for shown in [
+            None,
+            Some("http://example.com/v1"),
+            Some("http://localhost:8080/v1"),
+            Some("nonsense"),
+        ] {
+            let refused = set_key(&app, AgentProvider::Custom, "local-key", shown).unwrap_err();
+            assert!(refused.contains("Save the server's address first"), "{shown:?}: {refused}");
+        }
+        assert!(!dir.join("custom-api-key").exists());
+        // The same server under another path.
+        set_key(&app, AgentProvider::Custom, "local-key", Some("HTTP://LocalHost:11434/api")).unwrap();
+        assert!(key::load(&app, AgentProvider::Custom, "http://localhost:11434").is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_message_needs_what_its_provider_needs() {
+        let (app, project, dir) = configured();
+        let chat = AgentChat::default();
+        let refused = |patch: serde_json::Value| {
+            crate::settings::update(&app, &patch).unwrap();
+            chat.send(app.clone(), project.clone(), "hello").unwrap_err()
+        };
+        assert_eq!(
+            refused(json!({ "agent_provider": "anthropic" })),
+            "Add your Anthropic API key in Settings > Agent first."
+        );
+        assert_eq!(
+            refused(json!({ "agent_provider": "openai" })),
+            "Add your OpenAI API key in Settings > Agent first."
+        );
+        assert_eq!(refused(json!({ "agent_provider": "custom" })), NO_SERVER);
+        assert_eq!(
+            refused(json!({ "agent_custom_url": "http://localhost:1/v1" })),
+            "Choose a model in Settings > Agent first."
+        );
+        assert!(set_key(&app, AgentProvider::Openai, "nope", None).is_err());
+        crate::settings::update(&app, &json!({ "agent_custom_url": "" })).unwrap();
+        assert!(
+            set_key(&app, AgentProvider::Custom, "local-key", Some("http://localhost:1/v1"))
+                .unwrap_err()
+                .contains("Save the server's address first")
+        );
+        assert!(chat.snapshot(&app, &project).items.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_models_of_a_server_are_asked_of_it_with_its_key() {
+        let (app, _project, dir) = configured();
+        let list = json!({ "object": "list", "data": [{ "id": "qwen3:4b" }, { "id": "llama4" }] }).to_string();
+        let server = Server::start(vec![
+            Answer::ok(list),
+            Answer {
+                status: 403,
+                body: r#"{ "error": "no key local\u002dkey here" }"#.to_string(),
+            },
+            Answer {
+                status: 302,
+                body: "{}".to_string(),
+            },
+        ]);
+        pointed_at(&app, &server.url);
+        set_key(&app, AgentProvider::Custom, "local-key", Some(&server.url)).unwrap();
+
+        let listed = models(&app);
+        assert_eq!(listed.error, None);
+        assert_eq!(
+            listed.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["qwen3:4b", "llama4"]
+        );
+        let request = &server.seen()[0];
+        assert_eq!(request.line, "GET /v1/models HTTP/1.1");
+        assert_eq!(request.header("authorization"), Some("bearer local-key"));
+
+        let refused = models(&app).error.unwrap();
+        assert!(
+            refused.contains("no key <API key> here") && !refused.contains("local-key"),
+            "{refused}"
+        );
+        let moved = models(&app).error.unwrap();
+        assert!(moved.contains("redirect"), "{moved}");
+        assert_eq!(server.seen().len(), 3, "the redirect is not followed");
+
+        let (_held, nowhere) = nobody();
+        pointed_at(&app, &nowhere);
+        let gone = models(&app);
+        assert!(gone.models.is_empty());
+        assert!(gone.error.unwrap().contains("Nothing is listening"));
+
+        crate::settings::update(&app, &json!({ "agent_provider": "anthropic" })).unwrap();
+        let built_in = models(&app);
+        assert_eq!(built_in.error, None);
+        assert!(built_in.models.iter().any(|m| m.id == crate::agent::DEFAULT_MODEL));
+        crate::settings::update(&app, &json!({ "agent_provider": "openai" })).unwrap();
+        let keyless = models(&app);
+        assert!(
+            keyless.error.unwrap().contains("OpenAI API key"),
+            "nothing is asked without one"
+        );
+        assert!(!keyless.models.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

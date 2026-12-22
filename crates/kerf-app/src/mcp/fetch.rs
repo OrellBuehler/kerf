@@ -44,6 +44,16 @@ pub(super) fn is_public(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether `ip` is this computer or a private network's (RFC 1918, `fc00::/7`, the same written as an IPv4-mapped
+/// address): where the in-app assistant's requests may travel as plain `http`. Narrower than "not [`is_public`]",
+/// which also covers link-local, where the cloud metadata endpoints are.
+pub(crate) fn is_near(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
 fn v4_public(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     let metadata = [[168, 63, 129, 16], [100, 100, 100, 200]].contains(&ip.octets()); // Azure WireServer, Alibaba

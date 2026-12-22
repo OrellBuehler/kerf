@@ -218,7 +218,7 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   (`so the key never enters the page`). The HTTP client is **ureq** (blocking, on a thread per request), behind the
   `Transport` trait so every loop test is scripted and no test calls the API (`behind the `Transport``).
 - Every request has timeouts (connect 15 s, first byte 120 s, per read 180 s, body 30 min, a 120 s stall timer on the async
-  side) and is dropped on Stop and on app exit (`AgentChat::shutdown` in `RunEvent::Exit`) (`stall timer`).
+  side; `openai` / `custom` wait 10 minutes for the first byte and on silence) and is dropped on Stop and on app exit (`AgentChat::shutdown` in `RunEvent::Exit`) (`stall timer`).
 - Tools are the external agent's, called in process: one `KerfMcp::over_stdio` on a `tokio::io::duplex` pipe
   (`mcp::AppSession::serve`) and an rmcp client, so `edit()`, staging, review, jobs and annotations are the same code
   (`the same tools as an external agent, in process`). Code reached from there still takes a `Shell`, never an `AppHandle`.
@@ -236,7 +236,10 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   count against neither but have `max_polls` (`40 model requests and 120 tool calls`).
 - Never hold the project lock across a network call or a tool wait: the loop holds none (`never held across a network call`).
 - Errors: 5 attempts, backoff 1-30 s, `retry-after` / `x-should-retry` honoured to 120 s (a huge header value is capped, never a panic); auth, billing, bad-request and
-  spend-limit errors are not retried; the key is in no message or log (`ApiKey` prints redacted) (`**Errors**`).
+  spend-limit errors are not retried, nor a stream past its size or time limit, nor (`openai` / `custom`) a timeout; the
+  key is in no message or log (`ApiKey` prints redacted) (`**Errors**`).
+- An answer that had ended (`message_stop`, `response.completed`, a Chat Completions `finish_reason`) is kept however the
+  stream ends after it (`**An answer that has ended is kept**`).
 - Stop drops the request, answers unfinished calls with `is_error` results, cancels the background jobs the run started
   (`cancel_job`); a mutating call that was running is answered "may or may not have taken effect, check `staged_diff`", never
   "cancelled" (`**Stop** (the Stop button`). At exit `AgentChat::shutdown` also cancels the recorded jobs directly
@@ -245,6 +248,7 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   tool batch and a 250 ms watcher cancels it, `finish` then clears the conversation and emits `reset` (`**A panic in the loop**`).
 - A conversation is one `AppSession` (`app-agent-<uuid>`); `session_alive` is true for that prefix only while registered,
   so a reset or a new project orphans its proposal and a new conversation can take it over (`**Ownership**`).
+- A tool row's id is the conversation's own, never the server's call id (`A tool row's id is`).
 - Conversation state is in memory per project (`Project::generation()` clears it), never persisted; the page folds
   `agent-chat` events by `seq` over the `agent_chat_state` snapshot (`**State**`: an event at or below the snapshot's `seq` is
   ignored).
@@ -253,10 +257,26 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   or stripped, an unfinished tool search taken out before the user's next words); a "bound to a different conversation"
   400 does the same, once per request. Nothing that differs from run to run goes into `system` or `tools`, no beta header
   (`**The history is append-only**`).
-- The key is the file `anthropic-api-key` (0600 on Unix), never a `Settings` field, so no settings read, event or MCP tool
-  can return it; the page learns only `key_set`. No OS keychain (`**The key** is one file`). The model is the `agent_model`
+- A key is a file (`anthropic-api-key`, `openai-api-key`, `custom-api-key`; 0600 on Unix), never a `Settings` field, so no
+  settings read, event or MCP tool can return it; the page learns only `key_set`. No OS keychain (`**Anthropic's key** is one
+  file`). Anthropic's model is the `agent_model`
   setting (default `claude-sonnet-5-6`), read per send (`**The model** is the`). No `output_config.effort` is sent: the 5.6
   models default to `medium` and a custom id may refuse the field (`custom model id may be one`).
+- Providers are `anthropic` (default), `openai` (Responses, fixed address) and `custom` (`chat_completions` / `responses` /
+  `messages` at the user's URL, key optional). **No `agent_*` setting is reachable from MCP**, read or write
+  (`**Other providers`).
+- Plain `http` only to loopback, private addresses, `localhost`, `*.local` and single-label names; no user info, query or
+  fragment; numeric hosts only as four plain numbers; redirects off; no proxy to a near address (`**The address**`).
+- The custom key is bound to the origin it was saved for and never sent to another (`**Keys** are one file per provider`);
+  it is saved only when the address on screen has the stored one's origin (`set_agent_api_key(provider, key, url?)`).
+- The history stays in the Messages API's shape; a format is a pure `request_body` plus a stream translator, and the loop
+  grows no format branch. Another provider, origin or format starts the history over, with a notice (`**The loop is the
+  same**`).
+- `openai` and `custom` get Kerf's `find_tools` (answered by the loop): `find_tools`, `HOT`, then the loaded tools in load
+  order, append only, 100 at most (`**Tool search** for`).
+- Chat Completions takes no picture in a tool message and reading it is tolerant; Responses replays every output item
+  (a made-up tool name rewritten) with `store: false` and `strict: false`, and takes an item listed again at the end only
+  once, by its id (`**Chat Completions**`, `**Responses**`).
 
 ## Settings (`settings.rs`)
 
@@ -273,8 +293,8 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
   defaults load, so a save cannot destroy an imported theme; a parseable file is read field by field via
   `parse`: a bad value defaults only its field, and the raw value plus unknown keys are kept in
   `Settings::kept` and written back unchanged (`moved aside to`).
-- `agent_model` is the in-app agent's model (validated by `agent::check_model`, an invalid stored value resets to the default); the API key is
-  not a setting (`In-app agent` below).
+- The `agent_*` settings pick the in-app agent's provider and models (validated on a patch and again on load: a stored value
+  that would be refused falls back to the default or to none); no API key is a setting (`In-app agent` above).
 - A new `Settings` field must be listed in `STORED_KEYS`, or it lands in `kept` and is lost on restart
   (`STORED_KEYS`).
 - At most five `settings.corrupt-*` and five `settings.reset-*` stay (`prune_backups`). The recent list is

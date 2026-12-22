@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The assistant's half of the Agent panel: the conversation with Kerf's own agent, or, before there is one, how to get
-	// started. The loop runs in the backend with the user's own key (`crates/kerf-app/src/agent/`); this draws what it reports
+	// started. The loop runs in the backend with the provider the settings name (`crates/kerf-app/src/agent/`); this draws what it reports
 	// (`agent-chat.svelte.ts`). A tool call is a row that opens to the call's input and answer; what the assistant changes
 	// goes into the proposal card above, like any agent's edits.
 	import Icon from './Icon.svelte';
@@ -10,7 +10,8 @@
 	import { agent } from '#lib/agent.svelte';
 	import { settings } from '#lib/settings.svelte';
 	import { agentPurpose } from '#lib/agent-status';
-	import { EXAMPLE_PROMPTS, PRIVACY_NOTE, contextLabel, hasDetail, picturesNote, toolLabel } from '#lib/agent-chat';
+	import { EXAMPLE_PROMPTS, contextLabel, hasDetail, picturesNote, toolDetail, toolLabel } from '#lib/agent-chat';
+	import { missingCopy, privacyNote } from '#lib/agent-provider';
 	import type { ChatItem, ChatLevel, ChatToolStatus } from '#lib/types';
 
 	let { scroller = null }: { scroller?: HTMLElement | null } = $props();
@@ -18,6 +19,9 @@
 	const items = $derived(chat.state.items);
 	const last = $derived(items.at(-1));
 	const context = $derived(contextLabel(chat.state.usage));
+	/** What has to be filled in before anything can be sent, in words for the provider in use. */
+	const provider = $derived(chat.provider);
+	const setup = $derived(provider?.missing ? missingCopy(provider.missing, provider) : null);
 	/** Nothing on screen says the assistant is at work: the last thing is the user's words, a finished call or a notice. */
 	const waiting = $derived(chat.running && (!last || last.kind !== 'assistant') && !(last?.kind === 'tool' && last.status === 'running'));
 
@@ -72,6 +76,7 @@
 	{@const icon = TOOL_ICON[item.status]}
 	{@const detail = hasDetail(item)}
 	{@const shown = detail && open[item.id]}
+	{@const more = toolDetail(item)}
 	<div data-testid="chat-tool" data-status={item.status}>
 		<button
 			type="button"
@@ -90,11 +95,11 @@
 		</button>
 		{#if shown}
 			<div style="padding:2px 6px 8px 25px;display:flex;flex-direction:column;gap:6px">
-				{#if item.input}
-					<pre data-selectable data-testid="chat-tool-input" class="code">{item.input}</pre>
+				{#if more.input}
+					<pre data-selectable data-testid="chat-tool-input" class="code">{more.input}</pre>
 				{/if}
-				{#if item.output}
-					<pre data-selectable data-testid="chat-tool-output" class="code">{item.output}</pre>
+				{#if more.output}
+					<pre data-selectable data-testid="chat-tool-output" class="code">{more.output}</pre>
 				{/if}
 				{#if picturesNote(item.images)}
 					<div style="font-size:var(--text-xs);color:var(--text-muted)">{picturesNote(item.images)}</div>
@@ -121,22 +126,28 @@
 		{/if}
 	</SectionHead>
 
-	{#if chat.loaded && items.length === 0}
-		{#if !chat.keySet}
+	{#if chat.loaded && provider && items.length === 0}
+		{#if setup}
 			<div
-				data-testid="chat-empty-nokey"
+				data-testid="chat-empty-setup"
+				data-missing={provider.missing}
 				style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:20px 16px;border-radius:var(--radius-md);border:var(--line-width) dashed var(--border-strong);background:var(--surface-inset);text-align:center"
 			>
 				<Icon n="sparkles" s={20} color="var(--text-muted)" />
 				<div style="font-size:13px;color:var(--text-primary);font-weight:500">Ask Kerf to edit for you</div>
-				<div style="font-size:12px;color:var(--text-muted);line-height:1.5">
-					Add your Anthropic API key and describe what you want here, or connect an agent you already use.
-				</div>
+				<div style="font-size:12px;color:var(--text-muted);line-height:1.5;overflow-wrap:anywhere">{setup.ask}</div>
 				<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px">
-					<Btn variant="primary" size="sm" icon="lock" iconSize={12} data-testid="chat-add-key" onclick={() => settings.openSection('agent')}>Add an API key</Btn>
+					<Btn
+						variant="primary"
+						size="sm"
+						icon={provider.missing === 'key' ? 'lock' : 'settings'}
+						iconSize={12}
+						data-testid="chat-setup"
+						onclick={() => settings.openSection('agent', setup.row)}>{setup.button}</Btn
+					>
 					<Btn size="sm" icon="plug" iconSize={12} data-testid="chat-connect-external" onclick={openConnect}>Connect an external agent</Btn>
 				</div>
-				<div data-testid="chat-privacy" style="font-size:var(--text-xs);color:var(--text-muted);line-height:1.5">{PRIVACY_NOTE}</div>
+				<div data-testid="chat-privacy" style="font-size:var(--text-xs);color:var(--text-muted);line-height:1.5;overflow-wrap:anywhere">{privacyNote(provider)}</div>
 			</div>
 		{:else}
 			<div

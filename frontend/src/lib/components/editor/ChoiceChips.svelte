@@ -16,7 +16,8 @@
 		onpick,
 		follow = true,
 		pending = false,
-		testid = undefined
+		testid = undefined,
+		describedby = undefined
 	}: {
 		label: string;
 		options: readonly { value: T; label: string; hint?: string; disabled?: boolean }[];
@@ -27,12 +28,14 @@
 		pending?: boolean;
 		/** `data-testid` is `<testid>-<value>`. */
 		testid?: string;
+		/** The id of what else is said of the group (why a pick was refused). */
+		describedby?: string;
 	} = $props();
 
 	const stop = $derived(tabStop(options.map((o) => ({ checked: o.value === value, enabled: !o.disabled }))));
 </script>
 
-<div role="radiogroup" aria-label={label} use:roving={{ follow }} style="display:flex;flex-wrap:wrap;gap:6px">
+<div role="radiogroup" aria-label={label} aria-describedby={describedby} use:roving={{ follow }} style="display:flex;flex-wrap:wrap;gap:6px">
 	{#each options as o, i (o.value)}
 		<Chip
 			role="radio"

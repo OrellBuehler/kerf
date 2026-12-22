@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ENTRIES, SECTIONS, filterSettings, matches, sectionOrFirst, type SectionId } from './settings-index';
+import { ENTRIES, SECTIONS, entriesFor, filterSettings, matches, sectionOrFirst, type SectionId } from './settings-index';
 import { ANALYSIS_KINDS } from './analysis-steps';
 import { COLOR_GROUPS, SHAPE_TOKENS } from './theme';
 import { PREVIEW_SOURCES } from './proxy-info';
@@ -101,6 +101,33 @@ describe('searching', () => {
 		const f = filterSettings('snap');
 		expect(f.ids.has('snap-default')).toBe(true);
 		for (const s of SECTIONS) expect(f.counts[s.id] > 0).toBe(f.sections.includes(s.id));
+	});
+
+	test('the assistant’s providers are found by name, by the server’s and by what is entered', () => {
+		const found = (word: string, provider: 'anthropic' | 'openai' | 'custom') => filterSettings(word, entriesFor(provider)).ids;
+		for (const word of ['OpenAI', 'Ollama', 'LM Studio', 'local model', 'base URL', 'OpenRouter']) {
+			// Whichever provider is chosen, the choice that leads to the others is found.
+			for (const provider of ['anthropic', 'openai', 'custom'] as const) {
+				expect(found(word, provider).has('assistant-provider'), `${word} ${provider}`).toBe(true);
+			}
+		}
+		for (const word of ['OpenAI', 'Ollama', 'LM Studio', 'local model']) {
+			expect(found(word, 'custom').has('assistant-model'), word).toBe(true);
+			expect(found(word, 'custom').has('assistant-key'), word).toBe(true);
+		}
+		for (const word of ['Ollama', 'LM Studio', 'local model', 'base URL', 'server address']) {
+			expect(found(word, 'custom').has('assistant-url'), word).toBe(true);
+		}
+		for (const provider of ['anthropic', 'openai', 'custom'] as const) expect(found('API key', provider).has('assistant-key')).toBe(true);
+	});
+
+	test('the rows of a server of the user’s own are not results while another provider is chosen', () => {
+		for (const provider of ['anthropic', 'openai'] as const) {
+			const ids = entriesFor(provider).map((e) => e.id);
+			expect(ids).not.toContain('assistant-url');
+			expect(ids).not.toContain('assistant-format');
+		}
+		expect(entriesFor('custom')).toHaveLength(ENTRIES.length);
 	});
 
 	test('a color, a shape value or a typeface finds the themes row, where the editor opens; so do the themes', () => {

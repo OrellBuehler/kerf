@@ -10,6 +10,8 @@ import { installAfterDownload } from './update-exit';
 import type {
 	ChatEvent,
 	ChatSnapshot,
+	AgentModels,
+	AgentProvider,
 	AssembleByTag,
 	AssembleEdit,
 	AssembledGroup,
@@ -333,7 +335,7 @@ import { checkTitleSpan, isTitleClip, placeTitleClip, titleClip, titleOf } from 
 import { CURVE_PRESETS, TEXT_ANIMATION_PRESETS } from './text-animation';
 import { convertTitleTextIn, setTitleTextAnimationIn, setTitleTextBoxIn } from './title-text';
 import { VOICE_IDS, DEFAULT_SPEED, DEFAULT_VOICE, clampSpeed, estimateSeconds, scriptSegments, voiceInfo } from './voiceover';
-import { harnessAgentModel, harnessChat, setHarnessAgentModel } from './agent-chat-harness';
+import { checkHarnessProvider, harnessAgentModel, harnessChat, harnessProvider, setHarnessAgentModel, setHarnessProvider } from './agent-chat-harness';
 
 export type { AudioDetached };
 
@@ -6870,17 +6872,25 @@ export async function agentChatReset(): Promise<void> {
 	await invoke('agent_chat_reset');
 }
 
-/** Keep `key` as the Anthropic API key; resolves to whether one is set. The key goes to the backend and no further:
- *  nothing reads it back. */
-export async function setAgentApiKey(key: string): Promise<boolean> {
-	if (!inTauri()) return harnessChat.setKey(key);
-	return invoke<boolean>('set_agent_api_key', { key });
+/** Keep `key` as the API key of `provider`; resolves to whether one is set. A custom server's is for `url`, the address
+ *  the page shows: refused, and nothing stored, when that is another server than the saved one. The key goes to the
+ *  backend and no further: nothing reads it back. */
+export async function setAgentApiKey(provider: AgentProvider, key: string, url?: string): Promise<boolean> {
+	if (!inTauri()) return harnessChat.setKey(provider, key, url);
+	return invoke<boolean>('set_agent_api_key', { provider, key, url });
 }
 
-/** Forget the stored API key; resolves to whether one is set (never). */
-export async function clearAgentApiKey(): Promise<boolean> {
-	if (!inTauri()) return harnessChat.clearKey();
-	return invoke<boolean>('clear_agent_api_key');
+/** Forget the stored API key of `provider`; resolves to whether one is set (never). */
+export async function clearAgentApiKey(provider: AgentProvider): Promise<boolean> {
+	if (!inTauri()) return harnessChat.clearKey(provider);
+	return invoke<boolean>('clear_agent_api_key', { provider });
+}
+
+/** The models of the provider in use: built in for Anthropic, asked of the server for the others. A server that cannot
+ *  be asked is the answer's `error`, not a rejection. */
+export async function agentModels(): Promise<AgentModels> {
+	if (!inTauri()) return harnessChat.models();
+	return invoke<AgentModels>('agent_models');
 }
 
 /** Subscribe to `agent-chat` events: the in-app agent's conversation, change by change. Returns an unlisten fn. */
@@ -7038,6 +7048,7 @@ export async function getSettings(): Promise<SettingsView> {
 			keybindings: readBrowserJson(KEYBINDINGS_KEY),
 			...harnessAgentSettings(),
 			agent_model: harnessAgentModel(),
+			...harnessProvider(),
 			editing: readBrowserJson(EDITING_KEY),
 			looks: readBrowserJson(LOOKS_KEY)
 		});
@@ -7052,6 +7063,8 @@ export async function getSettings(): Promise<SettingsView> {
  */
 export async function setSettings(patch: SettingsPatch): Promise<SettingsView> {
 	if (!inTauri()) {
+		// Refused like the backend refuses it, before anything of the patch is kept.
+		checkHarnessProvider(patch);
 		try {
 			if (patch.cpu_percent !== undefined) {
 				const percent = Math.round(Math.min(100, Math.max(MIN_CPU_PERCENT, patch.cpu_percent)));
@@ -7071,6 +7084,7 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsView> {
 			if ('keybindings' in patch) writeBrowserJson(KEYBINDINGS_KEY, patch.keybindings);
 			applyHarnessAgentSettings(patch);
 			if (patch.agent_model !== undefined) setHarnessAgentModel(patch.agent_model);
+			setHarnessProvider(patch);
 			if ('editing' in patch) writeBrowserJson(EDITING_KEY, patch.editing);
 			if ('looks' in patch) writeBrowserJson(LOOKS_KEY, patch.looks);
 		} catch {

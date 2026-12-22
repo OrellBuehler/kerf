@@ -1223,6 +1223,8 @@ describe('no key is hard-coded outside the registry', () => {
 			// The assistant's message field: Enter sends, Shift+Enter is a new line.
 			'lib/components/editor/AgentChatComposer.svelte',
 			'lib/components/editor/AgentPanel.svelte',
+			// A server's list of models: the arrows, Home and End move through the rows.
+			'lib/components/editor/AssistantModelList.svelte',
 			'lib/components/editor/BehaviorsSection.svelte',
 			'lib/components/editor/ContextMenu.svelte',
 			// The grade's own keys: the curve's arrows, Delete and Enter, a colour wheel's arrows and Home, a number's arrows

@@ -125,6 +125,12 @@ export const CONFIRM = {
 		ok: 'Remove key',
 		cancel: 'Cancel'
 	},
+	removeServerKey: {
+		title: 'Remove the server’s API key?',
+		message: 'Kerf stops sending a key to this server. Kerf keeps no other copy, so keep yours somewhere safe.',
+		ok: 'Remove key',
+		cancel: 'Cancel'
+	},
 	discardThemeEdits: {
 		title: 'Discard your changes?',
 		message: 'The theme goes back to how it was when you opened the editor.',

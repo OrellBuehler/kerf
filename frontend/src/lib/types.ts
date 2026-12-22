@@ -3001,9 +3001,18 @@ export interface AppSettings {
 	/** Whether a request must carry `Authorization: Bearer <token>`. The token itself is never in the
 	 *  settings view: ask `mcpConnectionInfo`. */
 	mcp_require_token: boolean;
-	/** The model the in-app agent calls (`claude-sonnet-5-6` unless changed). The API key is not a setting: it has a file of
-	 *  its own, and the page only ever learns whether one is set (`ChatSnapshot.key_set`). */
+	/** The model the in-app agent calls on Anthropic (`claude-sonnet-5-6` unless changed). An API key is not a setting: it has
+	 *  a file of its own, and the page only ever learns whether one is set (`ChatSnapshot.key_set`). */
 	agent_model: string;
+	/** Which provider the in-app agent calls. None of the `agent_*` settings below is readable or writable over MCP. */
+	agent_provider: AgentProvider;
+	/** The model it calls on OpenAI (`gpt-6.2-sol` unless changed). */
+	agent_openai_model: string;
+	/** A server of the user's own: its address (`""` until set; plain `http` only to this computer or a private network),
+	 *  the format it speaks and the model to ask it for (`""` until chosen). */
+	agent_custom_url: string;
+	agent_custom_format: AgentFormat;
+	agent_custom_model: string;
 	/** The editing defaults — `{ snap, still_seconds, title_seconds, park_playhead }` — read by `editing-prefs.ts`, which
 	 *  clamps what it finds. Opaque to the backend. */
 	editing: unknown | null;
@@ -3474,8 +3483,35 @@ export interface ModelChoice {
 	label: string;
 }
 
-/** The conversation as the page loads it: `seq` is the last event it already includes. The API key is never in it,
- *  only whether one is stored. */
+/** Whose model the in-app agent calls. `custom` is a server at an address the user gives. */
+export type AgentProvider = 'anthropic' | 'openai' | 'custom';
+
+/** The wire format a server of the user's own speaks: `/chat/completions`, `/responses` or `/messages`. */
+export type AgentFormat = 'chat_completions' | 'responses' | 'messages';
+
+/** What the user still has to fill in before a message can be sent. A custom server's key is optional. */
+export type ChatMissing = 'key' | 'url' | 'model';
+
+/** The provider the in-app agent calls, as the page shows it. */
+export interface ChatProvider {
+	kind: AgentProvider;
+	/** "Anthropic", "OpenAI", or the custom server's host. */
+	name: string;
+	/** Where requests go (`""` while a custom server has no address). */
+	host: string;
+	/** The server is this computer. */
+	local: boolean;
+	missing: ChatMissing | null;
+}
+
+/** `agent_models`: the models to pick from, and why the server's could not be listed. */
+export interface AgentModels {
+	models: ModelChoice[];
+	error?: string;
+}
+
+/** The conversation as the page loads it: `seq` is the last event it already includes. An API key is never in it,
+ *  only whether one is stored. `key_set`, `model` and `models` are the current provider's. */
 export interface ChatSnapshot {
 	seq: number;
 	running: boolean;
@@ -3484,7 +3520,9 @@ export interface ChatSnapshot {
 	status: string | null;
 	key_set: boolean;
 	model: string;
+	/** The ones offered by name; a custom server's are asked for with `agent_models`. */
 	models: ModelChoice[];
+	provider: ChatProvider;
 }
 
 /** What the editor window shows, reported for an agent's `get_editor_context`

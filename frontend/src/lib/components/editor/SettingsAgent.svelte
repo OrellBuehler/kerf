@@ -1,18 +1,23 @@
 <script lang="ts">
-	// Agent: Kerf's own assistant (the user's Anthropic API key and which model it runs on), whether an AI agent may
-	// connect (the embedded MCP server), where, with what token, and whether its edits wait for the user's review. The
-	// MCP controls write through `setMcpSettings`; the listener restarts by itself when the address or the switch moves,
-	// and what comes back is what is in force. The API key goes to the backend and no further: this page learns only
-	// whether one is stored.
+	// Agent: Kerf's own assistant (whose model it runs on, and for each provider its model and API key), whether an AI
+	// agent may connect (the embedded MCP server), where, with what token, and whether its edits wait for the user's
+	// review. The MCP controls write through `setMcpSettings`; the listener restarts by itself when the address or the
+	// switch moves, and what comes back is what is in force. An API key goes to the backend and no further: this page
+	// learns only whether one is stored.
+	import { onDestroy, untrack } from 'svelte';
 	import SettingRow from './SettingRow.svelte';
 	import McpConnect from './McpConnect.svelte';
 	import Switch from './Switch.svelte';
 	import ChoiceChips from './ChoiceChips.svelte';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
+	import AssistantModelList from './AssistantModelList.svelte';
 	import { settings } from '#lib/settings.svelte';
-	import { agentStatus, clearAgentApiKey, confirmAction, mcpConnectionInfo, regenerateMcpToken, setAgentApiKey, setMcpSettings } from '#lib/api';
+	import { agentModels, agentStatus, clearAgentApiKey, confirmAction, mcpConnectionInfo, regenerateMcpToken, setAgentApiKey, setMcpSettings } from '#lib/api';
 	import { chat } from '#lib/agent-chat.svelte';
+	import { ADDRESS_FIRST, CustomServer, KeyEntry } from '#lib/agent-key.svelte';
+	import { ModelList, NO_LIST, type ModelListState } from '#lib/agent-models';
+	import { FORMATS, PROVIDERS, destinationLine, listStatus, runningNote } from '#lib/agent-provider';
 	import { CONFIRM, type ConfirmCopy } from '#lib/confirm-copy';
 	import { toast } from '#lib/notifications.svelte';
 	import {
@@ -26,7 +31,7 @@
 		restartsListener,
 		tokenDisplay
 	} from '#lib/mcp-ui';
-	import type { McpConnectionInfo, McpSettingsPatch } from '#lib/types';
+	import type { AgentFormat, AgentProvider, McpConnectionInfo, McpSettingsPatch } from '#lib/types';
 
 	let info = $state<McpConnectionInfo | null>(null);
 	let loadError = $state<string | null>(null);
@@ -37,62 +42,226 @@
 	let copied = $state(false);
 	let busy = $state(false);
 
-	// The assistant: whether a key is stored (the chat store knows), a key being typed, and the model.
-	let keyDraft = $state('');
-	let keyBusy = $state(false);
-	let keyError = $state<string | null>(null);
-	let replacing = $state(false);
-	let modelDraft = $state('');
-	let modelDirty = $state(false);
+	// ---- Kerf's own assistant ---------------------------------------------------------------------------------------
+
+	const uid = $props.id();
+	const kind = $derived(settings.agentProvider);
+	/** What the chat last read, while it is this provider's: nothing of another's is ever shown as this one's. */
+	const current = $derived(chat.provider?.kind === kind ? chat.provider : null);
+	const stillGoing = $derived(current && chat.running && chat.destination ? runningNote(chat.destination.provider, current) : '');
+	const keySet = $derived(current !== null && chat.keySet);
+	const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+	let gone = false;
 	$effect(() => void chat.load());
-	$effect(() => {
-		if (!modelDirty) modelDraft = settings.agentModel;
+
+	async function pickProvider(next: AgentProvider) {
+		if (next === kind) return;
+		try {
+			await chat.reconfigure(() => settings.setAgentProvider(next));
+		} catch (e) {
+			toast.error("Couldn't change the assistant's provider", { description: reason(e) });
+		}
+	}
+
+	// What was typed and is not saved is each provider's own, so switching loses nothing and mixes nothing.
+	const each = <T,>(value: T): Record<AgentProvider, T> => ({ anthropic: value, openai: value, custom: value });
+	let modelDrafts = $state(each<string | null>(null));
+	let modelErrors = $state(each<string | null>(null));
+	let formatError = $state<string | null>(null);
+
+	// A server of the user's own. Its address is saved on Enter or on leaving the field, never per keystroke, and what was
+	// typed or refused for its other fields goes with an address that is changed.
+	const server = new CustomServer(
+		() => settings.agentCustomUrl,
+		async (url) => {
+			const before = settings.agentCustomUrl;
+			try {
+				const saved = await chat.reconfigure(() => settings.setAgentCustomUrl(url));
+				if (saved !== before) forgetRefusals();
+				return saved;
+			} catch (e) {
+				if (gone) toast.error("Couldn't save the server address", { description: reason(e) });
+				throw e;
+			}
+		},
+		() => forgetRefusals()
+	);
+	const address = server.address;
+	const forgetRefusals = () => (modelErrors.custom = formatError = null);
+	const keys: Record<AgentProvider, KeyEntry> = { anthropic: new KeyEntry(), openai: new KeyEntry(), custom: server.key };
+	// Closing the page takes the reason with it: a press on the close button saves the address, is refused, and closes.
+	onDestroy(() => {
+		gone = true;
+		if (address.error) toast.error("Couldn't save the server address", { description: address.error });
 	});
-	const modelUnchanged = $derived(modelDraft.trim() === settings.agentModel);
+	const unsaved = $derived(kind === 'custom' && address.unsaved);
+	/** A key, a model or a format of a server of the user's own waits for its address, and does not go without it. */
+	const addressSettled = () => (kind === 'custom' ? address.settle() : Promise.resolve(true));
+	/** On a button that waits for the address: leaving the field would save it, and the list that comes back can move the
+	 *  button before the press ends. The click saves the address itself. */
+	function holdAddressFocus(e: MouseEvent) {
+		if (unsaved) e.preventDefault();
+	}
+
+	function onAddressKey(e: KeyboardEvent) {
+		if (e.key === 'Enter') {
+			e.preventDefault();
+			void address.save();
+		} else if (e.key === 'Escape' && address.draft !== null) {
+			// Escape restores the saved address first, and closes the dialog only when there is nothing to restore.
+			e.preventDefault();
+			e.stopPropagation();
+			address.restore();
+		}
+	}
+
+	async function pickFormat(format: AgentFormat) {
+		if (format === settings.agentCustomFormat) return;
+		formatError = null;
+		if (!(await addressSettled())) {
+			formatError = ADDRESS_FIRST;
+			return;
+		}
+		try {
+			await settings.setAgentCustomFormat(format);
+			await chat.reload();
+		} catch (e) {
+			formatError = reason(e);
+		}
+	}
+
+	const KEY_LABELS: Record<AgentProvider, string> = {
+		anthropic: 'Anthropic API key',
+		openai: 'OpenAI API key',
+		custom: 'API key (optional)'
+	};
+	const KEY_HINTS: Record<AgentProvider, string> = {
+		anthropic: 'For the assistant on your Anthropic account. It is sent to Anthropic and nowhere else.',
+		openai: 'For the assistant on your OpenAI account. It is sent to OpenAI and nowhere else.',
+		custom: 'Only if your server asks for one. It is saved for this address and sent nowhere else.'
+	};
+	const KEY_PLACEHOLDERS: Record<AgentProvider, string> = { anthropic: 'sk-ant-…', openai: 'sk-…', custom: '' };
+	const KEY_DETAIL =
+		'The key is kept in a file in Kerf’s settings folder that only your user can read, not in the settings file, and is never shown again or given to an agent.';
+	const KEY_DETAILS: Record<AgentProvider, string> = {
+		anthropic: `${KEY_DETAIL} Without a key the assistant stays off; an agent you connect below works as before. Create a key in the Anthropic console.`,
+		openai: `${KEY_DETAIL} Without a key the assistant stays off; an agent you connect below works as before. Create a key on OpenAI’s platform.`,
+		custom: `${KEY_DETAIL} It belongs to the server’s address (scheme, host and port): at another address it is not sent, and back at this one it is again.`
+	};
 
 	async function saveKey() {
-		const key = keyDraft.trim();
-		if (!key || keyBusy) return;
-		keyBusy = true;
-		keyError = null;
-		try {
-			await setAgentApiKey(key);
-			keyDraft = '';
-			replacing = false;
-			await chat.load();
-			toast.success('Saved the API key');
-		} catch (e) {
-			keyError = e instanceof Error ? e.message : String(e);
-		} finally {
-			keyBusy = false;
-		}
+		const k = kind;
+		const send = (key: string, url?: string) => settings.assistantQueue.run(() => setAgentApiKey(k, key, url));
+		const saved = await (k === 'custom' ? server.saveKey(send) : keys[k].save(async () => true, (key) => send(key)));
+		if (!saved) return;
+		await chat.reload();
+		toast.success('Saved the API key');
+		relist(k);
 	}
 
 	async function removeKey() {
-		const c = CONFIRM.removeApiKey;
+		const k = kind;
+		const c = k === 'custom' ? CONFIRM.removeServerKey : CONFIRM.removeApiKey;
 		if (!(await confirmAction(c.message, c.title, c))) return;
-		keyBusy = true;
+		keys[k].busy = true;
 		try {
-			await clearAgentApiKey();
-			replacing = false;
-			await chat.load();
+			await settings.assistantQueue.run(() => clearAgentApiKey(k));
+			keys[k].replacing = false;
+			await chat.reload();
 			toast.success('Removed the API key');
+			relist(k);
 		} catch (e) {
-			toast.error("Couldn't remove the API key", { description: e instanceof Error ? e.message : String(e) });
+			toast.error("Couldn't remove the API key", { description: reason(e) });
 		} finally {
-			keyBusy = false;
+			keys[k].busy = false;
 		}
 	}
 
-	async function pickModel(id: string) {
-		modelDirty = false;
-		if (await settings.setAgentModel(id)) await chat.load();
+	const MODEL_HINTS: Record<AgentProvider, string> = {
+		anthropic: 'Which model the assistant runs on. A larger one plans better and costs more per request; Anthropic bills your account directly.',
+		openai: 'Which model the assistant runs on. A larger one plans better and costs more per request; OpenAI bills your account directly.',
+		custom: 'The model the server is asked for; it has to support tool calls. Type an id, or pick one the server lists.'
+	};
+	const savedModel = $derived(
+		kind === 'openai' ? settings.agentOpenaiModel : kind === 'custom' ? settings.agentCustomModel : settings.agentModel
+	);
+	const modelValue = $derived(modelDrafts[kind] ?? savedModel);
+	const modelUnchanged = $derived(modelValue.trim() === savedModel);
+	let modelList = $state<AssistantModelList | null>(null);
+
+	async function saveModel(model: string) {
+		const k = kind;
+		modelErrors[k] = null;
+		if (!(await addressSettled())) {
+			modelErrors[k] = ADDRESS_FIRST;
+			return;
+		}
+		try {
+			await settings.setAgentModel(k, model);
+			modelDrafts[k] = null;
+			await chat.reload();
+		} catch (e) {
+			modelErrors[k] = reason(e);
+		}
 	}
 
-	async function applyModel() {
-		if (modelUnchanged) return;
-		await pickModel(modelDraft.trim());
+	function applyModel() {
+		const model = modelValue.trim();
+		if (!model) return;
+		if (model === savedModel) modelDrafts[kind] = null;
+		else void saveModel(model);
 	}
+
+	function onModelKey(e: KeyboardEvent) {
+		if (e.key === 'Enter') {
+			e.preventDefault();
+			applyModel();
+		} else if (e.key === 'ArrowDown' && modelList) {
+			e.preventDefault();
+			modelList.focusList();
+		} else if (e.key === 'Escape' && modelDrafts[kind] !== null) {
+			e.preventDefault();
+			e.stopPropagation();
+			modelDrafts[kind] = null;
+			modelErrors[kind] = null;
+		}
+	}
+
+	// The list of the server's models: asked for when there is a custom server's address (and again when it, the format
+	// or the key changes, or on Refresh), for OpenAI only when asked. Never while typing.
+	let list = $state.raw<ModelListState>(NO_LIST);
+	const listing = new ModelList(agentModels, (next) => (list = next), () => settings.assistantQueue.idle());
+	let showAll = $state(false);
+	const listFor = $derived(`${kind} ${settings.agentCustomUrl} ${settings.agentCustomFormat}`);
+	$effect(() => {
+		void listFor;
+		untrack(() => {
+			showAll = false;
+			listing.reset();
+			if (kind === 'custom' && settings.agentCustomUrl) void listing.load();
+		});
+	});
+
+	function relist(k: AgentProvider) {
+		if (k === kind && (k === 'custom' ? settings.agentCustomUrl !== '' : showAll)) void listing.load();
+	}
+
+	function showEvery() {
+		showAll = true;
+		void listing.load();
+	}
+
+	async function refreshList() {
+		if (await addressSettled()) void listing.load();
+	}
+
+	const listLine = $derived(
+		unsaved
+			? 'Save the server address to see its models.'
+			: kind === 'custom' && !settings.agentCustomUrl
+				? 'Set the server address to see its models.'
+				: listStatus({ kind, host: current?.host ?? '', ...list, models: list.models.length })
+	);
 
 	async function load() {
 		try {
@@ -209,91 +378,228 @@
 	const network = $derived(info ? networkWarning(info.configured_addr, info.require_token) : null);
 </script>
 
-<SettingRow id="assistant-key" label="Anthropic API key" stacked>
+{#snippet keyRow()}
+	<SettingRow id="assistant-key" label={KEY_LABELS[kind]} stacked hint={KEY_HINTS[kind]} detail={KEY_DETAILS[kind]}>
+		{#snippet now()}
+			{#if !unsaved && keySet}
+				<span data-testid="assistant-key-state" style="display:flex;align-items:center;gap:6px;color:var(--green-400)">
+					<Icon n="circle-check" s={13} />
+					{kind === 'custom' ? 'A key is saved for this address' : 'A key is saved'}
+				</span>
+			{:else}
+				<span id="{uid}-key-state" data-testid="assistant-key-state" style="display:block;color:var(--text-muted)">
+					{unsaved
+						? 'Save the server address first: the key is saved for that address alone.'
+						: kind === 'custom' && !settings.agentCustomUrl
+							? 'Set the server address first: the key is saved for it.'
+							: !current
+								? '\u00a0'
+								: kind === 'custom'
+									? 'No key saved for this address'
+									: 'No key saved'}
+				</span>
+			{/if}
+		{/snippet}
+		{#if keySet && !keys[kind].replacing && !unsaved}
+			<div style="display:flex;gap:6px;align-items:center">
+				<Btn size="sm" variant="secondary" icon="refresh-cw" iconSize={12} data-testid="assistant-key-replace" onclick={() => (keys[kind].replacing = true)}>Replace…</Btn>
+				<Btn size="sm" variant="secondary" icon="trash" iconSize={12} disabled={keys[kind].busy} data-testid="assistant-key-remove" onclick={removeKey}>Remove</Btn>
+			</div>
+		{:else}
+			<form
+				style="display:flex;gap:8px;align-items:center"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void saveKey();
+				}}
+			>
+				<input
+					type="password"
+					value={keys[kind].draft}
+					oninput={(e) => keys[kind].type(e.currentTarget.value)}
+					disabled={kind === 'custom' && !address.value.trim()}
+					autocomplete="off"
+					spellcheck="false"
+					placeholder={KEY_PLACEHOLDERS[kind]}
+					aria-label={KEY_LABELS[kind]}
+					aria-invalid={keys[kind].error ? 'true' : undefined}
+					aria-describedby={keys[kind].error ? `${uid}-key-error` : unsaved ? `${uid}-key-state` : undefined}
+					data-testid="assistant-key-input"
+					class="field"
+				/>
+				<Btn
+					type="submit"
+					variant="primary"
+					size="sm"
+					disabled={keys[kind].busy || !keys[kind].draft.trim()}
+					aria-disabled={unsaved ? 'true' : undefined}
+					onmousedown={holdAddressFocus}
+					data-testid="assistant-key-save">Save key</Btn
+				>
+				{#if keys[kind].replacing}
+					<Btn size="sm" variant="ghost" onclick={() => keys[kind].clear()}>Cancel</Btn>
+				{/if}
+			</form>
+			{#if keys[kind].error}
+				<div id="{uid}-key-error" role="alert" data-testid="assistant-key-error" class="refused">{keys[kind].error}</div>
+			{/if}
+		{/if}
+	</SettingRow>
+{/snippet}
+
+{#snippet modelRow()}
+	<SettingRow
+		id="assistant-model"
+		label="Assistant model"
+		stacked
+		hint={MODEL_HINTS[kind]}
+		detail={kind === 'custom' ? 'The list is the server’s own, asked for when the address is set and by Refresh. A model that takes no pictures is sent text only.' : undefined}
+	>
+		<div style="display:flex;flex-direction:column;gap:8px">
+			{#if kind !== 'custom' && current && chat.models.length > 0}
+				<ChoiceChips
+					label="Assistant model"
+					testid="assistant-model"
+					value={savedModel}
+					options={chat.models.map((m) => ({ value: m.id, label: m.label }))}
+					onpick={(id: string) => void saveModel(id)}
+				/>
+			{/if}
+			<div style="display:flex;gap:8px;align-items:center">
+				<input
+					type="text"
+					value={modelValue}
+					oninput={(e) => {
+						modelDrafts[kind] = e.currentTarget.value;
+						modelErrors[kind] = null;
+					}}
+					onkeydown={onModelKey}
+					spellcheck="false"
+					autocomplete="off"
+					aria-label="Model id"
+					aria-invalid={modelErrors[kind] ? 'true' : undefined}
+					aria-describedby={modelErrors[kind] ? `${uid}-model-error` : kind === 'custom' ? `${uid}-models-status` : undefined}
+					data-testid="assistant-model-id"
+					class="field"
+				/>
+				<Btn
+					variant="secondary"
+					size="sm"
+					disabled={modelUnchanged || !modelValue.trim()}
+					aria-disabled={unsaved ? 'true' : undefined}
+					data-testid="assistant-model-apply"
+					onmousedown={holdAddressFocus}
+					onclick={applyModel}>Apply</Btn
+				>
+			</div>
+			{#if modelErrors[kind]}
+				<div id="{uid}-model-error" role="alert" data-testid="assistant-model-error" class="refused">{modelErrors[kind]}</div>
+			{/if}
+			{#if kind === 'custom' || showAll}
+				<div style="display:flex;align-items:flex-start;gap:8px">
+					<span
+						id="{uid}-models-status"
+						role="status"
+						data-testid="assistant-models-status"
+						style="flex:1;min-width:0;padding-top:5px;font-size:12px;line-height:1.5;color:var(--text-muted);overflow-wrap:anywhere">{listLine}</span
+					>
+					<Btn
+						variant="ghost"
+						size="sm"
+						icon="refresh-cw"
+						iconSize={12}
+						pending={list.loading}
+						disabled={kind === 'custom' && !settings.agentCustomUrl && !unsaved}
+						aria-disabled={unsaved ? 'true' : undefined}
+						data-testid="assistant-models-refresh"
+						onmousedown={holdAddressFocus}
+						onclick={refreshList}>Refresh</Btn
+					>
+				</div>
+				{#if !unsaved && !(kind === 'openai' && list.error)}
+					<AssistantModelList
+						bind:this={modelList}
+						models={list.models}
+						value={savedModel}
+						query={modelDrafts[kind] ?? ''}
+						id="{uid}-models"
+						onpick={(id) => void saveModel(id)}
+					/>
+				{/if}
+			{:else if kind === 'openai'}
+				<div>
+					<Btn variant="ghost" size="sm" data-testid="assistant-models-all" onclick={showEvery}>Show all models</Btn>
+				</div>
+			{/if}
+		</div>
+	</SettingRow>
+{/snippet}
+
+<SettingRow id="assistant-provider" label="Assistant provider" stacked>
 	{#snippet hint()}
-		Kerf’s own assistant runs on your Anthropic account. Frames and transcripts of your footage are sent to Anthropic while it works.
+		Whose model Kerf’s own assistant runs on. Each provider keeps its own model and key.
 	{/snippet}
 	{#snippet detail()}
-		The key is kept in a file in Kerf’s settings folder that only your user can read, not in the settings file, and is never
-		shown again or given to an agent. Without a key the assistant stays off; an agent you connect below works as before.
-		Create a key in the Anthropic console.
+		A custom server is one you run or rent (Ollama, LM Studio, vLLM, OpenRouter) at an address you give; its key is
+		optional. An agent you connect below is not affected by this choice.
 	{/snippet}
-	{#snippet now()}
-		{#if chat.keySet}
-			<span data-testid="assistant-key-state" style="display:flex;align-items:center;gap:6px;color:var(--green-400)">
-				<Icon n="circle-check" s={13} />
-				A key is saved
-			</span>
-		{:else}
-			<span data-testid="assistant-key-state" style="display:block;color:var(--text-muted)">No key saved</span>
-		{/if}
-	{/snippet}
-	{#if chat.keySet && !replacing}
-		<div style="display:flex;gap:6px;align-items:center">
-			<Btn size="sm" variant="secondary" icon="refresh-cw" iconSize={12} data-testid="assistant-key-replace" onclick={() => (replacing = true)}>Replace…</Btn>
-			<Btn size="sm" variant="secondary" icon="trash" iconSize={12} disabled={keyBusy} data-testid="assistant-key-remove" onclick={removeKey}>Remove</Btn>
-		</div>
-	{:else}
-		<form
-			style="display:flex;gap:8px;align-items:center"
-			onsubmit={(e) => {
-				e.preventDefault();
-				void saveKey();
-			}}
-		>
-			<input
-				type="password"
-				bind:value={keyDraft}
-				autocomplete="off"
-				spellcheck="false"
-				placeholder="sk-ant-…"
-				aria-label="Anthropic API key"
-				aria-invalid={keyError ? 'true' : undefined}
-				data-testid="assistant-key-input"
-				style="flex:1;min-width:0;height:28px;padding:0 8px;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid {keyError
-					? 'var(--red-400)'
-					: 'var(--border-default)'};border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:12px"
-			/>
-			<Btn type="submit" variant="primary" size="sm" disabled={keyBusy || !keyDraft.trim()} data-testid="assistant-key-save">Save key</Btn>
-			{#if replacing}
-				<Btn size="sm" variant="ghost" onclick={() => ((replacing = false), (keyDraft = ''), (keyError = null))}>Cancel</Btn>
-			{/if}
-		</form>
-		{#if keyError}
-			<div role="alert" data-testid="assistant-key-error" style="margin-top:6px;font-size:12px;color:var(--red-400)">{keyError}</div>
-		{/if}
-	{/if}
-</SettingRow>
-
-<SettingRow id="assistant-model" label="Assistant model" stacked>
-	{#snippet hint()}
-		Which model the assistant runs on. A larger one plans better and costs more per request; Anthropic bills your account directly.
-	{/snippet}
-	<div style="display:flex;flex-direction:column;gap:8px">
-		{#if chat.models.length > 0}
-			<ChoiceChips
-				label="Assistant model"
-				testid="assistant-model"
-				value={settings.agentModel}
-				options={chat.models.map((m) => ({ value: m.id, label: m.label }))}
-				onpick={(id: string) => void pickModel(id)}
-			/>
-		{/if}
-		<div style="display:flex;gap:8px;align-items:center">
-			<input
-				type="text"
-				bind:value={modelDraft}
-				oninput={() => (modelDirty = true)}
-				onkeydown={(e) => e.key === 'Enter' && void applyModel()}
-				spellcheck="false"
-				aria-label="Model id"
-				data-testid="assistant-model-id"
-				style="flex:1;min-width:0;height:28px;padding:0 8px;background:var(--surface-inset);color:var(--text-primary);border:var(--line-width) solid var(--border-default);border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:12px"
-			/>
-			<Btn variant="secondary" size="sm" disabled={modelUnchanged || !modelDraft.trim()} data-testid="assistant-model-apply" onclick={applyModel}>Apply</Btn>
-		</div>
+	<ChoiceChips label="Assistant provider" testid="assistant-provider" value={kind} options={PROVIDERS} onpick={(p: AgentProvider) => void pickProvider(p)} />
+	<div data-testid="assistant-destination" aria-live="polite" style="margin-top:8px;min-height:19px;font-size:12px;line-height:1.55;color:var(--text-secondary);overflow-wrap:anywhere">
+		{current ? destinationLine(current) : ''}
+		{stillGoing}
 	</div>
 </SettingRow>
+
+{#if kind === 'custom'}
+	<SettingRow id="assistant-url" label="Server address" stacked>
+		{#snippet hint()}
+			The base URL of the server’s API. Plain http works only for this computer and your network.
+		{/snippet}
+		<input
+			type="text"
+			inputmode="url"
+			value={address.value}
+			oninput={(e) => address.type(e.currentTarget.value)}
+			onkeydown={onAddressKey}
+			onblur={() => void address.save()}
+			spellcheck="false"
+			autocomplete="off"
+			placeholder="http://localhost:11434/v1"
+			aria-label="Server address"
+			aria-invalid={address.error ? 'true' : undefined}
+			aria-describedby={address.error ? `${uid}-url-error` : undefined}
+			data-testid="assistant-url"
+			class="field"
+			style="width:100%;box-sizing:border-box"
+		/>
+		{#if address.error}
+			<div id="{uid}-url-error" role="alert" data-testid="assistant-url-error" class="refused">{address.error}</div>
+		{/if}
+	</SettingRow>
+
+	<SettingRow id="assistant-format" label="Server format" stacked hint="The API the server speaks. Most servers speak the first one.">
+		<ChoiceChips
+			label="Server format"
+			testid="assistant-format"
+			describedby={formatError ? `${uid}-format-error` : undefined}
+			value={settings.agentCustomFormat}
+			options={FORMATS}
+			onpick={(f: AgentFormat) => void pickFormat(f)}
+		/>
+		{#if formatError}
+			<div id="{uid}-format-error" role="alert" data-testid="assistant-format-error" class="refused">{formatError}</div>
+		{/if}
+	</SettingRow>
+
+	{@render modelRow()}
+	{@render keyRow()}
+{:else}
+	<!-- Keyed, so no field carries what was typed (or its undo history) from one provider to the other. -->
+	{#key kind}
+		{@render keyRow()}
+		{@render modelRow()}
+	{/key}
+{/if}
 
 <SettingRow id="agent-review" for="sw-agent-review" label="Review the agent’s edits before they land">
 	{#snippet hint()}
@@ -440,3 +746,32 @@
 		{/if}
 	{/if}
 </SettingRow>
+
+<style>
+	.field {
+		flex: 1;
+		min-width: 0;
+		height: 28px;
+		padding: 0 8px;
+		background: var(--surface-inset);
+		color: var(--text-primary);
+		border: var(--line-width) solid var(--border-default);
+		border-radius: var(--radius-sm);
+		font-family: var(--font-mono);
+		font-size: 12px;
+	}
+	.field[aria-invalid='true'] {
+		border-color: var(--red-400);
+	}
+	.field:disabled {
+		color: var(--text-muted);
+		border-color: var(--border-subtle);
+	}
+	.refused {
+		margin-top: 6px;
+		font-size: 12px;
+		line-height: 1.5;
+		color: var(--red-400);
+		overflow-wrap: anywhere;
+	}
+</style>

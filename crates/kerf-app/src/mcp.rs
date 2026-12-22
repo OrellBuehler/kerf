@@ -65,6 +65,7 @@ mod toolsets;
 mod workspace;
 
 pub(crate) use activity::{project_changes, Event as ActivityEvent};
+pub(crate) use fetch::is_near;
 pub(crate) use files::{check_public_url, sweep_stale_parts, MediaIo, DEFAULT_MAX_UPLOAD};
 use jobs::Run;
 pub(crate) use server::{
