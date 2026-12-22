@@ -40,6 +40,7 @@ import type { CutMemo } from './transcript-select';
 import { mediaStatus } from './media-status.svelte';
 import { DEFAULT_SORT, NO_FILTER, binView, filterActive, type BinFilter, type BinSort } from './bin-view';
 import { filterByTags } from './tag-ui';
+import { heldCue, shotPool, type SourceCue } from './shot-search';
 import { isLevelsCancelled, measureRange, type MeasureStamp } from './levels-view';
 import type { ExportDraft } from './export-draft';
 import { remember, type ExportOutcome } from './export-outcomes';
@@ -182,14 +183,35 @@ class EditorUi {
 	 *  across it, the header counts it and a selection is kept inside it. */
 	binAssets = $derived.by(() => {
 		const tagged = filterByTags(editor.assets, this.tagFilter);
+		return binView(tagged, this.#factsOf(), this.binFilter, this.binSort);
+	});
+	#factsOf() {
 		const uses = new Map<string, number>();
 		for (const t of editor.timeline.tracks) for (const c of t.clips) uses.set(c.asset_id, (uses.get(c.asset_id) ?? 0) + 1);
-		const factsOf = (id: string) => ({ file: mediaStatus.files[id], uses: uses.get(id) ?? 0 });
-		return binView(tagged, factsOf, this.binFilter, this.binSort);
-	});
+		return (id: string) => ({ file: mediaStatus.files[id], uses: uses.get(id) ?? 0 });
+	}
 	/** Whether the bin shows less than the library holds. */
 	get binFiltered(): boolean {
 		return this.tagFilter.length > 0 || filterActive(this.binFilter);
+	}
+	/** What passes every filter but the name's, for the footage search (`shotPool`); `null` while none is in force. */
+	shotAssetIds = $derived.by(() => shotPool(editor.assets, this.#factsOf(), this.tagFilter, this.binFilter));
+	/** Somebody has described a shot of this project (`ShotResults` asks; the filter field says it searches them). */
+	hasShotNotes = $state(false);
+	shotsOpen = $state(true);
+	/** A time the asset Inspector's preview is asked to stand at, taken once by the preview of that asset. */
+	sourceCue = $state.raw<SourceCue | null>(null);
+	/** The time cued for `assetId`, once; a cue for another asset is out of date and goes too. */
+	takeCue(assetId: string): number | null {
+		const cue = this.sourceCue;
+		if (!cue) return null;
+		this.sourceCue = null;
+		return cue.assetId === assetId ? cue.time : null;
+	}
+	/** Drop a cue still waiting (the Inspector closed) once anything else is picked or another project loads. */
+	dropStaleCue() {
+		const other = this.selectedTemplate || editor.selectedClipId || editor.selectedOverlayId || editor.selectedSvgOverlayId;
+		this.sourceCue = heldCue(this.sourceCue, other ? null : editor.selectedAssetId, editor.loadEpoch);
 	}
 	/** The motion template selected in the library's Titles tab: the Inspector's subject until something else is. */
 	selectedTemplate = $state<TemplateInfo | null>(null);

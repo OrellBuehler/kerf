@@ -47,16 +47,16 @@ export class SourcePlayer {
 	#want: number | null = null;
 	#reading = false;
 
-	/** Show another asset (or none): whatever was playing stops, and its first frame is read. `poster` stands in until
+	/** Show another asset (or none): whatever was playing stops, and the frame at `at` is read. `poster` stands in until
 	 *  then. */
-	load(asset: SourceAsset | null, poster: string | null = null) {
+	load(asset: SourceAsset | null, poster: string | null = null, at = 0) {
 		this.#halt();
 		this.#asset = asset;
-		this.time = 0;
+		this.time = asset ? Math.min(Math.max(0, at), asset.duration) : 0;
 		this.frame = poster;
 		this.error = null;
 		this.#want = null;
-		if (asset && (asset.video || !asset.audio)) void this.#still(0);
+		if (asset && (asset.video || !asset.audio)) void this.#still(this.time);
 	}
 
 	/** A still at `t` without moving the position (the pointer over the picture); `null` goes back to the position. */

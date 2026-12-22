@@ -164,6 +164,7 @@
 			ui.selectTemplate(null);
 		});
 	});
+	$effect(() => ui.dropStaleCue());
 	// A template of the library is the Inspector's subject until something on the timeline is selected.
 	$effect(() => {
 		if (editor.selectedClipId || editor.selectedOverlayId || editor.selectedSvgOverlayId) untrack(() => ui.selectTemplate(null));

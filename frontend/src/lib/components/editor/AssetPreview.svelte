@@ -28,9 +28,21 @@
 	const kind = $derived(info.kind);
 	const sound = $derived(!!audioStream(asset));
 	const fps = $derived(v?.fps ?? 0);
+
 	$effect(() => {
 		const source = missing ? null : { id, duration, video: kind === 'video', audio: sound, fps };
-		untrack(() => player.load(source, thumbnails.peek(id) ?? null));
+		untrack(() => player.load(source, thumbnails.peek(id) ?? null, ui.takeCue(id) ?? 0));
+	});
+
+	// Another shot of the asset already shown: after the load above, which takes the cue of a new one.
+	$effect(() => {
+		if (!ui.sourceCue) return;
+		untrack(() => {
+			const at = ui.takeCue(id);
+			if (at === null) return;
+			player.pause();
+			player.seek(at);
+		});
 	});
 
 	$effect(() => {
