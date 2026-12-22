@@ -1695,6 +1695,38 @@ mod tests {
         assert_eq!((anthropic.patience, anthropic.stall), (RESPONSE_TIMEOUT, STALL_TIMEOUT));
     }
 
+    /// ureq takes its proxy from the environment, which is the whole process's: the request is made in a process of
+    /// its own, this test run again with a proxy set that nothing listens at.
+    #[tokio::test]
+    async fn a_server_nearby_is_asked_directly_whatever_proxy_the_environment_names() {
+        const CHILD: &str = "KERF_TEST_SERVER_BEHIND_A_PROXY";
+        if let Ok(url) = std::env::var(CHILD) {
+            let transport = HttpTransport::to(&own_server(&url, AgentFormat::ChatCompletions), None);
+            transport
+                .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+                .await
+                .unwrap();
+            return;
+        }
+        let server = Server::start(vec![Answer::ok(completion("Hi.", &[]))]);
+        let (_held, proxy) = nobody();
+        let module = module_path!().split_once("::").unwrap().1;
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{module}::a_server_nearby_is_asked_directly_whatever_proxy_the_environment_names"),
+            ])
+            .env(CHILD, format!("{}/v1", server.url))
+            .env("ALL_PROXY", &proxy)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{said}");
+        assert_eq!(server.seen().len(), 1, "{said}");
+    }
+
     #[tokio::test]
     async fn a_server_that_is_not_running_is_said_to_be_so_and_is_not_asked_again() {
         let (_held, nobody) = nobody();
