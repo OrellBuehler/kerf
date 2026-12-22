@@ -76,7 +76,6 @@ export function harnessAgentModel(): string {
 }
 
 export function setHarnessAgentModel(model: string) {
-	if (model.trim() && !/^[A-Za-z0-9._:-]{1,80}$/.test(model.trim())) throw new Error('a model id is letters, digits and - . _ : only (claude-sonnet-5-6)');
 	try {
 		localStorage.setItem(MODEL_KEY, model.trim() || HARNESS_DEFAULT_MODEL);
 	} catch {
@@ -131,31 +130,91 @@ interface Address {
 	local: boolean;
 }
 
-/** The backend's address rules, near enough for the harness: http(s), no user, query or fragment, and plain `http`
- *  only to this computer or a private network. */
+const OCTET = '(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+const FOUR_PLAIN = new RegExp(`^${OCTET}(\\.${OCTET}){3}$`);
+
+/** Whether an IPv4 address is this computer, and whether it is at least on its network. */
+function reach(a: number, b: number): { local: boolean; near: boolean } {
+	const local = a === 127;
+	return { local, near: local || a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) };
+}
+
+/** The same of an IPv6 address as `URL` writes it, in brackets. */
+function reach6(host: string): { local: boolean; near: boolean } {
+	const mapped = /^\[::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}\]$/.exec(host);
+	if (mapped) {
+		const high = parseInt(mapped[1], 16);
+		return reach(high >> 8, high & 255);
+	}
+	const local = host === '[::1]';
+	return { local, near: local || /^\[f[cd][0-9a-f]{2}:/.test(host) };
+}
+
+/** The backend's address rules (`parse_address`, `agent/provider.rs`), ported: a browser's `URL` tidies what the backend
+ *  refuses (`2130706433`, a backslash, an empty port). */
 function harnessAddress(raw: string): Address {
 	const url = raw.trim();
-	if (!url) throw new Error("enter the server's address, an address like http://localhost:11434/v1");
-	let parsed: URL;
-	try {
-		parsed = new URL(url);
-	} catch {
-		throw new Error('that is not an address like http://localhost:11434/v1');
+	const shape = 'an address like http://localhost:11434/v1';
+	if (!url) throw new Error(`enter the server's address, ${shape}`);
+	if (url.length > 2048 || /[\s\x00-\x1f\x7f-\x9f\\]/.test(url)) throw new Error("the server's address has a space or a backslash in it");
+	if (/[?#]/.test(url)) throw new Error("give the server's address without a ? or # part: each request adds its path to the end");
+	const bad = () => new Error(`that is not ${shape}`);
+	const parts = /^(https?):\/\/([^/]*)(\/.*)?$/i.exec(url);
+	if (!parts) throw /^https?:/i.test(url) ? bad() : new Error("the server's address starts with http:// or https://");
+	const [, written, authority, path = ''] = parts;
+	if (authority.includes('@')) throw new Error("give the server's address without a user name or password; its key has a field of its own");
+	const bracketed = authority.startsWith('[');
+	const split = (bracketed ? /^\[([^\]]*)\](.*)$/ : /^([^:]*)(.*)$/).exec(authority);
+	if (!split) throw bad();
+	const [, rawHost, after] = split;
+	let port: number | null = null;
+	if (after) {
+		port = Number(/^:(\d+)$/.exec(after)?.[1]);
+		if (!(port >= 1 && port <= 65535)) throw bad();
 	}
-	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error("the server's address starts with http:// or https://");
-	if (parsed.username || parsed.password) throw new Error("give the server's address without a user name or password; its key has a field of its own");
-	if (url.includes('?') || url.includes('#')) throw new Error("give the server's address without a ? or # part: each request adds its path to the end");
-	const name = parsed.hostname;
-	const local = name === 'localhost' || /^127\.\d+\.\d+\.\d+$/.test(name) || name === '[::1]';
-	const near = local || !name.includes('.') || name.endsWith('.local') || /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(name) || /^\[f[cd]/.test(name);
-	if (parsed.protocol === 'http:' && !near) {
-		throw new Error(`${name} is not this computer or an address on your network, so it needs https: over plain http your key, your messages and your footage would cross the network unencrypted`);
+	let host: string;
+	let at: { local: boolean; near: boolean };
+	if (bracketed) {
+		try {
+			host = new URL(`http://[${rawHost}]`).hostname;
+		} catch {
+			throw bad();
+		}
+		at = reach6(host);
+	} else {
+		if (!/^[A-Za-z0-9._-]+$/.test(rawHost)) throw bad();
+		host = rawHost.toLowerCase();
+		const labels = host.replace(/\.$/, '');
+		const all = labels.split('.');
+		if (all.some((label) => !label)) throw bad();
+		if (/^(\d+|0x[0-9a-f]*)$/.test(all[all.length - 1])) {
+			if (!FOUR_PLAIN.test(host)) throw new Error('write an IP address as four plain numbers, like 192.168.1.5');
+			const [a, b] = host.split('.').map(Number);
+			at = reach(a, b);
+		} else {
+			const local = labels === 'localhost';
+			at = { local, near: local || labels.endsWith('.local') || !host.includes('.') };
+		}
 	}
-	return { base: `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`, origin: parsed.origin, host: parsed.host, name, local };
+	const scheme = written.toLowerCase();
+	if (scheme === 'http' && !at.near) {
+		throw new Error(`${host} is not this computer or an address on your network, so it needs https: over plain http your key, your messages and your footage would cross the network unencrypted`);
+	}
+	const standard = scheme === 'https' ? 443 : 80;
+	const shown = port !== null && port !== standard ? `${host}:${port}` : host;
+	return {
+		base: `${scheme}://${shown}${path.replace(/\/+$/, '')}`,
+		origin: `${scheme}://${host}:${port ?? standard}`,
+		host: shown,
+		name: host,
+		local: at.local
+	};
 }
 
 /** Refuse a settings patch as the backend would, before anything of it is kept. */
 export function checkHarnessProvider(patch: SettingsPatch) {
+	const anthropic = patch.agent_model?.trim();
+	if (anthropic && !/^[A-Za-z0-9._:-]{1,80}$/.test(anthropic)) throw new Error('a model id is letters, digits and - . _ : only (claude-sonnet-5-6)');
 	for (const id of [patch.agent_openai_model, patch.agent_custom_model]) {
 		if (id?.trim() && !/^[A-Za-z0-9._:/@+-]{1,200}$/.test(id.trim())) throw new Error('a model id is letters, digits and - . _ : / @ + only, without spaces (qwen3:4b)');
 	}
@@ -241,7 +300,7 @@ class HarnessChat {
 		if (kind === 'custom' && !host) return { models: [], error: 'Set the server URL in Settings > Agent first.' };
 		await sleep(300);
 		if (kind === 'openai') return { models: [...HARNESS_OPENAI_MODELS, { id: 'gpt-5.5', label: 'gpt-5.5' }] };
-		if (flag('agentserver', 'refused')) return { models: [], error: `Nothing is listening at ${host}. Start the server, then send your message again.` };
+		if (flag('agentserver', 'refused')) return { models: [], error: `Nothing is listening at ${host}. Start the server, then try again.` };
 		return { models: flag('agentserver', 'many') ? GATEWAY_MODELS : SERVER_MODELS };
 	}
 
@@ -356,7 +415,7 @@ class HarnessChat {
 		const { kind, name, host } = this.provider();
 		await sleep(300);
 		if (kind === 'custom' && flag('agentserver', 'refused')) {
-			this.#notice('error', `Nothing is listening at ${host}. Start the server, then send your message again.`);
+			this.#notice('error', `Nothing is listening at ${host}. Start the server, then try again.`);
 			return;
 		}
 		if (stopped() || !(await this.#say("I'll look at the timeline first, then make the cut. "))) return void stopped();

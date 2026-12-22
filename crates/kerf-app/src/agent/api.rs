@@ -454,7 +454,7 @@ impl ApiError {
             ErrorKind::Timeout => format!("{who} stopped answering: {said}. Check the network connection and try again."),
             ErrorKind::CutOff => format!("The connection to {who} broke before the answer was complete: {said}."),
             ErrorKind::NotListening => {
-                format!("Nothing is listening at {host}. Start the server, then send your message again.")
+                format!("Nothing is listening at {host}. Start the server, then try again.")
             }
             ErrorKind::Cancelled => "Stopped.".to_string(),
         }

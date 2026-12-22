@@ -56,14 +56,6 @@ describe('the in-app agent store', () => {
 	});
 });
 
-describe('the model setting in the harness', () => {
-	test('is refused when it is not a model id, like the backend refuses it', async () => {
-		const { setHarnessAgentModel, harnessAgentModel } = await import('./agent-chat-harness');
-		expect(() => setHarnessAgentModel('bad id!')).toThrow(/letters, digits/);
-		expect(harnessAgentModel()).toBe('claude-sonnet-5-6');
-	});
-});
-
 describe('what the chat holds while the provider changes', () => {
 	test('nothing of the old provider is shown while the write is on its way, and a read begun before it is dropped', async () => {
 		await setAgentApiKey('anthropic', 'sk-ant-0123456789abcdefghijkl');
