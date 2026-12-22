@@ -613,9 +613,16 @@ pub(crate) fn pause_for(base: Duration, longest: Duration, waits: u32) -> Durati
     base.saturating_mul(1 << waits.min(10)).min(longest.max(base))
 }
 
-fn tool_item(use_: &ToolUse, title: Option<String>, status: ChatToolStatus, output: Option<&ToolOutput>) -> ChatItem {
+/// `row` is the conversation's own id: the call's is the server's to choose, and may be one a row already has.
+fn tool_item(
+    row: &str,
+    use_: &ToolUse,
+    title: Option<String>,
+    status: ChatToolStatus,
+    output: Option<&ToolOutput>,
+) -> ChatItem {
     ChatItem::Tool {
-        id: use_.id.clone(),
+        id: row.to_string(),
         name: use_.name.clone(),
         title,
         input: cut(&use_.input.to_string(), SHOWN_INPUT_CHARS),
@@ -818,7 +825,7 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
         if turn.content.is_empty() {
             return;
         }
-        let searches: Vec<ChatItem> = turn
+        let searches: Vec<(String, String)> = turn
             .content
             .iter()
             .filter(|b| b["type"] == "server_tool_use")
@@ -832,23 +839,26 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
                     .filter_map(|r| r["tool_name"].as_str())
                     .collect();
                 let pattern = call["input"]["pattern"].as_str().unwrap_or("").to_string();
-                Some(ChatItem::Tool {
-                    id: id.to_string(),
-                    name: "tool_search".to_string(),
-                    title: Some("Searching the tools".to_string()),
-                    input: cut(&pattern, SHOWN_INPUT_CHARS),
-                    status: ChatToolStatus::Done,
-                    output: cut(&found.join(", "), SHOWN_OUTPUT_CHARS),
-                    images: 0,
-                })
+                Some((pattern, found.join(", ")))
             })
             .collect();
         self.edit(|c| {
             c.messages.push(json!({ "role": "assistant", "content": turn.content }));
             ((), c.set_status(None))
         });
-        for row in searches {
-            self.edit(|c| ((), c.upsert(row)));
+        for (pattern, found) in searches {
+            self.edit(|c| {
+                let row = ChatItem::Tool {
+                    id: c.new_id("t"),
+                    name: "tool_search".to_string(),
+                    title: Some("Searching the tools".to_string()),
+                    input: cut(&pattern, SHOWN_INPUT_CHARS),
+                    status: ChatToolStatus::Done,
+                    output: cut(&found, SHOWN_OUTPUT_CHARS),
+                    images: 0,
+                };
+                ((), c.upsert(row))
+            });
         }
     }
 
@@ -1083,8 +1093,12 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
     // ---- tools ----------------------------------------------------------------------
 
     async fn run_tools(&self, uses: &[ToolUse], bad: &[String], budget: usize, jobs: &mut Vec<String>) -> ToolPhase {
-        for use_ in uses {
-            let item = tool_item(use_, self.title_of(&use_.name), ChatToolStatus::Running, None);
+        let rows: Vec<String> = {
+            let mut convo = self.convo.lock().unwrap_or_else(|e| e.into_inner());
+            uses.iter().map(|_| convo.new_id("t")).collect()
+        };
+        for (use_, row) in uses.iter().zip(&rows) {
+            let item = tool_item(row, use_, self.title_of(&use_.name), ChatToolStatus::Running, None);
             self.edit(|c| ((), c.upsert(item)));
         }
         let allowed = budget.min(uses.len());
@@ -1101,7 +1115,7 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
                     j += 1;
                 }
             }
-            let done = join_all((i..j).map(|k| self.one(&uses[k], bad.contains(&uses[k].id)))).await;
+            let done = join_all((i..j).map(|k| self.one(&uses[k], &rows[k], bad.contains(&uses[k].id)))).await;
             for (k, out) in (i..j).zip(done) {
                 self.note(&uses[k], &out, jobs, &mut job_running);
                 outputs[k] = Some(out);
@@ -1130,7 +1144,7 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
                             ChatToolStatus::Cancelled,
                         )
                     };
-                    let item = tool_item(use_, self.title_of(&use_.name), status, Some(&out));
+                    let item = tool_item(&rows[k], use_, self.title_of(&use_.name), status, Some(&out));
                     self.edit(|c| ((), c.upsert(item)));
                     out
                 }
@@ -1144,7 +1158,7 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
         }
     }
 
-    async fn one(&self, use_: &ToolUse, garbled: bool) -> ToolOutput {
+    async fn one(&self, use_: &ToolUse, row: &str, garbled: bool) -> ToolOutput {
         let hosted = self.cfg.place.hosted_search();
         let search = if hosted { "the tool search tool" } else { FIND };
         let out = if garbled {
@@ -1167,7 +1181,7 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
             (true, true) => ChatToolStatus::Cancelled,
             (true, false) => ChatToolStatus::Failed,
         };
-        let item = tool_item(use_, self.title_of(&use_.name), status, Some(&out));
+        let item = tool_item(row, use_, self.title_of(&use_.name), status, Some(&out));
         self.edit(|c| ((), c.upsert(item)));
         out
     }
@@ -2556,7 +2570,7 @@ mod tests {
             name: "add_overlay".into(),
             input: json!({ "text": "é".repeat(1000) }),
         };
-        let ChatItem::Tool { input, status, .. } = tool_item(&long, Some("Add a title".into()), ChatToolStatus::Running, None)
+        let ChatItem::Tool { input, status, .. } = tool_item("t1", &long, Some("Add a title".into()), ChatToolStatus::Running, None)
         else {
             panic!()
         };
@@ -2572,6 +2586,39 @@ mod tests {
         }
         assert_eq!(prompt.matches("SERVER-TEXT").count(), 1);
         assert!(prompt.contains("not available"), "it says the task queue is not there");
+    }
+
+    #[tokio::test]
+    async fn a_row_is_the_conversations_own_whatever_id_the_server_gives_its_call() {
+        // Each id below is one a row of the conversation may already have.
+        let search =
+            json!({ "type": "server_tool_use", "id": "u1", "name": "tool_search_tool_regex", "input": { "pattern": "split" } });
+        let rig = Rig::new(
+            vec![
+                Step::Events(answer(vec![search, call("u1", "split", json!({}))], "tool_use")),
+                Step::Events(tools(vec![call("u1", "split", json!({})), call("n1", "split", json!({}))])),
+                Step::Events(text("done")),
+            ],
+            timeline_tools(),
+        );
+        rig.send("cut it").await;
+        let items = rig.items();
+        let ids: std::collections::HashSet<&str> = items.iter().map(ChatItem::id).collect();
+        assert_eq!(ids.len(), items.len(), "{items:?}");
+        assert!(matches!(&items[0], ChatItem::User { text, .. } if text == "cut it"), "{items:?}");
+        let rows: Vec<(&str, ChatToolStatus)> = items
+            .iter()
+            .filter_map(|i| match i {
+                ChatItem::Tool { name, status, .. } => Some((name.as_str(), *status)),
+                _ => None,
+            })
+            .collect();
+        let done = ChatToolStatus::Done;
+        assert_eq!(
+            rows,
+            [("tool_search", done), ("split", done), ("split", done), ("split", done)],
+            "one row a call, updated in place: {items:?}"
+        );
     }
 
     #[test]
