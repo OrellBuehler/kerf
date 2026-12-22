@@ -91,6 +91,49 @@ describe('what the chat holds while the provider changes', () => {
 	});
 });
 
+describe('where a run in progress goes', () => {
+	const own = { agent_provider: 'custom', agent_custom_url: 'http://localhost:11434/v1', agent_custom_model: 'qwen3:4b' } as const;
+	/** No run of this test or of an earlier one is still winding down. */
+	const over = async () => {
+		await chat.stop();
+		while ((await agentChatState()).running) await new Promise((resolve) => setTimeout(resolve, 20));
+	};
+
+	test('stays where it was sent whatever the settings say meanwhile, and a send refused during it changes nothing', async () => {
+		await over();
+		await setSettings({ agent_provider: 'openai' });
+		await setAgentApiKey('openai', 'sk-0123456789abcdefghijkl');
+		await chat.reload();
+		expect(await chat.sendText('cut the silences')).toBe(true);
+		expect(chat.running).toBe(true);
+		await chat.reconfigure(() => setSettings(own));
+		expect(chat.provider?.host).toBe('localhost:11434');
+		expect(chat.destination).toMatchObject({ provider: { kind: 'openai', host: 'api.openai.com' }, model: 'gpt-6.2-sol' });
+		expect(await chat.sendText('and again')).toBe(false);
+		expect(chat.destination?.provider.host).toBe('api.openai.com');
+		await over();
+		expect(chat.destination).toMatchObject({ provider: { host: 'localhost:11434' }, model: 'qwen3:4b' });
+		await clearAgentApiKey('openai');
+		await agentChatReset();
+	});
+
+	test('is not taken from a send that was refused', async () => {
+		await over();
+		await setSettings({ agent_provider: 'openai' });
+		await chat.reload();
+		expect(await chat.sendText('hello')).toBe(false);
+		await chat.reconfigure(() => setSettings(own));
+		// A run the store did not send, so only a capture left behind could name another server for it.
+		await agentChatSend('hello');
+		expect(chat.running).toBe(true);
+		expect(chat.destination?.provider.host).toBe('localhost:11434');
+		await over();
+		await agentChatReset();
+		await setSettings({ agent_provider: 'anthropic', agent_custom_url: '', agent_custom_model: '' });
+		await chat.reload();
+	});
+});
+
 describe('the providers in the harness', () => {
 	const ran = async () => {
 		await agentChatStop();

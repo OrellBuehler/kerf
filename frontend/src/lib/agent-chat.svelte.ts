@@ -11,6 +11,12 @@ import type { ChatProvider, ChatSnapshot, ModelChoice } from './types';
 /** Which half of the Agent panel is showing: the chat with Kerf's own assistant, or the task queue an external agent works. */
 export type AgentMode = 'chat' | 'queue';
 
+/** A provider and the model asked of it: where a message goes. */
+export interface Destination {
+	provider: ChatProvider;
+	model: string;
+}
+
 class AgentChatStore {
 	state = $state<ChatState>(emptyChat());
 	/** The provider the next message goes to, or `null` until read (and while its settings are being written). */
@@ -30,11 +36,19 @@ class AgentChatStore {
 	#off: (() => void) | null = null;
 	#subscribing: Promise<void> | null = null;
 	#reads = new ReadOrder();
+	/** Where the run in progress was sent: the backend fixes it at the send, whatever the settings say since. */
+	#sent = $state.raw<Destination | null>(null);
 	/** Provider settings being written: what the backend answers meanwhile may be the old provider's. */
 	#writing = 0;
 
 	get running(): boolean {
 		return this.state.running;
+	}
+
+	/** Where the run in progress goes, else where a message would go now (`null` while that is unknown). */
+	get destination(): Destination | null {
+		if (this.running && this.#sent) return this.#sent;
+		return this.provider ? { provider: this.provider, model: this.model } : null;
 	}
 
 	get canSend(): boolean {
@@ -114,10 +128,15 @@ class AgentChatStore {
 		const body = text.trim();
 		if (!body) return false;
 		this.error = null;
+		// Taken before the send, so a switch made while it is on its way does not rename it. A send tried while a run is
+		// going (and refused) leaves that run's.
+		const going = this.running ? null : this.destination;
+		if (going) this.#sent = going;
 		try {
 			await agentChatSend(body);
 			return true;
 		} catch (e) {
+			if (going) this.#sent = null;
 			this.error = e instanceof Error ? e.message : String(e);
 			return false;
 		}

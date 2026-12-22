@@ -1,9 +1,9 @@
 <script lang="ts">
 	// What you say to the assistant: Enter sends, Shift+Enter is a new line, and while it works the send button is Stop. It
 	// is off while the provider still needs something filled in (`chat.provider.missing`), and the line under it says
-	// where footage goes and which model answers. A short panel drops that line for Anthropic only: the status line cuts
-	// off before another provider's host. Enter in a text field is the field's own key, not a shortcut
-	// (`keymap.test.ts` lists it with the task field's).
+	// where footage goes and which model answers: while a run is going, the run's, whatever the settings say by then. A
+	// short panel drops that line for Anthropic only: the status line cuts off before another provider's host. Enter in a
+	// text field is the field's own key, not a shortcut (`keymap.test.ts` lists it with the task field's).
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import { chat } from '#lib/agent-chat.svelte';
@@ -14,10 +14,11 @@
 	let { panelHeight = 0 }: { panelHeight?: number } = $props();
 
 	let field = $state<HTMLTextAreaElement | null>(null);
-	const provider = $derived(chat.provider);
-	const setup = $derived(provider?.missing ? missingCopy(provider.missing, provider) : null);
+	/** What the settings still miss, said once no run is going. */
+	const setup = $derived(!chat.running && chat.provider?.missing ? missingCopy(chat.provider.missing, chat.provider) : null);
+	const to = $derived(chat.destination);
 	const hintShown = $derived(showComposerHint(panelHeight));
-	const hostLine = $derived(!hintShown && provider !== null && provider.kind !== 'anthropic');
+	const hostLine = $derived(!hintShown && to !== null && to.provider.kind !== 'anthropic');
 
 	/** Grow with the text, up to five lines. A panel that is not showing (its dock tab is behind another) measures 0: the
 	 *  field then keeps its one line until the next change of the text. */
@@ -96,11 +97,11 @@
 		{#if setup}
 			{setup.hint}
 			<button type="button" class="to-settings" data-testid="chat-hint-setup" onclick={() => settings.openSection('agent', setup.row)}>Settings › Agent</button>.
-		{:else if provider && hostLine}
-			<span class="sr-only">{composerNote(provider)}</span>
-			{modelAt(chat.model, provider)}
-		{:else if provider}
-			{composerNote(provider)}{#if chat.model && hintShown}{' '}<span>Model: {chat.model}.</span>{/if}
+		{:else if to?.provider.host && hostLine}
+			<span class="sr-only">{composerNote(to.provider)}</span>
+			{modelAt(to.model, to.provider)}
+		{:else if to?.provider.host}
+			{composerNote(to.provider)}{#if to.model && hintShown}{' '}<span>Model: {to.model}.</span>{/if}
 		{/if}
 	</span>
 </div>

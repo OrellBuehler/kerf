@@ -803,7 +803,7 @@
 				testid="agent-mode"
 				value={mode}
 				options={[
-					{ value: 'chat', label: 'Kerf’s assistant', hint: workWithHint(chat.provider) },
+					{ value: 'chat', label: 'Kerf’s assistant', hint: workWithHint(chat.destination?.provider ?? null) },
 					{ value: 'queue', label: 'External agent', hint: 'Queue tasks for an agent that connects over MCP' }
 				]}
 				onpick={(m: AgentMode) => (chat.choice = m)}
