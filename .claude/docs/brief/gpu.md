@@ -687,8 +687,9 @@ real filter on every build, not assumed from a version number.
   height = unscaled converter where an odd width's last pixel is NEVER written (frame pool zero: transparent
   black column, `zero_col`); odd height = generic scaler (and with odd width `SWS_FULL_CHR_H_INT`, 32-bit
   WRAPPING `yuv2rgb_write_full` arithmetic, `FullChroma`); 6.1 `argb -> yuva420p` pairs read the zero padding
-  (`OddWidth::Pairs`), 9.0 scales the row (`OddWidth::Scaled`). (`**neither is garbage**`)
-- `odd_translucency()` (`ODD_PAIRS` / `ODD_SCALED`, nine cases on 47x31 / 47x32 / 48x31) decides; `Unknown` is
+  (`OddWidth::Pairs`), 9.0 scales the row (`OddWidth::Scaled`), 9.1 also WRITES the last pixel of an even-height
+  odd width (`OddWidth::Filled`, `zero_col` off). (`**neither is garbage**`)
+- `odd_translucency()` (`ODD_PAIRS` / `ODD_SCALED` / `ODD_FILLED`, nine cases on 47x31 / 47x32 / 48x31) decides; `Unknown` is
   not kept and draws nothing odd; the plan (`translucent_odd_refusal`) draws plain / colour-corrected / masked /
   keyed / dissolving odd layers and keeps FFmpeg's sides under 16 (7-row filter takes another path), turns,
   blend, grade, effects other than the key, fade to black and dip to white. (`**What the plan draws**`)

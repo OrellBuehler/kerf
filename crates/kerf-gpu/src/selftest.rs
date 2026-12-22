@@ -13,7 +13,7 @@
 //!   it (the scaler down, `eq`, the opacity RGB round trip, `overlay`; opaque where this FFmpeg's round trip is not measured to
 //!   be the model's, [`crate::roundtrip_probe`], because the plan then refuses a translucent layer);
 //! * `pip-odd`: the same picture-in-picture at a size with both sides odd (213x133), drawn only where the round trip is measured and
-//!   this FFmpeg's odd sizes follow a model ([`crate::roundtrip_probe::odd_translucency`]: the unscaled converter's unwritten column, the
+//!   this FFmpeg's odd sizes follow a model ([`crate::roundtrip_probe::odd_translucency`]: the unscaled converter's last column, the
 //!   scaler's route for an odd height, the way back's last chroma column), because the plan refuses such a layer otherwise;
 //! * `bt709`: a BT.709-tagged stack (the composite colour policy the plan was given, which is how
 //!   FFmpeg 6 and 9 disagree);

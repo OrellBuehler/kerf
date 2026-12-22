@@ -195,8 +195,8 @@ struct ComposeParams {
     black: u32,
     alpha: u32,
     ramp: u32,
-    /// `[zero_col, 0, 0]`: the layer's last column is transparent (an odd width and an even height, below full opacity: the conversion
-    /// before `colorchannelmixer` never writes it, `roundtrip::zero_last_column`).
+    /// `[zero_col, 0, 0]`: the layer's last column is transparent (an odd width and an even height, below full opacity, where the
+    /// conversion before `colorchannelmixer` never writes it: `roundtrip::zero_last_column`).
     pad2: [u32; 3],
 }
 
@@ -226,7 +226,7 @@ struct RoundTripParams {
     white: [i32; 2],
     /// The grade's vertical pass (`fs_chroma_v_x86`): the sum's start constant.
     start: i32,
-    /// `fs_rgb`'s `[zero_col, full_rows, 0]`: 1 when the last column is the zeroed buffer's (an odd width and an even height), 1 when the
+    /// `fs_rgb`'s `[zero_col, full_rows, 0]`: 1 when the last column is the zeroed buffer's (`zero_last_column`), 1 when the
     /// chroma planes are as tall as the picture already (an odd height: `fs_chroma_up`'s).
     pad: [i32; 3],
     /// `fs_rgb_full`'s `yuv2rgb_write_full` constants (`roundtrip::FullChroma`): `yCoeff`, `yOffset`, `v2r`, `v2g`, `u2g`, `u2b`, 0, 0.
@@ -1435,9 +1435,7 @@ impl Compositor {
             self.placement.clone().unwrap_or_else(crate::placement_probe::measured),
             self.geq_edge(),
             self.translucency.clone().unwrap_or_else(crate::roundtrip_probe::measured),
-            self.odd_translucency
-                .clone()
-                .unwrap_or_else(crate::roundtrip_probe::measured_odd),
+            self.odd_measured(),
             self.blur.clone().unwrap_or_else(crate::blur_probe::measured),
             crate::blur_probe::measured_lanes(),
             self.svg_pin.clone().unwrap_or_else(crate::svg::measured),
@@ -1571,7 +1569,7 @@ impl Compositor {
         // The round trip of a layer below full opacity is drawn only where this FFmpeg's conversions were measured to be the model's.
         caps.translucent_approximate = translucency != crate::roundtrip_probe::Translucency::Match;
         // ... and one with an odd side only where this FFmpeg's odd sizes follow a model the compositor has (the unscaled converter's
-        // unwritten column, the scaler's route for an odd height, the way back's last chroma column: `roundtrip_probe::odd_translucency`).
+        // last column, the scaler's route for an odd height, the way back's last chroma column: `roundtrip_probe::odd_translucency`).
         caps.translucent_odd = !caps.translucent_approximate && odd.model().is_some();
         if kernels != crate::grade::Kernels::Match {
             caps.grade = GradeKinds::NONE;
@@ -1758,6 +1756,12 @@ impl Compositor {
     pub fn with_odd_translucency(mut self, odd: crate::roundtrip_probe::OddTranslucency) -> Self {
         self.odd_translucency = Some(odd);
         self
+    }
+
+    fn odd_measured(&self) -> crate::roundtrip_probe::OddTranslucency {
+        self.odd_translucency
+            .clone()
+            .unwrap_or_else(crate::roundtrip_probe::measured_odd)
     }
 
     /// Pin whether this FFmpeg's `gblur` is the model's, instead of what [`prepare`] measured ([`crate::blur_probe::measured`]; a render
@@ -2474,14 +2478,7 @@ impl Compositor {
         let (cw, ch) = (pu.w, pu.h);
         // A picture with an odd side takes other routes through swscale (`roundtrip::yuv_to_rgb`, `rgb_to_yuv`): drawn where the odd-size
         // probe found this build's, and not under a dip to white (the plan refuses it too).
-        let odd = round_trip_model(
-            &self
-                .odd_translucency
-                .clone()
-                .unwrap_or_else(crate::roundtrip_probe::measured_odd),
-            (w, h),
-            white.iter().any(|f| *f < FADE_FULL),
-        )?;
+        let odd = round_trip_model(&self.odd_measured(), (w, h), white.iter().any(|f| *f < FADE_FULL))?;
         let t = Yuv2Rgb::new(forward);
         let b = Rgb2Yuv::new(back);
         let params = RoundTripParams {
@@ -2496,7 +2493,11 @@ impl Compositor {
             taps: 0,
             white: white.map(|f| f as i32),
             start: 0,
-            pad: [i32::from(crate::roundtrip::zero_last_column(w as usize, h as usize)), 0, 0],
+            pad: [
+                i32::from(crate::roundtrip::zero_last_column(w as usize, h as usize, odd)),
+                0,
+                0,
+            ],
             full: [0; 8],
         };
         let rgb = if h % 2 == 1 {
@@ -2518,7 +2519,7 @@ impl Compositor {
         let bind = self.rt_bind(&self.convert_layout, &params, &[&rgb.view]);
         self.pass(enc, &self.rt_luma, &luma.view, &bind, None, None);
 
-        let inter = if w % 2 == 1 && odd == crate::roundtrip::OddWidth::Scaled {
+        let inter = if w % 2 == 1 && odd != crate::roundtrip::OddWidth::Pairs {
             self.scaled_chroma_h(enc, &rgb, &params)?
         } else {
             let inter = self.plane("rt chroma", cw, h, CHROMA_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
@@ -4638,7 +4639,11 @@ impl Compositor {
             let (pcw, pch) = chroma_size(geom.picture.0, geom.picture.1);
             // The round trip of an odd width with an even height leaves the picture's last column unwritten: transparent, in luma and
             // chroma alike (the integer blend, whose alpha is not the hardware's).
-            let zero_col = geom.translucent && crate::roundtrip::zero_last_column(lw as usize, lh as usize);
+            let zero_col = geom.translucent
+                && self
+                    .odd_measured()
+                    .model()
+                    .is_some_and(|odd| crate::roundtrip::zero_last_column(lw as usize, lh as usize, odd));
             let mut params = ComposeParams {
                 opacity: [
                     layer.keyed_alpha.map_or(geom.opacity, |a| f32::from(a) / 255.0),

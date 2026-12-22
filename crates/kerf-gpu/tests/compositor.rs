@@ -995,9 +995,9 @@ fn a_floating_title_is_in_the_caps_only_where_overlay_was_measured() {
 }
 
 /// A translucent layer whose picture has an odd side is drawn only with a model of this FFmpeg's odd sizes
-/// (`roundtrip_probe::odd_translucency`): the pairs of pixels (6.1) or the scaled row (9.0) draw it; a probe that found neither (`Differs`) or
-/// could not tell (`Unknown`, and the compositor that never had it measured) leave it to FFmpeg, in the caps and in the render, and a round
-/// trip that did not match takes the odd sizes with it. An even layer never asks.
+/// (`roundtrip_probe::odd_translucency`): the pairs of pixels (6.1), the scaled row (9.0) or the written last column (9.1) draw it; a
+/// probe that found none (`Differs`) or could not tell (`Unknown`, and the compositor that never had it measured) leave it to FFmpeg, in
+/// the caps and in the render, and a round trip that did not match takes the odd sizes with it. An even layer never asks.
 #[test]
 #[ignore = "needs a GPU adapter (lavapipe is enough)"]
 fn a_translucent_layer_of_odd_size_is_drawn_only_where_the_odd_sizes_have_a_model() {
@@ -1018,7 +1018,7 @@ fn a_translucent_layer_of_odd_size_is_drawn_only_where_the_odd_sizes_have_a_mode
     let (odd, even) = (layer(0.79), layer(0.75));
     let frames = [flat(128, 96, 100, 160, 90)];
     let size = (128, 96);
-    for model in [Odd::Pairs, Odd::Scaled] {
+    for model in [Odd::Pairs, Odd::Scaled, Odd::Filled] {
         let c = compositor().with_odd_translucency(model.clone());
         assert!(c.caps().translucent_odd, "{model:?}");
         let frame = c.composite(&odd, &frames, size).unwrap_or_else(|e| panic!("{model:?}: {e}"));

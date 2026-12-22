@@ -7,7 +7,7 @@ use crate::roundtrip::{FullChroma, OddWidth};
 
 /// The pipelines of an odd picture's round trip.
 pub(super) struct OddPasses {
-    /// The chroma of every pixel scaled to the chroma plane's width (9.0, an odd width).
+    /// The chroma of every pixel scaled to the chroma plane's width (from 9.0, an odd width).
     chroma_h_scaled: wgpu::RenderPipeline,
     /// A chroma plane enlarged to the picture's height (an odd height), a byte.
     chroma_up: wgpu::RenderPipeline,
@@ -135,7 +135,7 @@ impl Compositor {
         Ok(rgb)
     }
 
-    /// The chroma of the way back for an odd width on a build that scales the row (`OddWidth::Scaled`): the chroma of every pixel and the
+    /// The chroma of the way back for an odd width on a build that scales the row (`OddWidth::Scaled` and `Filled`): the chroma of every pixel and the
     /// horizontal bicubic to the chroma plane's width, into the 15-bit intermediate the vertical pass takes.
     pub(super) fn scaled_chroma_h(
         &self,
@@ -228,6 +228,7 @@ mod tests {
         let key = |m: &Odd, size, dip| round_trip_model(m, size, dip);
         assert_eq!(key(&Odd::Pairs, (211, 118), false).unwrap(), OddWidth::Pairs);
         assert_eq!(key(&Odd::Scaled, (211, 118), false).unwrap(), OddWidth::Scaled);
+        assert_eq!(key(&Odd::Filled, (211, 118), false).unwrap(), OddWidth::Filled);
         assert_eq!(key(&Odd::Scaled, (236, 133), false).unwrap(), OddWidth::Scaled);
         assert_eq!(key(&Odd::Pairs, (225, 169), false).unwrap(), OddWidth::Pairs);
         for none in [Odd::Unknown, Odd::Differs("a route of another build".into())] {
@@ -237,7 +238,7 @@ mod tests {
             // An even picture is the even round trip's, whatever the odd probe found.
             assert_eq!(key(&none, (212, 118), false).unwrap(), OddWidth::Pairs, "{none:?}");
         }
-        for model in [Odd::Pairs, Odd::Scaled] {
+        for model in [Odd::Pairs, Odd::Scaled, Odd::Filled] {
             assert!(
                 refused(key(&model, (211, 118), true)),
                 "{model:?}: a dip to white on an odd picture"
