@@ -365,17 +365,9 @@ fn the_still_of_an_hdr_cut_is_the_exports_frame_whatever_the_tag() {
             ..ExportOptions::default()
         };
         render_with(&tl, assets, &file, &lossless).expect("export");
-        let frame = ff(&[
-            "-i",
-            text(&file),
-            "-vf",
-            "select=eq(n\\,3),setparams=chroma_location=unspecified,scale,format=yuv444p",
-            "-frames:v",
-            "1",
-            "-f",
-            "rawvideo",
-            "pipe:1",
-        ]);
+        // (The engine's own reset: an FFmpeg without the option would fail on the filter spelled out.)
+        let vf = format!("select=eq(n\\,3),{}scale,format=yuv444p", chroma_reset());
+        let frame = ff(&["-i", text(&file), "-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"]);
         let n = still.iter().zip(&frame).filter(|(a, b)| a != b).count();
         assert!(
             still.len() == frame.len() && n == 0,
