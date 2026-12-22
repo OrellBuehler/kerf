@@ -954,7 +954,13 @@ impl<T: Transport, H: ToolHost> Run<'_, T, H> {
                         ),
                     );
                 }
-                Err(e) if e.retryable() && attempt + 1 < self.cfg.retry.attempts => {
+                // Another provider is given minutes of silence. Asking again after that would run the same request a
+                // second time, perhaps beside the first, and wait as long again.
+                Err(e)
+                    if e.retryable()
+                        && (e.kind != ErrorKind::Timeout || self.cfg.place.kind == AgentProvider::Anthropic)
+                        && attempt + 1 < self.cfg.retry.attempts =>
+                {
                     let Some(wait) = self.delay(&e, attempt) else { return Err(e) };
                     attempt += 1;
                     let name = &self.cfg.place.name;
@@ -2659,6 +2665,25 @@ mod tests {
             assert_eq!(last["content"], json!([{ "type": "text", "text": "All of it." }]), "{format:?}");
             assert!(rig.notices().is_empty(), "{:?}", rig.notices());
         }
+    }
+
+    #[tokio::test]
+    async fn silence_is_asked_about_again_only_where_it_means_a_dead_connection() {
+        let timeout = || ApiError::from_ureq(ureq::Error::Timeout(ureq::Timeout::PerRead), false);
+        let openai = super::super::provider::place(&crate::settings::Settings {
+            agent_provider: AgentProvider::Openai,
+            ..Default::default()
+        })
+        .unwrap();
+        for place in [openai, own_place("http://localhost:11434/v1", AgentFormat::Messages)] {
+            let mut rig = own_rig(vec![Step::Fail(timeout())]);
+            rig.cfg.place = place;
+            assert_eq!(rig.send("hi").await, Outcome::Failed, "{}", rig.cfg.place.name);
+            assert_eq!(rig.transport.sent().len(), 1);
+        }
+        let rig = Rig::new(vec![Step::Fail(timeout()), Step::Events(text("hello"))], timeline_tools());
+        assert_eq!(rig.send("hi").await, Outcome::Done);
+        assert_eq!(rig.transport.sent().len(), 2);
     }
 
     fn own_place(url: &str, format: AgentFormat) -> Place {

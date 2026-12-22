@@ -40,8 +40,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Nothing at all on the stream (it pings every few seconds) for this long is a dead connection.
 const STALL_TIMEOUT: Duration = Duration::from_secs(120);
-/// A server of the user's own may load its model first and then read the whole conversation on a slow machine.
-const OWN_SERVER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// A server of the user's own may load its model first and then read the whole conversation on a slow machine, and
+/// a reasoning model of OpenAI's may say nothing for minutes while it thinks.
+const PATIENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// ureq's own backstop for one read lies this far behind the stall timer (which cuts the request itself).
 const READ_MARGIN: Duration = Duration::from_secs(60);
 const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -202,7 +203,7 @@ pub(crate) struct ApiError {
     /// What the API (or the network layer) said.
     pub message: String,
     pub retry_after: Option<Duration>,
-    /// The API's `x-should-retry`, when it sent one.
+    /// The API's `x-should-retry`, when it sent one; `false` too where a limit of our own ended the answer.
     pub should_retry: Option<bool>,
     pub request_id: Option<String>,
 }
@@ -228,6 +229,20 @@ impl ApiError {
 
     fn cut_off(why: &str) -> Self {
         Self::new(ErrorKind::CutOff, why)
+    }
+
+    /// Reading the stream failed. Running into the size or time limit of a stream is no passing fault: the same
+    /// request would run into it again.
+    fn broke(error: &std::io::Error) -> Self {
+        let limit = error.get_ref().and_then(|e| e.downcast_ref::<ureq::Error>());
+        let ours = matches!(
+            limit,
+            Some(ureq::Error::BodyExceedsLimit(_) | ureq::Error::Timeout(ureq::Timeout::RecvBody))
+        );
+        Self {
+            should_retry: ours.then_some(false),
+            ..Self::cut_off(&error.to_string())
+        }
     }
 
     /// An HTTP answer that is not a success: `body` is the error JSON, if it is one. The other formats' servers
@@ -667,8 +682,8 @@ impl HttpTransport {
 
     pub(crate) fn to(place: &Place, key: Option<ApiKey>) -> Self {
         let (patience, stall) = match place.kind {
-            AgentProvider::Custom => (OWN_SERVER_TIMEOUT, OWN_SERVER_TIMEOUT),
-            _ => (RESPONSE_TIMEOUT, STALL_TIMEOUT),
+            AgentProvider::Anthropic => (RESPONSE_TIMEOUT, STALL_TIMEOUT),
+            AgentProvider::Openai | AgentProvider::Custom => (PATIENT_TIMEOUT, PATIENT_TIMEOUT),
         };
         Self {
             headers: place.auth(key.as_ref()),
@@ -752,7 +767,7 @@ fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], t
         let reader = body.into_with_config().limit(MAX_STREAM_BYTES).reader();
         let mut sse = SseLines::default();
         for line in std::io::BufReader::new(reader).lines() {
-            let line = line.map_err(|e| ApiError::cut_off(&e.to_string()))?;
+            let line = line.map_err(|e| ApiError::broke(&e))?;
             if let Some(data) = sse.push(&line) {
                 // Chat Completions and Responses end with this; a server may keep the connection open past it.
                 if data.trim() == "[DONE]" {
@@ -1639,13 +1654,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn running_into_a_limit_of_our_own_is_not_asked_again() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.read(&mut [0u8; 4096]);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n");
+            // Comment lines, which carry no event: more of them than a stream may hold.
+            let line = format!(":{}\n", "x".repeat(64 * 1024 - 2));
+            for _ in 0..=MAX_STREAM_BYTES / line.len() as u64 {
+                if socket.write_all(line.as_bytes()).is_err() {
+                    break;
+                }
+            }
+            // Closed with the request unread, the connection is reset and the end of the stream lost.
+            while socket.read(&mut [0u8; 4096]).is_ok_and(|n| n > 0) {}
+        });
+        let transport = HttpTransport::to(&own_server(&url, AgentFormat::ChatCompletions), None);
+        let too_much = transport
+            .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(too_much.kind, ErrorKind::CutOff, "{too_much:?}");
+        assert!(!too_much.retryable(), "{too_much:?}");
+
+        let too_long = ureq::Error::Timeout(ureq::Timeout::RecvBody).into_io();
+        assert!(!ApiError::broke(&too_long).retryable());
+        assert!(ApiError::broke(&std::io::ErrorKind::ConnectionReset.into()).retryable());
+
+        let openai = super::super::provider::place(&crate::settings::Settings {
+            agent_provider: AgentProvider::Openai,
+            ..Default::default()
+        })
+        .unwrap();
+        let transport = HttpTransport::to(&openai, None);
+        assert_eq!((transport.patience, transport.stall), (PATIENT_TIMEOUT, PATIENT_TIMEOUT));
+        let anthropic = HttpTransport::to(&Place::anthropic(), None);
+        assert_eq!((anthropic.patience, anthropic.stall), (RESPONSE_TIMEOUT, STALL_TIMEOUT));
+    }
+
+    #[tokio::test]
     async fn a_server_that_is_not_running_is_said_to_be_so_and_is_not_asked_again() {
         let (_held, nobody) = nobody();
         let place = own_server(&format!("{nobody}/v1"), AgentFormat::ChatCompletions);
         let transport = HttpTransport::to(&place, None);
         assert_eq!(
             (transport.patience, transport.stall),
-            (OWN_SERVER_TIMEOUT, OWN_SERVER_TIMEOUT),
+            (PATIENT_TIMEOUT, PATIENT_TIMEOUT),
             "a local model is slow to its first word"
         );
         let error = transport
