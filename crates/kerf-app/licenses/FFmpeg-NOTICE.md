@@ -3,7 +3,7 @@
 This distribution of Kerf bundles **unmodified** FFmpeg executables
 (`ffmpeg`, `ffprobe`) so the app can probe and process media without a
 separately installed FFmpeg. They are obtained at build time from the
-[BtbN FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases) project.
+[FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases) project.
 
 These FFmpeg builds are licensed under the **GNU General Public License**.
 The full, authoritative license text shipped with this build is in
@@ -19,7 +19,7 @@ The complete corresponding source for the bundled FFmpeg is published by the
 FFmpeg project at <https://git.ffmpeg.org/ffmpeg.git> and
 <https://github.com/FFmpeg/FFmpeg>. The exact build configuration used to
 produce these binaries is published at
-<https://github.com/BtbN/FFmpeg-Builds>.
+<https://github.com/FFmpeg-Builds/FFmpeg-Builds>.
 
 For a copy of the corresponding source on physical media, contact
 <me@orellbuehler.ch>. This written offer is valid for three years from the

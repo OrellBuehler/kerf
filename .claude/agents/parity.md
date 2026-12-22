@@ -9,7 +9,7 @@ color: yellow
 
 You check that the wgpu compositor draws **exactly** what FFmpeg draws: 0 differing
 samples in every plane of every frame it draws, on FFmpeg 6.1.1 (`/usr/bin/ffmpeg`) and
-the pinned 9.0.2 (`crates/kerf-app/binaries/ffmpeg-<triple>`, fetched with
+the pinned 9.1 (`crates/kerf-app/binaries/ffmpeg-<triple>`, fetched with
 `bun scripts/fetch-ffmpeg.mjs <triple>`). A frame that is not exact must be refused by the
 plan (`kerf_core::Unsupported`) and drawn by FFmpeg. There is no tolerance, no edge band
 and no PSNR: a difference of one level in one sample is a failure.
@@ -30,7 +30,7 @@ or a case the implementer wrote; if one of those is wrong, report it.
 
 1. **Read the reference.** From the spec, list every FFmpeg filter the export / still graph
    runs for the feature (`engine/cli.rs`), then read each filter's C source for both builds
-   (`git clone --depth 1 -b n6.1.1 https://git.ffmpeg.org/ffmpeg.git` and `-b n9.0.2`, into the
+   (`git clone --depth 1 -b n6.1.1 https://git.ffmpeg.org/ffmpeg.git` and `-b n9.1`, into the
    scratchpad, never the repo). Enumerate: branches on parameters, every rounding / truncation
    / clipping point, integer vs float paths, SIMD variants (`libavfilter/x86`, `libswscale/x86`)
    and what selects them, and any difference between the two builds.
