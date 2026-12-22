@@ -972,7 +972,12 @@ mod tests {
         let (app, _project, dir) = configured();
         pointed_at(&app, "http://localhost:11434");
         // The page holds an address that was refused, or has none; the stored one is the previous server's.
-        for shown in [None, Some("http://example.com/v1"), Some("http://localhost:8080/v1"), Some("nonsense")] {
+        for shown in [
+            None,
+            Some("http://example.com/v1"),
+            Some("http://localhost:8080/v1"),
+            Some("nonsense"),
+        ] {
             let refused = set_key(&app, AgentProvider::Custom, "local-key", shown).unwrap_err();
             assert!(refused.contains("Save the server's address first"), "{shown:?}: {refused}");
         }
@@ -1006,9 +1011,11 @@ mod tests {
         );
         assert!(set_key(&app, AgentProvider::Openai, "nope", None).is_err());
         crate::settings::update(&app, &json!({ "agent_custom_url": "" })).unwrap();
-        assert!(set_key(&app, AgentProvider::Custom, "local-key", Some("http://localhost:1/v1"))
-            .unwrap_err()
-            .contains("Save the server's address first"));
+        assert!(
+            set_key(&app, AgentProvider::Custom, "local-key", Some("http://localhost:1/v1"))
+                .unwrap_err()
+                .contains("Save the server's address first")
+        );
         assert!(chat.snapshot(&app, &project).items.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }

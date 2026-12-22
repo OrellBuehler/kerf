@@ -805,10 +805,7 @@ mod tests {
         // Alike but for their ids: two details, neither one's data run into the other's.
         let one = json!({ "type": "reasoning.encrypted", "id": "rs_1", "data": "AAA", "index": 0 });
         let two = json!({ "type": "reasoning.encrypted", "id": "rs_2", "data": "BBB", "index": 0 });
-        let (turn, _) = answer(
-            &[],
-            vec![delta(json!({ "reasoning_details": [one, two] })), finish("stop")],
-        );
+        let (turn, _) = answer(&[], vec![delta(json!({ "reasoning_details": [one, two] })), finish("stop")]);
         assert_eq!(turn.unwrap().content[0]["reasoning_details"], json!([one, two]));
         let (turn, _) = answer(&[], vec![delta(json!({ "reasoning_content": "hm" })), finish("stop")]);
         assert_eq!(

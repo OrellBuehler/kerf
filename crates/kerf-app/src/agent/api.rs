@@ -1806,7 +1806,10 @@ mod tests {
             .await
             .unwrap();
         server.join().unwrap();
-        assert_eq!(heard, [json!({ "error": { "message": "<API key> is odd" }, "id": "<API key>" })]);
+        assert_eq!(
+            heard,
+            [json!({ "error": { "message": "<API key> is odd" }, "id": "<API key>" })]
+        );
 
         let (addr, server) = serve_once(
             "401 Unauthorized",
@@ -1828,6 +1831,10 @@ mod tests {
         let mut error = ApiError::from_response(500, &ureq::http::HeaderMap::new(), &body);
         error.request_id = Some("r".repeat(20_000));
         let said = error.user_message(&own_server("http://localhost:11434/v1", AgentFormat::ChatCompletions));
-        assert!(said.len() < 2 * SAID_CHARS + 200 && said.contains("no no no"), "{}", said.len());
+        assert!(
+            said.len() < 2 * SAID_CHARS + 200 && said.contains("no no no"),
+            "{}",
+            said.len()
+        );
     }
 }

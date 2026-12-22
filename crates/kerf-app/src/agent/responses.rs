@@ -591,13 +591,19 @@ mod tests {
     fn an_item_the_events_reported_is_not_taken_again_when_the_response_lists_it() {
         let reasoning = json!({ "type": "reasoning", "id": "rs_1", "summary": [] });
         let message = json!({ "type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{ "type": "output_text", "text": "Cut.", "annotations": [] }] });
-        let call = json!({ "type": "function_call", "id": "fc_1", "call_id": "call_a", "name": "split", "arguments": "{\"at\":1}" });
+        let call =
+            json!({ "type": "function_call", "id": "fc_1", "call_id": "call_a", "name": "split", "arguments": "{\"at\":1}" });
         let ran = vec![("call_a".to_string(), "split".to_string(), json!({ "at": 1 }))];
 
         // Indices that count from 1.
         let (turn, shown) = answer(
             &[],
-            vec![text_delta(1, "Cut."), done(1, &message), done(2, &call), completed(json!([message, call]))],
+            vec![
+                text_delta(1, "Cut."),
+                done(1, &message),
+                done(2, &call),
+                completed(json!([message, call])),
+            ],
         );
         let turn = turn.unwrap();
         assert_eq!((shown.as_str(), calls(&turn)), ("Cut.", ran.clone()));
@@ -606,7 +612,11 @@ mod tests {
         // A listed item that no event reported, ahead of those that were.
         let (turn, _) = answer(
             &[],
-            vec![done(0, &message), done(1, &call), completed(json!([reasoning, message, call]))],
+            vec![
+                done(0, &message),
+                done(1, &call),
+                completed(json!([reasoning, message, call])),
+            ],
         );
         assert_eq!(calls(&turn.unwrap()), ran);
 

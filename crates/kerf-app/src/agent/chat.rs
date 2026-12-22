@@ -614,13 +614,7 @@ pub(crate) fn pause_for(base: Duration, longest: Duration, waits: u32) -> Durati
 }
 
 /// `row` is the conversation's own id: the call's is the server's to choose, and may be one a row already has.
-fn tool_item(
-    row: &str,
-    use_: &ToolUse,
-    title: Option<String>,
-    status: ChatToolStatus,
-    output: Option<&ToolOutput>,
-) -> ChatItem {
+fn tool_item(row: &str, use_: &ToolUse, title: Option<String>, status: ChatToolStatus, output: Option<&ToolOutput>) -> ChatItem {
     ChatItem::Tool {
         id: row.to_string(),
         name: use_.name.clone(),
@@ -2576,7 +2570,8 @@ mod tests {
             name: "add_overlay".into(),
             input: json!({ "text": "é".repeat(1000) }),
         };
-        let ChatItem::Tool { input, status, .. } = tool_item("t1", &long, Some("Add a title".into()), ChatToolStatus::Running, None)
+        let ChatItem::Tool { input, status, .. } =
+            tool_item("t1", &long, Some("Add a title".into()), ChatToolStatus::Running, None)
         else {
             panic!()
         };
@@ -2611,7 +2606,10 @@ mod tests {
         let items = rig.items();
         let ids: std::collections::HashSet<&str> = items.iter().map(ChatItem::id).collect();
         assert_eq!(ids.len(), items.len(), "{items:?}");
-        assert!(matches!(&items[0], ChatItem::User { text, .. } if text == "cut it"), "{items:?}");
+        assert!(
+            matches!(&items[0], ChatItem::User { text, .. } if text == "cut it"),
+            "{items:?}"
+        );
         let rows: Vec<(&str, ChatToolStatus)> = items
             .iter()
             .filter_map(|i| match i {
@@ -2662,7 +2660,11 @@ mod tests {
             assert_eq!(rig.send("hi").await, Outcome::Done, "{format:?}");
             assert_eq!(rig.transport.sent().len(), 1, "it is not asked again");
             let last = rig.messages().pop().unwrap();
-            assert_eq!(last["content"], json!([{ "type": "text", "text": "All of it." }]), "{format:?}");
+            assert_eq!(
+                last["content"],
+                json!([{ "type": "text", "text": "All of it." }]),
+                "{format:?}"
+            );
             assert!(rig.notices().is_empty(), "{:?}", rig.notices());
         }
     }
