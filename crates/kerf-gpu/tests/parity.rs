@@ -5493,8 +5493,9 @@ fn text_in_a_colour_bitmap_font_is_not_drawn_in_colour_by_anyone() {
 fn ffmpeg_scaled_planes(layer: &kerf_core::PlanLayer, w: u32, h: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let seek = format!("{}", layer.source_time);
     // A complex graph, as the product's: an unflagged `scale` there runs the filter's own default algorithm (bilinear
-    // before FFmpeg 5.0), where `-vf` is handed the command line's bicubic.
-    let scale = format!("[0:v]scale={w}:{h}[o]");
+    // before FFmpeg 5.0), where `-vf` is handed the command line's bicubic. The product's also opens with the chroma
+    // reset where this FFmpeg honours a frame's chroma location.
+    let scale = format!("[0:v]{}scale={w}:{h}[o]", kerf_core::chroma_reset());
     let mut args = vec!["-ss", &seek, "-i", &layer.path];
     if layer.is_image {
         args = vec!["-i", &layer.path];

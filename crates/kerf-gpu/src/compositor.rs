@@ -961,6 +961,8 @@ fn asking(mut caps: GpuCaps) -> GpuCaps {
 /// Call it from a blocking thread **off the render lock**, with the plan in hand, so the first such
 /// frame does not pay for it under the lock; a compositor pinned with [`Compositor::with_geq_edge`] needs none of it.
 pub fn prepare(plan: &RenderPlan) {
+    // (Every decode asks whether to reset the chroma location: measured here, not by the first of them.)
+    let _ = kerf_core::chroma_reset();
     if plan.layers.iter().any(|l| l.mask.is_some() || l.keyed_alpha.is_some()) {
         let _ = kerf_core::geq_edge();
     }
@@ -1128,6 +1130,7 @@ fn prepare_stills(plan: &RenderPlan) -> Stills {
 /// (the playback stream, the render bar) calls it once, off the frame loop and the render lock, so that the frames read only what has
 /// been measured ([`Compositor::caps`]) and none of them waits on a probe.
 pub fn prepare_timeline(timeline: &kerf_core::Timeline) {
+    let _ = kerf_core::chroma_reset();
     let clips = || timeline.tracks.iter().flat_map(|t| &t.clips);
     if clips().any(|c| c.mask.is_some() || c.is_keyed(kerf_core::Property::Opacity)) {
         let _ = kerf_core::geq_edge();

@@ -189,7 +189,9 @@ pub(super) fn build_still_args_rendered(
         let tf = ac.transform();
         let rf = clip.reframe_at(ac.local_time);
         let hdr = asset_of(clip.asset_id).and_then(|a| a.hdr());
-        let tone = hdr.map(|h| format!("{},", tonemap_filter(h))).unwrap_or_default();
+        let tone = asset_of(clip.asset_id)
+            .and_then(|a| Some(format!("{},", tonemap_filter_at(a.hdr()?, tone_siting(Path::new(&a.path))))))
+            .unwrap_or_default();
         let stream = asset_of(clip.asset_id).and_then(|a| a.streams.iter().find(|s| s.kind == StreamKind::Video));
         let matrix = composite_matrix(layer.label_bt709, crate::model::frame_matrix(stream, hdr.is_some()));
         if n == 0 {
@@ -223,7 +225,8 @@ pub(super) fn build_still_args_rendered(
             )
         });
         chains.push(format!(
-            "[{n}:v]{tone}{steady}{chain}[v{n}]",
+            "[{n}:v]{reset}{tone}{steady}{chain}[v{n}]",
+            reset = chroma_reset(),
             chain = still_clip_chain_graded(
                 &tf,
                 &ac.color(),

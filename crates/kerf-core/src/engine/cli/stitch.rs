@@ -123,10 +123,17 @@ pub(crate) fn build_stitch_args(front: &str, rear: &str, dst: &str, encoder: &st
         args.push("-i".to_string());
         args.push(lens.to_string());
     }
+    // (`hstack` takes two inputs, so each lens is reset on a chain of its own.)
+    let reset = chroma_reset().trim_end_matches(',');
+    let lenses = if reset.is_empty() {
+        "[0:v][1:v]".to_string()
+    } else {
+        format!("[0:v]{reset}[front];[1:v]{reset}[rear];[front][rear]")
+    };
     args.extend([
         "-filter_complex".to_string(),
         format!(
-            "[0:v][1:v]hstack=shortest=1,v360=dfisheye:e:ih_fov={STITCH_FOV}:iv_fov={STITCH_FOV}:roll=180:w={STITCH_WIDTH}:h={STITCH_HEIGHT}[v]"
+            "{lenses}hstack=shortest=1,v360=dfisheye:e:ih_fov={STITCH_FOV}:iv_fov={STITCH_FOV}:roll=180:w={STITCH_WIDTH}:h={STITCH_HEIGHT}[v]"
         ),
         "-map".to_string(),
         "[v]".to_string(),

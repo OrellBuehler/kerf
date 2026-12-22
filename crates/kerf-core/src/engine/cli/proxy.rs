@@ -363,9 +363,10 @@ pub(super) fn build_proxy_args(
         args.push("-hwaccel".to_string());
         args.push(hw.to_string());
     }
+    let reset = chroma_reset();
     let chain = match tonemap {
-        Some(t) => format!("scale='min({width},iw)':-2:flags=bilinear,{t}"),
-        None => format!("scale='min({width},iw)':-2:flags=bilinear"),
+        Some(t) => format!("{reset}scale='min({width},iw)':-2:flags=bilinear,{t}"),
+        None => format!("{reset}scale='min({width},iw)':-2:flags=bilinear"),
     };
     args.extend(["-i".to_string(), src.to_string(), "-an".to_string()]);
     if head_pad.is_some() {
@@ -670,7 +671,7 @@ fn software_build(job: &ProxyJob<'_>, hooks: &mut Hooks<'_>) -> Result<PathBuf> 
     }
     let granted = cpu.budget();
     let threads = proxy_threads(granted);
-    let tonemap = traits.hdr.map(tonemap_filter);
+    let tonemap = traits.hdr.map(|hdr| tonemap_filter_at(hdr, tone_siting(Path::new(src))));
     let head_pad = needs_head_pad(traits.lead).then(fps_mode_flag);
     let mut run = |hw_decode: Option<&str>| -> Result<Streamed> {
         let mut args = proxy_encode_args(

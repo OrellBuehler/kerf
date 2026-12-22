@@ -241,6 +241,7 @@ use chrono::{TimeZone, Utc};
 use uuid::Uuid;
 
 use super::*;
+use crate::engine::{unreset_inputs, with_chroma_reset};
 use crate::model::BehaviorKind;
 use crate::model::{
     Easing, Keyframe, MasterBus, Property, PropertyKey, RampEasing, SpeedKey, TextKeyframe, Track, Transition, TransitionKind,
@@ -2144,7 +2145,26 @@ fn digests_of(c: &Case, text: &[String; 3]) -> [u64; 3] {
     std::array::from_fn(|k| fnv1a(&digested(c, k, &text[k])))
 }
 
+thread_local! {
+    /// Whether [`pinned`] builds as for an ffmpeg that honours a frame's chroma location (the corpus: not).
+    static RESET_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Every argv [`repr`] is handed, while a test collects them.
+    static BUILT: std::cell::RefCell<Option<Vec<Vec<String>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The argvs `f` builds, with the chroma reset on or off.
+fn argvs_of(reset: bool, f: impl FnOnce()) -> Vec<Vec<String>> {
+    RESET_ON.with(|c| c.set(reset));
+    BUILT.with(|b| *b.borrow_mut() = Some(Vec::new()));
+    f();
+    RESET_ON.with(|c| c.set(false));
+    BUILT.with(|b| b.borrow_mut().take()).unwrap_or_default()
+}
+
 fn repr(args: &Result<Vec<String>>) -> String {
+    if let Ok(a) = args {
+        BUILT.with(|b| b.borrow_mut().as_mut().map(|built| built.push(a.clone())));
+    }
     match args {
         Ok(a) => round_libm(&a.join("\0")),
         Err(e) => format!("ERR\0{e}"),
@@ -2215,12 +2235,16 @@ fn build(c: &Case, assets: &[Asset]) -> ([String; 3], Vec<String>) {
 /// delayed what it puts out, and the shipped default font were at a fixed path; with vid.stab, and the pool's
 /// stabilization analyses handed over without a disk ([`pinned_analyses`]).
 fn pinned<R>(zscale: bool, latency: bool, f: impl FnOnce() -> R) -> R {
-    with_zscale(zscale, || {
-        with_alimiter_latency(latency, || {
-            with_afftdn_delay(true, || {
-                crate::fonts::with_pinned_default_font(|| {
-                    crate::svg::raster::with_pinned_dir("/kerf-test/svg", || {
-                        crate::stabilize::pinned::with(pinned_analyses(), || with_vidstab(true, f))
+    // The chroma reset is off in the corpus (the argv an ffmpeg that ignores the tag is handed);
+    // `the_chroma_reset_goes_ahead_of_every_video_input` turns it on over the same cases.
+    with_chroma_reset(RESET_ON.with(std::cell::Cell::get), || {
+        with_zscale(zscale, || {
+            with_alimiter_latency(latency, || {
+                with_afftdn_delay(true, || {
+                    crate::fonts::with_pinned_default_font(|| {
+                        crate::svg::raster::with_pinned_dir("/kerf-test/svg", || {
+                            crate::stabilize::pinned::with(pinned_analyses(), || with_vidstab(true, f))
+                        })
                     })
                 })
             })
@@ -3065,6 +3089,83 @@ fn behavior_digests_survive_another_libm() {
 
 /// Every export graph of the corpus reads back through `together::relabel` unchanged, and every
 /// label it finds is one the builders write: no `[` inside a filter's arguments is taken for one.
+/// `graph` as it would read with no [`chroma_reset`] in it.
+fn without_reset(graph: &str) -> String {
+    const RESET: &str = "setparams=chroma_location=unspecified";
+    let mut lenses: Vec<(String, String)> = Vec::new();
+    let chains: Vec<&str> = graph
+        .split(';')
+        .filter(|chain| {
+            // A chain of a reset alone feeds a filter that takes more than one input.
+            match chain.split_once(&format!(":v]{RESET}[")) {
+                Some((input, label)) => {
+                    lenses.push((format!("[{}]", label.trim_end_matches(']')), format!("{input}:v]")));
+                    false
+                }
+                None => true,
+            }
+        })
+        .collect();
+    let mut out = chains.join(";").replace(&format!("{RESET},"), "");
+    for (label, input) in lenses {
+        out = out.replace(&label, &input);
+    }
+    out
+}
+
+/// With the reset on (an ffmpeg that honours a frame's chroma location), every export, still, preview and part of every
+/// case resets every video and picture input ahead of anything else, and is otherwise the argv of the corpus.
+#[test]
+fn the_chroma_reset_goes_ahead_of_every_video_input() {
+    let assets = pool();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let found: Vec<(usize, Vec<String>)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|w| {
+                let assets = &assets;
+                s.spawn(move || {
+                    let (mut inputs, mut wrong) = (0, Vec::new());
+                    for i in (w..TOTAL).step_by(threads) {
+                        let c = case(i, assets);
+                        let all = |reset| {
+                            argvs_of(reset, || {
+                                build(&c, assets);
+                                parts_text(&c, assets);
+                            })
+                        };
+                        let (off, on) = (all(false), all(true));
+                        assert_eq!(off.len(), on.len(), "case {i}");
+                        for (off, on) in off.iter().zip(&on) {
+                            for missed in unreset_inputs(on) {
+                                wrong.push(format!("case {i}: {missed}"));
+                            }
+                            let stripped: Vec<String> = on.iter().map(|a| without_reset(a)).collect();
+                            if &stripped != off {
+                                wrong.push(format!("case {i}: the reset changed more than itself: {on:?}"));
+                            }
+                            inputs += on
+                                .iter()
+                                .map(|a| a.matches("chroma_location=unspecified").count())
+                                .sum::<usize>();
+                        }
+                    }
+                    (inputs, wrong)
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    let resets: usize = found.iter().map(|(n, _)| n).sum();
+    let wrong: Vec<&String> = found.iter().flat_map(|(_, w)| w).collect();
+    assert!(
+        wrong.is_empty(),
+        "{} inputs or argvs wrong, first: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(3)]
+    );
+    assert!(resets > TOTAL, "the corpus reached only {resets} resets");
+}
+
 #[test]
 fn the_labels_one_run_renames_are_the_graphs_own() {
     let assets = pool();

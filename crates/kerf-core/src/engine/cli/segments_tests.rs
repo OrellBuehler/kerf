@@ -462,6 +462,7 @@ fn a_part_with_no_clip_is_a_canvas_with_what_is_drawn_on_it() {
 
 #[test]
 fn the_last_pass_reads_the_parts_and_mixes_the_sound_of_the_whole_cut() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let a = uhd("/m/a.mp4");
     let mut silent = uhd("/m/silent.mp4");
     silent.streams.truncate(1);

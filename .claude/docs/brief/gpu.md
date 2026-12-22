@@ -131,6 +131,9 @@ real filter on every build, not assumed from a version number.
 - `run_args` must end the chain in `setpts=N/TB` AFTER `showinfo` printed the file's own pts (a repeated
   timestamp otherwise makes the y4m muxer log `Non-monotonic DTS` mid-line, losing the prefix).
   (`the chain ends in`)
+- Every decode of a file (`decode_args`, `still_copy_args`, `run_args`, the 4:4:4 ones included, which gain a `-vf` for it)
+  opens with the engine's `kerf_core::chroma_reset()` (empty but on a build that honours the tag, `engine-cli.md`), ahead of
+  any filter or `-pix_fmt` conversion; `prepare` / `prepare_timeline` measure it. (`opens with the engine's chroma reset`)
 - Only `Pick::AtOrAfter` is served (keyed by `kerf_core::seek_ticks(t, tb)`); `Before` / `Fps` are a cursor's
   and `Unsupported`; a still is one cached one-shot. (`Only `Pick::AtOrAfter` is served`)
 - Guarantee: a returned frame equals the one-shot decode (`decode_layer`, `-ss t`) byte for byte; `-ss t` is NOT

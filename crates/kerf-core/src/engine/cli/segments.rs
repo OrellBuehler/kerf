@@ -699,7 +699,8 @@ pub(super) fn build_final_args(
 
     let sound = build_filter_complex(cut, assets, &plan.fmt, cut.duration(), opts, false, want_audio, &inputs);
     let picture = format!(
-        "[0:v]settb=expr={den}/{num},setpts=N[outv]",
+        "[0:v]{reset}settb=expr={den}/{num},setpts=N[outv]",
+        reset = chroma_reset(),
         den = plan.rate.den,
         num = plan.rate.num
     );

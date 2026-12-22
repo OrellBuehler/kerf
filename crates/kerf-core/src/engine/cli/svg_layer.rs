@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::{cpu, export_format, export_timeline, ExportFormat, ExportOptions, ExportProgress};
+use super::{chroma_reset, cpu, export_format, export_timeline, ExportFormat, ExportOptions, ExportProgress};
 use crate::clip_timing::{ClipFx, ClipTiming, Rational};
 use crate::error::{Error, Result};
 use crate::fonts::{self, FontSet};
@@ -595,7 +595,8 @@ pub(crate) fn overlay_chains(
 ) -> [String; 2] {
     [
         format!(
-            "[{input}:v]settb=expr={den}/{num},setpts=N+{k}[svg{i}]",
+            "[{input}:v]{reset}settb=expr={den}/{num},setpts=N+{k}[svg{i}]",
+            reset = chroma_reset(),
             den = fps.den,
             num = fps.num,
             k = first_frame,
@@ -1268,9 +1269,16 @@ pub(super) fn push_still_chains(live: &[StillSvg<'_>], first_input: usize, from:
     let mut cur = from.to_string();
     for (i, s) in live.iter().enumerate() {
         let out = format!("svgov{i}");
+        let input = first_input + i;
+        let reset = chroma_reset().trim_end_matches(',');
+        let picture = if reset.is_empty() {
+            format!("{input}:v")
+        } else {
+            chains.push(format!("[{input}:v]{reset}[svgin{i}]"));
+            format!("svgin{i}")
+        };
         chains.push(format!(
-            "[{cur}][{input}:v]overlay=x={x}:y={y}[{out}]",
-            input = first_input + i,
+            "[{cur}][{picture}]overlay=x={x}:y={y}[{out}]",
             x = s.rect.x,
             y = s.rect.y,
         ));
@@ -1630,6 +1638,7 @@ mod tests {
 
     #[test]
     fn the_graph_lays_the_titles_over_the_clips_and_under_the_text() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         crate::svg::raster::with_pinned_dir(PIN, || {
             let (mut tl, assets) = cut(vec![
                 overlay(sliding(), 1.0, 3.0),
@@ -1723,6 +1732,7 @@ mod tests {
 
     #[test]
     fn a_still_has_the_titles_live_at_its_time_as_one_picture_each() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         crate::svg::raster::with_pinned_dir(PIN, || {
             let (mut tl, assets) = cut(vec![overlay(sliding(), 1.0, 3.0), overlay(sliding(), 5.0, 6.0)]);
             tl.overlays.push(crate::model::TextOverlay::new("Hi", 0.0, 9.0));
@@ -1992,6 +2002,7 @@ mod tests {
 
     #[test]
     fn a_document_that_cannot_move_is_one_picture_ffmpeg_loops() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         crate::svg::raster::with_pinned_dir(PIN, || {
             let (mut tl, _) = cut(vec![overlay(still_art(), 1.0, 3.0)]);
             let f = fmt(1920, 1080, 30.0);
@@ -2136,6 +2147,7 @@ mod tests {
 
     #[test]
     fn the_stream_reads_the_titles_own_sequence_from_wherever_the_playhead_is() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         crate::svg::raster::with_pinned_dir(PIN, || {
             let (tl, _) = cut(vec![overlay(sliding(), 1.0, 3.0)]);
             let f = fmt(1920, 1080, 30.0);

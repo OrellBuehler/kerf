@@ -30,6 +30,13 @@ mod colors;
 mod geq_edge;
 pub use geq_edge::{geq_edge, geq_edge_measured, geq_penultimate_plane, GeqEdge};
 
+// Whether this ffmpeg's scaler honours a frame's chroma location: measured, once.
+mod chroma_location;
+pub use chroma_location::chroma_reset;
+pub(crate) use chroma_location::RESET_FILTER as CHROMA_RESET_FILTER;
+#[cfg(test)]
+pub(crate) use chroma_location::{pin_chroma_reset, unreset_inputs, with_chroma_reset};
+
 // What the decodes ask `ffprobe` per file, bounded and remembered: container, HDR, start, and
 // whether a seek lands on a keyframe.
 mod source_probe;

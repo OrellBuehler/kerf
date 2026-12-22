@@ -314,6 +314,10 @@ a real file's probe makes of it), plus six threads at once. The rules it holds t
   base behave otherwise than the two measured, 6.1.1 and 9.0.2) the process decodes with
   `decode_layer`, as does
   `KERF_FRAME_SOURCE=oneshot` and any asset that never recorded its pixel format.
+- **Every decode of a file opens with the engine's chroma reset** (`kerf_core::chroma_reset()`, `engine-cli.md` "The chroma
+  location"): `decode_args`, `still_copy_args` and `run_args` put it at the head of `-vf`, and the 4:4:4 one-shot, which
+  has no filter otherwise, gains a `-vf` for it (its `-pix_fmt yuv444p` converts 4:2:2 too). Empty on every build that
+  ignores the tag, so the argv there is unchanged. `prepare` / `prepare_timeline` measure it ahead of the first decode.
 - **Runs decode in software, as the one-shot does** (`run_args(.., hwaccel: None)`; `decode_args` has
   never carried `-hwaccel`). They used to pass `kerf_core::decode_hwaccel()` (`auto` by default), and a
   hardware decoder is not always the software one: a ProRes 4:2:2 10-bit `.mov` through FFmpeg 9.0.2's

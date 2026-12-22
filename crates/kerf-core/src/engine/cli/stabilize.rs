@@ -203,7 +203,8 @@ fn detect_args(path: &Path, seek: f64, span: f64) -> Vec<String> {
     args.extend(["-t".into(), format!("{span:.6}")]);
     args.extend(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf"].map(String::from));
     args.push(format!(
-        "{},vidstabdetect=result={MOTIONS_FILE}:shakiness=5:accuracy=15,showinfo",
+        "{}{},vidstabdetect=result={MOTIONS_FILE}:shakiness=5:accuracy=15,showinfo",
+        chroma_reset(),
         measure_scale()
     ));
     args.extend(["-f", "null", "-"].map(String::from));
@@ -219,7 +220,11 @@ fn transforms_args(path: &Path, seek: f64) -> Vec<String> {
     }
     args.extend(["-i".into(), path.to_string_lossy().into_owned()]);
     args.extend(["-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf"].map(String::from));
-    args.push(format!("{},vidstabtransform=input={MOTIONS_FILE}:debug=1", measure_scale()));
+    args.push(format!(
+        "{}{},vidstabtransform=input={MOTIONS_FILE}:debug=1",
+        chroma_reset(),
+        measure_scale()
+    ));
     args.extend(["-f", "null", "-"].map(String::from));
     args
 }
@@ -395,6 +400,16 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn both_measuring_passes_reset_their_input() {
+        crate::engine::with_chroma_reset(true, || {
+            let file = Path::new("/m/a.mov");
+            for args in [detect_args(file, 2.5, 4.0), transforms_args(file, 0.0)] {
+                assert_eq!(crate::engine::unreset_inputs(&args), Vec::<String>::new(), "{args:?}");
+            }
+        });
+    }
+
+    #[test]
     fn the_filter_list_is_read_by_name() {
         let list =
             " ... vidstabdetect     V->V       Extract relative transformations\n ... vidstabtransform  V->V       Transform";
@@ -426,6 +441,7 @@ mod tests {
 
     #[test]
     fn the_passes_measure_at_one_size_and_write_plain_names() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         let d = detect_args(Path::new("/m/a.mov"), 2.5, 4.0);
         assert_eq!(
             d.join(" "),

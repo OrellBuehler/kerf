@@ -198,7 +198,7 @@ pub(super) fn build_together_args(
     let mut chains: Vec<String> = Vec::new();
     for (n, &count) in reads.iter().enumerate().filter(|(_, c)| **c > 1) {
         let outs: String = (0..count).map(|j| format!("[in{n}_{j}]")).collect();
-        chains.push(format!("[{n}:v]split={count}{outs}"));
+        chains.push(format!("[{n}:v]{}split={count}{outs}", chroma_reset()));
     }
     let mut handed = vec![0usize; n_inputs];
     for (k, g) in graphs.iter().enumerate() {
@@ -419,6 +419,7 @@ mod tests {
 
     #[test]
     fn one_run_decodes_each_source_once_and_mixes_once() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         let (timeline, mut assets) = cut();
         assets[0].streams = vec![video_stream(1920, 1080, 30.0), audio_stream(48_000, 2)];
         let built = build_together_args(&timeline, &assets, &variants(), &ExportOptions::default())

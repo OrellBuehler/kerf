@@ -164,6 +164,11 @@ pub(crate) fn chroma_size(w: u32, h: u32) -> (u32, u32) {
 /// states its own size); `alpha: true` is raw `yuva420p`, whose last plane says
 /// whether anything is transparent.
 pub fn decode_args(layer: &PlanLayer, alpha: bool) -> Vec<String> {
+    decode_args_with(layer, alpha, kerf_core::chroma_reset())
+}
+
+/// [`decode_args`] with the engine's chroma reset (`reset`, [`kerf_core::chroma_reset`]) handed in.
+fn decode_args_with(layer: &PlanLayer, alpha: bool, reset: &str) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error"]
         .iter()
         .map(|s| (*s).to_string())
@@ -179,21 +184,12 @@ pub fn decode_args(layer: &PlanLayer, alpha: bool) -> Vec<String> {
     // converts it (and resizes it) in the fit `scale` the compositor reproduces. Nothing is converted here, the range included
     // (the plan only lets a picture through that is not full range).
     if layer.wide_chroma && !alpha {
-        args.extend(
-            [
-                "-frames:v",
-                "1",
-                "-an",
-                "-sn",
-                "-dn",
-                "-f",
-                "yuv4mpegpipe",
-                "-pix_fmt",
-                "yuv444p",
-                "pipe:1",
-            ]
-            .map(String::from),
-        );
+        args.extend(["-frames:v", "1", "-an", "-sn", "-dn"].map(String::from));
+        // (`-pix_fmt` converts too: the reset is this decode's only filter.)
+        if !reset.is_empty() {
+            args.extend(["-vf".to_string(), reset.trim_end_matches(',').to_string()]);
+        }
+        args.extend(["-f", "yuv4mpegpipe", "-pix_fmt", "yuv444p", "pipe:1"].map(String::from));
         return args;
     }
     // `out_range=tv` states the range the shader assumes (limited) instead of
@@ -202,11 +198,9 @@ pub fn decode_args(layer: &PlanLayer, alpha: bool) -> Vec<String> {
     // *unconverted* from FFmpeg 9's, which treats `yuvj420p` as `yuv420p` plus a
     // range tag a raw pipe cannot carry. Limited-range input passes through
     // `scale` untouched.
-    args.extend(
-        ["-frames:v", "1", "-an", "-sn", "-dn", "-vf", "scale=out_range=tv", "-f"]
-            .iter()
-            .map(|s| (*s).to_string()),
-    );
+    args.extend(["-frames:v", "1", "-an", "-sn", "-dn", "-vf"].map(String::from));
+    args.push(format!("{reset}scale=out_range=tv"));
+    args.push("-f".into());
     if alpha {
         args.extend(["rawvideo", "-pix_fmt", "yuva420p"].map(String::from));
     } else {
@@ -573,6 +567,10 @@ pub fn still_copy_filters(layer: &PlanLayer) -> Result<String, GpuError> {
 
 /// The `ffmpeg` argv that decodes a still's [`StillCopy`]: the picture through its filters, as raw `yuva420p`.
 pub fn still_copy_args(layer: &PlanLayer) -> Result<Vec<String>, GpuError> {
+    still_copy_args_with(layer, kerf_core::chroma_reset())
+}
+
+fn still_copy_args_with(layer: &PlanLayer, reset: &str) -> Result<Vec<String>, GpuError> {
     let filters = still_copy_filters(layer)?;
     let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-i"]
         .iter()
@@ -584,7 +582,7 @@ pub fn still_copy_args(layer: &PlanLayer) -> Result<Vec<String>, GpuError> {
             .iter()
             .map(|s| (*s).to_string()),
     );
-    args.push(filters);
+    args.push(format!("{reset}{filters}"));
     args.extend(["-f", "rawvideo", "-pix_fmt", "yuva420p", "pipe:1"].map(String::from));
     Ok(args)
 }
@@ -742,7 +740,7 @@ mod tests {
 
     #[test]
     fn a_video_frame_is_seeked_like_the_still_graph_does() {
-        let a = decode_args(&layer(false), false).join(" ");
+        let a = decode_args_with(&layer(false), false, "").join(" ");
         assert!(a.contains("-ss 7.000000 -i /m/a.mp4"), "{a}");
         assert!(
             a.ends_with("-vf scale=out_range=tv -f yuv4mpegpipe -pix_fmt yuv420p pipe:1"),
@@ -801,6 +799,22 @@ mod tests {
             "ramp frame {} is not the one at 1.0006 s",
             (frame.y[0] - 16) / 8
         );
+    }
+
+    #[test]
+    fn every_decode_resets_its_input_first_where_the_tag_is_honoured() {
+        const RESET: &str = "setparams=chroma_location=unspecified,";
+        let chain = |args: Vec<String>| args[args.iter().position(|a| a == "-vf").expect("-vf") + 1].clone();
+        let bare = &RESET[..RESET.len() - 1];
+        for alpha in [false, true] {
+            let got = chain(decode_args_with(&layer(false), alpha, RESET));
+            assert_eq!(got, format!("{RESET}scale=out_range=tv"));
+            let mut wide = layer(false);
+            wide.wide_chroma = true;
+            let got = chain(decode_args_with(&wide, false, RESET));
+            assert_eq!(got, bare);
+            assert!(!decode_args_with(&wide, false, "").contains(&"-vf".to_string()));
+        }
     }
 
     #[test]

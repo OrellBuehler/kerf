@@ -421,7 +421,9 @@ pub(super) fn export_resource(args: &[String], facts_of: &dyn Fn(&str) -> InputF
     let Some(graph) = graph.filter(|_| inputs > 0) else {
         return cpu::Resource::Cpu;
     };
-    if filter_names(graph).iter().all(|name| HARDWARE_GRAPH_FILTERS.contains(name)) {
+    // The chroma reset is metadata only: it costs what `null` does.
+    let graph = graph.replace(crate::engine::CHROMA_RESET_FILTER, "null");
+    if filter_names(&graph).iter().all(|name| HARDWARE_GRAPH_FILTERS.contains(name)) {
         cpu::Resource::Gpu
     } else {
         cpu::Resource::Cpu

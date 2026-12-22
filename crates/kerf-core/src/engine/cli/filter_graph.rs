@@ -464,7 +464,7 @@ pub(super) fn build_filter_complex_with(
         for (i, &cnt) in vcount.iter().enumerate() {
             if cnt > 1 {
                 let outs: String = (0..cnt).map(|k| format!("[vsp{i}_{k}]")).collect();
-                chains.push(format!("[{}:v]split={cnt}{outs}", plan.base + i));
+                chains.push(format!("[{}:v]{}split={cnt}{outs}", plan.base + i, chroma_reset()));
             }
         }
     }
@@ -574,6 +574,8 @@ pub(super) fn build_filter_complex_with(
             })
             .and_then(|flat| composite_matrix(fx[flat].label_bt709, fx[flat].frame_matrix));
         for (n, (flat, input, clip)) in video.iter().enumerate() {
+            // (A shared input is reset ahead of its `split`, a clip's own pad here.)
+            let reset = if vcount[*input] > 1 { "" } else { chroma_reset() };
             let src = if vcount[*input] > 1 {
                 let k = vnext[*input];
                 vnext[*input] += 1;
@@ -608,12 +610,23 @@ pub(super) fn build_filter_complex_with(
                 .is_none()
                 .then(|| still_motion_for(clip, assets, fmt, &fx[*flat]))
                 .flatten();
+            let sited;
+            let chain_fx = match assets.iter().find(|a| a.id == clip.asset_id && fx[*flat].hdr.is_some()) {
+                Some(a) => {
+                    sited = ClipFx {
+                        siting: tone_siting(Path::new(&a.path)),
+                        ..fx[*flat]
+                    };
+                    &sited
+                }
+                None => &fx[*flat],
+            };
             chains.push(format!(
-                "[{src}]{chain}[v{flat}]",
+                "[{src}]{reset}{chain}[v{flat}]",
                 chain = video_clip_chain_stamped(
                     clip,
                     clip_fmt,
-                    &fx[*flat],
+                    chain_fx,
                     is_image(clip),
                     stamp,
                     picture_of(clip),

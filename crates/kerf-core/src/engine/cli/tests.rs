@@ -237,6 +237,7 @@ fn proxy_args_with_hw_encoder_spell_quality_per_family_and_stay_all_intra() {
 
 #[test]
 fn an_ordinary_proxy_is_the_same_argv_it_always_was() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     // Nothing here may change for a source that starts its video with its
     // container: that is every file whose proxy is already cached and right.
     assert_eq!(
@@ -249,6 +250,7 @@ fn an_ordinary_proxy_is_the_same_argv_it_always_was() {
 
 #[test]
 fn a_late_video_start_is_filled_by_one_held_frame_and_keeps_every_timestamp() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let args = build_proxy_args(
         "/in.mov",
         "/out.mp4",
@@ -659,6 +661,7 @@ fn a_read_that_goes_quiet_is_killed_and_one_that_reports_is_not() {
 
 #[test]
 fn a_contact_sheet_drops_the_head_pad_clone_when_it_reads_from_the_start_only() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let padded = "/home/u/.cache/kerf/proxies/0123456789abcdef.lead.mp4";
     let plain = "/home/u/.cache/kerf/proxies/0123456789abcdef.mp4";
     let vf = |path: &str, start: f64| {
@@ -1597,7 +1600,8 @@ fn tuned_proxy_reads_are_the_same_picture_as_the_untuned_ones() {
     let vf = "scale='min(320,iw)':-2";
     let grab = frame_jpeg(&proxy, 1.5, 320, 4, true).unwrap();
     assert!(jpeg(&grab));
-    let untuned = run_frame_decode(&ffmpeg_bin(), &proxy, 1.5, vf, "mjpeg", Some(4), true, None, false, None).unwrap();
+    let chain = frame_vf(vf, None);
+    let untuned = run_frame_decode(&ffmpeg_bin(), &proxy, 1.5, &chain, "mjpeg", Some(4), true, None, false, None).unwrap();
     assert_eq!(grab, untuned, "the grab differs");
 
     // The stream: a second of frames, read from the proxy with the hardware dropped.
@@ -2321,6 +2325,7 @@ fn proxy_encode_reports_progress_and_can_be_cancelled() {
 
 #[test]
 fn filter_complex_positions_and_overlays_clips() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     // One clip with audio, one from a video-only asset, on one video track.
     let with_audio = test_asset(vec![video_stream(1920, 1080, 30.0), audio_stream(48_000, 2)]);
     let video_only = test_asset(vec![video_stream(3840, 2160, 24.0)]);
@@ -2372,6 +2377,7 @@ fn filter_complex_positions_and_overlays_clips() {
 
 #[test]
 fn filter_complex_layers_multiple_tracks() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     // Interview on V1 (video+audio), B-roll over it on V2 (video only).
     let interview = test_asset(vec![video_stream(1920, 1080, 30.0), audio_stream(48_000, 2)]);
     let broll = test_asset(vec![video_stream(1920, 1080, 30.0)]);
@@ -4485,6 +4491,7 @@ fn contact_sheet_respects_a_subrange() {
 
 #[test]
 fn timeline_frame_composites_the_active_clip() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let asset = test_asset(vec![video_stream(1920, 1080, 30.0)]);
     let assets = vec![asset.clone()];
     // Source 5..15 at timeline 0; at t=2 the mapped source time is 7.
@@ -6705,6 +6712,7 @@ fn head_clips_emit_no_fast_seek() {
 
 #[test]
 fn a_still_image_is_decoded_once_and_held_not_seeked() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let asset = img_asset(Uuid::new_v4());
     // A full-length still placed deep in the timeline (t=12) — a non-image
     // clip there would gain an `-ss`; a still must not.
@@ -7670,6 +7678,7 @@ fn build_export_args_hwaccel_decode_is_per_input_and_opt_in() {
 
 #[test]
 fn build_export_args_dedupes_identical_inputs_with_split() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let asset = av_asset(Uuid::new_v4(), 30.0);
     // The same source window on two video tracks (e.g. a composite) must decode
     // once: one `-i`, fanned out to both consumers with split / asplit.
@@ -9220,6 +9229,7 @@ fn a_smart_cropped_clip_crops_before_the_fit_so_cover_has_nothing_left_to_take()
 
 #[test]
 fn a_blurred_fill_puts_the_fitted_picture_over_a_blurred_cover_copy() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     assert_eq!(
         blur_fill(1080, 1920, "", ":flags=bicubic", false, "bf0"),
         "split[bf0b][bf0f];\
@@ -12112,5 +12122,87 @@ fn vfr_cut_keeps_duration_and_av_sync() {
     for f in flashes.iter().filter(|f| **f < 4.9) {
         let nearest = beeps.iter().map(|b| (b - f).abs()).fold(f64::MAX, f64::min);
         assert!(nearest < 0.08, "flash at {f} has no beep within 80ms (beeps {beeps:?})");
+    }
+}
+
+/// The decodes that are not a graph of the golden corpus reset their input too, on an ffmpeg that honours the tag.
+#[test]
+fn every_other_decode_resets_its_input_first() {
+    use crate::engine::{unreset_inputs, with_chroma_reset};
+    with_chroma_reset(true, || {
+        let file = Path::new("/media/a.mp4");
+        let tone = "zscale=t=linear,format=yuv420p";
+        let mut argvs = vec![
+            build_proxy_args("/media/a.mp4", "/c/p.mp4", 2, 960, "libx264", None, None, None),
+            build_proxy_args(
+                "/media/a.mp4",
+                "/c/p.mp4",
+                2,
+                960,
+                "libx264",
+                Some("auto"),
+                Some(tone),
+                Some("-vsync"),
+            ),
+            build_scene_args(file, 0.3, Some("auto")),
+            build_salience_args(file, 1.0, 2.0),
+            build_contact_sheet_args("/media/a.mp4", 0.0, 9.0, 3, 3, 320, 5, Some(tone)).0,
+            build_stitch_args("/media/front.insv", "/media/rear.insv", "/c/360.mp4", "libx264", None),
+        ];
+        // The two that are built into the command where they are spawned.
+        let spawned = |chain: String| ["-i", "/media/a.mp4", "-vf", &chain].map(String::from).to_vec();
+        argvs.push(spawned(frame_vf("scale=320:-2", None)));
+        argvs.push(spawned(frame_vf("scale=320:-2", Some(tone.to_string()))));
+        let mut picture = vec!["-i".to_string(), "/c/cover.png".to_string()];
+        picture.extend(picture_reset_args());
+        argvs.push(picture);
+        for args in &argvs {
+            assert_eq!(unreset_inputs(args), Vec::<String>::new(), "{args:?}");
+        }
+    });
+    with_chroma_reset(false, || {
+        assert_eq!(frame_vf("scale=320:-2", None), "scale=320:-2");
+        assert_eq!(picture_reset_args(), Vec::<String>::new());
+    });
+}
+
+/// `zscale` reads the tag on every ffmpeg, so a file that says other than `left` is told so again for its tone map,
+/// and the frames are untagged again after it.
+#[test]
+fn an_hdr_source_off_the_left_edge_is_tone_mapped_from_where_it_says() {
+    use crate::engine::with_chroma_reset;
+    let path = "/media/hdr-topleft.mp4";
+    seed_source_chroma(Path::new(path), "topleft");
+    let mut stream = video_stream(1920, 1080, 25.0);
+    stream.color_transfer = Some("arib-std-b67".to_string());
+    let mut asset = test_asset(vec![stream]);
+    asset.path = path.to_string();
+    let timeline = timeline_of(vec![video_track(vec![make_clip(asset.id, 0.0, 2.0, 0.0)])]);
+    let assets = [asset];
+    let graphs = |honoured: bool| {
+        with_chroma_reset(honoured, || {
+            with_zscale(true, || {
+                let opts = ExportOptions::default();
+                let export = build_export_args(&timeline, &assets, "/out.mp4", &opts).unwrap();
+                let still = build_still_args(&timeline, &assets, &opts, 1.0, u32::MAX, None, &StillOutput::RgbPipe).unwrap();
+                [export, still].map(|args| {
+                    let at = args.iter().position(|a| a == "-filter_complex").unwrap();
+                    args[at + 1].clone()
+                })
+            })
+        })
+    };
+    let tone = tonemap_chain(Hdr::Hlg, true);
+    const RESET: &str = "setparams=chroma_location=unspecified";
+    for graph in graphs(true) {
+        assert!(graph.contains(&format!("[0:v]{RESET},")), "{graph}");
+        assert!(
+            graph.contains(&format!("setparams=chroma_location=topleft,{tone},{RESET}")),
+            "{graph}"
+        );
+    }
+    for graph in graphs(false) {
+        assert!(!graph.contains("chroma_location"), "{graph}");
+        assert!(graph.contains(&tone), "{graph}");
     }
 }

@@ -232,16 +232,8 @@ pub(super) fn decode_frame(
         return Err(Error::Cancelled);
     }
     let time_secs = time_secs.max(0.0);
-    // HDR footage is tone-mapped after the caller's own scale/crop, so the
-    // expensive float stage runs on the small frame rather than the 4K one.
-    let tonemapped;
-    let vf = match source_hdr(path) {
-        Some(hdr) => {
-            tonemapped = format!("{vf},{}", tonemap_filter(hdr));
-            tonemapped.as_str()
-        }
-        None => vf,
-    };
+    let vf = frame_vf(vf, source_hdr(path).map(|hdr| tonemap_filter_at(hdr, tone_siting(path))));
+    let vf = vf.as_str();
     // Cache key captures everything that determines the bytes (path, time,
     // filter — which includes the target width — codec, quality and whether the
     // seek was exact or keyframe-snapped).
@@ -295,6 +287,16 @@ pub(super) fn decode_frame(
         c.put(key, bytes.clone());
     }
     Ok(bytes)
+}
+
+/// The `-vf` chain of a single frame: the caller's own, and the tone map of an HDR source after its
+/// scale / crop, so the expensive float stage runs on the small frame rather than the 4K one.
+pub(super) fn frame_vf(vf: &str, tonemap: Option<String>) -> String {
+    let reset = chroma_reset();
+    match tonemap {
+        Some(tone) => format!("{reset}{vf},{tone}"),
+        None => format!("{reset}{vf}"),
+    }
 }
 
 /// How long one single-frame decode may run before it is killed (a hardware decoder stuck in a
@@ -410,7 +412,7 @@ pub fn contact_sheet_cancellable(
     let path = path
         .to_str()
         .ok_or_else(|| Error::Engine("asset path is not valid UTF-8".to_string()))?;
-    let tonemap = source_hdr(Path::new(path)).map(tonemap_filter);
+    let tonemap = source_hdr(Path::new(path)).map(|hdr| tonemap_filter_at(hdr, tone_siting(Path::new(path))));
     let (mut args, times) = build_contact_sheet_args(path, start, end, columns, rows, cell_width, quality, tonemap.as_deref());
     let bin = ffmpeg_bin();
     // Deliberately ungated: this is how an agent *looks* at the footage, and
@@ -483,7 +485,8 @@ pub(super) fn build_contact_sheet_args(
     } else {
         ""
     };
-    let vf = format!("{unpad}fps={rate},scale={cell_width}:-2:flags=bilinear,{tone}tile={columns}x{rows}");
+    let reset = chroma_reset();
+    let vf = format!("{reset}{unpad}fps={rate},scale={cell_width}:-2:flags=bilinear,{tone}tile={columns}x{rows}");
     let mut args = vec!["-hide_banner".to_string(), "-loglevel".to_string(), "error".to_string()];
     if let Some(at) = seek_unless_start(start) {
         args.extend(["-ss".to_string(), at]);

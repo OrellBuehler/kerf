@@ -180,7 +180,7 @@ fn build_tile_args(path: &str, columns: u32, rows: u32, quality: u8) -> Vec<Stri
         "-frames:v",
         "1",
         "-vf",
-        &format!("tile={columns}x{rows}"),
+        &format!("{}tile={columns}x{rows}", chroma_reset()),
         "-q:v",
         &quality.to_string(),
         "-f",
@@ -210,10 +210,16 @@ mod tests {
     #[test]
     fn the_tile_run_reads_the_cells_as_one_mjpeg_stream_and_writes_one_jpeg() {
         assert_eq!(
-            build_tile_args("/tmp/cells.mjpeg", 4, 3, 5).join(" "),
+            crate::engine::with_chroma_reset(false, || build_tile_args("/tmp/cells.mjpeg", 4, 3, 5)).join(" "),
             "-hide_banner -loglevel error -f mjpeg -i /tmp/cells.mjpeg -frames:v 1 -vf tile=4x3 -q:v 5 \
              -f image2pipe -vcodec mjpeg pipe:1"
         );
+    }
+
+    #[test]
+    fn the_tile_run_resets_its_cells() {
+        let args = crate::engine::with_chroma_reset(true, || build_tile_args("/tmp/cells.mjpeg", 4, 3, 5));
+        assert_eq!(crate::engine::unreset_inputs(&args), Vec::<String>::new(), "{args:?}");
     }
 
     fn two_clips_and_a_gap() -> (Timeline, Vec<Asset>) {

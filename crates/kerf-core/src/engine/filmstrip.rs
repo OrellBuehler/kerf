@@ -113,9 +113,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::chroma_reset;
 use super::cli::{
     command, decode_hwaccel_for_asset, disable_hwaccel, ffmpeg_bin, ffprobe_bin, fnv1a, launch_err, reap, source_hdr, source_key,
-    tonemap_filter,
+    tone_siting, tonemap_filter_at,
 };
 use super::cpu;
 use super::peaks::drain_tail;
@@ -467,7 +468,7 @@ fn build_thumb_args(src: &str, plan: &Plan, tonemap: Option<&str>, hwaccel: Opti
         s("-sn"),
         s("-dn"),
         s("-vf"),
-        thumb_filter(plan, tonemap),
+        format!("{}{}", chroma_reset(), thumb_filter(plan, tonemap)),
         s("-frames:v"),
         plan.frames.to_string(),
         s("-pix_fmt"),
@@ -886,7 +887,7 @@ fn decode_once(path: &Path, plan: &Plan, hwaccel: Option<&str>, keyframes_only: 
         .ok_or_else(|| Error::Engine("asset path is not valid UTF-8".to_string()))?;
     // The conversion an HDR original needs; a proxy answers `None` (it was
     // converted when it was encoded), so it is never done twice.
-    let tonemap = source_hdr(path).map(tonemap_filter);
+    let tonemap = source_hdr(path).map(|hdr| tonemap_filter_at(hdr, tone_siting(path)));
     let mut args = build_thumb_args(src, plan, tonemap.as_deref(), hwaccel, keyframes_only);
     let granted = cpu::budget();
     cpu::cap_args(
@@ -1735,7 +1736,16 @@ mod tests {
     }
 
     #[test]
+    fn the_decode_resets_its_input_before_it_samples() {
+        let args = crate::engine::with_chroma_reset(true, || {
+            build_thumb_args("/media/clip.mov", &plan_for(2.0, 5, false), None, Some("auto"), true)
+        });
+        assert_eq!(crate::engine::unreset_inputs(&args), Vec::<String>::new(), "{args:?}");
+    }
+
+    #[test]
     fn the_decode_samples_before_it_scales_and_rounds_up_from_zero() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         let args = build_thumb_args("/media/clip.mov", &plan_for(2.0, 5, false), None, None, false);
         assert_eq!(arg_after(&args, "-i"), "/media/clip.mov");
         assert_eq!(
@@ -1877,6 +1887,7 @@ mod tests {
 
     #[test]
     fn hdr_is_tone_mapped_after_the_downscale_and_a_still_is_not_sampled() {
+        let _pin = crate::engine::pin_chroma_reset(false);
         let tonemap = "zscale=tin=arib-std-b67:pin=bt2020:min=bt2020nc:t=linear:npl=100,format=yuv420p";
         let vf = thumb_filter(&plan_for(1.0, 10, false), Some(tonemap));
         let scale = vf.find("scale=170:96").expect("scale");
