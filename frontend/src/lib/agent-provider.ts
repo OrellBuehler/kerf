@@ -18,23 +18,29 @@ export const FORMATS: readonly { value: AgentFormat; label: string }[] = [
 
 const SENT = 'Messages, project details and the frames the assistant looks at';
 
-/** Where the footage goes, from the backend's word on the server (`host`, `local`). */
+/** Where the footage goes, from the backend's word on the server (`host`, `local`). `local` says only where the server
+ *  is: a gateway, or a cloud model behind a local server, passes on what it is sent. */
 export function destinationLine(p: Pick<ChatProvider, 'host' | 'local'>): string {
 	if (!p.host) return 'Nothing is sent until you set the server’s address.';
-	return p.local ? `${SENT} stay on this computer.` : `${SENT} are sent to ${p.host}.`;
+	return p.local ? `${SENT} are sent to the server on this computer (${p.host}). What it passes on is up to it.` : `${SENT} are sent to ${p.host}.`;
+}
+
+/** Said beside the destination while a run still goes elsewhere: a run keeps the server it was sent to. */
+export function runningNote(run: Pick<ChatProvider, 'host'>, next: Pick<ChatProvider, 'host'>): string {
+	return run.host && run.host !== next.host ? `The run in progress still sends to ${run.host}.` : '';
 }
 
 /** What leaves the computer, said where the chat starts. */
 export function privacyNote(p: ChatProvider): string {
 	if (p.kind === 'custom') return destinationLine(p);
-	return `The assistant runs on your own ${p.name} account. Frames and transcripts of your footage are sent to ${p.name} as it looks at them; your API key stays on this computer.`;
+	return `The assistant runs on your own ${p.name} account. Frames and transcripts of your footage are sent to ${p.name} as it looks at them; your API key is stored on this computer and sent only to ${p.name}.`;
 }
 
 /** The composer's line while a message can be sent: anything but Anthropic is named by the host requests go to. */
 export function composerNote(p: ChatProvider): string {
 	const footage = 'Frames and transcripts of your footage';
 	if (p.kind === 'anthropic') return `${footage} are sent to ${p.name} while it works.`;
-	return p.local ? `${footage} stay on this computer (${p.host}).` : `${footage} are sent to ${p.host} while it works.`;
+	return `${footage} are sent to ${p.local ? `the server on this computer (${p.host})` : p.host} while it works.`;
 }
 
 /** A model, with the server it runs on for anything but Anthropic. */

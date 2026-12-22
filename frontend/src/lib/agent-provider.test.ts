@@ -10,6 +10,7 @@ import {
 	missingCopy,
 	modelAt,
 	privacyNote,
+	runningNote,
 	workWithHint
 } from './agent-provider';
 import type { ChatMissing, ChatProvider } from './types';
@@ -29,10 +30,30 @@ describe('the choices', () => {
 });
 
 describe('where footage goes', () => {
-	test('it names the host, or says it stays here', () => {
+	test('it names the host, and for a server on this computer that what it passes on is its affair', () => {
 		expect(destinationLine(REMOTE)).toBe('Messages, project details and the frames the assistant looks at are sent to openrouter.ai.');
-		expect(destinationLine(LOCAL)).toBe('Messages, project details and the frames the assistant looks at stay on this computer.');
+		expect(destinationLine(LOCAL)).toBe(
+			'Messages, project details and the frames the assistant looks at are sent to the server on this computer (localhost:11434). What it passes on is up to it.'
+		);
 		expect(destinationLine(NOWHERE)).toBe('Nothing is sent until you set the server’s address.');
+	});
+
+	test('nothing promises that footage stays on the computer', () => {
+		const said = [destinationLine(LOCAL), privacyNote(LOCAL), composerNote(LOCAL), workWithHint(LOCAL), modelAt('m', LOCAL)];
+		for (const sentence of said) expect(sentence).not.toMatch(/stays? (local|on this computer)/);
+	});
+
+	test('a key is said to be stored here and sent to its provider, not to stay here', () => {
+		for (const p of [ANTHROPIC, OPENAI]) {
+			expect(privacyNote(p)).toContain(`your API key is stored on this computer and sent only to ${p.name}.`);
+		}
+	});
+
+	test('a run that still goes to another server is said beside the new destination', () => {
+		expect(runningNote(OPENAI, LOCAL)).toBe('The run in progress still sends to api.openai.com.');
+		expect(runningNote(LOCAL, REMOTE)).toBe('The run in progress still sends to localhost:11434.');
+		expect(runningNote(OPENAI, OPENAI)).toBe('');
+		expect(runningNote(NOWHERE, OPENAI)).toBe('');
 	});
 
 	test('the chat says it where it starts, and under the composer', () => {
@@ -42,7 +63,7 @@ describe('where footage goes', () => {
 		expect(privacyNote(REMOTE)).toContain('openrouter.ai');
 		expect(composerNote(ANTHROPIC)).toBe('Frames and transcripts of your footage are sent to Anthropic while it works.');
 		expect(composerNote(OPENAI)).toContain('api.openai.com');
-		expect(composerNote(LOCAL)).toBe('Frames and transcripts of your footage stay on this computer (localhost:11434).');
+		expect(composerNote(LOCAL)).toBe('Frames and transcripts of your footage are sent to the server on this computer (localhost:11434) while it works.');
 		expect(composerNote(REMOTE)).toContain('openrouter.ai');
 	});
 
