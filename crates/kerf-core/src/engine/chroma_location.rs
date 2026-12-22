@@ -13,10 +13,10 @@
 //! **The first call blocks** for the length of two short ffmpeg runs (tens of milliseconds, bounded by
 //! [`PROBE_TIMEOUT`]) and holds no lock while it does.
 
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::cli::{command, ffmpeg_bin, run_piped_until};
+use super::probed::Probed;
 
 /// The filter the reset adds: it rewrites a frame's metadata and no sample of it.
 pub(crate) const RESET_FILTER: &str = "setparams=chroma_location=unspecified";
@@ -34,19 +34,7 @@ const PROBE_SIZE: usize = 8;
 const PROBE_GRAPH: &str = "[0:v]split[a][b];[a]setparams=chroma_location=left,scale,format=yuv444p[l];\
                            [b]setparams=chroma_location=center,scale,format=yuv444p[c];[l][c]vstack[v]";
 
-/// What the process knows: the measured answer once there is one (kept for good), else how many
-/// probes failed and when the next may run.
-struct State {
-    measured: Option<bool>,
-    failures: u32,
-    retry_at: Option<Instant>,
-}
-
-static STATE: Mutex<State> = Mutex::new(State {
-    measured: None,
-    failures: 0,
-    retry_at: None,
-});
+static STATE: Probed = Probed::new();
 
 #[cfg(test)]
 thread_local! {
@@ -80,52 +68,15 @@ pub fn chroma_reset() -> &'static str {
     if let Some(forced) = OVERRIDE.with(std::cell::Cell::get) {
         return if forced { RESET } else { "" };
     }
-    if cached(&STATE, Instant::now(), || measure(&ffmpeg_bin(), PROBE_TIMEOUT)) {
+    let honoured = STATE.get(
+        Instant::now(),
+        "whether ffmpeg's scaler honours a frame's chroma location",
+        || measure(&ffmpeg_bin(), PROBE_TIMEOUT),
+    );
+    if honoured {
         RESET
     } else {
         ""
-    }
-}
-
-fn backoff(failures: u32) -> Duration {
-    Duration::from_secs((5u64 << failures.saturating_sub(1).min(6)).min(300))
-}
-
-fn cached(state: &Mutex<State>, now: Instant, measure: impl FnOnce() -> Option<bool>) -> bool {
-    {
-        let s = state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(honoured) = s.measured {
-            return honoured;
-        }
-        if s.retry_at.is_some_and(|t| now < t) {
-            return false;
-        }
-    }
-    // Measured with no lock held; the first answer stored wins.
-    let measured = measure();
-    let mut s = state.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(honoured) = s.measured {
-        return honoured;
-    }
-    match measured {
-        Some(honoured) => {
-            tracing::debug!(honoured, "probed whether ffmpeg's scaler honours a frame's chroma location");
-            s.measured = Some(honoured);
-            honoured
-        }
-        // (A failure another caller recorded while this probe ran is this one, not another.)
-        None if s.retry_at.is_some_and(|t| t > now) => false,
-        None => {
-            s.failures += 1;
-            let wait = backoff(s.failures);
-            s.retry_at = Some(Instant::now() + wait);
-            tracing::warn!(
-                failures = s.failures,
-                retry_in_secs = wait.as_secs(),
-                "could not measure whether ffmpeg honours a frame's chroma location; it is taken not to until it can be"
-            );
-            false
-        }
     }
 }
 
@@ -223,14 +174,6 @@ pub(crate) fn unreset_inputs(args: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn fresh() -> Mutex<State> {
-        Mutex::new(State {
-            measured: None,
-            failures: 0,
-            retry_at: None,
-        })
-    }
-
     #[test]
     fn an_input_that_reaches_a_chain_tagged_is_found() {
         let args = |line: &str| unreset_inputs(&line.split(' ').map(String::from).collect::<Vec<_>>());
@@ -266,25 +209,6 @@ mod tests {
             assert_eq!(classify(&moved), Some(true), "{at}");
         }
         assert_eq!(classify(&same[1..]), None);
-    }
-
-    #[test]
-    fn a_probe_that_cannot_tell_is_not_honoured_and_is_retried() {
-        let state = fresh();
-        let t0 = Instant::now();
-        assert!(!cached(&state, t0, || None));
-        assert!(!cached(&state, t0, || panic!("probed again inside the backoff")));
-        let later = t0 + Duration::from_secs(60);
-        assert!(cached(&state, later, || Some(true)));
-        assert!(cached(&state, later, || panic!("a measured answer is kept")));
-        // The probe runs with no lock held, and the first answer stored wins.
-        let state = fresh();
-        let got = cached(&state, t0, || {
-            assert!(state.try_lock().is_ok(), "the state is locked while the probe runs");
-            assert!(cached(&state, t0, || Some(true)));
-            Some(false)
-        });
-        assert!(got);
     }
 
     #[test]

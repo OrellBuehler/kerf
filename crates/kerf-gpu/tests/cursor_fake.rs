@@ -88,6 +88,7 @@ fn pick(frame: u64) -> FpsPick {
         lead: 0.0,
         image: None,
         pinned: false,
+        keeps_eof_frame: false,
     }
 }
 

@@ -223,7 +223,14 @@
   the still uses `{:.6}`. A window that runs to the end of the file ends the stream the last
   frame's own **duration** (`SourceFrames.last_duration`: ffprobe's frame `duration`,
   `showinfo`'s `duration:`) past the last frame — not the last gap: matroska's alternate 33 and
-  34 ms and its last frame lasts 33. **A still image is a stream too**: the export reads it
+  34 ms and its last frame lasts 33. **A stream that ends on the slot it starts on** (a window that rounds to no
+  output frame) is empty up to FFmpeg 9.0 and puts its last frame out once from 9.1 (upstream 361174e5ea,
+  `vf_fps.c`'s `first_output_due`), unless its last frame ends at or before a pinned `start_time`. It is **selected
+  by probe, never by version** (`engine/fps_eof.rs`, `fps_keeps_eof_frame()`: one frame of 1/100 s through `fps=1`,
+  once per process, no lock held; a probe that cannot tell reads as the old builds) and carried as
+  `FpsPick::keeps_eof_frame`: the planner measures it for a Motion plan unless the request pins it
+  (`PlanRequest::keeps_eof_frame`, what the pure tests do). Held to a step-by-step run of the filter with the rule
+  and without (`frame_pick.rs`) and to the export's frames on both builds (`picked.rs`). **A still image is a stream too**: the export reads it
   as `-loop 1 -framerate <fps> -t <end>`, so `Pick::Fps` carries `image: Some(<fps>)` and
   `fps_pick` makes the run of frames up (no `SourceFrames` needed, `SourceFrames::NONE`); the
   frame `-t` cuts at ends the stream, so a still is *not* drawn on the frame its window closes

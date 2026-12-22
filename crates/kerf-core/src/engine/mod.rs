@@ -30,6 +30,13 @@ mod colors;
 mod geq_edge;
 pub use geq_edge::{geq_edge, geq_edge_measured, geq_penultimate_plane, GeqEdge};
 
+// A yes/no fact about this ffmpeg, measured by behaviour once.
+mod probed;
+
+// Whether this ffmpeg's `fps` puts out the one frame of a stream that ends where it starts: measured, once.
+mod fps_eof;
+pub use fps_eof::fps_keeps_eof_frame;
+
 // Whether this ffmpeg's scaler honours a frame's chroma location: measured, once.
 mod chroma_location;
 pub use chroma_location::chroma_reset;

@@ -175,6 +175,10 @@ falls back to FFmpeg. Many rules mirror the export graph (`engine-cli.md`) and m
   to it). The export spells `-ss` and `trim` with `{}` of the `f64`; only the still uses `{:.6}`. (`The time base is therefore an input`)
 - A window to the end of the file ends the stream the last frame's own **duration** (`SourceFrames.last_duration`) past
   it, not the last gap. (`A window that runs to the end of the file`)
+- A stream that ends on its first slot is empty before FFmpeg 9.1 and puts that frame out from it:
+  `FpsPick::keeps_eof_frame`, from a PROBE (`fps_keeps_eof_frame()`), measured by the planner for a Motion plan
+  unless `PlanRequest::keeps_eof_frame` pins it. A new `FpsPick` maker takes it from the plan, not a constant.
+  (`A stream that ends on the slot it starts on`)
 - A still image is a stream: export reads it `-loop 1 -framerate <fps> -t <end>`; `Pick::Fps` carries `image: Some(fps)`,
   `SourceFrames::NONE`; not drawn on the frame its window closes on; `source_in` 0.25 starts at the first frame at or
   after a quarter second. (`A still image is a stream too`)

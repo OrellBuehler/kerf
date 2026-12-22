@@ -93,6 +93,10 @@ pub struct PlanRequest<'a> {
     pub media: &'a dyn MediaResolver,
     /// The plan stands for an export that renders this delivery **alone** in its ffmpeg process ([`PlanRequest::alone`]). Not said by default.
     pub alone: bool,
+    /// Whether the FFmpeg in use puts out the sole frame of a stream that ends where it starts
+    /// ([`FpsPick::keeps_eof_frame`](crate::frame_pick::FpsPick)), for a Motion plan: `None` measures it
+    /// (`fps_keeps_eof_frame()`, which blocks on its first call), a test pins it.
+    pub keeps_eof_frame: Option<bool>,
 }
 
 impl PlanRequest<'static> {
@@ -103,6 +107,7 @@ impl PlanRequest<'static> {
             color,
             media: &OriginalMedia,
             alone: false,
+            keeps_eof_frame: None,
         }
     }
 
@@ -113,6 +118,7 @@ impl PlanRequest<'static> {
             color,
             media: &OriginalMedia,
             alone: false,
+            keeps_eof_frame: None,
         }
     }
 }
@@ -125,6 +131,7 @@ impl PlanRequest<'_> {
             color: self.color,
             media,
             alone: self.alone,
+            keeps_eof_frame: self.keeps_eof_frame,
         }
     }
 
@@ -214,6 +221,8 @@ pub struct Planner {
     overlays: Vec<PlannedText>,
     /// The floating animated SVG titles: their windows and what draws their pictures (`RenderPlan::svg`).
     svg: Vec<PlannedSvg>,
+    /// What a Motion pick is made with ([`PlanRequest::keeps_eof_frame`]).
+    keeps_eof_frame: bool,
 }
 
 /// A floating animated SVG title with what is worked out once for the cut: the fonts it is drawn with, and in an export the output
@@ -601,6 +610,7 @@ impl Planner {
             tracks,
             overlays,
             svg,
+            keeps_eof_frame: motion && req.keeps_eof_frame.unwrap_or_else(crate::engine::fps_keeps_eof_frame),
         })
     }
 
@@ -840,6 +850,7 @@ impl Planner {
                         // The chain pins its `fps` to the clip's start for a moving zoom or position (the placement),
                         // a keyed crop and a moving still (`keyed_crop_fps`).
                         pinned: planned.animated.is_some_and(|a| a.places || a.crop || a.still_motion),
+                        keeps_eof_frame: self.keeps_eof_frame,
                     })
                 } else if asset.is_image {
                     Pick::AtOrAfter(0.0)
@@ -1178,6 +1189,7 @@ mod tests {
             opts,
             PlanRequest {
                 mode,
+                keeps_eof_frame: Some(false),
                 ..PlanRequest::still(FIXED)
             },
         )
@@ -4571,6 +4583,7 @@ mod tests {
             lead: 0.0,
             image: None,
             pinned: false,
+            keeps_eof_frame: false,
         };
         assert_eq!(export.layers[0].pick, Pick::Fps(want));
         // A still image is a run of frames made up from the delivery rate (`-loop 1 -framerate`).
