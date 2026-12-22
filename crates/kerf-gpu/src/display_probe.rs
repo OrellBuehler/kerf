@@ -23,11 +23,16 @@
 //! **Pictures narrower than [`NARROW_WIDTH`] are judged apart** ([`narrow`]): swscale's SSSE3 converter takes only pictures of at
 //! least one block of it on some builds (FFmpeg 9.1), and another converter does the narrower ones. Where that one is not the model's,
 //! only those are refused.
+//!
+//! **A scale that converts as it resizes is another writer again** ([`narrow_scaled`]): the cascade's first step is a *scaled*
+//! `yuv420p -> bgr24`, which swscale's x86 packed writers put out in blocks of 8, and some builds (FFmpeg 9.1) use them from 8 px
+//! and on even widths only. It is a separate change from the converter's, so it is measured apart, on the cascade itself.
 
 use std::time::{Duration, Instant};
 
 use kerf_core::YuvMatrix;
 
+use crate::convert::{scale_and_change_matrix, Packed, Pic};
 use crate::grade::yuv420_to_rgb;
 use crate::measure::{self, Budget, Probe, Timing, Verdict};
 
@@ -45,8 +50,13 @@ static STATE: Probe = Probe::new();
 
 static NARROW: Probe = Probe::new();
 
+static NARROW_SCALED: Probe = Probe::new();
+
 /// Widths under this are judged apart from the rest ([`narrow`]).
 pub const NARROW_WIDTH: u32 = 16;
+
+/// A scale that converts to RGB as it resizes, to a width under this, is judged apart ([`narrow_scaled`]).
+pub const NARROW_SCALED_WIDTH: u32 = 8;
 
 /// The pictures: even sides, from [`NARROW_WIDTH`] to a vector's width and a tail past it, with several rows so the kernel's
 /// row pairs are looked at.
@@ -54,6 +64,16 @@ const SIZES: [(usize, usize); 5] = [(16, 4), (18, 10), (66, 34), (130, 18), (202
 
 /// The pictures under [`NARROW_WIDTH`]: one chroma sample, a few, and the widest.
 const NARROW_SIZES: [(usize, usize); 3] = [(2, 2), (6, 4), (14, 10)];
+
+/// The cascade's results under [`NARROW_SCALED_WIDTH`] (one chroma sample across, two and three) and the matrices each goes
+/// between, out of a picture of [`NARROW_SCALED_SOURCE`].
+const NARROW_SCALED_CASES: [((usize, usize), YuvMatrix, YuvMatrix); 3] = [
+    ((2, 16), YuvMatrix::Bt709, YuvMatrix::Bt601),
+    ((4, 16), YuvMatrix::Bt601, YuvMatrix::Bt709),
+    ((6, 16), YuvMatrix::Bt2020, YuvMatrix::Bt601),
+];
+
+const NARROW_SCALED_SOURCE: (usize, usize) = (24, 32);
 
 /// What is known without running anything: the measured answer, else [`Display::Unknown`]. What a render reads.
 pub fn measured() -> Display {
@@ -83,6 +103,19 @@ pub fn narrow_measured() -> Display {
 /// [`display`] for pictures narrower than [`NARROW_WIDTH`].
 pub fn narrow() -> Display {
     measure::cached(&NARROW, Instant::now(), TIMING, probe_narrow)
+}
+
+/// [`measured`] for a scale that converts to a picture narrower than [`NARROW_SCALED_WIDTH`].
+pub fn narrow_scaled_measured() -> Display {
+    measure::known(&NARROW_SCALED)
+}
+
+/// Whether FFmpeg's `scale` that resizes to under [`NARROW_SCALED_WIDTH`] and changes the matrix in one call is the model's
+/// cascade, measured on the first call (three short `ffmpeg` children). The cascade's own probe asks ([`crate::convert::scaled`]).
+pub fn narrow_scaled() -> Display {
+    measure::cached(&NARROW_SCALED, Instant::now(), TIMING, |budget| {
+        probe_narrow_scaled(budget, &[])
+    })
 }
 
 /// [`display`] for the runtime self-test, which has RGB frames to draw only on a `Match` (an `Unknown` that survives a second try
@@ -138,6 +171,46 @@ fn probe(budget: &Budget) -> Display {
 
 fn probe_narrow(budget: &Budget) -> Display {
     probe_with(budget, &[], &NARROW_SIZES)
+}
+
+/// The probe of [`narrow_scaled`], with `cpu` ahead of FFmpeg's other arguments.
+fn probe_narrow_scaled(budget: &Budget, cpu: &[&str]) -> Display {
+    let mut rng = Lcg(0x9e37_79b9_7f4a_7c15);
+    let (sw, sh) = NARROW_SCALED_SOURCE;
+    let size = format!("{sw}x{sh}");
+    for ((w, h), from, to) in NARROW_SCALED_CASES {
+        let chroma = sw / 2 * (sh / 2);
+        let planes = [rng.bytes(sw * sh), rng.bytes(chroma), rng.bytes(chroma)];
+        let filter = format!("scale={w}:{h}:in_color_matrix={}:out_color_matrix={}", name(from), name(to));
+        let mut args: Vec<&str> = cpu.to_vec();
+        args.extend([
+            "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &size, "-i", "pipe:0", "-vf", &filter,
+        ]);
+        args.extend(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]);
+        let Some(out) = budget.ffmpeg(&args, planes.concat()) else {
+            return Display::Unknown;
+        };
+        let pic = Pic {
+            planes: [&planes[0], &planes[1], &planes[2]],
+            size: (sw, sh),
+        };
+        let Some(want) = scale_and_change_matrix(pic, (w, h), from, to, Packed::Mmx) else {
+            return Display::Unknown;
+        };
+        let want = want.concat();
+        if out.len() != want.len() {
+            return Display::Unknown;
+        }
+        let apart = out.iter().zip(&want).filter(|(a, b)| a != b).count();
+        if apart != 0 {
+            return Display::Differs(format!(
+                "a scale to {w}x{h} that converts {} to {}: {apart} samples differ from the cascade's",
+                name(from),
+                name(to)
+            ));
+        }
+    }
+    Display::Match
 }
 
 /// The probe over `sizes`, with `cpu` ahead of FFmpeg's other arguments (the tests run it with `-cpuflags 0`, a machine with none of
@@ -227,6 +300,9 @@ mod tests {
         let found = probe_with(&Budget::new(&TIMING), &["-cpuflags", "0"], &SIZES);
         eprintln!("yuv420p -> rgb24 with -cpuflags 0: {found:?}");
         assert!(matches!(found, Display::Differs(_)), "{found:?}");
+        let found = probe_narrow_scaled(&Budget::new(&TIMING), &["-cpuflags", "0"]);
+        eprintln!("the narrow scaled conversion with -cpuflags 0: {found:?}");
+        assert!(matches!(found, Display::Differs(_)), "{found:?}");
     }
 
     /// The probe itself, on the FFmpeg in use (`#[ignore]`d: it needs one). It must be able to tell, and says the same twice.
@@ -239,7 +315,9 @@ mod tests {
         assert_eq!(first, probe(&Budget::new(&TIMING)));
         let narrow = probe_narrow(&Budget::new(&TIMING));
         assert_ne!(narrow, Display::Unknown, "the probe of narrow pictures could not run");
-        eprintln!("the display conversion: {first:?}, under {NARROW_WIDTH} px: {narrow:?}");
+        let scaled = probe_narrow_scaled(&Budget::new(&TIMING), &[]);
+        assert_ne!(scaled, Display::Unknown, "the probe of narrow scaled pictures could not run");
+        eprintln!("the display conversion: {first:?}, under {NARROW_WIDTH} px: {narrow:?}, scaled under {NARROW_SCALED_WIDTH} px: {scaled:?}");
     }
 
     /// What an x86 FFmpeg with SSSE3 converts differently under [`NARROW_WIDTH`] takes nothing from the pictures of that width and over.
@@ -257,5 +335,8 @@ mod tests {
             SIZES.iter().any(|&(w, _)| w as u32 == NARROW_WIDTH),
             "the boundary itself is probed"
         );
+        assert!(NARROW_SCALED_CASES
+            .iter()
+            .all(|&((w, _), ..)| (w as u32) < NARROW_SCALED_WIDTH));
     }
 }

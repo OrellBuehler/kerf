@@ -416,6 +416,9 @@ pub struct Compositor {
     /// The same for pictures under [`crate::display_probe::NARROW_WIDTH`], when pinned ([`Compositor::with_narrow_display`]); else
     /// measured ([`crate::display_probe::narrow_measured`]).
     narrow: Option<crate::display_probe::Display>,
+    /// Whether the cascade's results under [`crate::display_probe::NARROW_SCALED_WIDTH`] are the model's, when pinned
+    /// ([`Compositor::with_narrow_scaled_display`]); else measured ([`crate::display_probe::narrow_scaled_measured`]).
+    narrow_scaled: Option<crate::display_probe::Display>,
     /// The chains of the kinds of picture whose moving stills are drawn, when a host pinned them ([`Compositor::with_still_motion`]); else
     /// measured ([`crate::still_probe::measured`]).
     still_motion: Option<kerf_core::StillKinds>,
@@ -1791,6 +1794,14 @@ impl Compositor {
         self
     }
 
+    /// The same for a scale that converts as it resizes, to under [`crate::display_probe::NARROW_SCALED_WIDTH`]
+    /// ([`crate::display_probe::narrow_scaled_measured`]).
+    #[must_use]
+    pub fn with_narrow_scaled_display(mut self, narrow: crate::display_probe::Display) -> Self {
+        self.narrow_scaled = Some(narrow);
+        self
+    }
+
     /// Why a step that takes a picture `width` wide to RGB cannot be the model's: under [`crate::display_probe::NARROW_WIDTH`] FFmpeg
     /// may convert with another kernel than the display pass, the grade and the conversions of a matrix are made of, which is measured
     /// apart. Anything but a match refuses it.
@@ -1809,6 +1820,26 @@ impl Compositor {
 
     fn rgb_width(&self, width: u32) -> Result<(), GpuError> {
         self.narrow_refusal(width).map_or(Ok(()), Err)
+    }
+
+    /// [`Compositor::rgb_width`] for the first step of the cascade, which scales as it converts: under
+    /// [`crate::display_probe::NARROW_SCALED_WIDTH`] FFmpeg may write it with other code than the model's. That is a separate
+    /// change from the unscaled converter's, so neither measurement stands for the other.
+    fn scaled_rgb_width(&self, width: u32) -> Result<(), GpuError> {
+        let narrow = crate::display_probe::NARROW_SCALED_WIDTH;
+        if width >= narrow {
+            return Ok(());
+        }
+        let measured = self
+            .narrow_scaled
+            .clone()
+            .unwrap_or_else(crate::display_probe::narrow_scaled_measured);
+        if measured == crate::display_probe::Display::Match {
+            return Ok(());
+        }
+        Err(GpuError::Unsupported(format!(
+            "a picture {width} px wide taken to RGB: this FFmpeg's scaled yuv420p -> bgr24 under {narrow} px is not measured to be the compositor's ({measured:?})"
+        )))
     }
 
     /// Why the finished composite of `plan` cannot be handed out as RGB, if it cannot: the display pass converts in the integers of
@@ -2150,6 +2181,7 @@ impl Compositor {
                 svg_pin: None,
                 display: None,
                 narrow: None,
+                narrow_scaled: None,
                 still_motion: None,
                 key_terms: OnceLock::new(),
                 ten_bit: None,

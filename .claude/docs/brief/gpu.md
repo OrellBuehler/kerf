@@ -670,6 +670,10 @@ real filter on every build, not assumed from a version number.
   with another kernel). A new step that takes a picture to RGB with the x86 kernel asks `rgb_width` at its call
   in the composite, not inside the pass (the passes' test entries are held to the CPU model only).
   (`**Pictures under 16 px wide are judged apart**`)
+- The cascade (a scale that converts as it resizes) has another writer and its own probe
+  (`display_probe::narrow_scaled()`, `NARROW_SCALED_WIDTH` 8: FFmpeg 9.1 writes under 8 px with C code), asked by
+  `convert::scaled`; refused inside `scale_convert_planes` (`scaled_rgb_width`, pin `with_narrow_scaled_display`),
+  because its test entry is held to FFmpeg. (`**A scale that converts as it resizes is judged apart again**`)
 
 ## Translucent round trip and odd sizes
 

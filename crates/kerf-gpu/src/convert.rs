@@ -1003,11 +1003,17 @@ static SCALED: Mutex<State<Scaled>> = Mutex::new(State::new());
 
 /// Whether this FFmpeg's `scale` that resizes a picture and converts its matrix in the one call is the cascade
 /// [`scale_and_change_matrix`] follows. Runs the probe on its first call (the conversion's first; then the export's
-/// own chains over a decider, a clip that is resized and a clip over a blurred fill: 25 `ffmpeg` children in three phases, each bounded by 20 s, with no lock held): a
+/// own chains over a decider, a clip that is resized and a clip over a blurred fill: 25 `ffmpeg` children in three phases, each bounded by 20 s,
+/// with no lock held; where the cascade is drawn, [`crate::display_probe::narrow_scaled`]'s three after them): a
 /// blocking thread's, ahead of the frame that needs it ([`crate::prepare`]). [`Scaled::Unknown`] is not remembered: the probe is run
 /// again after a backoff.
 pub fn scaled() -> Scaled {
-    cached(&SCALED, Instant::now(), measure_scaled)
+    let found = cached(&SCALED, Instant::now(), measure_scaled);
+    // (Results a few px wide are written by other code on some builds: whoever draws the cascade needs that measured too.)
+    if found.converts() {
+        let _ = crate::display_probe::narrow_scaled();
+    }
+    found
 }
 
 /// What is known without running anything: the measured answer, else [`Scaled::Unknown`]. What a plan's caps are made from
