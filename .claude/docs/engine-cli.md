@@ -1896,9 +1896,13 @@ so the feature is **only** activated through these forwards — which is what ma
   is within 16 Mpx (`svg/images.rs`: `imagesize`, the crate usvg sizes with; the decoders allocate what the header claims, so
   60,000 x 60,000 bytes-of-header aborted the process) — the resolver answers "nothing" for one that is not, whatever the
   document says. `render` also refuses a picture that would cost more than `cost::MAX_FRAME_OPS` (2e9 per-pixel operations:
-  `feMorphology` is `(2r)^2` a pixel — an upper bound since resvg 0.51, whose `filtra` erodes and dilates in a time independent of
-  the radius; kept so no document read before is judged differently — `feConvolveMatrix` its order, `feTurbulence` its octaves, plus a pixmap per isolated group and
-  the pixels each path covers). **The estimate walks usvg's tree as resvg draws it**: the transform carried down is the root
+  `feConvolveMatrix` its order, `feTurbulence` its octaves, a plain primitive 10, plus a pixmap per isolated group and the pixels
+  each path covers). **`feMorphology` is not charged by its radius**: resvg 0.51's `filtra` erodes and dilates by van Herk /
+  Gil-Werman, a few operations a pixel for any window, and allocates by the region, so it costs `min(window, cost::MORPHOLOGY)` a
+  pixel (30, three plain primitives). Measured in release on an AVX2 machine, per primitive of a chain at 1080p, 4K and 8K: one to
+  2.6 times a blur of the same run whatever the radius, the top with a radius whose working rows outgrow the cache. The `min`
+  with the old window `(2r_x + 1)(2r_y + 1)` keeps every document that was accepted before at or under what it cost, and leaves a
+  radius rounding to 0 charged 1 a pixel although it runs like any other. **The estimate walks usvg's tree as resvg draws it**: the transform carried down is the root
   transform given to `resvg::render` times every group's own `transform` (a `viewBox` bigger or smaller than the size is a transform
   on usvg's root group; `<g transform="scale(1000)">` and an `animateTransform` count), a mask / pattern / `feImage` restarts from
   the transform resvg gives it, and a region or layer is held to `max_filter_bbox` (5W x 5H of the pixmap, the region itself in an
