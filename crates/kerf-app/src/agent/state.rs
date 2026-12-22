@@ -58,14 +58,18 @@ fn destination(app: &Shell) -> Result<(Place, String), String> {
     Ok((place, model.to_string()))
 }
 
-/// Keep `raw` as the API key of `provider`; a server of the user's own gets it for the origin its address names now.
-pub(crate) fn set_key(app: &impl Host, provider: AgentProvider, raw: &str) -> Result<(), String> {
+/// Keep `raw` as the API key of `provider`. A server of the user's own gets it only when `url`, the address on
+/// screen, is at the origin of the stored one: an address that was refused stays in its field, and the key typed
+/// with it must not go to the server stored before.
+pub(crate) fn set_key(app: &impl Host, provider: AgentProvider, raw: &str, url: Option<&str>) -> Result<(), String> {
     let origin = match provider {
-        AgentProvider::Custom => Some(
-            provider::parse_address(&crate::settings::load(app).agent_custom_url)
-                .map_err(|_| "Set the server URL first: its key is saved for that server alone.".to_string())?
-                .origin,
-        ),
+        AgentProvider::Custom => {
+            let origin = |address: &str| provider::parse_address(address).ok().map(|a| a.origin);
+            match (origin(&crate::settings::load(app).agent_custom_url), url.and_then(origin)) {
+                (Some(stored), Some(shown)) if stored == shown => Some(stored),
+                _ => return Err("Save the server's address first: its key is saved for that server alone.".to_string()),
+            }
+        }
         _ => None,
     };
     key::save(app, provider, origin.as_deref(), raw)
@@ -897,7 +901,7 @@ mod tests {
             Answer { status: 401, body: echo },
         ]);
         pointed_at(&app, &home.url);
-        set_key(&app, AgentProvider::Custom, KEY).unwrap();
+        set_key(&app, AgentProvider::Custom, KEY, Some(&home.url)).unwrap();
         let chat = AgentChat::default();
         assert!(chat.snapshot(&app, &project).key_set);
 
@@ -919,7 +923,7 @@ mod tests {
 
         // A server that repeats the key it was sent in its answer.
         pointed_at(&app, &other.url);
-        set_key(&app, AgentProvider::Custom, KEY).unwrap();
+        set_key(&app, AgentProvider::Custom, KEY, Some(&format!("{}/v1", other.url))).unwrap();
         chat.send(app.clone(), project.clone(), "again").unwrap();
         idle(&chat).await;
         let snapshot = chat.snapshot(&app, &project);
@@ -964,6 +968,22 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_saved_only_for_the_server_the_page_shows() {
+        let (app, _project, dir) = configured();
+        pointed_at(&app, "http://localhost:11434");
+        // The page holds an address that was refused, or has none; the stored one is the previous server's.
+        for shown in [None, Some("http://example.com/v1"), Some("http://localhost:8080/v1"), Some("nonsense")] {
+            let refused = set_key(&app, AgentProvider::Custom, "local-key", shown).unwrap_err();
+            assert!(refused.contains("Save the server's address first"), "{shown:?}: {refused}");
+        }
+        assert!(!dir.join("custom-api-key").exists());
+        // The same server under another path.
+        set_key(&app, AgentProvider::Custom, "local-key", Some("HTTP://LocalHost:11434/api")).unwrap();
+        assert!(key::load(&app, AgentProvider::Custom, "http://localhost:11434").is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_message_needs_what_its_provider_needs() {
         let (app, project, dir) = configured();
         let chat = AgentChat::default();
@@ -984,11 +1004,11 @@ mod tests {
             refused(json!({ "agent_custom_url": "http://localhost:1/v1" })),
             "Choose a model in Settings > Agent first."
         );
-        assert!(set_key(&app, AgentProvider::Openai, "nope").is_err());
+        assert!(set_key(&app, AgentProvider::Openai, "nope", None).is_err());
         crate::settings::update(&app, &json!({ "agent_custom_url": "" })).unwrap();
-        assert!(set_key(&app, AgentProvider::Custom, "local-key")
+        assert!(set_key(&app, AgentProvider::Custom, "local-key", Some("http://localhost:1/v1"))
             .unwrap_err()
-            .contains("server URL"));
+            .contains("Save the server's address first"));
         assert!(chat.snapshot(&app, &project).items.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1009,7 +1029,7 @@ mod tests {
             },
         ]);
         pointed_at(&app, &server.url);
-        set_key(&app, AgentProvider::Custom, "local-key").unwrap();
+        set_key(&app, AgentProvider::Custom, "local-key", Some(&server.url)).unwrap();
 
         let listed = models(&app);
         assert_eq!(listed.error, None);

@@ -33,10 +33,11 @@ pub(crate) fn agent_chat_reset(app: AppHandle, chat: State<'_, AgentChat>) -> Cm
     chat.reset(&Shell::Gui(app))
 }
 
-/// Keep `key` as the API key of `provider` (a custom server's for the address set now). Returns that one is set.
+/// Keep `key` as the API key of `provider`. For `custom`, `url` is the server address the page shows, which must
+/// be at the origin of the stored one. Returns that one is set.
 #[tauri::command(async)]
-pub(crate) fn set_agent_api_key(app: AppHandle, provider: AgentProvider, key: String) -> CmdResult<bool> {
-    agent::set_key(&app, provider, &key)?;
+pub(crate) fn set_agent_api_key(app: AppHandle, provider: AgentProvider, key: String, url: Option<String>) -> CmdResult<bool> {
+    agent::set_key(&app, provider, &key, url.as_deref())?;
     Ok(true)
 }
 
