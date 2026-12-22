@@ -285,14 +285,56 @@ fn the_chroma_tag_of_unturned_422_and_444_footage_shows_on_no_path() {
     check(&dir, "yuv444p", &[0, 90]);
 }
 
+/// Holds the still of `asset` alone to the export's own frame at 0 and 0.3 s, to the sample of every plane.
+fn assert_the_still_is_the_exports_frame(dir: &Scratch, asset: &Asset, name: &str) {
+    let tl = timeline(vec![vec![Clip::new(asset.id, 0.0, 0.8, 0.0)]]);
+    let assets = std::slice::from_ref(asset);
+    let file = dir.file(format!("lossless-{}.mkv", uuid::Uuid::new_v4()));
+    let lossless = ExportOptions {
+        container: Container::Mkv,
+        video_codec: Some("libx264".into()),
+        rate_control: RateControl::Lossless,
+        ..ExportOptions::default()
+    };
+    render_with(&tl, assets, &file, &lossless).expect("export");
+    for (t, frame) in [(0.0, 0), (0.3, 3)] {
+        let (_, _, still) =
+            timeline_frame_yuv_cancellable(&tl, assets, &ExportOptions::default(), t, u32::MAX, &|| false).expect("still");
+        // (The engine's own reset: an FFmpeg without the option would fail on the filter spelled out.)
+        let vf = format!("select=eq(n\\,{frame}),{}scale,format=yuv444p", chroma_reset());
+        let exported = ff(&["-i", text(&file), "-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"]);
+        let n = still.iter().zip(&exported).filter(|(a, b)| a != b).count();
+        assert!(
+            still.len() == exported.len() && n == 0,
+            "{name} @{t}: {n} of {} samples differ (lengths {} and {})",
+            still.len(),
+            still.len(),
+            exported.len()
+        );
+    }
+    std::fs::remove_file(&file).unwrap();
+}
+
 /// FFmpeg's autorotate turns a quarter turn with `transpose`, which takes no 4:2:2: it converts the picture ahead of the
-/// head of Kerf's chain, so a reset there is too late.
+/// head of Kerf's chain, so a reset there is too late and a build that honours the tag draws `left` and `topleft` footage
+/// otherwise than the builds before it (accepted). What holds on every build is that Kerf's own paths agree.
 #[test]
 #[ignore = "needs ffmpeg"]
-fn the_chroma_tag_of_422_footage_turned_a_quarter_shows_on_no_path() {
+fn the_still_of_turned_422_footage_is_the_exports_frame_whatever_the_tag() {
     let dir = Scratch::new("422-turned");
-    check(&dir, "yuv422p", &[90, 270]);
-    check(&dir, "yuv422p10le", &[90]);
+    for pix in ["yuv422p", "yuv422p10le"] {
+        let base = samples(&dir, "card", pix, "testsrc2=size=128x72:rate=10:duration=0.8");
+        for degrees in [90, 270] {
+            for loc in [0u8, 1, 2] {
+                let asset = Project::probe_asset(&tagged(&dir, &base, loc, degrees)).expect("probe");
+                assert_the_still_is_the_exports_frame(&dir, &asset, &format!("{pix} turned {degrees}, loc {loc}"));
+            }
+        }
+    }
+    if chroma_reset().is_empty() {
+        check(&dir, "yuv422p", &[90, 270]);
+        check(&dir, "yuv422p10le", &[90, 270]);
+    }
 }
 
 /// Two sources tagged differently in one graph (a crossfade, then the second alone) against the same pictures both `center`.
@@ -319,7 +361,7 @@ fn sources_tagged_differently_in_one_graph_are_drawn_as_centred_ones() {
     }
 }
 
-/// A tone map reads the tag on every build (`zscale`), and Kerf writes it back for it: where the engine takes tags off
+/// A tone map (`zscale`) reads the tag on every build, and it sits behind the engine's reset: where the engine takes tags off
 /// frames at all, the still of an HDR cut is the export's frame whatever the tag. (Where it does not, an HDR `center` or
 /// `topleft` source is tone-mapped from the tag in the still and without it in the export: FFmpeg's `scale` drops it there.)
 #[test]
@@ -353,26 +395,6 @@ fn the_still_of_an_hdr_cut_is_the_exports_frame_whatever_the_tag() {
         ff(&["-i", text(&base), "-c", "copy", "-bsf:v", &bsf, text(&path)]);
         let asset = Project::probe_asset(&path).expect("probe");
         assert!(asset.hdr().is_some(), "the source is not HDR to the engine");
-        let tl = timeline(vec![vec![Clip::new(asset.id, 0.0, 0.8, 0.0)]]);
-        let assets = std::slice::from_ref(&asset);
-        let (_, _, still) =
-            timeline_frame_yuv_cancellable(&tl, assets, &ExportOptions::default(), 0.3, u32::MAX, &|| false).expect("still");
-        let file = dir.file(format!("hdr-export-{loc}.mkv"));
-        let lossless = ExportOptions {
-            container: Container::Mkv,
-            video_codec: Some("libx264".into()),
-            rate_control: RateControl::Lossless,
-            ..ExportOptions::default()
-        };
-        render_with(&tl, assets, &file, &lossless).expect("export");
-        // (The engine's own reset: an FFmpeg without the option would fail on the filter spelled out.)
-        let vf = format!("select=eq(n\\,3),{}scale,format=yuv444p", chroma_reset());
-        let frame = ff(&["-i", text(&file), "-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"]);
-        let n = still.iter().zip(&frame).filter(|(a, b)| a != b).count();
-        assert!(
-            still.len() == frame.len() && n == 0,
-            "loc {loc}: {n} of {} samples differ",
-            still.len()
-        );
+        assert_the_still_is_the_exports_frame(&dir, &asset, &format!("HDR loc {loc}"));
     }
 }
