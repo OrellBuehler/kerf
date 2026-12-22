@@ -197,12 +197,14 @@ impl Reasoning {
         }
     }
 
-    /// Fragments of one detail (same type and index) are one detail.
+    /// Fragments of one detail (same type and index, and not two ids) are one detail.
     fn detail(&mut self, piece: &Value) {
-        let same = self
-            .details
-            .last_mut()
-            .filter(|last| last["type"] == piece["type"] && last["index"] == piece["index"]);
+        let id = |detail: &Value| detail["id"].as_str().filter(|id| !id.is_empty()).map(str::to_string);
+        let same = self.details.last_mut().filter(|last| {
+            last["type"] == piece["type"]
+                && last["index"] == piece["index"]
+                && id(last).zip(id(piece)).is_none_or(|(a, b)| a == b)
+        });
         let (Some(last), Some(piece_fields)) = (same, piece.as_object()) else {
             self.details.push(piece.clone());
             return;
@@ -800,6 +802,14 @@ mod tests {
             turn.content[0],
             json!({ "type": REASONING, "reasoning_details": [{ "type": "reasoning.text", "text": "think", "index": 0, "signature": "sig" }] })
         );
+        // Alike but for their ids: two details, neither one's data run into the other's.
+        let one = json!({ "type": "reasoning.encrypted", "id": "rs_1", "data": "AAA", "index": 0 });
+        let two = json!({ "type": "reasoning.encrypted", "id": "rs_2", "data": "BBB", "index": 0 });
+        let (turn, _) = answer(
+            &[],
+            vec![delta(json!({ "reasoning_details": [one, two] })), finish("stop")],
+        );
+        assert_eq!(turn.unwrap().content[0]["reasoning_details"], json!([one, two]));
         let (turn, _) = answer(&[], vec![delta(json!({ "reasoning_content": "hm" })), finish("stop")]);
         assert_eq!(
             turn.unwrap().content,
