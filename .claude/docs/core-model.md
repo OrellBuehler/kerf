@@ -911,7 +911,8 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   would make the guard (which reads the document as stored) wrong afterwards**: an animation of `mask` / `filter` / `clip-path` / `clip` / `marker*` / `id` / `class`, one whose `values` / `from` / `to` / `by` hold a
   `url(` **unless it animates `fill` or `stroke` between gradients** (a paint server is a handful of stops however often it
   is used; "gradient" = an element that is the only one with its id, so there is no doubt which element `url(#g)` reaches), and one of `radius` / `order` / `numOctaves`
-  (they set the cost of a filter primitive). **A `<style>` rule keeps its `url(#id)`** (Illustrator's "Internal CSS" writes
+  (`order` and `numOctaves` set the cost of a filter primitive; `feMorphology`'s `radius` no longer does, but older builds remove its
+  animation without a word, so lifting that takes a schema step). **A `<style>` rule keeps its `url(#id)`** (Illustrator's "Internal CSS" writes
   `.stN{clip-path:url(#SVGID_n_)}`): `svg/rules.rs` reads every rule's *subject* (its last compound selector) and counts the
   reference on each element that subject could match — the name, classes and id it spells out, nothing else (an ancestor, a
   pseudo-class or an attribute test only narrows, so ignoring them over-counts), and **every** element when it cannot read the
