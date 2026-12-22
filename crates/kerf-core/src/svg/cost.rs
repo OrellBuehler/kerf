@@ -4,10 +4,8 @@
 //! The expansion guard counts nodes, the image guard counts pixels, and both are about the
 //! *document*. A filter is about the *picture*: `feConvolveMatrix` and `feTurbulence` multiply every
 //! pixel of their region by their `order` and `numOctaves`, so a document of a hundred bytes can be
-//! seconds a frame. `feMorphology` is still counted at its `(2 r_x + 1) x (2 r_y + 1)` window although
-//! resvg 0.51 (`filtra`) erodes and dilates in a time independent of the radius: an upper bound, kept
-//! so no document read before is judged differently. What that costs depends on the size the title is
-//! drawn at.
+//! seconds a frame. What that costs depends on the size the title is drawn at. (`feMorphology` is not
+//! one of them: `filtra` erodes and dilates in a time independent of the radius, see [`MORPHOLOGY`].)
 //!
 //! **The walk is resvg's, transform for transform.** A radius or a region is in the user space of
 //! the group it hangs on, and the scale that carries it to pixels is every group's `transform`
@@ -36,8 +34,8 @@ use super::{invalid, raster};
 use crate::error::Result;
 
 /// The most work one frame may ask of its filters and layers, in per-pixel operations: a few seconds
-/// on one core. A full-frame 1080p morphology of radius 16 px is this much; blurs, lighting, colour
-/// matrices and a handful of turbulence octaves are one to two orders below it.
+/// on one core. A 31 x 31 `feConvolveMatrix` over a 1080p frame is this much; blurs, lighting, colour
+/// matrices, morphology and a handful of turbulence octaves are one to two orders below it.
 pub(crate) const MAX_FRAME_OPS: f64 = 2.0e9;
 
 /// The frame a document is judged at when it is read, before anyone knows where it will be drawn.
@@ -46,6 +44,12 @@ const NOMINAL: (u32, u32) = (1920, 1080);
 /// Operations a plain filter primitive costs for each pixel of its region (a blur is a few passes,
 /// a lighting model a handful of multiplications).
 const PER_PIXEL: f64 = 10.0;
+
+/// The most an `feMorphology` costs for each pixel of its region, whatever its radius: `filtra` runs
+/// van Herk / Gil-Werman, a few operations a pixel for any window, and allocates by the region, not
+/// the radius. Measured in release from 1080p to 8K it is one to 2.6 blurs (the most with a window
+/// too large for the cache), so three plain primitives.
+const MORPHOLOGY: f64 = 3.0 * PER_PIXEL;
 
 /// A group's own pixmap: allocated, drawn into and composited back.
 const LAYER: f64 = 2.0;
@@ -223,8 +227,10 @@ impl Walk {
                 Primitive::Morphology(m) => {
                     let (rx, ry) = (f64::from(m.radius_x) * f64::from(sx), f64::from(m.radius_y) * f64::from(sy));
                     if rx > 0.0 && ry > 0.0 {
-                        // resvg's window, clipped to the region: `min(2 * round(r) + 1, size)`.
-                        px * (rx.round() * 2.0 + 1.0).min(rw) * (ry.round() * 2.0 + 1.0).min(rh)
+                        // Never above the window, clipped to the region, that a document was judged by
+                        // when the time grew with it: what was read then is not dearer now.
+                        let window = (rx.round() * 2.0 + 1.0).min(rw) * (ry.round() * 2.0 + 1.0).min(rh);
+                        px * window.min(MORPHOLOGY)
                     } else {
                         0.0
                     }
@@ -261,8 +267,22 @@ pub(crate) fn check_nominal(tree: &usvg::Tree) -> Result<()> {
     Ok(())
 }
 
+/// An `order` x `order` convolution: the tests' example of a filter that is heavy for real
+/// (`filtra` clamps turbulence octaves and runs any morphology radius in the same time).
+#[cfg(test)]
+pub(super) fn convolution(order: u32) -> String {
+    let kernel = vec!["1"; (order * order) as usize].join(" ");
+    format!("<feConvolveMatrix order=\"{order}\" kernelMatrix=\"{kernel}\"/>")
+}
+
+/// A filter `f` over its element's box, holding `primitives`.
+#[cfg(test)]
+pub(super) fn filter_f(primitives: &str) -> String {
+    format!("<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\">{primitives}</filter>")
+}
+
 /// What a document is refused with when it is too slow.
-pub(crate) const TOO_SLOW: &str = "the SVG would take seconds to draw each frame (a large feMorphology radius, feConvolveMatrix order or feTurbulence numOctaves over a big area, a scaled-up filter, or a great many large overlapping shapes and translucent groups); lower them or shrink the filter region";
+pub(crate) const TOO_SLOW: &str = "the SVG would take seconds to draw each frame (a large feConvolveMatrix order or feTurbulence numOctaves over a big area, a scaled-up filter, or a great many large overlapping shapes and translucent groups); lower them or shrink the filter region";
 
 #[cfg(test)]
 mod tests {
@@ -295,24 +315,63 @@ mod tests {
     }
 
     #[test]
-    fn a_morphology_costs_its_window_for_every_pixel_and_so_grows_with_the_scale() {
-        let m = |r: f64| {
-            format!("<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feMorphology operator=\"dilate\" radius=\"{r}\"/></filter><rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>")
+    fn a_morphology_costs_its_window_up_to_a_cap_whatever_its_radius() {
+        let m = |r: &str| {
+            format!(
+                "{}<rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>",
+                filter_f(&format!("<feMorphology operator=\"dilate\" radius=\"{r}\"/>"))
+            )
         };
-        let small = ops(&m(0.1), 19.2);
-        let big = ops(&m(1.0), 19.2);
-        assert!(big > small * 50.0, "{small} {big}");
-        // 1 user unit at 19.2 px a unit is a 39 x 39 window over the whole frame.
-        assert!(big > MAX_FRAME_OPS, "{big}");
-        // The same radius drawn small is cheap: the estimate follows the picture, not the document.
-        assert!(ops(&m(1.0), 1.0) < MAX_FRAME_OPS / 100.0);
+        // 100 x 50 px at a scale of 1: the layer, the rect and the primitive.
+        let charged = |per_px: f64| 5000.0 * (LAYER + PAINT + per_px);
+        assert_eq!(
+            ops(&m("0.1"), 1.0),
+            charged(1.0),
+            "a radius that rounds to nothing is one pixel wide"
+        );
+        assert_eq!(ops(&m("1"), 1.0), charged(9.0), "below the cap it is the window, as before");
+        assert_eq!(ops(&m("0.1 5"), 1.0), charged(11.0), "each axis has its own radius");
+        assert_eq!(ops(&m("0 5"), 1.0), charged(0.0), "filtra passes the input on");
+        assert_eq!(ops(&m("-1 5"), 1.0), charged(0.0));
+        // Past it no radius costs more, whatever the window: the time does not grow with it.
+        for r in ["3", "16", "1000", "100000", "1 1000", "1000 1"] {
+            assert_eq!(ops(&m(r), 1.0), charged(MORPHOLOGY), "{r}");
+        }
+        // The region still grows with the scale, and the cost with it.
+        assert!(ops(&m("1000"), 19.2) > ops(&m("1000"), 1.0) * 300.0);
+        assert!(ops(&m("1000"), 19.2) < MAX_FRAME_OPS / 20.0);
+    }
+
+    #[test]
+    fn many_morphologies_still_add_up() {
+        // 1920 x 960 px of them: a chain of thirty is under the limit, forty is over.
+        let chain = |n: usize| {
+            format!(
+                "{}<rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>",
+                filter_f(&"<feMorphology radius=\"500\"/>".repeat(n))
+            )
+        };
+        assert!(ops(&chain(30), 19.2) < MAX_FRAME_OPS);
+        assert!(ops(&chain(40), 19.2) > MAX_FRAME_OPS);
+        // The same across groups, each with a layer and a filter of its own.
+        let nested = |n: usize| {
+            let mut body = String::from("<rect width=\"100\" height=\"50\"/>");
+            for _ in 0..n {
+                body = format!("<g filter=\"url(#f)\">{body}</g>");
+            }
+            format!("{}{body}", filter_f("<feMorphology radius=\"500\"/>"))
+        };
+        assert!(ops(&nested(30), 19.2) < MAX_FRAME_OPS);
+        assert!(ops(&nested(40), 19.2) > MAX_FRAME_OPS);
     }
 
     #[test]
     fn a_convolution_and_a_turbulence_multiply_by_their_order_and_octaves() {
         let conv = |order: u32| {
-            let kernel = vec!["1"; (order * order) as usize].join(" ");
-            format!("<filter id=\"f\"><feConvolveMatrix order=\"{order}\" kernelMatrix=\"{kernel}\"/></filter><rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>")
+            format!(
+                "<filter id=\"f\">{}</filter><rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>",
+                convolution(order)
+            )
         };
         assert!(ops(&conv(9), 19.2) > ops(&conv(3), 19.2) * 5.0);
         let turb = |n: u32| {
@@ -322,9 +381,14 @@ mod tests {
         assert!(ops(&turb(4), 19.2) < MAX_FRAME_OPS / 10.0);
     }
 
+    /// Heavy over a picture of a megapixel or two, and nothing over a small one.
+    fn heavy() -> String {
+        filter_f(&convolution(41))
+    }
+
     #[test]
-    fn a_filter_inside_a_mask_or_a_pattern_is_counted_too() {
-        let f = "<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feMorphology radius=\"1\"/></filter>";
+    fn a_filter_inside_a_mask_a_pattern_or_an_fe_image_is_counted_too() {
+        let f = heavy();
         let masked = format!(
             "{f}<mask id=\"m\"><rect width=\"100\" height=\"50\" filter=\"url(#f)\"/></mask><rect width=\"100\" height=\"50\" mask=\"url(#m)\"/>"
         );
@@ -333,24 +397,27 @@ mod tests {
             "{f}<pattern id=\"p\" width=\"100\" height=\"50\" patternUnits=\"userSpaceOnUse\"><rect width=\"100\" height=\"50\" filter=\"url(#f)\"/></pattern><rect width=\"100\" height=\"50\" fill=\"url(#p)\"/>"
         );
         assert!(ops(&patterned, 19.2) > MAX_FRAME_OPS);
+        let imaged = format!(
+            "{f}<defs><rect id=\"r\" width=\"100\" height=\"50\" filter=\"url(#f)\"/></defs><filter id=\"g\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feImage href=\"#r\"/></filter><rect width=\"100\" height=\"50\" filter=\"url(#g)\"/>"
+        );
+        assert!(ops(&imaged, 19.2) > MAX_FRAME_OPS, "{}", ops(&imaged, 19.2));
     }
-
-    const HEAVY: &str = "<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feMorphology radius=\"1\"/></filter>";
 
     #[test]
     fn the_viewbox_scale_in_the_roots_group_is_part_of_the_scale() {
         // 96 x 54 user units in a 1920 x 1080 picture: usvg sizes the tree 1920 x 1080 and puts the
-        // 20x of the viewBox in a group's transform, so the radius of 1 is 20 px, not 1.
+        // 20x of the viewBox in a group's transform, so the filtered rect is 1920 x 1080 px.
         let rect = "<rect width=\"96\" height=\"54\" filter=\"url(#f)\"/>";
+        let heavy = heavy();
         let scaled = tree_in(
             "width=\"1920\" height=\"1080\" viewBox=\"0 0 96 54\"",
-            &format!("{HEAVY}{rect}"),
+            &format!("{heavy}{rect}"),
         );
         assert_eq!(f64::from(scaled.size().width()), 1920.0);
         let ts = Transform::identity();
         assert!(frame_ops(&scaled, ts, (1920.0, 1080.0)) > MAX_FRAME_OPS);
         // The same document, sized in its own units and scaled by the caller: the same cost.
-        let own = tree_in("viewBox=\"0 0 96 54\"", &format!("{HEAVY}{rect}"));
+        let own = tree_in("viewBox=\"0 0 96 54\"", &format!("{heavy}{rect}"));
         let by_caller = frame_ops(&own, Transform::from_scale(20.0, 20.0), (1920.0, 1080.0));
         let by_viewbox = frame_ops(&scaled, ts, (1920.0, 1080.0));
         assert!((by_caller / by_viewbox - 1.0).abs() < 0.01, "{by_caller} {by_viewbox}");
@@ -362,8 +429,9 @@ mod tests {
     fn a_scale_on_a_group_round_a_tiny_filtered_rect_is_counted() {
         // 0.01 of a unit is nothing; the group's scale(1000) makes the region 3000 units across, which
         // resvg holds to five canvases each way.
-        let big = String::from(
-            "<g transform=\"scale(1000)\"><filter id=\"f\" x=\"-100\" y=\"-100\" width=\"300\" height=\"300\"><feMorphology radius=\"0.001\"/></filter><rect width=\"0.01\" height=\"0.01\" filter=\"url(#f)\"/></g>"
+        let big = format!(
+            "<g transform=\"scale(1000)\"><filter id=\"f\" x=\"-100\" y=\"-100\" width=\"300\" height=\"300\">{}</filter><rect width=\"0.01\" height=\"0.01\" filter=\"url(#f)\"/></g>",
+            convolution(21)
         );
         assert!(ops(&big, 19.2) > MAX_FRAME_OPS * 10.0, "{}", ops(&big, 19.2));
         let unscaled = big.replace("scale(1000)", "scale(1)");
@@ -384,9 +452,14 @@ mod tests {
 
     #[test]
     fn a_root_transform_that_is_not_a_scale_still_carries_the_radius() {
-        // A rotated group: the scale part of the matrix is what resvg multiplies a radius by.
-        let doc = format!("{HEAVY}<g transform=\"rotate(90 50 25)\"><rect width=\"100\" height=\"50\" filter=\"url(#f)\"/></g>");
-        assert!(ops(&doc, 19.2) > MAX_FRAME_OPS);
+        // A rotated group: the scale part of the matrix is what resvg multiplies a radius by. 0.1 of
+        // a unit is 2 px at this scale, a window of 25 (and of 1 if the scale were lost).
+        let f = filter_f("<feMorphology radius=\"0.1\"/>");
+        let rect = "<rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>";
+        let straight = ops(&format!("{f}{rect}"), 19.2);
+        let turned = ops(&format!("{f}<g transform=\"rotate(90 50 25)\">{rect}</g>"), 19.2);
+        assert!(straight > 1920.0 * 960.0 * 25.0, "{straight}");
+        assert!((turned / straight - 1.0).abs() < 0.01, "{turned} {straight}");
     }
 
     #[test]
@@ -426,12 +499,13 @@ mod tests {
 
     #[test]
     fn a_document_is_judged_at_a_nominal_frame_when_it_is_read() {
-        let heavy = format!("{HEAVY}<rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>");
-        assert!(check_nominal(&tree(&heavy)).is_err());
+        let heavy = heavy();
+        let doc = format!("{heavy}<rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>");
+        assert!(check_nominal(&tree(&doc)).is_err());
         assert!(check_nominal(&tree("<rect width=\"100\" height=\"50\"/>")).is_ok());
         let viewbox = tree_in(
             "width=\"1920\" height=\"1080\" viewBox=\"0 0 96 54\"",
-            &format!("{HEAVY}<rect width=\"96\" height=\"54\" filter=\"url(#f)\"/>"),
+            &format!("{heavy}<rect width=\"96\" height=\"54\" filter=\"url(#f)\"/>"),
         );
         assert!(check_nominal(&viewbox).is_err(), "the viewBox scale is counted");
     }

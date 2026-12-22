@@ -413,8 +413,10 @@ fn only_gradient_paints(node: &Node, gradients: &HashSet<String>) -> bool {
 /// `filter`, `clip-path` and `marker*` make an element draw another one, and `id` / `class` change
 /// which `<use>`, reference or `<style>` rule reaches an element — which the expansion guard (it
 /// counts what is drawn in the document as stored) cannot see move; or sets the **cost of drawing a
-/// filter primitive** (`feMorphology`'s `radius`, `feConvolveMatrix`'s `order`, `feTurbulence`'s
-/// `numOctaves`: one frame grows from milliseconds to minutes without the document growing a byte).
+/// filter primitive** (`feConvolveMatrix`'s `order`, `feTurbulence`'s `numOctaves`: one frame grows
+/// from milliseconds to minutes without the document growing a byte). `feMorphology`'s `radius` was
+/// one of those before resvg 0.51 and is still here: older builds remove it from a title without a
+/// word, so animating it would take a schema step.
 const NOT_ANIMATED: &[&str] = &[
     "mask",
     "filter",

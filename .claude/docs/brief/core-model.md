@@ -556,8 +556,8 @@ Stabilization; Animated SVG overlays; Generated clips; Asset tags; Thumbnails; `
   dropped/ignored (`SvgDoc::warnings`).
 - Also DROPPED because it would make the guard (which reads the document as stored) wrong afterwards: an animation of `mask` /
   `filter` / `clip-path` / `clip` / `marker*` / `id` / `class`; one whose `values`/`from`/`to`/`by` hold a `url(` UNLESS it
-  animates `fill`/`stroke` between gradients; and `radius` / `order` / `numOctaves` (they set a filter primitive's cost)
-  (`would make the guard`).
+  animates `fill`/`stroke` between gradients; and `order` / `numOctaves` (they set a filter primitive's cost) and
+  `radius` (no longer a cost; older builds remove it silently, so lifting it takes a schema step) (`would make the guard`).
 - A `<style>` rule keeps its `url(#id)` (`svg/rules.rs`): counted on every element the rule's subject (last compound selector)
   could match by the name/classes/id it spells (ancestors and pseudo-classes only narrow, so ignoring them over-counts), and on
   EVERY element when the selector cannot be read; a rule reaching inside what it points at makes that mask refer to itself and

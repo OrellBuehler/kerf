@@ -860,24 +860,32 @@ mod tests {
         }
     }
 
+    /// A filter `f` convolving `order` x `order`: heavy over a picture of megapixels, nothing over a
+    /// small one. No larger than each case needs, so that a guard that stopped refusing would fail its
+    /// test rather than spend an hour drawing.
+    fn heavy(order: u32) -> String {
+        cost::filter_f(&cost::convolution(order))
+    }
+
     #[test]
     fn a_filter_too_slow_to_draw_is_an_error_at_the_size_it_is_drawn_at() {
-        let doc = svg("<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feMorphology radius=\"1\"/></filter><rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>");
-        // Small, a radius of 1 unit is a few pixels: fine. At 4K it is a 100 px window.
+        let doc = svg(&format!(
+            "{}<rect width=\"100\" height=\"50\" filter=\"url(#f)\"/>",
+            heavy(21)
+        ));
+        // Small, a 21 x 21 convolution of 5000 px: fine. At 4K it is one of 7 million.
         assert!(render(&doc, 100, 50, 1.0).is_ok());
         let e = render(&doc, 3840, 1920, 1.0).unwrap_err().to_string();
-        assert!(e.contains("feMorphology"), "{e}");
+        assert!(e.contains(cost::TOO_SLOW), "{e}");
     }
 
     fn svg_with(attrs: &str, inner: &str) -> String {
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" {attrs}>{inner}</svg>")
     }
 
-    const MORPH: &str = "<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feMorphology radius=\"1\"/></filter>";
-
     #[test]
     fn a_documents_own_scale_is_part_of_what_a_filter_costs() {
-        // A radius of 1 unit in a 96 x 54 document drawn at 1920 x 1080 is 20 px, whether the scale
+        // A filtered rect of 96 x 54 units drawn at 1920 x 1080 is 2 megapixels, whether the scale
         // is the caller's (viewBox alone, or width and height alone) or usvg's own (a viewBox in a
         // 1920 x 1080 document is a transform on the root group).
         let rect = "<rect width=\"96\" height=\"54\" filter=\"url(#f)\"/>";
@@ -886,9 +894,9 @@ mod tests {
             "width=\"96\" height=\"54\"",
             "width=\"1920\" height=\"1080\" viewBox=\"0 0 96 54\"",
         ] {
-            let doc = svg_with(attrs, &format!("{MORPH}{rect}"));
+            let doc = svg_with(attrs, &format!("{}{rect}", heavy(41)));
             let e = render(&doc, 1920, 1080, 1.0).unwrap_err().to_string();
-            assert!(e.contains("feMorphology"), "{attrs}: {e}");
+            assert!(e.contains(cost::TOO_SLOW), "{attrs}: {e}");
             assert!(SvgDoc::parse(&doc).is_err(), "{attrs}: refused when the document is read");
             assert!(render(&doc, 96, 54, 1.0).is_ok(), "{attrs}: and fine at its own size");
         }
@@ -896,11 +904,12 @@ mod tests {
 
     #[test]
     fn a_group_scaled_up_round_a_tiny_filtered_rect_is_refused() {
-        // Nothing in the rect, the filter or the radius is large; the group's scale(1000) makes the
-        // region as large as resvg will take (five canvases a side) and the radius 19 px.
-        let doc = svg(
-            "<g transform=\"scale(1000)\"><filter id=\"f\" x=\"-100\" y=\"-100\" width=\"300\" height=\"300\"><feMorphology radius=\"0.001\"/></filter><rect width=\"0.01\" height=\"0.01\" filter=\"url(#f)\"/></g>",
-        );
+        // Nothing in the rect or the filter is large; the group's scale(1000) makes the region as
+        // large as resvg will take (five canvases a side).
+        let doc = svg(&format!(
+            "<g transform=\"scale(1000)\"><filter id=\"f\" x=\"-100\" y=\"-100\" width=\"300\" height=\"300\">{}</filter><rect width=\"0.01\" height=\"0.01\" filter=\"url(#f)\"/></g>",
+            cost::convolution(9)
+        ));
         assert!(render(&doc, 1920, 1080, 1.0).is_err());
         assert!(SvgDoc::parse(&doc).is_err());
         // The same without the scale is a speck.
@@ -910,14 +919,53 @@ mod tests {
     #[test]
     fn a_title_that_grows_into_a_heavy_filter_is_refused_at_the_frame_where_it_does() {
         // The stored document is cheap (its group has no transform), so reading it passes; the
-        // animation scales the filtered group to 40x, region and radius with it.
-        let doc = SvgDoc::parse(&svg(
-            "<filter id=\"f\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"><feMorphology radius=\"0.05\"/></filter><g filter=\"url(#f)\"><rect width=\"10\" height=\"5\"/><animateTransform attributeName=\"transform\" type=\"scale\" from=\"1\" to=\"40\" dur=\"2s\" fill=\"freeze\"/></g>",
-        ))
+        // animation scales the filtered group to 40x, its region with it.
+        let doc = SvgDoc::parse(&svg(&format!(
+            "{}<g filter=\"url(#f)\"><rect width=\"10\" height=\"5\"/><animateTransform attributeName=\"transform\" type=\"scale\" from=\"1\" to=\"40\" dur=\"2s\" fill=\"freeze\"/></g>",
+            cost::filter_f(&cost::convolution(11))
+        )))
         .unwrap();
         assert!(render(&doc.at(0.0), 1920, 960, 1.0).is_ok());
         let e = render(&doc.at(2.0), 1920, 960, 1.0).unwrap_err().to_string();
-        assert!(e.contains("feMorphology"), "{e}");
+        assert!(e.contains(cost::TOO_SLOW), "{e}");
+    }
+
+    #[test]
+    fn a_morphology_with_a_radius_no_window_could_be_charged_for_draws_the_right_square() {
+        // Radii a document was refused for when read, their window at 1080p being 577 px and up.
+        let morph = |op: &str, radius: u32, rect: &str| {
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><filter id=\"f\" filterUnits=\"userSpaceOnUse\" \
+                 x=\"0\" y=\"0\" width=\"200\" height=\"100\"><feMorphology operator=\"{op}\" radius=\"{radius}\"/></filter>\
+                 <rect {rect} fill=\"#ff0000\" filter=\"url(#f)\"/></svg>"
+            )
+        };
+        // The pixels that are not transparent, as (left, top, right, bottom) with the far edges
+        // exclusive, and every one of them the rect's red.
+        let lit = |doc: &str| -> Option<(u32, u32, u32, u32)> {
+            assert!(SvgDoc::parse(doc).is_ok());
+            let p = render(doc, 200, 100, 1.0).unwrap();
+            let mut found: Option<(u32, u32, u32, u32)> = None;
+            for y in 0..100 {
+                for x in 0..200 {
+                    let c = pixel(&p, x, y);
+                    if c[3] == 0 {
+                        continue;
+                    }
+                    assert_eq!(c, [255, 0, 0, 255], "at {x},{y}");
+                    let b = found.get_or_insert((x, y, x + 1, y + 1));
+                    *b = (b.0.min(x), b.1.min(y), b.2.max(x + 1), b.3.max(y + 1));
+                }
+            }
+            found
+        };
+        let small = "x=\"90\" y=\"45\" width=\"20\" height=\"10\"";
+        let big = "x=\"20\" y=\"10\" width=\"160\" height=\"80\"";
+        assert_eq!(lit(&morph("dilate", 30, small)), Some((60, 15, 140, 85)));
+        assert_eq!(lit(&morph("erode", 30, big)), Some((50, 40, 150, 60)));
+        // A radius past the region: the maximum is the whole of it, the minimum reaches outside.
+        assert_eq!(lit(&morph("dilate", 1000, small)), Some((0, 0, 200, 100)));
+        assert_eq!(lit(&morph("erode", 1000, big)), None);
     }
 
     #[test]

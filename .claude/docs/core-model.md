@@ -911,7 +911,8 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   would make the guard (which reads the document as stored) wrong afterwards**: an animation of `mask` / `filter` / `clip-path` / `clip` / `marker*` / `id` / `class`, one whose `values` / `from` / `to` / `by` hold a
   `url(` **unless it animates `fill` or `stroke` between gradients** (a paint server is a handful of stops however often it
   is used; "gradient" = an element that is the only one with its id, so there is no doubt which element `url(#g)` reaches), and one of `radius` / `order` / `numOctaves`
-  (they set the cost of a filter primitive). **A `<style>` rule keeps its `url(#id)`** (Illustrator's "Internal CSS" writes
+  (`order` and `numOctaves` set the cost of a filter primitive; `feMorphology`'s `radius` no longer does, but older builds remove its
+  animation without a word, so lifting that takes a schema step). **A `<style>` rule keeps its `url(#id)`** (Illustrator's "Internal CSS" writes
   `.stN{clip-path:url(#SVGID_n_)}`): `svg/rules.rs` reads every rule's *subject* (its last compound selector) and counts the
   reference on each element that subject could match — the name, classes and id it spells out, nothing else (an ancestor, a
   pseudo-class or an attribute test only narrows, so ignoring them over-counts), and **every** element when it cannot read the
@@ -920,7 +921,8 @@ defaults several types share (`one`, `half`, `is_zero_f64`) and the `mod` lines 
   (warning): usvg reaches the *last* element of an id through `url(#id)` and an href chain and the first through `<use>`, the guard
   one, so the sanitiser leaves one — the first, which is also the browser's. A document whose filters, layers or overdraw
   would take seconds a frame is refused when it is read
-  (`svg/cost.rs`: `feMorphology` radius, `feConvolveMatrix` order and `feTurbulence` octaves times the region, plus a pixmap per
+  (`svg/cost.rs`: `feConvolveMatrix` order and `feTurbulence` octaves times the region (`feMorphology` a flat price a pixel,
+  whatever its radius), plus a pixmap per
   isolated group and the pixels each path covers, all **at the scale resvg really draws with — every group's `transform`
   multiplied on the way down, the `viewBox` one usvg puts on the root and an animated one included — and a region held to
   resvg's own 5x canvas**; at a nominal 1080p when read, and again by the rasteriser on each moment's tree at the real size).

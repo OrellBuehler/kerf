@@ -806,7 +806,8 @@ thumbnails.
   (`svg/outline.rs`) so they draw the same everywhere (`the open project's **embedded** fonts`).
 - Safety: an `<image>` `href` that is not `data:` is nothing (no file, no network); a `data:` image is decoded only after
   its header says within 16 Mpx (`svg/images.rs`, `imagesize`; decoders allocate what a header claims); `render` refuses a
-  picture over `cost::MAX_FRAME_OPS` (2e9 per-pixel ops). The estimate walks usvg's tree as resvg draws it (root
+  picture over `cost::MAX_FRAME_OPS` (2e9 per-pixel ops); `feMorphology` is `min(window, 30)` a pixel, never its radius
+  (`filtra` runs any radius in the same time: `not charged by its radius`). The estimate walks usvg's tree as resvg draws it (root
   transform x every group's `transform`; mask / pattern / `feImage` restart from the transform resvg gives them; layers
   held to `max_filter_bbox` 5W x 5H), runs on the static document of that moment (`at(t)`) so a title growing into a heavy
   filter is refused at that frame; a too-large pattern tile is refused. resvg cannot be stopped mid-picture, so one
