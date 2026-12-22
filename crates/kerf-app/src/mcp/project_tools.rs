@@ -652,6 +652,12 @@ mod tests {
             "gpu_preview_block",
             "gpu_preview_chosen",
             "safe_areas",
+            "agent_provider",
+            "agent_model",
+            "agent_openai_model",
+            "agent_custom_url",
+            "agent_custom_format",
+            "agent_custom_model",
         ] {
             assert!(!READABLE.contains(&never), "{never} must not be readable");
             assert!(!WRITABLE.contains(&never), "{never} must not be writable");
@@ -670,6 +676,9 @@ mod tests {
             layout: Some(serde_json::json!({"grid": 1})),
             mcp_token: Some("t".repeat(48)),
             mcp_addr: Some("127.0.0.1:9000".to_string()),
+            agent_provider: crate::agent::AgentProvider::Custom,
+            agent_custom_url: "http://studio.local:1234/v1".to_string(),
+            agent_custom_model: "a-model-of-mine".to_string(),
             ..settings::Settings::default()
         };
         let view = readable_settings(&stored, true);
@@ -681,7 +690,7 @@ mod tests {
         assert!(object.contains_key("auto_analysis") && object.contains_key("cpu_percent"));
         let text = view.to_string();
         assert!(
-            !text.contains("ttttttttt") && !text.contains("9000") && !text.contains("mine"),
+            !text.contains("ttttttttt") && !text.contains("9000") && !text.contains("mine") && !text.contains("1234"),
             "{text}"
         );
     }

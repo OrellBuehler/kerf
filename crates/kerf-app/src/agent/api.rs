@@ -1,6 +1,7 @@
 //! The Messages API as the in-app agent uses it: the request it sends, the stream it answers with, the
-//! errors it can answer instead, and the HTTP transport that carries them. Nothing here touches the
-//! project, a tool or the page.
+//! errors it can answer instead, and the HTTP transport that carries them. The errors and the transport serve
+//! the other formats too (`provider.rs`): whatever a server speaks, its stream is told as this API's events.
+//! Nothing here touches the project, a tool or the page.
 //!
 //! The wire facts (endpoint, `anthropic-version`, the stream's events, the error shapes and which of
 //! them to retry) are from Anthropic's API reference, `build-with-claude/streaming` and `api/errors`.
@@ -14,6 +15,7 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::key::ApiKey;
+use super::provider::{AgentProvider, Place};
 
 pub(crate) const ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
 /// The API version header. `2026-10-21` is the one the reference recommends; it drops `temperature`,
@@ -38,8 +40,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Nothing at all on the stream (it pings every few seconds) for this long is a dead connection.
 const STALL_TIMEOUT: Duration = Duration::from_secs(120);
-/// ureq's own backstops, behind the stall timer above (which cuts the request itself).
-const READ_TIMEOUT: Duration = Duration::from_secs(180);
+/// A server of the user's own may load its model first and then read the whole conversation on a slow machine.
+const OWN_SERVER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// ureq's own backstop for one read lies this far behind the stall timer (which cuts the request itself).
+const READ_MARGIN: Duration = Duration::from_secs(60);
 const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_STREAM_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ERROR_BODY: u64 = 64 * 1024;
@@ -184,6 +188,8 @@ pub(crate) enum ErrorKind {
     Timeout,
     /// The stream ended, or broke, before `message_stop`.
     CutOff,
+    /// A server on this computer or its network refused the connection: it is not running.
+    NotListening,
     Cancelled,
 }
 
@@ -221,17 +227,26 @@ impl ApiError {
         Self::new(ErrorKind::CutOff, why)
     }
 
-    /// An HTTP answer that is not a success: `body` is the error JSON, if it is one.
+    /// An HTTP answer that is not a success: `body` is the error JSON, if it is one. The other formats' servers
+    /// shape theirs in their own ways, and name some causes in `error.code`.
     pub(crate) fn from_response(status: u16, headers: &ureq::http::HeaderMap, body: &str) -> Self {
         let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
         let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-        let message = parsed["error"]["message"]
-            .as_str()
-            .map(str::to_string)
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| format!("HTTP {status}"));
+        let said = |v: &Value| v.as_str().filter(|m| !m.is_empty()).map(str::to_string);
+        let message = said(&parsed["error"]["message"])
+            .or_else(|| said(&parsed["error"]))
+            .or_else(|| said(&parsed["message"]))
+            .or_else(|| said(&parsed["detail"]))
+            .unwrap_or_else(|| match status {
+                300..=399 => format!("HTTP {status}, a redirect, which is not followed"),
+                _ => format!("HTTP {status}"),
+            });
         let code = parsed["error"]["details"]["error_code"].as_str().unwrap_or("");
+        let named = parsed["error"]["code"].as_str().unwrap_or("");
         let kind = match status {
+            _ if named == "insufficient_quota" => ErrorKind::Billing,
+            _ if named == "context_length_exceeded" => ErrorKind::TooLarge,
+            _ if named == "model_not_found" => ErrorKind::NotFound,
             401 => ErrorKind::InvalidKey,
             402 => ErrorKind::Billing,
             403 => ErrorKind::Permission,
@@ -257,7 +272,7 @@ impl ApiError {
                 "false" => Some(false),
                 _ => None,
             }),
-            request_id: text("request-id"),
+            request_id: text("request-id").or_else(|| text("x-request-id")),
         }
     }
 
@@ -280,10 +295,28 @@ impl ApiError {
         error
     }
 
-    fn from_ureq(error: ureq::Error) -> Self {
+    /// `near`: the server is this computer or one on its network, where a refused connection means it is not
+    /// running (and asking again is no use).
+    pub(crate) fn from_ureq(error: ureq::Error, near: bool) -> Self {
         match error {
             ureq::Error::Timeout(_) => Self::new(ErrorKind::Timeout, error.to_string()),
+            ureq::Error::Io(ref e) if near && e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                Self::new(ErrorKind::NotListening, error.to_string())
+            }
             other => Self::network(other.to_string()),
+        }
+    }
+
+    /// Whether the request was refused because of a picture in it: a model that takes none says so in its own words.
+    pub(crate) fn refuses_images(&self) -> bool {
+        let said = self.message.to_lowercase();
+        match self.kind {
+            ErrorKind::BadRequest => ["image", "multimodal", "support vision", "mmproj"]
+                .iter()
+                .any(|w| said.contains(w)),
+            ErrorKind::NotFound => said.contains("support image input"),
+            ErrorKind::Server => said.contains("image input is not supported") || said.contains("mmproj"),
+            _ => false,
         }
     }
 
@@ -301,14 +334,17 @@ impl ApiError {
         by_kind && self.should_retry != Some(false)
     }
 
-    /// What the user reads: the cause and what to do about it, in a sentence or two.
-    pub(crate) fn user_message(&self) -> String {
+    /// What the user reads: the cause and what to do about it, in a sentence or two, naming the provider asked.
+    pub(crate) fn user_message(&self, place: &Place) -> String {
         let said = self.message.trim();
         let id = self
             .request_id
             .as_deref()
             .map(|id| format!(" (request {id})"))
             .unwrap_or_default();
+        if place.kind != AgentProvider::Anthropic {
+            return self.other_provider_message(place, said, &id);
+        }
         match self.kind {
             ErrorKind::InvalidKey => "Anthropic rejected the API key. Check it in Settings > Agent.".to_string(),
             ErrorKind::Billing => format!(
@@ -341,6 +377,56 @@ impl ApiError {
             ErrorKind::Network => format!("Could not reach Anthropic: {said}. Check the network connection."),
             ErrorKind::Timeout => format!("Anthropic stopped answering: {said}. Check the network connection and try again."),
             ErrorKind::CutOff => format!("The connection to Anthropic broke before the answer was complete: {said}."),
+            ErrorKind::NotListening => format!("Could not reach Anthropic: {said}. Check the network connection."),
+            ErrorKind::Cancelled => "Stopped.".to_string(),
+        }
+    }
+
+    fn other_provider_message(&self, place: &Place, said: &str, id: &str) -> String {
+        let (who, host) = (&place.name, &place.host);
+        let own = place.kind == AgentProvider::Custom;
+        let settings = if own { "the model and the server URL" } else { "the model" };
+        match self.kind {
+            ErrorKind::InvalidKey => format!("{who} rejected the API key. Check it in Settings > Agent."),
+            ErrorKind::Billing => {
+                format!("{who} reports a billing problem with this account: {said}. Check its plan and credit there.{id}")
+            }
+            ErrorKind::Permission => format!(
+                "{who} does not allow this: {said}. Pick another model in Settings > Agent, or check what the key may do.{id}"
+            ),
+            ErrorKind::NotFound => {
+                format!("{who} does not know the model (or the address): {said}. Check {settings} in Settings > Agent.{id}")
+            }
+            ErrorKind::BadRequest => {
+                format!("{who} refused the request: {said}. If the conversation is long, start a new one.{id}")
+            }
+            ErrorKind::TooLarge => {
+                format!("The conversation has grown too large to send. Start a new conversation.{id}")
+            }
+            ErrorKind::RateLimited => match self.retry_after {
+                Some(wait) => format!(
+                    "{who} is rate limiting these requests; it asks for {} s before the next one. Try again then.{id}",
+                    wait.as_secs().max(1)
+                ),
+                None => format!("{who} is rate limiting these requests: {said}. Try again in a minute.{id}"),
+            },
+            ErrorKind::SpendLimit => {
+                format!("The spend limit at {who} is reached: {said}. Raise it there, then try again.{id}")
+            }
+            ErrorKind::Overloaded => format!("{who} is overloaded right now. Try again in a moment.{id}"),
+            ErrorKind::Server => format!("{who} had an internal error: {said}. Try again in a moment.{id}"),
+            ErrorKind::Network if own => format!(
+                "Could not reach {host}: {said}. Check the server URL in Settings > Agent, and that the server is running."
+            ),
+            ErrorKind::Network => format!("Could not reach {who}: {said}. Check the network connection."),
+            ErrorKind::Timeout if own => {
+                format!("{host} did not answer in time: {said}. Check that the server is still working, or try a smaller model.")
+            }
+            ErrorKind::Timeout => format!("{who} stopped answering: {said}. Check the network connection and try again."),
+            ErrorKind::CutOff => format!("The connection to {who} broke before the answer was complete: {said}."),
+            ErrorKind::NotListening => {
+                format!("Nothing is listening at {host}. Start the server, then send your message again.")
+            }
             ErrorKind::Cancelled => "Stopped.".to_string(),
         }
     }
@@ -549,28 +635,53 @@ enum Msg {
     Failed(ApiError),
 }
 
+#[derive(Clone)]
 pub(crate) struct HttpTransport {
-    key: ApiKey,
+    /// The headers that carry the key, and the version header where the server takes one.
+    headers: Vec<(&'static str, String)>,
+    /// Taken out of what the server sends back: a server can quote it.
+    key: Option<ApiKey>,
     endpoint: String,
+    /// Time to the first byte of an answer, and the longest silence inside one.
+    patience: Duration,
     stall: Duration,
+    near: bool,
 }
 
 impl HttpTransport {
+    #[cfg(test)]
     pub(crate) fn new(key: ApiKey) -> Self {
+        Self::to(&Place::anthropic(), Some(key))
+    }
+
+    pub(crate) fn to(place: &Place, key: Option<ApiKey>) -> Self {
+        let (patience, stall) = match place.kind {
+            AgentProvider::Custom => (OWN_SERVER_TIMEOUT, OWN_SERVER_TIMEOUT),
+            _ => (RESPONSE_TIMEOUT, STALL_TIMEOUT),
+        };
         Self {
+            headers: place.auth(key.as_ref()),
             key,
-            endpoint: ENDPOINT.to_string(),
-            stall: STALL_TIMEOUT,
+            endpoint: place.endpoint.clone(),
+            patience,
+            stall,
+            near: place.near,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn pointed_at(key: ApiKey, endpoint: String, stall: Duration) -> Self {
-        Self { key, endpoint, stall }
+        Self {
+            endpoint,
+            stall,
+            ..Self::new(key)
+        }
     }
 }
 
-fn agent() -> ureq::Agent {
+/// What every request of the assistant's is sent with: no redirects (the key would go along), and no proxy to a
+/// server on this computer or its network, which a proxy could not reach and would be handed the key in clear.
+pub(crate) fn base_config(near: bool) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     let config = ureq::Agent::config_builder()
         .max_redirects(0)
         .max_redirects_will_error(false)
@@ -578,39 +689,65 @@ fn agent() -> ureq::Agent {
         .accept_encoding("identity")
         .user_agent(concat!("kerf/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_resolve(Some(CONNECT_TIMEOUT))
-        .timeout_send_request(Some(RESPONSE_TIMEOUT))
-        .timeout_recv_response(Some(RESPONSE_TIMEOUT))
-        .timeout_per_read(Some(READ_TIMEOUT))
+        .timeout_resolve(Some(CONNECT_TIMEOUT));
+    if near {
+        config.proxy(None)
+    } else {
+        config
+    }
+}
+
+fn agent(patience: Duration, stall: Duration, near: bool) -> ureq::Agent {
+    let config = base_config(near)
+        .timeout_send_request(Some(patience))
+        .timeout_recv_response(Some(patience))
+        .timeout_per_read(Some(stall + READ_MARGIN))
         .timeout_recv_body(Some(BODY_TIMEOUT))
         .build();
     ureq::Agent::new_with_config(config)
 }
 
+/// Keys this short are the placeholders local servers take ("ollama"): replacing one would mangle the answer.
+const SECRET_LEN: usize = 8;
+
+/// `text` with the key taken out of it.
+pub(crate) fn scrub(text: String, key: Option<&ApiKey>) -> String {
+    match key.map(ApiKey::expose) {
+        Some(key) if key.len() >= SECRET_LEN && text.contains(key) => text.replace(key, "<API key>"),
+        _ => text,
+    }
+}
+
 /// The request, on its own thread: events go to `tx` as they arrive.
-fn run_request(agent: &ureq::Agent, endpoint: &str, key: &ApiKey, payload: &[u8], tx: &tokio::sync::mpsc::UnboundedSender<Msg>) {
+fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], tx: &tokio::sync::mpsc::UnboundedSender<Msg>) {
+    let key = transport.key.as_ref();
     let outcome = (|| -> Result<(), ApiError> {
-        let response = agent
-            .post(endpoint)
-            .header("x-api-key", key.expose())
-            .header("anthropic-version", API_VERSION)
+        let mut request = agent.post(&transport.endpoint);
+        for (name, value) in &transport.headers {
+            request = request.header(*name, value.as_str());
+        }
+        let response = request
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
             .send(payload)
-            .map_err(ApiError::from_ureq)?;
+            .map_err(|e| ApiError::from_ureq(e, transport.near))?;
         let status = response.status().as_u16();
         let (parts, body) = response.into_parts();
         if !(200..300).contains(&status) {
             let mut text = String::new();
             let _ = body.into_reader().take(MAX_ERROR_BODY).read_to_string(&mut text);
-            return Err(ApiError::from_response(status, &parts.headers, &text));
+            return Err(ApiError::from_response(status, &parts.headers, &scrub(text, key)));
         }
         let reader = body.into_with_config().limit(MAX_STREAM_BYTES).reader();
         let mut sse = SseLines::default();
         for line in std::io::BufReader::new(reader).lines() {
             let line = line.map_err(|e| ApiError::cut_off(&e.to_string()))?;
             if let Some(data) = sse.push(&line) {
-                if let Ok(event) = serde_json::from_str::<Value>(&data) {
+                // Chat Completions and Responses end with this; a server may keep the connection open past it.
+                if data.trim() == "[DONE]" {
+                    break;
+                }
+                if let Ok(event) = serde_json::from_str::<Value>(&scrub(data, key)) {
                     if tx.send(Msg::Event(event)).is_err() {
                         return Ok(());
                     }
@@ -634,12 +771,12 @@ impl Transport for HttpTransport {
     ) -> Result<(), ApiError> {
         let payload = serde_json::to_vec(body).map_err(|e| ApiError::network(format!("could not encode the request: {e}")))?;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let agent = agent();
+        let agent = agent(self.patience, self.stall, self.near);
         {
-            let (agent, key, endpoint) = (agent.clone(), self.key.clone(), self.endpoint.clone());
+            let (agent, transport) = (agent.clone(), self.clone());
             std::thread::Builder::new()
                 .name("agent-request".into())
-                .spawn(move || run_request(&agent, &endpoint, &key, &payload, &tx))
+                .spawn(move || run_request(&agent, &transport, &payload, &tx))
                 .map_err(|e| ApiError::network(format!("could not start the request: {e}")))?;
         }
         loop {
@@ -788,10 +925,143 @@ pub(crate) mod script {
             json!({ "type": "error", "error": { "type": kind, "message": message }, "request_id": "req_test" }).to_string();
         ApiError::from_response(status, &ureq::http::HeaderMap::new(), &body)
     }
+
+    /// What one request to a [`Server`] is answered with.
+    pub(crate) struct Answer {
+        pub status: u16,
+        pub body: String,
+    }
+
+    impl Answer {
+        pub(crate) fn ok(body: impl Into<String>) -> Self {
+            Self {
+                status: 200,
+                body: body.into(),
+            }
+        }
+    }
+
+    /// The Messages API's events as it streams them.
+    pub(crate) fn sse(events: &[Value]) -> String {
+        events
+            .iter()
+            .map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap_or("")))
+            .collect()
+    }
+
+    /// One Chat Completions answer as a server streams it: words, or calls with their arguments in two pieces.
+    pub(crate) fn completion(text: &str, calls: &[(&str, &str, Value)]) -> String {
+        let mut chunks = Vec::new();
+        let delta = |delta: Value| json!({ "choices": [{ "index": 0, "delta": delta, "finish_reason": null }] });
+        if !text.is_empty() {
+            chunks.push(delta(json!({ "role": "assistant", "content": text })));
+        }
+        for (index, (id, name, input)) in calls.iter().enumerate() {
+            let arguments = input.to_string();
+            let (head, tail) = arguments.split_at(arguments.len() / 2);
+            chunks.push(delta(json!({ "tool_calls": [{ "index": index, "id": id, "type": "function", "function": { "name": name, "arguments": head } }] })));
+            chunks.push(delta(
+                json!({ "tool_calls": [{ "index": index, "function": { "arguments": tail } }] }),
+            ));
+        }
+        let reason = if calls.is_empty() { "stop" } else { "tool_calls" };
+        chunks.push(json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": reason }] }));
+        chunks.push(json!({ "choices": [], "usage": { "prompt_tokens": 10, "completion_tokens": 2 } }));
+        let mut body: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+        body.push_str("data: [DONE]\n\n");
+        body
+    }
+
+    #[derive(Debug, Clone)]
+    pub(crate) struct Seen {
+        /// `POST /v1/chat/completions HTTP/1.1`
+        pub line: String,
+        /// The header lines, lower case.
+        pub headers: Vec<String>,
+        pub body: String,
+    }
+
+    impl Seen {
+        pub(crate) fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find_map(|h| h.strip_prefix(name).and_then(|rest| rest.strip_prefix(':')).map(str::trim))
+        }
+
+        pub(crate) fn json(&self) -> Value {
+            serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {}", self.body))
+        }
+    }
+
+    /// A server on a local socket that answers one request with each of `answers`, in order, and then stops
+    /// listening.
+    pub(crate) struct Server {
+        /// `http://127.0.0.1:port`
+        pub url: String,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<Seen>>>,
+    }
+
+    impl Server {
+        pub(crate) fn start(answers: Vec<Answer>) -> Self {
+            use std::io::{BufRead, BufReader, Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let kept = seen.clone();
+            std::thread::spawn(move || {
+                for answer in answers {
+                    let Ok((socket, _)) = listener.accept() else { return };
+                    let mut reader = BufReader::new(socket);
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let mut headers = Vec::new();
+                    loop {
+                        let mut header = String::new();
+                        reader.read_line(&mut header).unwrap();
+                        let header = header.trim();
+                        if header.is_empty() {
+                            break;
+                        }
+                        headers.push(header.to_ascii_lowercase());
+                    }
+                    let length = headers
+                        .iter()
+                        .find_map(|h| h.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    kept.lock().unwrap().push(Seen {
+                        line: line.trim().to_string(),
+                        headers,
+                        body: String::from_utf8(body).unwrap(),
+                    });
+                    let kind = if answer.body.starts_with('{') {
+                        "application/json"
+                    } else {
+                        "text/event-stream"
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {} Answered\r\ncontent-type: {kind}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
+                        answer.status,
+                        answer.body.len()
+                    );
+                    let mut socket = reader.into_inner();
+                    let _ = socket.write_all(head.as_bytes());
+                    let _ = socket.write_all(answer.body.as_bytes());
+                }
+            });
+            Self { url, seen }
+        }
+
+        pub(crate) fn seen(&self) -> Vec<Seen> {
+            self.seen.lock().unwrap().clone()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::provider::AgentFormat;
     use super::script::*;
     use super::*;
 
@@ -993,7 +1263,8 @@ mod tests {
         assert_eq!(error.retry_after, Some(Duration::from_secs(12)));
         assert_eq!(error.request_id.as_deref(), Some("req_abc"));
         assert!(error.retryable());
-        assert!(error.user_message().contains("12 s"), "{}", error.user_message());
+        let said = error.user_message(&Place::anthropic());
+        assert!(said.contains("12 s"), "{said}");
         let told_not = ApiError::from_response(529, &headers(&[("x-should-retry", "false")]), "{}");
         assert!(!told_not.retryable());
     }
@@ -1031,13 +1302,14 @@ mod tests {
             ErrorKind::Network,
             ErrorKind::Timeout,
             ErrorKind::CutOff,
+            ErrorKind::NotListening,
             ErrorKind::Cancelled,
         ] {
-            let message = ApiError::new(kind, "it broke").user_message();
+            let message = ApiError::new(kind, "it broke").user_message(&Place::anthropic());
             assert!(!message.is_empty() && !message.contains(key), "{kind:?}");
         }
         assert!(ApiError::new(ErrorKind::InvalidKey, "")
-            .user_message()
+            .user_message(&Place::anthropic())
             .contains("Settings > Agent"));
     }
 
@@ -1114,7 +1386,7 @@ mod tests {
     }
 
     fn test_key() -> ApiKey {
-        ApiKey::parse("sk-ant-api03-abcdefghijklmnopqrstuvwxyz").unwrap()
+        ApiKey::parse(AgentProvider::Anthropic, "sk-ant-api03-abcdefghijklmnopqrstuvwxyz").unwrap()
     }
 
     #[tokio::test]
@@ -1212,5 +1484,99 @@ mod tests {
         assert!(error.retryable());
         drop(done);
         silent.join().unwrap();
+    }
+
+    #[test]
+    fn another_servers_error_shapes_are_told_apart_too() {
+        let of = |status: u16, body: &str| ApiError::from_response(status, &headers(&[]), body);
+        assert_eq!(of(404, r#"{"error":"model 'x' not found"}"#).message, "model 'x' not found");
+        assert_eq!(of(400, r#"{"object":"error","message":"bad tool"}"#).message, "bad tool");
+        assert_eq!(of(422, r#"{"detail":"unknown field"}"#).message, "unknown field");
+        assert_eq!(of(302, "").message, "HTTP 302, a redirect, which is not followed");
+        assert_eq!(of(500, "<html>").message, "HTTP 500");
+        for (status, code, kind) in [
+            (429, "insufficient_quota", ErrorKind::Billing),
+            (400, "context_length_exceeded", ErrorKind::TooLarge),
+            (400, "model_not_found", ErrorKind::NotFound),
+        ] {
+            let body = json!({ "error": { "message": "m", "code": code } }).to_string();
+            assert_eq!(of(status, &body).kind, kind, "{code}");
+        }
+        let named = ApiError::from_response(500, &headers(&[("x-request-id", "req_o")]), "{}");
+        assert_eq!(named.request_id.as_deref(), Some("req_o"));
+    }
+
+    #[test]
+    fn a_picture_refused_in_another_servers_words_is_known() {
+        let refused = |status: u16, said: &str| {
+            let body = json!({ "error": { "message": said } }).to_string();
+            ApiError::from_response(status, &headers(&[]), &body).refuses_images()
+        };
+        for (status, said) in [
+            (400, "this model does not support multimodal requests"),
+            (400, "this model is missing data required for image input"),
+            (400, "qwen3 does not support vision"),
+            (404, "No endpoints found that support image input"),
+            (500, "image input is not supported - hint: you may need to provide the mmproj"),
+        ] {
+            assert!(refused(status, said), "{status} {said}");
+        }
+        for (status, said) in [(404, "model not found"), (500, "out of memory"), (401, "image")] {
+            assert!(!refused(status, said), "{status} {said}");
+        }
+    }
+
+    fn own_server(url: &str, format: AgentFormat) -> Place {
+        super::super::provider::place(&crate::settings::Settings {
+            agent_provider: AgentProvider::Custom,
+            agent_custom_url: url.to_string(),
+            agent_custom_format: format,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_server_that_is_not_running_is_said_to_be_so_and_is_not_asked_again() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let place = own_server(&format!("http://{closed}/v1"), AgentFormat::ChatCompletions);
+        let transport = HttpTransport::to(&place, None);
+        assert_eq!(
+            (transport.patience, transport.stall),
+            (OWN_SERVER_TIMEOUT, OWN_SERVER_TIMEOUT),
+            "a local model is slow to its first word"
+        );
+        let error = transport
+            .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::NotListening, "{error:?}");
+        assert!(!error.retryable());
+    }
+
+    #[tokio::test]
+    async fn a_key_a_server_repeats_is_taken_out_of_what_is_read_from_it() {
+        const KEY: &str = "local-secret-key";
+        let in_stream = json!({ "type": "error", "error": { "type": "api_error", "message": format!("{KEY} is odd") } });
+        let server = Server::start(vec![
+            Answer::ok(format!("data: {in_stream}\n\n")),
+            Answer {
+                status: 500,
+                body: json!({ "error": { "message": KEY } }).to_string(),
+            },
+        ]);
+        let place = own_server(&format!("{}/v1", server.url), AgentFormat::Messages);
+        let transport = HttpTransport::to(&place, ApiKey::parse(AgentProvider::Custom, KEY).ok());
+        let mut heard = Vec::new();
+        transport
+            .stream(&json!({}), &mut |event| heard.push(event), &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(heard[0]["error"]["message"], "<API key> is odd");
+        let error = transport
+            .stream(&json!({}), &mut |_| {}, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "<API key>");
     }
 }

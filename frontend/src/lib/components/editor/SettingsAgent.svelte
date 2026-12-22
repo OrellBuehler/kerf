@@ -56,7 +56,7 @@
 		keyBusy = true;
 		keyError = null;
 		try {
-			await setAgentApiKey(key);
+			await setAgentApiKey('anthropic', key);
 			keyDraft = '';
 			replacing = false;
 			await chat.load();
@@ -73,7 +73,7 @@
 		if (!(await confirmAction(c.message, c.title, c))) return;
 		keyBusy = true;
 		try {
-			await clearAgentApiKey();
+			await clearAgentApiKey('anthropic');
 			replacing = false;
 			await chat.load();
 			toast.success('Removed the API key');

@@ -197,9 +197,18 @@ pub struct Settings {
     pub mcp_require_token: bool,
     /// The bearer token. Generated on the first start and kept here.
     pub mcp_token: Option<String>,
-    /// The model the in-app agent (the chat in the Agent panel) calls. The API key it calls with is not a
-    /// setting: it has a file of its own (`agent/key.rs`) that no patch, view or event carries.
+    /// The model the in-app agent (the chat in the Agent panel) calls on Anthropic. The API key it calls with is
+    /// not a setting: it has a file of its own (`agent/key.rs`) that no patch, view or event carries.
     pub agent_model: String,
+    /// Which provider the in-app agent calls. This and the four below decide where the user's key, messages
+    /// and footage go, so no MCP tool can read the address or change any of them.
+    pub agent_provider: crate::agent::AgentProvider,
+    /// The model it calls on OpenAI.
+    pub agent_openai_model: String,
+    /// The address of a server of the user's own (`agent/provider.rs` has its rules), its format and its model.
+    pub agent_custom_url: String,
+    pub agent_custom_format: crate::agent::AgentFormat,
+    pub agent_custom_model: String,
     // ---- end agent / MCP server ----
     /// What the file held that this build could not read into a field: a known setting whose value
     /// is one a newer build wrote (an enum name it does not have, a number out of range), and keys
@@ -292,6 +301,11 @@ impl Default for Settings {
             mcp_require_token: true,
             mcp_token: None,
             agent_model: crate::agent::DEFAULT_MODEL.to_string(),
+            agent_provider: crate::agent::AgentProvider::default(),
+            agent_openai_model: crate::agent::DEFAULT_OPENAI_MODEL.to_string(),
+            agent_custom_url: String::new(),
+            agent_custom_format: crate::agent::AgentFormat::default(),
+            agent_custom_model: String::new(),
             kept: serde_json::Map::new(),
         }
     }
@@ -373,6 +387,11 @@ pub struct SettingsView {
     pub mcp_addr: Option<String>,
     pub mcp_require_token: bool,
     pub agent_model: String,
+    pub agent_provider: crate::agent::AgentProvider,
+    pub agent_openai_model: String,
+    pub agent_custom_url: String,
+    pub agent_custom_format: crate::agent::AgentFormat,
+    pub agent_custom_model: String,
 }
 
 impl SettingsView {
@@ -411,6 +430,11 @@ impl SettingsView {
             mcp_addr: stored.mcp_addr.clone(),
             mcp_require_token: stored.mcp_require_token,
             agent_model: stored.agent_model.clone(),
+            agent_provider: stored.agent_provider,
+            agent_openai_model: stored.agent_openai_model.clone(),
+            agent_custom_url: stored.agent_custom_url.clone(),
+            agent_custom_format: stored.agent_custom_format,
+            agent_custom_model: stored.agent_custom_model.clone(),
         }
     }
 }
@@ -423,7 +447,7 @@ static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The keys a patch may carry — every field of [`Settings`] but `recent_projects`,
 /// which the app keeps itself.
-const KEYS: [&str; 23] = [
+const KEYS: [&str; 28] = [
     "cpu_percent",
     "auto_analysis",
     "proxy_size",
@@ -447,11 +471,16 @@ const KEYS: [&str; 23] = [
     "mcp_require_token",
     "mcp_token",
     "agent_model",
+    "agent_provider",
+    "agent_openai_model",
+    "agent_custom_url",
+    "agent_custom_format",
+    "agent_custom_model",
 ];
 
 /// Every key of the settings file this build understands: the patchable ones, the two the app
 /// keeps itself, and the retired `transcribe`. Any other key is kept as found ([`Settings::kept`]).
-const STORED_KEYS: [&str; 27] = [
+const STORED_KEYS: [&str; 32] = [
     "cpu_percent",
     "auto_analysis",
     "proxy_size",
@@ -476,6 +505,11 @@ const STORED_KEYS: [&str; 27] = [
     "mcp_require_token",
     "mcp_token",
     "agent_model",
+    "agent_provider",
+    "agent_openai_model",
+    "agent_custom_url",
+    "agent_custom_format",
+    "agent_custom_model",
     "recent_projects",
     "last_open_project",
     "transcribe",
@@ -661,6 +695,24 @@ fn keep_agent_door_sound(settings: &mut Settings) {
         tracing::warn!("the stored agent model is not a model id; the default is used");
         settings.agent_model = crate::agent::DEFAULT_MODEL.to_string();
     }
+    if crate::agent::check_custom_model(&settings.agent_openai_model).is_err() {
+        tracing::warn!("the stored OpenAI model is not a model id; the default is used");
+        settings.agent_openai_model = crate::agent::DEFAULT_OPENAI_MODEL.to_string();
+    }
+    if !settings.agent_custom_model.is_empty() && crate::agent::check_custom_model(&settings.agent_custom_model).is_err() {
+        tracing::warn!("the stored custom model is not a model id; none is set");
+        settings.agent_custom_model.clear();
+    }
+    // The address as it would be used, or nothing: a hand-edited one is held to the same rules as a typed one.
+    if !settings.agent_custom_url.is_empty() {
+        settings.agent_custom_url = match crate::agent::parse_address(&settings.agent_custom_url) {
+            Ok(address) => address.base,
+            Err(e) => {
+                tracing::warn!(error = %e, "the stored server address is not one the assistant sends to; none is set");
+                String::new()
+            }
+        };
+    }
 }
 
 /// The `transcribe` flag of a file written before `auto_analysis` existed becomes
@@ -724,6 +776,24 @@ fn merge(settings: &Settings, patch: &serde_json::Value) -> Result<Settings, Str
         merged.agent_model = match merged.agent_model.trim() {
             "" => crate::agent::DEFAULT_MODEL.to_string(),
             model => crate::agent::check_model(model)?,
+        };
+    }
+    if patch.contains_key("agent_openai_model") {
+        merged.agent_openai_model = match merged.agent_openai_model.trim() {
+            "" => crate::agent::DEFAULT_OPENAI_MODEL.to_string(),
+            model => crate::agent::check_custom_model(model)?,
+        };
+    }
+    if patch.contains_key("agent_custom_model") {
+        merged.agent_custom_model = match merged.agent_custom_model.trim() {
+            "" => String::new(),
+            model => crate::agent::check_custom_model(model)?,
+        };
+    }
+    if patch.contains_key("agent_custom_url") {
+        merged.agent_custom_url = match merged.agent_custom_url.trim() {
+            "" => String::new(),
+            url => crate::agent::parse_address(url)?.base,
         };
     }
     // Only a patch that touches the agent's door is held to its rules: a stored file with an odd
@@ -1633,6 +1703,11 @@ mod tests {
             mcp_require_token: false,
             mcp_token: Some("a-token-that-is-long-enough-to-keep".to_string()),
             agent_model: "claude-opus-5-5".to_string(),
+            agent_provider: crate::agent::AgentProvider::Custom,
+            agent_openai_model: "gpt-6-luna".to_string(),
+            agent_custom_url: "http://localhost:11434/v1".to_string(),
+            agent_custom_format: crate::agent::AgentFormat::Messages,
+            agent_custom_model: "qwen3:4b".to_string(),
             ..Settings::default()
         };
         let before = serde_json::to_value(&s).unwrap();
@@ -1652,6 +1727,66 @@ mod tests {
             back.kept
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_assistants_server_settings_are_checked_and_kept_in_one_spelling() {
+        use crate::agent::{AgentFormat, AgentProvider};
+        let set = |patch: serde_json::Value| merge(&Settings::default(), &patch);
+        let s = set(serde_json::json!({
+            "agent_provider": "custom",
+            "agent_custom_url": " HTTP://LocalHost:11434/v1/ ",
+            "agent_custom_format": "messages",
+            "agent_custom_model": " hf.co/x/y:Q4_K_M ",
+        }))
+        .unwrap();
+        assert_eq!(s.agent_provider, AgentProvider::Custom);
+        assert_eq!(s.agent_custom_url, "http://localhost:11434/v1");
+        assert_eq!(s.agent_custom_format, AgentFormat::Messages);
+        assert_eq!(s.agent_custom_model, "hf.co/x/y:Q4_K_M");
+        assert_eq!(
+            set(serde_json::json!({ "agent_custom_url": "  " })).unwrap().agent_custom_url,
+            ""
+        );
+        assert_eq!(
+            set(serde_json::json!({ "agent_openai_model": "" }))
+                .unwrap()
+                .agent_openai_model,
+            crate::agent::DEFAULT_OPENAI_MODEL
+        );
+        for bad in [
+            serde_json::json!({ "agent_provider": "gemini" }),
+            serde_json::json!({ "agent_custom_format": "grpc" }),
+            serde_json::json!({ "agent_custom_url": "http://example.com/v1" }),
+            serde_json::json!({ "agent_custom_url": "http://a@localhost" }),
+            serde_json::json!({ "agent_custom_model": "two words" }),
+            serde_json::json!({ "agent_openai_model": "a b" }),
+            serde_json::json!({ "agent_model": "meta-llama/llama-4" }),
+            serde_json::json!({ "agent_custom_key": "x" }),
+        ] {
+            assert!(set(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_hand_edited_server_setting_that_would_be_refused_is_not_used() {
+        let read = parse(
+            &serde_json::json!({
+                "agent_provider": "custom",
+                "agent_custom_url": "http://example.com/v1",
+                "agent_custom_model": "two words",
+                "agent_openai_model": "",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!((read.agent_custom_url.as_str(), read.agent_custom_model.as_str()), ("", ""));
+        assert_eq!(read.agent_openai_model, crate::agent::DEFAULT_OPENAI_MODEL);
+        let spelled = parse(r#"{"agent_custom_url":"HTTP://NAS:8080/v1/"}"#).unwrap();
+        assert_eq!(spelled.agent_custom_url, "http://nas:8080/v1");
+        let newer = parse(r#"{"agent_provider":"gemini"}"#).unwrap();
+        assert_eq!(newer.agent_provider, crate::agent::AgentProvider::Anthropic);
+        assert_eq!(newer.kept["agent_provider"], "gemini", "a later build's choice is not lost");
     }
 
     #[test]

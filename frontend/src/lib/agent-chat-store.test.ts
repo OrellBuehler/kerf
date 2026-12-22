@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import './test-runes';
 import { chat } from './agent-chat.svelte';
-import { clearAgentApiKey, setAgentApiKey } from './api';
+import { agentChatReset, agentChatSend, agentChatState, agentChatStop, agentModels, clearAgentApiKey, getSettings, setAgentApiKey, setSettings } from './api';
 
 // The chat store over the browser harness's stand-in backend (`agent-chat-harness.ts`, what `api.ts` answers with outside
 // the desktop app): what it knows about the key, which half of the panel it picks, and why a send did not go.
@@ -22,8 +22,8 @@ describe('the in-app agent store', () => {
 	});
 
 	test('a key makes it sendable and the chat the default even beside a connected agent; a pick overrides either', async () => {
-		await expect(setAgentApiKey('too short')).rejects.toThrow(/does not look like/);
-		expect(await setAgentApiKey('sk-ant-0123456789abcdefghijkl')).toBe(true);
+		await expect(setAgentApiKey('anthropic', 'too short')).rejects.toThrow(/does not look like/);
+		expect(await setAgentApiKey('anthropic', 'sk-ant-0123456789abcdefghijkl')).toBe(true);
 		await chat.load();
 		expect(chat.keySet).toBe(true);
 		expect(chat.canSend).toBe(true);
@@ -31,20 +31,20 @@ describe('the in-app agent store', () => {
 		chat.choice = 'queue';
 		expect(chat.modeFor(false)).toBe('queue');
 		chat.choice = null;
-		expect(await clearAgentApiKey()).toBe(false);
+		expect(await clearAgentApiKey('anthropic')).toBe(false);
 		await chat.load();
 		expect(chat.keySet).toBe(false);
 	});
 
 	test('a quick action is sent without touching a message the user has not finished', async () => {
-		expect(await setAgentApiKey('sk-ant-0123456789abcdefghijkl')).toBe(true);
+		expect(await setAgentApiKey('anthropic', 'sk-ant-0123456789abcdefghijkl')).toBe(true);
 		await chat.load();
 		chat.draft = 'make the intro shor';
 		expect(await chat.sendText('Remove silences')).toBe(true);
 		expect(chat.draft).toBe('make the intro shor');
 		expect(chat.state.items.some((i) => i.kind === 'user' && i.text === 'Remove silences')).toBe(true);
 		await chat.stop();
-		await clearAgentApiKey();
+		await clearAgentApiKey('anthropic');
 		await chat.load();
 	});
 
@@ -61,5 +61,60 @@ describe('the model setting in the harness', () => {
 		const { setHarnessAgentModel, harnessAgentModel } = await import('./agent-chat-harness');
 		expect(() => setHarnessAgentModel('bad id!')).toThrow(/letters, digits/);
 		expect(harnessAgentModel()).toBe('claude-sonnet-5-6');
+	});
+});
+
+describe('the providers in the harness', () => {
+	const ran = async () => {
+		await agentChatStop();
+		while ((await agentChatState()).running) await new Promise((resolve) => setTimeout(resolve, 20));
+	};
+
+	test('a custom server needs an address and a model, but no key', async () => {
+		await setSettings({ agent_provider: 'custom', agent_custom_url: '', agent_custom_model: '' });
+		expect((await agentChatState()).provider).toEqual({ kind: 'custom', name: 'Custom server', host: '', local: false, missing: 'url' });
+		await expect(agentChatSend('hi')).rejects.toThrow('Set the server URL in Settings > Agent first.');
+		await expect(setAgentApiKey('custom', 'local-key')).rejects.toThrow(/server URL/);
+		await expect(setSettings({ agent_custom_url: 'http://example.com/v1' })).rejects.toThrow(/https/);
+		await expect(setSettings({ agent_custom_url: 'http://me@localhost' })).rejects.toThrow(/user name/);
+		await expect(setSettings({ agent_custom_model: 'two words' })).rejects.toThrow(/letters, digits/);
+		await setSettings({ agent_custom_url: 'http://localhost:11434/v1/' });
+		expect((await getSettings()).agent_custom_url).toBe('http://localhost:11434/v1');
+		expect((await agentChatState()).provider).toEqual({ kind: 'custom', name: 'localhost', host: 'localhost:11434', local: true, missing: 'model' });
+		expect((await agentModels()).models.map((m) => m.id)).toContain('qwen3:4b');
+		await setSettings({ agent_custom_model: 'qwen3:4b' });
+		const ready = await agentChatState();
+		expect(ready.provider.missing).toBeNull();
+		expect(ready).toMatchObject({ key_set: false, model: 'qwen3:4b', models: [] });
+	});
+
+	test('a custom key is for the server it was saved for', async () => {
+		expect(await setAgentApiKey('custom', 'local-key')).toBe(true);
+		expect((await agentChatState()).key_set).toBe(true);
+		await setSettings({ agent_custom_url: 'http://localhost:1234/v1' });
+		expect((await agentChatState()).key_set).toBe(false);
+		await setSettings({ agent_custom_url: 'http://localhost:11434/v1' });
+		expect((await agentChatState()).key_set).toBe(true);
+		expect(await clearAgentApiKey('custom')).toBe(false);
+	});
+
+	test('OpenAI needs a key of its own, and another provider starts the history over', async () => {
+		await agentChatSend('hello');
+		await ran();
+		await setSettings({ agent_provider: 'openai' });
+		const state = await agentChatState();
+		expect(state.provider).toMatchObject({ name: 'OpenAI', host: 'api.openai.com', local: false, missing: 'key' });
+		expect(state.model).toBe('gpt-6.2-sol');
+		await expect(agentChatSend('hi')).rejects.toThrow('Add your OpenAI API key in Settings > Agent first.');
+		expect((await agentModels()).error).toContain('OpenAI API key');
+		await setAgentApiKey('openai', 'sk-0123456789abcdefghijkl');
+		await agentChatSend('hi');
+		await ran();
+		const notes = (await agentChatState()).items.flatMap((i) => (i.kind === 'notice' ? [i.text] : []));
+		expect(notes).toContain('OpenAI answers from here on. It does not know what was said above.');
+		await clearAgentApiKey('openai');
+		await agentChatReset();
+		await setSettings({ agent_provider: 'anthropic', agent_custom_url: '', agent_custom_model: '' });
+		await chat.load();
 	});
 });

@@ -15,8 +15,9 @@ import {
 	toolLabel,
 	type ChatState
 } from './agent-chat';
-import type { ChatEvent, ChatItem, ChatSnapshot } from './types';
+import type { ChatEvent, ChatItem, ChatProvider, ChatSnapshot } from './types';
 
+const ANTHROPIC: ChatProvider = { kind: 'anthropic', name: 'Anthropic', host: 'api.anthropic.com', local: false, missing: null };
 const user = (id: string, text: string): ChatItem => ({ kind: 'user', id, text });
 const assistant = (id: string, text: string): ChatItem => ({ kind: 'assistant', id, text });
 const tool = (id: string, status: 'running' | 'done' | 'failed' | 'cancelled', extra: Partial<Extract<ChatItem, { kind: 'tool' }>> = {}): ChatItem => ({
@@ -94,7 +95,8 @@ describe('agent chat reducer', () => {
 			status: null,
 			key_set: true,
 			model: 'claude-sonnet-5-5',
-			models: []
+			models: [],
+			provider: ANTHROPIC
 		});
 		const same = applyChatEvent(snapshotState, { type: 'delta', seq: 9, id: 'a1', text: ' again' });
 		expect(same).toBe(snapshotState);
@@ -121,7 +123,8 @@ describe('agent chat reducer', () => {
 			status: null,
 			key_set: false,
 			model: '',
-			models: []
+			models: [],
+			provider: ANTHROPIC
 		});
 		expect(snapshotIsNewer(state, snapshot(4))).toBe(false);
 		expect(snapshotIsNewer(state, snapshot(5))).toBe(true);

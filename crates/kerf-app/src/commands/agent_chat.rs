@@ -1,7 +1,7 @@
-//! The in-app agent's chat: load it, send to it, stop it, start over, and keep its API key and model.
-//! The key goes in and nothing comes back but whether one is set.
+//! The in-app agent's chat: load it, send to it, stop it, start over, keep its API keys and list its models.
+//! A key goes in and nothing comes back but whether one is set.
 
-use crate::agent::{self, AgentChat, ChatSnapshot};
+use crate::agent::{self, AgentChat, AgentModels, AgentProvider, ChatSnapshot};
 use crate::shell::Shell;
 use crate::*;
 
@@ -33,16 +33,22 @@ pub(crate) fn agent_chat_reset(app: AppHandle, chat: State<'_, AgentChat>) -> Cm
     chat.reset(&Shell::Gui(app))
 }
 
-/// Keep `key` as the Anthropic API key. Returns that one is set.
+/// Keep `key` as the API key of `provider` (a custom server's for the address set now). Returns that one is set.
 #[tauri::command(async)]
-pub(crate) fn set_agent_api_key(app: AppHandle, key: String) -> CmdResult<bool> {
-    agent::key::save(&app, &key)?;
+pub(crate) fn set_agent_api_key(app: AppHandle, provider: AgentProvider, key: String) -> CmdResult<bool> {
+    agent::set_key(&app, provider, &key)?;
     Ok(true)
 }
 
-/// Forget the stored API key. Returns that none is set.
+/// Forget the stored API key of `provider`. Returns that none is set.
 #[tauri::command(async)]
-pub(crate) fn clear_agent_api_key(app: AppHandle) -> CmdResult<bool> {
-    agent::key::clear(&app)?;
+pub(crate) fn clear_agent_api_key(app: AppHandle, provider: AgentProvider) -> CmdResult<bool> {
+    agent::key::clear(&app, provider)?;
     Ok(false)
+}
+
+/// The models of the provider in use. A server that cannot be asked is an `error` in the answer.
+#[tauri::command]
+pub(crate) async fn agent_models(app: AppHandle) -> CmdResult<AgentModels> {
+    blocking(move || Ok(agent::models(&app))).await
 }

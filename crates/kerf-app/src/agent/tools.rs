@@ -56,6 +56,13 @@ const GUIDE_NOTE: &str = "[Written for external agents. In this chat the task qu
 
 const SEARCH_TOOL: &str = "tool_search_tool_regex";
 const SEARCH_TOOL_TYPE: &str = "tool_search_tool_regex_20251119";
+/// Kerf's own tool search, for a provider without one: a tool the loop answers itself.
+pub(crate) const FIND: &str = "find_tools";
+/// The most tools one search names.
+const FOUND_AT_MOST: usize = 10;
+/// The most tools one request carries where the search is Kerf's (servers refuse more; OpenAI takes 128).
+const MOST_TOOLS: usize = 100;
+const ONE_LINE_CHARS: usize = 160;
 
 /// A tool call that runs longer than this is given up on (a render takes `background: true` and a job).
 const TOOL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -150,7 +157,7 @@ fn fine_name(name: &str) -> bool {
 
 /// Whether the conversation is given `spec`'s tool, to be told of and to call.
 fn listed(spec: &ToolSpec) -> bool {
-    fine_name(&spec.name) && !DENIED.contains(&spec.name.as_str()) && spec.name != SEARCH_TOOL
+    fine_name(&spec.name) && !DENIED.contains(&spec.name.as_str()) && spec.name != SEARCH_TOOL && spec.name != FIND
 }
 
 /// The tools the model may use, in a fixed order (the cache is keyed on the exact bytes of the request).
@@ -163,8 +170,8 @@ pub(crate) fn offered(specs: &[ToolSpec]) -> Vec<&ToolSpec> {
 /// The answer to a call of `name` when the conversation was not offered it (a tool that is denied, that
 /// the server does not have, or whose name the API would not take), or `None` when it may run. Leaving a
 /// tool out of the request only keeps the model from reaching for it; this is what keeps it from calling it
-/// anyway, by name, from the system prompt or the editing guide.
-pub(crate) fn refusal(specs: &[ToolSpec], name: &str) -> Option<ToolOutput> {
+/// anyway, by name, from the system prompt or the editing guide. `search` names the way to look for one.
+pub(crate) fn refusal(specs: &[ToolSpec], name: &str, search: &str) -> Option<ToolOutput> {
     if specs.iter().any(|spec| spec.name == name && listed(spec)) {
         return None;
     }
@@ -173,7 +180,9 @@ pub(crate) fn refusal(specs: &[ToolSpec], name: &str) -> Option<ToolOutput> {
             "{name} is not available in the built-in assistant, and nothing was run: the user's chat messages are your tasks and the project that is open stays open. Do not try it again; say what you need from the user instead."
         )
     } else {
-        format!("there is no tool named {name} for this assistant, and nothing was run. Search for the one you need with the tool search tool.")
+        format!(
+            "there is no tool named {name} for this assistant, and nothing was run. Search for the one you need with {search}."
+        )
     }))
 }
 
@@ -199,18 +208,22 @@ fn timed_out_answer(name: &str, read_only: bool) -> ToolOutput {
     ))
 }
 
+fn define(spec: &ToolSpec) -> Value {
+    let description = if spec.description.trim().is_empty() {
+        spec.title.clone().unwrap_or_else(|| spec.name.clone())
+    } else {
+        spec.description.clone()
+    };
+    json!({ "name": spec.name, "description": description, "input_schema": spec.input_schema })
+}
+
 /// The `tools` of a request: the search tool, the [`HOT`] tools in full, then every other tool deferred
 /// (`defer_loading`: its definition is sent, the model sees it only once a search finds it). A deferred
 /// tool carries no `cache_control` (the API refuses one); the system prompt's breakpoint covers the rest.
 pub(crate) fn definitions(specs: &[ToolSpec]) -> Vec<Value> {
     let list = offered(specs);
     let define = |spec: &ToolSpec, deferred: bool| {
-        let description = if spec.description.trim().is_empty() {
-            spec.title.clone().unwrap_or_else(|| spec.name.clone())
-        } else {
-            spec.description.clone()
-        };
-        let mut tool = json!({ "name": spec.name, "description": description, "input_schema": spec.input_schema });
+        let mut tool = define(spec);
         if deferred {
             tool["defer_loading"] = Value::Bool(true);
         }
@@ -228,6 +241,135 @@ pub(crate) fn definitions(specs: &[ToolSpec]) -> Vec<Value> {
             .map(|s| define(s, true)),
     );
     tools
+}
+
+// ---- Kerf's own tool search ------------------------------------------------
+
+/// The tools a conversation has found, in the order it loaded them: requests only ever grow at the end (a prompt
+/// cache survives), until the cap, where the one unused the longest goes.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Loaded {
+    /// Name and when it was last found or called.
+    tools: Vec<(String, u64)>,
+    clock: u64,
+}
+
+impl Loaded {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.tools.iter().map(|(name, _)| name.as_str())
+    }
+
+    /// Note a use of `name`, loading it first if it is offered and not already at hand.
+    pub(crate) fn load(&mut self, specs: &[ToolSpec], name: &str) {
+        let list = offered(specs);
+        if HOT.contains(&name) || !list.iter().any(|s| s.name == name) {
+            return;
+        }
+        self.clock += 1;
+        if let Some(found) = self.tools.iter_mut().find(|(n, _)| n == name) {
+            found.1 = self.clock;
+            return;
+        }
+        self.tools.push((name.to_string(), self.clock));
+        let hot = list.iter().filter(|s| HOT.contains(&s.name.as_str())).count();
+        while self.tools.len() > MOST_TOOLS - 1 - hot {
+            let Some(oldest) = (0..self.tools.len()).min_by_key(|&i| self.tools[i].1) else {
+                break;
+            };
+            self.tools.remove(oldest);
+        }
+    }
+}
+
+/// The `tools` of a request where the search is Kerf's: `find_tools`, the [`HOT`] tools, then those loaded.
+pub(crate) fn found_definitions(specs: &[ToolSpec], loaded: &Loaded) -> Vec<Value> {
+    let list = offered(specs);
+    let named = |name: &str| list.iter().find(|s| s.name == name).map(|s| define(s));
+    let find = json!({
+        "name": FIND,
+        "description": "Find editing tools and load them. Only a few tools are listed up front: give the exact name of the one you want, or words about the job, joined with | for any of them (\"split|trim\"). It answers up to 10 tools with what each does, and they can be called from your next step on.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "A tool's name, or words about the job joined with |" },
+                "limit": { "type": "integer", "description": "How many to answer at most (10)" }
+            },
+            "required": ["query"]
+        }
+    });
+    let mut tools = vec![find];
+    tools.extend(HOT.iter().filter_map(|hot| named(hot)));
+    tools.extend(loaded.names().filter_map(named));
+    tools
+}
+
+/// Named exactly, then the words found in the name, the title and the description.
+type Score = (bool, usize, usize, usize);
+
+/// The offered tools that match `query`, best first: the one named exactly, then by how many of its words are in
+/// the name, the title and the description.
+pub(crate) fn find<'a>(specs: &'a [ToolSpec], query: &str, limit: usize) -> Vec<&'a ToolSpec> {
+    let query = query.to_lowercase();
+    let words: Vec<&str> = query
+        .split(|c: char| c == '|' || c.is_whitespace() || c == ',')
+        .filter(|w| w.len() > 1)
+        .collect();
+    let mut found: Vec<(Score, &ToolSpec)> = offered(specs)
+        .into_iter()
+        .filter_map(|spec| {
+            let name = spec.name.to_lowercase();
+            let title = spec.title.as_deref().unwrap_or("").to_lowercase();
+            let description = spec.description.to_lowercase();
+            let hits = |text: &str| words.iter().filter(|w| text.contains(*w)).count();
+            let exact = words.contains(&name.as_str());
+            let score = (exact, hits(&name), hits(&title), hits(&description));
+            (score != (false, 0, 0, 0)).then_some((score, spec))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    found
+        .into_iter()
+        .take(limit.clamp(1, FOUND_AT_MOST))
+        .map(|(_, spec)| spec)
+        .collect()
+}
+
+fn one_line(spec: &ToolSpec) -> String {
+    let text = if spec.description.trim().is_empty() {
+        spec.title.as_deref().unwrap_or("")
+    } else {
+        spec.description.trim()
+    };
+    let first = text.lines().next().unwrap_or("");
+    let sentence = first.split_once(". ").map_or(first, |(before, _)| before);
+    let mut line: String = sentence.chars().take(ONE_LINE_CHARS).collect();
+    if line.len() < sentence.len() {
+        line.push('…');
+    }
+    line
+}
+
+/// Answer a `find_tools` call and load what it names.
+pub(crate) fn find_and_load(specs: &[ToolSpec], input: &Value, loaded: &mut Loaded) -> ToolOutput {
+    let Some(query) = input["query"].as_str().filter(|q| !q.trim().is_empty()) else {
+        return ToolOutput::error("find_tools needs a `query`: a tool's name, or words about the job joined with |");
+    };
+    let limit = input["limit"].as_u64().map_or(FOUND_AT_MOST, |n| n as usize);
+    let found = find(specs, query, limit);
+    let text = if found.is_empty() {
+        format!("No tool matches {query:?}. Try other words about the job, joined with |.")
+    } else {
+        let mut text = String::from("Found, and yours to call from your next step on:");
+        for spec in &found {
+            loaded.load(specs, &spec.name);
+            text.push_str(&format!("\n{}: {}", spec.name, one_line(spec)));
+        }
+        text
+    };
+    ToolOutput {
+        parts: vec![Part::Text(text)],
+        is_error: false,
+    }
 }
 
 /// The pixel size an image's header declares, for the formats the API takes. `None` when it cannot be
@@ -491,7 +633,7 @@ impl ToolHost for McpTools {
     }
 
     async fn call(&self, name: &str, input: Value, cancel: &CancellationToken) -> ToolOutput {
-        if let Some(refused) = refusal(&self.specs, name) {
+        if let Some(refused) = refusal(&self.specs, name, "the tool search") {
             return refused;
         }
         let arguments = match input {
@@ -917,13 +1059,13 @@ mod tests {
         .iter()
         .map(|n| spec(n))
         .collect();
-        assert!(refusal(&specs, "split").is_none());
+        assert!(refusal(&specs, "split", "x").is_none());
         for denied in DENIED {
-            let said = refusal(&specs, denied).expect(denied);
+            let said = refusal(&specs, denied, "x").expect(denied);
             assert!(said.is_error && said.plain().contains("not available") && said.plain().contains("nothing was run"));
         }
         for unknown in ["no_such_tool", "bad name", "tool_search_tool_regex", ""] {
-            let said = refusal(&specs, unknown).expect(unknown);
+            let said = refusal(&specs, unknown, "x").expect(unknown);
             assert!(said.is_error && said.plain().contains("no tool named"), "{}", said.plain());
         }
     }
@@ -1063,5 +1205,147 @@ mod tests {
         assert!(edit.plain().contains("may or may not have taken effect"), "{}", edit.plain());
         let read = tools.call("timeline_summary", json!({}), &stopped).await;
         assert_eq!(read.plain(), "cancelled before the tool finished");
+    }
+
+    fn catalogue() -> Vec<ToolSpec> {
+        let named = |name: &str, title: Option<&str>, description: &str| ToolSpec {
+            title: title.map(str::to_string),
+            description: description.to_string(),
+            ..spec(name)
+        };
+        let mut specs = vec![
+            named(
+                "split_at",
+                Some("Split a clip"),
+                "Cut a clip in two at a time. The halves stay where they are.",
+            ),
+            named("trim_clip", None, "Move the start or end of a clip."),
+            named("add_marker", None, "Put a marker on the timeline; a split point, say."),
+            named("remove_clips", Some("Remove clips"), ""),
+            named("timeline_summary", None, "What is on the timeline."),
+            named(DENIED[0], None, "split"),
+        ];
+        specs.extend((0..120).map(|i| named(&format!("extra_{i:03}"), None, "Something else")));
+        specs
+    }
+
+    fn defined(specs: &[ToolSpec], loaded: &Loaded) -> Vec<String> {
+        found_definitions(specs, loaded)
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn found_names<'a>(specs: &'a [ToolSpec], query: &str, limit: usize) -> Vec<&'a str> {
+        find(specs, query, limit).iter().map(|s| s.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_tool_is_found_by_its_name_first_and_then_by_words_about_the_job() {
+        let specs = catalogue();
+        assert_eq!(
+            found_names(&specs, "split_at", 10),
+            ["split_at"],
+            "the denied tool is never found"
+        );
+        assert_eq!(
+            found_names(&specs, "SPLIT", 10),
+            ["split_at", "add_marker"],
+            "name before description"
+        );
+        assert_eq!(found_names(&specs, "trim|split", 10)[..2], ["split_at", "trim_clip"]);
+        assert_eq!(
+            found_names(&specs, "add_marker split", 10)[0],
+            "add_marker",
+            "an exact name leads"
+        );
+        assert_eq!(found_names(&specs, "remove", 10), ["remove_clips"]);
+        assert!(found_names(&specs, "zzz", 10).is_empty());
+        assert!(found_names(&specs, "| ,", 10).is_empty());
+        assert_eq!(found_names(&specs, "extra", 50).len(), FOUND_AT_MOST);
+        assert_eq!(found_names(&specs, "extra", 0).len(), 1);
+    }
+
+    #[test]
+    fn what_is_found_is_loaded_in_the_order_it_was_found_after_the_hot_tools() {
+        let specs = catalogue();
+        let mut loaded = Loaded::default();
+        assert_eq!(defined(&specs, &loaded), ["find_tools", "timeline_summary"]);
+        let said = find_and_load(&specs, &json!({ "query": "trim_clip" }), &mut loaded);
+        assert!(!said.is_error);
+        let Part::Text(said) = &said.parts[0] else { panic!() };
+        assert!(said.ends_with("\ntrim_clip: Move the start or end of a clip."), "{said}");
+        let before = found_definitions(&specs, &loaded);
+        find_and_load(&specs, &json!({ "query": "split_at|timeline_summary" }), &mut loaded);
+        assert_eq!(
+            defined(&specs, &loaded),
+            ["find_tools", "timeline_summary", "trim_clip", "split_at"],
+            "a hot tool is not listed twice"
+        );
+        let after = found_definitions(&specs, &loaded);
+        assert_eq!(
+            after[..before.len()],
+            before[..],
+            "only ever appended to, so a cached prefix holds"
+        );
+        assert_eq!(
+            after[3]["description"],
+            "Cut a clip in two at a time. The halves stay where they are."
+        );
+        assert!(after.iter().all(|t| t["input_schema"]["type"] == "object"));
+        find_and_load(&specs, &json!({ "query": "trim_clip" }), &mut loaded);
+        assert_eq!(found_definitions(&specs, &loaded), after, "finding it again moves nothing");
+
+        loaded.load(&specs, DENIED[0]);
+        loaded.load(&specs, "no_such_tool");
+        loaded.load(&specs, "timeline_summary");
+        assert_eq!(found_definitions(&specs, &loaded), after);
+        for bad in [json!({}), json!({ "query": "  " }), json!({ "query": 3 })] {
+            assert!(find_and_load(&specs, &bad, &mut loaded).is_error, "{bad}");
+        }
+        let none = find_and_load(&specs, &json!({ "query": "zzz" }), &mut loaded);
+        assert!(!none.is_error && matches!(&none.parts[0], Part::Text(t) if t.starts_with("No tool matches")));
+    }
+
+    #[test]
+    fn past_the_most_a_request_takes_the_tool_unused_longest_goes() {
+        let specs = catalogue();
+        let mut loaded = Loaded::default();
+        for i in 0..98 {
+            loaded.load(&specs, &format!("extra_{i:03}"));
+        }
+        assert_eq!(defined(&specs, &loaded).len(), MOST_TOOLS);
+        loaded.load(&specs, "extra_000");
+        loaded.load(&specs, "extra_098");
+        let names = defined(&specs, &loaded);
+        assert_eq!(names.len(), MOST_TOOLS);
+        assert!(
+            !names.contains(&"extra_001".to_string()),
+            "the one not used since it was loaded"
+        );
+        for kept in ["find_tools", "timeline_summary", "extra_000", "extra_002", "extra_098"] {
+            assert!(names.contains(&kept.to_string()), "{kept}");
+        }
+        assert_eq!(names.last().unwrap(), "extra_098");
+    }
+
+    #[test]
+    fn a_long_or_missing_description_is_one_short_line() {
+        let long = ToolSpec {
+            description: "w".repeat(400),
+            ..spec("t")
+        };
+        assert_eq!(one_line(&long).chars().count(), ONE_LINE_CHARS + 1);
+        let titled = ToolSpec {
+            title: Some("Its title".into()),
+            description: String::new(),
+            ..spec("t")
+        };
+        assert_eq!(one_line(&titled), "Its title");
+        let two = ToolSpec {
+            description: "Does one thing. And another.\nMore.".into(),
+            ..spec("t")
+        };
+        assert_eq!(one_line(&two), "Does one thing");
     }
 }

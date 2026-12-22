@@ -1979,6 +1979,7 @@ pub fn run() {
             commands::agent_chat::agent_chat_reset,
             commands::agent_chat::set_agent_api_key,
             commands::agent_chat::clear_agent_api_key,
+            commands::agent_chat::agent_models,
             mcp_commands::mcp_connection_info,
             mcp_commands::regenerate_mcp_token,
             mcp_commands::set_mcp_settings,
