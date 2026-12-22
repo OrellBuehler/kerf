@@ -15,7 +15,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::cli::{command, ffmpeg_bin, run_piped_until};
+use super::cli::{command, installed_ffmpeg, run_piped_until};
 use super::probed::Probed;
 
 /// The filter the reset adds: it rewrites a frame's metadata and no sample of it.
@@ -71,7 +71,7 @@ pub fn chroma_reset() -> &'static str {
     let honoured = STATE.get(
         Instant::now(),
         "whether ffmpeg's scaler honours a frame's chroma location",
-        || measure(&ffmpeg_bin(), PROBE_TIMEOUT),
+        || measure(&installed_ffmpeg(), PROBE_TIMEOUT),
     );
     // (One that could not be measured writes the argv of the builds before, and is asked again.)
     if honoured == Some(true) {
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     #[ignore = "needs ffmpeg"]
     fn the_real_ffmpeg_answers_the_probe() {
-        let honoured = measure(&ffmpeg_bin(), PROBE_TIMEOUT).expect("an answer");
+        let honoured = measure(&installed_ffmpeg(), PROBE_TIMEOUT).expect("an answer");
         assert_eq!(chroma_reset(), if honoured { RESET } else { "" });
         if !honoured {
             return;
@@ -229,7 +229,7 @@ mod tests {
         let graph = PROBE_GRAPH
             .replace("chroma_location=left,", &format!("chroma_location=left,{RESET}"))
             .replace("chroma_location=center,", &format!("chroma_location=center,{RESET}"));
-        let mut run = command(&ffmpeg_bin());
+        let mut run = command(&installed_ffmpeg());
         run.args([
             "-hide_banner",
             "-loglevel",

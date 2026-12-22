@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::cli::{command, ffmpeg_bin, run_piped_until};
+use super::cli::{command, installed_ffmpeg, run_piped_until};
 use super::probed::Probed;
 
 /// The longest the probe may take.
@@ -44,7 +44,7 @@ pub fn fps_keeps_eof_frame() -> Option<bool> {
         return forced;
     }
     STATE.get(Instant::now(), "whether ffmpeg's fps keeps a stream's sole frame", || {
-        measure(&ffmpeg_bin(), PROBE_TIMEOUT)
+        measure(&installed_ffmpeg(), PROBE_TIMEOUT)
     })
 }
 
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     #[ignore = "needs ffmpeg"]
     fn the_real_ffmpeg_answers_the_probe() {
-        let keeps = measure(&ffmpeg_bin(), PROBE_TIMEOUT).expect("an answer");
+        let keeps = measure(&installed_ffmpeg(), PROBE_TIMEOUT).expect("an answer");
         assert_eq!(fps_keeps_eof_frame(), Some(keeps));
     }
 }

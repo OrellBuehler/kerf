@@ -7,6 +7,12 @@ pub(in crate::engine) fn ffmpeg_bin() -> String {
     if let Some(bin) = FFMPEG_OVERRIDE.with(|c| c.borrow().clone()) {
         return bin;
     }
+    installed_ffmpeg()
+}
+
+/// [`ffmpeg_bin`] without a test's stand-in: what a probe whose answer is kept for the whole process measures. A
+/// stand-in that hangs would hold up the test, and one that says nothing would answer for every test after it.
+pub(in crate::engine) fn installed_ffmpeg() -> String {
     std::env::var("KERF_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string())
 }
 
