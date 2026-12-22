@@ -16,6 +16,8 @@
 #![allow(clippy::print_stderr)]
 
 mod common;
+#[path = "common/narrow.rs"]
+mod narrow;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -612,9 +614,15 @@ fn sweep_played_on(
                 let _ = writeln!(log, "{k}\tundrawable\t{e}");
                 continue;
             }
+            Err(e) if narrow::refusal(&e) => {
+                narrow::left();
+                let _ = writeln!(log, "{k}\tnarrow\t{e}");
+                continue;
+            }
             Err(e) => panic!("{case}: frame {k}: {e}"),
         };
         out.drawn += 1;
+        narrow::drew();
         let want = played.planes(k as usize);
         let got: [&[u8]; 3] = [&drawn.y, &drawn.u, &drawn.v];
         let planes = [
@@ -9351,6 +9359,7 @@ fn checker_b_r5_white_shapes_in_every_tag_arrangement_are_exact() {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_b_r5_export_dip_to_white_at_every_size_rate_and_length() {
+    let scope = narrow::Scope::open();
     let sizes: [(u32, u32); 28] = [
         (2, 2),
         (4, 2),
@@ -9412,6 +9421,7 @@ fn checker_b_r5_export_dip_to_white_at_every_size_rate_and_length() {
     }
     assert!(judged > 25, "too few cases could be made: {judged}");
     fam.finish("white at every size, rate and length");
+    scope.close("b r5 dip to white at every size", 1998);
 }
 
 /// A dip to white on pictures with hard chroma and luma edges, smooth ramps, bars and noise, at 320x180, with the cut placed so

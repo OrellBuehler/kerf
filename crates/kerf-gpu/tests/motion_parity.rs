@@ -31,6 +31,8 @@
 #![allow(clippy::print_stderr)]
 
 mod common;
+#[path = "common/narrow.rs"]
+mod narrow;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -23986,9 +23988,15 @@ impl Mt2Tally {
             let plan = planner.at_frame(k).expect("plan");
             assert_eq!((plan.canvas.width, plan.canvas.height), size);
             let picture = motion.frames(&plan).unwrap_or_else(|e| panic!("{case}: frame {k}: {e}"));
-            let drawn = compositor()
-                .composite_yuv_counted(&plan, &picture, motion.counts(), size)
-                .unwrap_or_else(|e| panic!("{case}: frame {k}: {e}"));
+            let drawn = match compositor().composite_yuv_counted(&plan, &picture, motion.counts(), size) {
+                Ok(drawn) => drawn,
+                // (Inside a `narrow::Scope` a picture under 16 px wide may be left to FFmpeg.)
+                Err(e) if narrow::refusal(&e.to_string()) => {
+                    narrow::left();
+                    continue;
+                }
+                Err(e) => panic!("{case}: frame {k}: {e}"),
+            };
             let (want, got) = (played.planes(k as usize), planes_of(&drawn));
             for (p, name) in ["Y", "U", "V"].into_iter().enumerate() {
                 let pw = if p == 0 { played.w } else { played.w / 2 };
@@ -24012,6 +24020,7 @@ impl Mt2Tally {
                 }
             }
             self.frames += 1;
+            narrow::drew();
         }
         self.cases += 1;
         eprintln!(
@@ -27227,6 +27236,7 @@ fn checker_bf2_motion_what_a_converted_clip_has_besides_a_fill() {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_bf2_motion_thin_bars_extreme_aspects_and_ragged_frames() {
+    let scope = narrow::Scope::open();
     let dir = common::media_dir("motion-media-bf2");
     let mut t = Bf2Motion::default();
     let trios = [
@@ -27276,6 +27286,7 @@ fn checker_bf2_motion_thin_bars_extreme_aspects_and_ragged_frames() {
         t.run(&format!("checker/bf2/{name} {look} {ta}/{tb}/{tc}"), &tl, &assets, 24.0, 1.5);
     }
     t.finish("thin bars, aspects, ragged frames", 300);
+    scope.close("bf2 motion thin bars", 492);
 }
 
 /// The converted third clip in every format, range and tag a file can carry, against deciders of two matrices. Drawn frames are the export's.
@@ -27611,6 +27622,7 @@ fn checker_bf2_motion_a_decider_of_another_format_or_range_under_a_converted_fil
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_bf2_motion_the_smallest_frames_and_bars_of_one_to_three_pixels() {
+    let scope = narrow::Scope::open();
     let dir = common::media_dir("motion-media-bf2");
     let mut t = Bf2Motion::default();
     let trios = [
@@ -27640,6 +27652,7 @@ fn checker_bf2_motion_the_smallest_frames_and_bars_of_one_to_three_pixels() {
         t.run(&format!("checker/bf2/{name} {look} {ta}/{tb}/{tc}"), &tl, &assets, 24.0, 1.1);
     }
     t.finish("the smallest frames", 60);
+    scope.close("bf2 motion smallest", 225);
 }
 
 // ---- a 4:4:4 picture the fit resizes -------------------------------------------------------------------------------------
@@ -30333,4 +30346,210 @@ fn checker_ff91_tiny_clips_at_the_end_of_the_file() {
         bad.len()
     );
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// `plan` as a build that answered `keeps` about a stream's sole frame plans it.
+fn ff91_answered(plan: &kerf_core::RenderPlan, keeps: Option<bool>) -> kerf_core::RenderPlan {
+    let mut plan = plan.clone();
+    for layer in &mut plan.layers {
+        if let kerf_core::Pick::Fps(p) = &mut layer.pick {
+            p.keeps_eof_frame = keeps;
+        }
+    }
+    plan
+}
+
+fn ff91_draw(motion: &mut MotionFrames, plan: &kerf_core::RenderPlan) -> Result<YuvFrame, kerf_gpu::GpuError> {
+    let size = plan.size(u32::MAX);
+    let picture = motion.frames(plan)?;
+    compositor().composite_yuv_counted(plan, &picture, motion.counts(), size)
+}
+
+/// Every export frame of `tl` with the end-of-stream answer unknown: the frames the two answers draw apart are refused, and
+/// every other one is drawn as both draw it (one `MotionFrames` throughout, so a refusal leaves the next frames drawable). The
+/// frames with this build's own answer are the export's. Returns how many frames the answer decides, and how many of those
+/// through a layer drawn from a copy FFmpeg made (the path with no cursor).
+fn ff91_unknown_end_of_stream(case: &str, tl: &Timeline, assets: &[Asset], fps: f64, bad: &mut Vec<String>) -> (usize, usize) {
+    let slug: String = case
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let opts = at_fps(fps);
+    let played = export(&slug, tl, assets, &opts);
+    let planner = Planner::new(tl, assets, &opts, PlanRequest::motion(policy())).expect("planner");
+    let size = (played.w as u32, played.h as u32);
+    let [mut own, mut yes, mut no, mut unknown] = [0; 4].map(|_| MotionFrames::new(frame_source()));
+    let (mut deciding, mut copied) = (0, 0);
+    for k in 0..played.count() as u64 {
+        let plan = planner.at_frame(k).expect("plan");
+        let why = plan.reasons(&compositor().caps(), size);
+        assert!(why.is_empty(), "{case}: frame {k}: the plan refuses: {why:?}");
+        let plan = plan.for_decode(&compositor().caps(), size).into_owned();
+        let draw = |motion: &mut MotionFrames, keeps| {
+            ff91_draw(motion, &ff91_answered(&plan, Some(keeps))).unwrap_or_else(|e| panic!("{case}: frame {k}: {e}"))
+        };
+        let (kept, dropped) = (draw(&mut yes, true), draw(&mut no, false));
+        let real = ff91_draw(&mut own, &plan).unwrap_or_else(|e| panic!("{case}: frame {k}: {e}"));
+        if planes_of(&real) != [0, 1, 2].map(|p| played.planes(k as usize)[p]) {
+            bad.push(format!(
+                "{case}: frame {k}: drawn with this build's answer and not the export's"
+            ));
+        }
+        let apart = planes_of(&kept) != planes_of(&dropped);
+        let got = ff91_draw(&mut unknown, &ff91_answered(&plan, None));
+        match (apart, got) {
+            (true, Err(e)) if e.to_string().contains("could not be measured") => {
+                deciding += 1;
+                copied += usize::from(plan.layers.iter().any(|l| l.still.is_some() || l.fit.is_some()));
+            }
+            (false, Ok(frame)) if planes_of(&frame) == planes_of(&kept) => {}
+            (apart, got) => bad.push(format!(
+                "{case}: frame {k}: the answers draw it {}, unknown: {}",
+                if apart { "apart" } else { "alike" },
+                got.map_or_else(|e| e.to_string(), |_| "drawn".into())
+            )),
+        }
+    }
+    eprintln!(
+        "{case}: {} frames, {deciding} decided by the answer ({copied} with a copied still)",
+        played.count()
+    );
+    (deciding, copied)
+}
+
+/// An unmeasured end of stream (`keeps_eof_frame: None`) on both paths that read a pick: a footage clip's cursor, and a still
+/// picture drawn from a copy FFmpeg made (a moving zoom), which has no cursor.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_an_unmeasured_end_of_stream_refuses_only_the_frame_it_decides() {
+    let under = ff91_footage("30", 60, "mp4");
+    let below = || clip(&under, 0.0, 1.5, 0.0);
+    let mut bad = Vec::new();
+    let (mut footage, mut stills) = (0, 0);
+    let a = ff91_footage("25", 20, "mp4");
+    let end = a.duration;
+    for (name, from, to, speed, start, fps) in [
+        ("last frame", end - 0.04, end, 1.0, 0.5, 10.0),
+        ("last two frames", end - 0.08, end, 1.0, 1.01, 5.0),
+        ("last frame sped up", end - 0.04, end, 4.0, 1.0, 25.0),
+        ("last frame reversed", end - 0.04, end, -1.0, 0.5, 10.0),
+        ("a frame from the middle", 0.2, 0.24, 1.0, 0.5, 10.0),
+        ("a second of footage", 0.0, 0.8, 1.0, 0.5, 10.0),
+    ] {
+        let mut c = clip(&a, from, to, start);
+        c.speed = speed;
+        let tl = timeline(vec![vec![below()], vec![c]], None);
+        let case = format!("checker/ff91/unknown eof {name} at {fps} fps");
+        footage += ff91_unknown_end_of_stream(&case, &tl, &[under.clone(), a.clone()], fps, &mut bad).0;
+    }
+    // (A held picture's window reads a frame past its end, so only a reversed one, which does not, ends on the slot it starts on.)
+    let photo = &photos().wide;
+    for (name, fit, start, speed) in [
+        ("zoom, cover", Fit::Cover, 0.5, -4.0),
+        ("zoom, contain", Fit::Contain, 0.5, -4.0),
+        ("zoom, later", Fit::Cover, 1.0, -3.0),
+    ] {
+        let secs = 1.0 / 30.0;
+        let mut c = ken_burns(photo, start, secs);
+        c.speed = speed;
+        let tl = timeline(vec![vec![below()], vec![c]], Some(Delivery::new(640, 360, fit)));
+        let case = format!("checker/ff91/unknown eof still {name}");
+        stills += ff91_unknown_end_of_stream(&case, &tl, &[under.clone(), photo.clone()], 30.0, &mut bad).1;
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    // (A build before 9.1 answers no and draws nothing for such a stream: the two answers still differ, so both floors hold.)
+    assert!(footage >= 3, "the answer decided only {footage} frames of footage");
+    assert!(stills >= 1, "no copied still was decided by the answer");
+}
+
+/// The export's side of `parity.rs`'s narrow cascade: the third clip of a cut, of another matrix than the composite's and
+/// dissolving in, fitted to a column a few samples wide, so its fit `scale` resizes and converts it at once. Every frame drawn is the export's; a column refused as narrow is
+/// FFmpeg's.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_a_dissolving_layer_resized_into_another_matrix_to_a_few_px() {
+    let _scope = narrow::Scope::open();
+    let dir = common::media_dir("motion-media-ff91");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bad = Vec::new();
+    let (mut drawn, mut left) = (0, 0);
+    for dw in [2u32, 4, 6, 8, 14, 16] {
+        // (An even offset for the column in the frame: `pad` puts it there.)
+        let canvas = (200 + (200 - dw) % 4, 100u32);
+        let bottom = bf2m_footage(&dir, canvas, "cube", "bt709", "yuv420p");
+        let top = bf2m_footage(&dir, (3 * dw, 3 * canvas.1), "ramp", "smpte170m", "yuv420p");
+        // (The second clip's matrix is the composite's: the third, narrow and dissolving, is the one converted.)
+        let entering = |asset: &Asset, start: f64| {
+            let mut c = clip(asset, 0.5, 1.0, start);
+            c.transition_in = Some(Transition {
+                kind: TransitionKind::Crossfade,
+                duration: 0.25,
+            });
+            c
+        };
+        let tl = timeline(
+            vec![vec![
+                clip(&bottom, 0.0, 0.5, 0.0),
+                entering(&bottom, 0.25),
+                entering(&top, 0.5),
+            ]],
+            Some(Delivery::new(canvas.0, canvas.1, Fit::Contain)),
+        );
+        let opts = at_fps(20.0);
+        let played = export(&format!("ff91_cascade_{dw}"), &tl, &[bottom.clone(), top.clone()], &opts);
+        let assets = [bottom, top];
+        let planner = Planner::new(&tl, &assets, &opts, PlanRequest::motion(policy())).expect("planner");
+        let size = (played.w as u32, played.h as u32);
+        let mut motion = MotionFrames::new(frame_source());
+        for k in 0..played.count() as u64 {
+            let plan = planner.at_frame(k).expect("plan");
+            let why = plan.reasons(&compositor().caps(), size);
+            if !why.is_empty() {
+                eprintln!("{dw} px frame {k}: the plan refuses: {why:?}");
+                continue;
+            }
+            let plan = plan.for_decode(&compositor().caps(), size);
+            let picture = motion.frames(&plan).unwrap_or_else(|e| panic!("{dw} px frame {k}: {e}"));
+            let got = match compositor().composite_yuv_counted(&plan, &picture, motion.counts(), size) {
+                Ok(got) => got,
+                Err(e) if narrow::refusal(&e.to_string()) => {
+                    left += 1;
+                    continue;
+                }
+                Err(e) => panic!("{dw} px frame {k}: {e}"),
+            };
+            drawn += 1;
+            let stats: Vec<PlaneStats> = (0..3)
+                .map(|p| PlaneStats::of(played.planes(k as usize)[p], planes_of(&got)[p]))
+                .collect();
+            if stats.iter().any(|s| s.differing > 0) {
+                let p = (0..3).find(|p| stats[*p].differing > 0).expect("a plane that differs");
+                let (want, drew) = (played.planes(k as usize)[p], planes_of(&got)[p]);
+                let at = want
+                    .iter()
+                    .zip(drew)
+                    .position(|(a, b)| a != b)
+                    .expect("a sample that differs");
+                let pw = if p == 0 { played.w } else { played.w / 2 };
+                bad.push(format!(
+                    "{dw} px frame {k}: Y {} (max {}), U {} (max {}), V {} (max {}), first in {} at ({}, {})",
+                    stats[0].differing,
+                    stats[0].max,
+                    stats[1].differing,
+                    stats[1].max,
+                    stats[2].differing,
+                    stats[2].max,
+                    ["Y", "U", "V"][p],
+                    at % pw,
+                    at / pw
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "ff91 narrow cascade, export: {drawn} frames drawn, {left} left to FFmpeg as narrow, {} not exact",
+        bad.len()
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert!(drawn >= 10, "only {drawn} frames were drawn");
 }

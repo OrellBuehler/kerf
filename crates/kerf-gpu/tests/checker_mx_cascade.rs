@@ -17,6 +17,9 @@
 
 #![allow(clippy::print_stderr)]
 
+#[path = "common/narrow.rs"]
+mod narrow;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -383,11 +386,17 @@ fn compare(cases: &[Case]) -> Vec<String> {
         let n = (case.dst.0 * case.dst.1) as usize;
         let gpu = match compositor().scale_convert_yuv(&frame, case.dst, case.from, case.to) {
             Ok(g) => g,
+            // (Inside a `narrow::Scope` a picture under 16 px wide may be left to FFmpeg.)
+            Err(e) if narrow::refusal(&e.to_string()) => {
+                narrow::left();
+                continue;
+            }
             Err(e) => {
                 failures.push(format!("{}: the GPU would not draw it: {e}", case.name()));
                 continue;
             }
         };
+        narrow::drew();
         let want_len = if case.pix_fmt == "yuva420p" { n * 5 / 2 } else { n * 3 / 2 };
         assert_eq!(ffmpeg.len(), want_len, "{}", case.name());
         let (fy, rest) = ffmpeg.split_at(n);
@@ -520,6 +529,7 @@ fn checker_mx_the_sizes_at_the_guards_are_ffmpegs_in_every_picture_and_pair() {
     if !cascades() {
         return;
     }
+    let scope = narrow::Scope::open();
     let mut cases = Vec::new();
     let mut n = 0;
     for &(src, dst) in BOUNDARY {
@@ -539,6 +549,7 @@ fn checker_mx_the_sizes_at_the_guards_are_ffmpegs_in_every_picture_and_pair() {
         }
     }
     report("boundary sizes", cases.len(), &compare(&cases));
+    scope.close("mx boundary sizes", 400);
 }
 
 #[test]
@@ -580,6 +591,7 @@ fn checker_mx_a_random_sweep_of_every_size_the_plan_draws() {
     if !cascades() {
         return;
     }
+    let scope = narrow::Scope::open();
     let mut rng = Rng::new(0x5EED);
     let mut cases = Vec::new();
     let mut guard_disagreements = Vec::new();
@@ -602,9 +614,12 @@ fn checker_mx_a_random_sweep_of_every_size_the_plan_draws() {
         let case = Case::new(src, dst, kind, pair, n);
         // A size the plan draws that the passes would not: the plan and the compositor disagree.
         let frame = picture(Kind::Noise, src.0, src.1, 1);
-        if let Err(e) = compositor().scale_convert_yuv(&frame, dst, pair.0, pair.1) {
-            guard_disagreements.push(format!("{src:?} -> {dst:?}: {e}"));
-            continue;
+        match compositor().scale_convert_yuv(&frame, dst, pair.0, pair.1) {
+            Err(e) if !narrow::refusal(&e.to_string()) => {
+                guard_disagreements.push(format!("{src:?} -> {dst:?}: {e}"));
+                continue;
+            }
+            _ => {}
         }
         cases.push(case);
     }
@@ -616,6 +631,7 @@ fn checker_mx_a_random_sweep_of_every_size_the_plan_draws() {
             .map(|d| format!("plan and passes disagree: {d}")),
     );
     report("random sizes", cases.len(), &failures);
+    scope.close("mx random sizes", 1200);
 }
 
 /// The plan's guard against the model's, exhaustively and without FFmpeg: no even size the plan draws is one the passes cannot.
