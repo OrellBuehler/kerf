@@ -413,6 +413,9 @@ pub struct Compositor {
     /// Whether this FFmpeg converts `yuv420p` to RGB as the display pass does, when pinned ([`Compositor::with_display`]); else measured
     /// ([`crate::display_probe::measured`]). Anything but a match and no RGB frame is handed out ([`Compositor::display_refusal`]).
     display: Option<crate::display_probe::Display>,
+    /// The same for pictures under [`crate::display_probe::NARROW_WIDTH`], when pinned ([`Compositor::with_narrow_display`]); else
+    /// measured ([`crate::display_probe::narrow_measured`]).
+    narrow: Option<crate::display_probe::Display>,
     /// The chains of the kinds of picture whose moving stills are drawn, when a host pinned them ([`Compositor::with_still_motion`]); else
     /// measured ([`crate::still_probe::measured`]).
     still_motion: Option<kerf_core::StillKinds>,
@@ -1776,20 +1779,49 @@ impl Compositor {
         self
     }
 
+    /// Pin [`Compositor::with_display`]'s answer for pictures under [`crate::display_probe::NARROW_WIDTH`], instead of what
+    /// [`prepare`] measured ([`crate::display_probe::narrow_measured`]).
+    #[must_use]
+    pub fn with_narrow_display(mut self, narrow: crate::display_probe::Display) -> Self {
+        self.narrow = Some(narrow);
+        self
+    }
+
+    /// Why a step that takes a picture `width` wide to RGB cannot be the model's: under [`crate::display_probe::NARROW_WIDTH`] FFmpeg
+    /// may convert with another kernel than the display pass, the grade and the conversions of a matrix are made of, which is measured
+    /// apart. Anything but a match refuses it.
+    fn narrow_refusal(&self, width: u32) -> Option<GpuError> {
+        let narrow = crate::display_probe::NARROW_WIDTH;
+        if width >= narrow {
+            return None;
+        }
+        let measured = self.narrow.clone().unwrap_or_else(crate::display_probe::narrow_measured);
+        (measured != crate::display_probe::Display::Match).then(|| {
+            GpuError::Unsupported(format!(
+                "a picture {width} px wide taken to RGB: this FFmpeg's yuv420p -> rgb24 under {narrow} px is not measured to be the compositor's ({measured:?})"
+            ))
+        })
+    }
+
+    fn rgb_width(&self, width: u32) -> Result<(), GpuError> {
+        self.narrow_refusal(width).map_or(Ok(()), Err)
+    }
+
     /// Why the finished composite of `plan` cannot be handed out as RGB, if it cannot: the display pass converts in the integers of
     /// swscale's x86 `yuv420p -> rgb24` kernel, and on a machine whose FFmpeg converts otherwise (or has not been measured) RGB
     /// that is shown as FFmpeg's would be a level or two off. A frame with no layer is the black base, which every kernel converts
     /// to 0 and which is never converted at all under text.
-    fn display_refusal(&self, plan: &RenderPlan) -> Option<GpuError> {
+    fn display_refusal(&self, plan: &RenderPlan, size: (u32, u32)) -> Option<GpuError> {
         if plan.layers.is_empty() {
             return None;
         }
         let measured = self.display.clone().unwrap_or_else(crate::display_probe::measured);
-        (measured != crate::display_probe::Display::Match).then(|| {
-            GpuError::Unsupported(format!(
+        if measured != crate::display_probe::Display::Match {
+            return Some(GpuError::Unsupported(format!(
                 "a frame handed out as RGB: this FFmpeg's yuv420p -> rgb24 conversion is not measured to be the display pass's ({measured:?})"
-            ))
-        })
+            )));
+        }
+        self.narrow_refusal(size.0)
     }
 
     /// Pin the chains of the kinds of picture whose moving stills are drawn, instead of what [`crate::still_probe`] measured on the
@@ -2113,6 +2145,7 @@ impl Compositor {
                 blur: None,
                 svg_pin: None,
                 display: None,
+                narrow: None,
                 still_motion: None,
                 key_terms: OnceLock::new(),
                 ten_bit: None,
@@ -2812,6 +2845,7 @@ impl Compositor {
                         "a blurred fill whose up-scale converts the matrix, under a table of the layer's own".into(),
                     ));
                 }
+                self.rgb_width(blurred[0].w)?;
                 self.enlarge_convert_planes(enc, &blurred, fill.fill.frame, from, to)?
             }
             None => std::array::from_fn(|pi| {
@@ -3925,7 +3959,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         if output != Output::Yuv {
-            if let Some(refused) = self.display_refusal(plan) {
+            if let Some(refused) = self.display_refusal(plan, size) {
                 return Err(refused);
             }
             // The export of a 10-bit delivery is handed out as its planes (`composite_yuv10_*`): an RGB picture of the 8-bit composite is not
@@ -4393,6 +4427,7 @@ impl Compositor {
             let geom: &LayerGeometry = match fill {
                 Some(fill) => {
                     if let Some(c) = converted.filter(|c| c.fill_cascade && !c.cascade) {
+                        self.rgb_width(current[0].w)?;
                         current = self.convert_matrix(&mut enc, &current, c.from, plan.canvas.matrix)?;
                     }
                     let converts = converted.filter(|c| c.fill_cascade).map(|c| (c.from, plan.canvas.matrix));
@@ -4430,6 +4465,7 @@ impl Compositor {
                 geom
             };
             if let Some(grade) = &look.grade {
+                self.rgb_width(current[0].w)?;
                 current = self.grade_planes(&mut enc, &current, grade)?;
             }
             // A layer of another matrix than the composite's is converted into it after the chain's last scale and
@@ -4449,6 +4485,7 @@ impl Compositor {
                     fades.fade_in = FADE_FULL;
                     fades.fade_out = FADE_FULL;
                 }
+                self.rgb_width(current[0].w)?;
                 current = self.convert_matrix(&mut enc, &current, c.from, plan.canvas.matrix)?;
             }
             let fades = &fades;
@@ -4533,6 +4570,7 @@ impl Compositor {
                 current = if geom.translucent {
                     self.translucent_planes(&mut enc, &current, forward, plan.canvas.matrix, white)?
                 } else {
+                    self.rgb_width(current[0].w)?;
                     self.white_planes(&mut enc, &current, forward, plan.canvas.matrix, white)?
                 };
             }
@@ -5043,7 +5081,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         let t0 = Instant::now();
@@ -5080,7 +5118,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         refuse_prefetch(hint)?;
@@ -5141,7 +5179,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         refuse_prefetch(hint)?;
@@ -5183,7 +5221,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         let t0 = Instant::now();

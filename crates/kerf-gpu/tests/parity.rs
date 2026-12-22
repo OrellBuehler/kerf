@@ -21686,11 +21686,82 @@ fn a_blurred_fill_behind_a_converted_layer_is_exact_on_the_corners_of_the_yuv_cu
         ("a tall frame", (640, 64), (360, 640), "ramp", ("bt709", "bt2020nc")),
         ("a ragged frame", (222, 174), (98, 58), "cube", ("smpte170m", "bt2020nc")),
     ];
+    let narrow = kerf_gpu::display_probe::narrow() != kerf_gpu::display_probe::Display::Match;
     for (name, pic, frame, look, (from, to)) in cases {
         let bottom = bf2_footage(&dir, frame, look, from, "yuv420p", 10);
         let top = bf2_footage(&dir, pic, look, to, "yuv420p", 10);
         let tl = bf2_dissolve(&bottom, &top, frame, TransitionKind::Crossfade);
-        check(&format!("bf2/canary {name} {look} {from}->{to}"), &tl, &[bottom, top], &[1.3]);
+        let case = format!("bf2/canary {name} {look} {from}->{to}");
+        // (The fill's thumbnail is what is taken to RGB to be converted: too narrow for this FFmpeg's converter to be the model's,
+        // where it converts at all.)
+        let thumbnail = (frame.0 / 16 * 2).max(4);
+        if narrow && thumbnail < kerf_gpu::display_probe::NARROW_WIDTH && policy() == CompositeColorPolicy::BottomLayerTag {
+            check_refused(&case, &tl, &[bottom, top], 1.3, Refusal::Render("px wide taken to RGB"));
+        } else {
+            check(&case, &tl, &[bottom, top], &[1.3]);
+        }
+    }
+}
+
+/// Under `display_probe::NARROW_WIDTH` FFmpeg may convert to RGB with another kernel (9.1 does), which is probed apart: what is that
+/// narrow is refused where that probe is not a match, and only that.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_picture_too_narrow_for_the_probed_converter_is_refused_only_there() {
+    use kerf_gpu::display_probe::{Display, NARROW_WIDTH};
+    let dir = common::media_dir("parity-media-narrow");
+    // Footage of the canvas' own size: nothing is resized, so the conversion is all that is looked at.
+    let plan_of = |width: u32, grade: &kerf_core::Grade| {
+        let footage = bf2_footage(&dir, (width, 10), "cube", "smpte170m", "yuv420p", 10);
+        let mut c = clip(&footage, 0.0, 2.0, 0.0);
+        c.grade = grade.clone();
+        let tl = timeline(vec![vec![c]], Some(Delivery::new(width, 10, Fit::Cover)));
+        RenderPlan::at(&tl, std::slice::from_ref(&footage), &ExportOptions::default(), 0.5, policy()).expect("plan")
+    };
+    let pinned = |narrow: &Display| {
+        Compositor::new(gpu())
+            .expect("a compositor")
+            .with_grade_kernels(kerf_gpu::grade::kernels())
+            .with_display(Display::Match)
+            .with_narrow_display(narrow.clone())
+    };
+    let differs = Display::Differs("pinned".into());
+    let refused = |result: Result<(), kerf_gpu::GpuError>, width: u32| {
+        let err = result.expect_err("the render should refuse");
+        let want = format!("{width} px wide taken to RGB");
+        assert!(
+            matches!(&err, kerf_gpu::GpuError::Unsupported(why) if why.contains(&want)),
+            "{err}"
+        );
+    };
+    let narrow = NARROW_WIDTH - 2;
+    for (width, pin, drawn) in [
+        (narrow, &differs, false),
+        (narrow, &Display::Match, true),
+        (NARROW_WIDTH, &differs, true),
+    ] {
+        // The frame handed out as RGB.
+        let plan = plan_of(width, &kerf_core::Grade::default());
+        let out = pinned(pin).render_plan(&plan, plan.size(u32::MAX)).map(|_| ());
+        if drawn {
+            out.unwrap_or_else(|e| panic!("{width} px wide: {e}"));
+        } else {
+            refused(out, width);
+        }
+        // A grade, which takes the picture to RGB on the way.
+        let grade = &grades()
+            .into_iter()
+            .find(|(name, _)| *name == "curves")
+            .expect("the curves")
+            .1;
+        let plan = plan_of(width, grade);
+        let frames = kerf_gpu::decode_layers(&plan.layers).expect("decode");
+        let out = pinned(pin).composite_yuv(&plan, &frames, plan.size(u32::MAX)).map(|_| ());
+        if drawn {
+            out.unwrap_or_else(|e| panic!("{width} px wide, graded: {e}"));
+        } else {
+            refused(out, width);
+        }
     }
 }
 

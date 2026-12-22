@@ -16,6 +16,7 @@ use std::sync::{Arc, OnceLock};
 
 use kerf_core::YuvMatrix;
 use kerf_gpu::convert::{change_matrix, scale_and_change_matrix, Packed, Pic, Variant};
+use kerf_gpu::display_probe::{Display, NARROW_WIDTH};
 use kerf_gpu::{Compositor, Gpu, GpuOptions, YuvFrame};
 
 fn gpu() -> Arc<Gpu> {
@@ -394,9 +395,14 @@ fn ffmpeg_scale_flagged(frame: &YuvFrame, size: (u32, u32), from: &str, to: &str
 #[ignore = "needs ffmpeg"]
 fn this_ffmpeg_enlarges_and_converts_a_picture_as_the_model_does() {
     let mut compared = 0usize;
+    // Thumbnails under `NARROW_WIDTH`, where this FFmpeg takes them to RGB with another kernel than the model's (the compositor refuses them).
+    let narrow = kerf_gpu::display_probe::narrow();
+    assert_ne!(narrow, Display::Unknown, "the probe of narrow pictures could not run");
+    let (mut set_apart, mut apart) = (0usize, 0usize);
     for (i, frame_size) in FRAMES.into_iter().enumerate() {
         let (w, h) = thumbnail_of(frame_size);
         let thumb = noise(w, h, 400 + i as u64);
+        let other_kernel = w < NARROW_WIDTH && narrow != Display::Match;
         for (from, to, from_tag, to_tag) in [
             (YuvMatrix::Bt709, YuvMatrix::Bt601, "bt709", "smpte170m"),
             (YuvMatrix::Bt601, YuvMatrix::Bt709, "smpte170m", "bt709"),
@@ -409,6 +415,13 @@ fn this_ffmpeg_enlarges_and_converts_a_picture_as_the_model_does() {
                 let got = ffmpeg_scale_flagged(&thumb, frame_size, from_tag, to_tag, pix_fmt, threads);
                 assert!(got.len() >= n * 3 / 2, "{w}x{h} -> {frame_size:?}: {} bytes", got.len());
                 let at = format!("{w}x{h} -> {frame_size:?} {from:?} -> {to:?} {pix_fmt} at {threads} filter threads");
+                if other_kernel {
+                    set_apart += 1;
+                    apart += usize::from(
+                        got[..n] != want[0][..] || got[n..n + n / 4] != want[1][..] || got[n + n / 4..n + n / 2] != want[2][..],
+                    );
+                    continue;
+                }
                 assert_eq!(&got[..n], &want[0][..], "{at}: luma");
                 assert_eq!(&got[n..n + n / 4], &want[1][..], "{at}: U");
                 assert_eq!(&got[n + n / 4..n + n / 2], &want[2][..], "{at}: V");
@@ -416,8 +429,12 @@ fn this_ffmpeg_enlarges_and_converts_a_picture_as_the_model_does() {
             }
         }
     }
+    assert!(
+        set_apart == 0 || apart > 0,
+        "the narrow probe differs and the narrow thumbnails do not"
+    );
     eprintln!(
-        "{}: {compared} samples of the enlarging cascade equal FFmpeg's",
+        "{}: {compared} samples of the enlarging cascade equal FFmpeg's ({apart} of {set_apart} narrow cases set apart differ)",
         kerf_core::ffmpeg_path()
     );
 }

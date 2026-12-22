@@ -28,6 +28,7 @@ use std::sync::{Arc, OnceLock};
 
 use kerf_core::color_lut::Lut3d;
 use kerf_core::{ClipLut, CurvePoint, Curves, Grade, GradeRoute, Wheel, Wheels, YuvMatrix};
+use kerf_gpu::display_probe::{Display, NARROW_WIDTH};
 use kerf_gpu::grade::{reference, GradeStages};
 use kerf_gpu::{Compositor, Gpu, GpuOptions, YuvFrame};
 
@@ -458,6 +459,10 @@ fn frames() -> Vec<(String, YuvFrame)> {
 #[ignore = "needs ffmpeg"]
 fn the_reference_is_ffmpegs_grade_to_the_level() {
     let mut failures = Vec::new();
+    // Pictures under `NARROW_WIDTH`, where this FFmpeg takes them to RGB with another kernel than the model's (the compositor refuses them).
+    let narrow = kerf_gpu::display_probe::narrow();
+    assert_ne!(narrow, Display::Unknown, "the probe of narrow pictures could not run");
+    let (mut set_apart, mut apart) = (0usize, 0usize);
     for case in cases() {
         let stages = GradeStages::of(&case.grade, route_of(case.tag)).unwrap_or_else(|| panic!("{}: no stages", case.name));
         let vf = graph(&case);
@@ -470,12 +475,19 @@ fn the_reference_is_ffmpegs_grade_to_the_level() {
             let d = diff(&want, &got);
             let line = format!("{:<44} {:<16} max {:?} differing {:?}", case.name, name, d.max, d.differing);
             eprintln!("{line}");
-            if d.max != [0; 3] {
+            if frame.width < NARROW_WIDTH && narrow != Display::Match {
+                set_apart += 1;
+                apart += usize::from(d.max != [0; 3]);
+            } else if d.max != [0; 3] {
                 failures.push(line);
             }
         }
     }
     assert!(failures.is_empty(), "the reference is not FFmpeg's:\n{}", failures.join("\n"));
+    assert!(
+        set_apart == 0 || apart > 0,
+        "the narrow probe differs and the narrow pictures do not"
+    );
 }
 
 /// The compositor's passes are the reference (and so FFmpeg's), plane for plane, on an adapter.

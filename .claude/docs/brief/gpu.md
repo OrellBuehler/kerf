@@ -664,6 +664,10 @@ real filter on every build, not assumed from a version number.
   `GpuError::Unsupported`, preview is FFmpeg's); YUV outputs and layer-free frames are unaffected. It is not a
   plan reason. A harness that renders RGB reads `display()` in its priming or pins `with_display(Match)`; the
   self-test checks RGB only on `Match`. (`**Anything but `Match` (an unmeasured probe and `Unknown` included)`)
+- Widths under `NARROW_WIDTH` (16) have their own probe (`display_probe::narrow()`; FFmpeg 9.1 converts them
+  with another kernel). A new step that takes a picture to RGB with the x86 kernel asks `rgb_width` at its call
+  in the composite, not inside the pass (the passes' test entries are held to the CPU model only).
+  (`**Pictures under 16 px wide are judged apart**`)
 
 ## Translucent round trip and odd sizes
 

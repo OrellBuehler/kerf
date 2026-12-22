@@ -16,9 +16,13 @@
 //! the same scaler, told its input. That text is not one the engine writes (the blend chain's `blend.rs` writes
 //! `scale=flags=neighbor:in_color_matrix=<m>:in_range=tv`, for its own RGB round trip; the bare form is this probe's and the parity
 //! harness's, which names a plan's matrix to a still with it). `tests/parity.rs`
-//! (`the_display_probes_text_is_the_conversion_a_stills_png_runs`) holds both to the real still's PNG. The probe runs it over noise in all three planes at several sizes (a width of one chroma sample, a vector's width and a
+//! (`the_display_probes_text_is_the_conversion_a_stills_png_runs`) holds both to the real still's PNG. The probe runs it over noise in all three planes at several sizes ([`NARROW_WIDTH`], a vector's width and a
 //! tail past it) and holds every sample to the model with no tolerance. A probe that could not tell is [`Display::Unknown`]: asked again
 //! after a backoff, and no RGB is handed out until it answers.
+//!
+//! **Pictures narrower than [`NARROW_WIDTH`] are judged apart** ([`narrow`]): swscale's SSSE3 converter takes only pictures of at
+//! least one block of it on some builds (FFmpeg 9.1), and another converter does the narrower ones. Where that one is not the model's,
+//! only those are refused.
 
 use std::time::{Duration, Instant};
 
@@ -39,9 +43,17 @@ const TIMING: Timing = Timing {
 
 static STATE: Probe = Probe::new();
 
-/// The pictures: even sides, from one chroma sample to a vector's width and a tail past it, with several rows so the kernel's
+static NARROW: Probe = Probe::new();
+
+/// Widths under this are judged apart from the rest ([`narrow`]).
+pub const NARROW_WIDTH: u32 = 16;
+
+/// The pictures: even sides, from [`NARROW_WIDTH`] to a vector's width and a tail past it, with several rows so the kernel's
 /// row pairs are looked at.
-const SIZES: [(usize, usize); 6] = [(2, 2), (6, 4), (18, 10), (66, 34), (130, 18), (202, 100)];
+const SIZES: [(usize, usize); 5] = [(16, 4), (18, 10), (66, 34), (130, 18), (202, 100)];
+
+/// The pictures under [`NARROW_WIDTH`]: one chroma sample, a few, and the widest.
+const NARROW_SIZES: [(usize, usize); 3] = [(2, 2), (6, 4), (14, 10)];
 
 /// What is known without running anything: the measured answer, else [`Display::Unknown`]. What a render reads.
 pub fn measured() -> Display {
@@ -54,11 +66,23 @@ pub fn offered() -> bool {
     measured() == Display::Match
 }
 
-/// The answer, measured on the first call (about twenty short `ffmpeg` children, bounded by 20 s each and 30 s in all, no lock
-/// held: a blocking thread's, ahead of the frame that needs it, [`crate::prepare`]). A caller that arrives while it runs waits for it
-/// and takes its answer. `Unknown` is not remembered but for a backoff.
+/// The answer, measured on the first call (about thirty short `ffmpeg` children, those of [`narrow`] included, bounded by 20 s each
+/// and 30 s for each of the two, no lock held: a blocking thread's, ahead of the frame that needs it, [`crate::prepare`]). A caller
+/// that arrives while it runs waits for it and takes its answer. `Unknown` is not remembered but for a backoff.
 pub fn display() -> Display {
-    measure::cached(&STATE, Instant::now(), TIMING, probe)
+    let found = measure::cached(&STATE, Instant::now(), TIMING, probe);
+    narrow();
+    found
+}
+
+/// [`measured`] for pictures narrower than [`NARROW_WIDTH`].
+pub fn narrow_measured() -> Display {
+    measure::known(&NARROW)
+}
+
+/// [`display`] for pictures narrower than [`NARROW_WIDTH`].
+pub fn narrow() -> Display {
+    measure::cached(&NARROW, Instant::now(), TIMING, probe_narrow)
 }
 
 /// [`display`] for the runtime self-test, which has RGB frames to draw only on a `Match` (an `Unknown` that survives a second try
@@ -109,13 +133,18 @@ const CASES: [(YuvMatrix, bool); 4] = [
 ];
 
 fn probe(budget: &Budget) -> Display {
-    probe_with(budget, &[])
+    probe_with(budget, &[], &SIZES)
 }
 
-/// [`probe`] with `cpu` ahead of FFmpeg's other arguments (the tests run it with `-cpuflags 0`, a machine with none of the SIMD kernels).
-fn probe_with(budget: &Budget, cpu: &[&str]) -> Display {
+fn probe_narrow(budget: &Budget) -> Display {
+    probe_with(budget, &[], &NARROW_SIZES)
+}
+
+/// The probe over `sizes`, with `cpu` ahead of FFmpeg's other arguments (the tests run it with `-cpuflags 0`, a machine with none of
+/// the SIMD kernels).
+fn probe_with(budget: &Budget, cpu: &[&str], sizes: &[(usize, usize)]) -> Display {
     let mut rng = Lcg(0x3c6e_f372_fe94_f82b);
-    for (w, h) in SIZES {
+    for &(w, h) in sizes {
         let (cw, ch) = (w / 2, h / 2);
         let planes = [rng.bytes(w * h), rng.bytes(cw * ch), rng.bytes(cw * ch)];
         let raw: Vec<u8> = planes.iter().flatten().copied().collect();
@@ -195,7 +224,7 @@ mod tests {
     #[ignore = "needs ffmpeg"]
     #[allow(clippy::print_stderr)]
     fn a_build_with_no_simd_kernels_is_differs() {
-        let found = probe_with(&Budget::new(&TIMING), &["-cpuflags", "0"]);
+        let found = probe_with(&Budget::new(&TIMING), &["-cpuflags", "0"], &SIZES);
         eprintln!("yuv420p -> rgb24 with -cpuflags 0: {found:?}");
         assert!(matches!(found, Display::Differs(_)), "{found:?}");
     }
@@ -208,6 +237,25 @@ mod tests {
         let first = probe(&Budget::new(&TIMING));
         assert_ne!(first, Display::Unknown, "the probe could not run");
         assert_eq!(first, probe(&Budget::new(&TIMING)));
-        eprintln!("the display conversion: {first:?}");
+        let narrow = probe_narrow(&Budget::new(&TIMING));
+        assert_ne!(narrow, Display::Unknown, "the probe of narrow pictures could not run");
+        eprintln!("the display conversion: {first:?}, under {NARROW_WIDTH} px: {narrow:?}");
+    }
+
+    /// What an x86 FFmpeg with SSSE3 converts differently under [`NARROW_WIDTH`] takes nothing from the pictures of that width and over.
+    #[test]
+    #[ignore = "needs ffmpeg"]
+    fn pictures_of_the_narrow_width_and_over_are_the_models() {
+        assert_eq!(probe(&Budget::new(&TIMING)), Display::Match);
+    }
+
+    #[test]
+    fn the_two_probes_split_the_widths() {
+        assert!(SIZES.iter().all(|&(w, _)| w as u32 >= NARROW_WIDTH));
+        assert!(NARROW_SIZES.iter().all(|&(w, _)| (w as u32) < NARROW_WIDTH));
+        assert!(
+            SIZES.iter().any(|&(w, _)| w as u32 == NARROW_WIDTH),
+            "the boundary itself is probed"
+        );
     }
 }
