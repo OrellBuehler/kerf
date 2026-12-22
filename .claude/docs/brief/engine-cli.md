@@ -21,7 +21,7 @@ and chapters, export progress, all-deliveries-in-one-run, long export in parts, 
 fades, crossfade power, scrubbed still and scrub windows, `clip_timing.rs`, denoise, keyframe expressions, keyed zoom
 order, placement, per-property channels, live behaviours, grade, keyed colour / mask / crop / volume, filter-graph
 safety, text and fonts, animated SVG titles, titles on tracks, 360, Insta360, seeking and stills, playback stream,
-phone footage (rotation, range, HDR), BT.709 label, scopes, blend modes, blend folding, speed ramps, stabilization,
+phone footage (rotation, range, HDR), chroma location, BT.709 label, scopes, blend modes, blend folding, speed ramps, stabilization,
 thumbnails.
 
 ## Feature and backends
@@ -987,6 +987,22 @@ thumbnails.
   original. The input's transfer / primaries / matrix are stated to `zscale`, not read from the frame (stripped-tag phone
   files abort with "no path between colorspaces"). SDR argv byte-identical (`**The proxy is where preview footage is
   converted**`).
+
+## Chroma location (`engine/chroma_location.rs`, `chroma_reset()`)
+
+- Where ffmpeg's `scale` honours a frame's chroma location (9.1; measured, never by version), every chain over a video or
+  picture input opens with `chroma_reset()`, so the picture is the one older builds draw; elsewhere it is empty and the argv
+  unchanged. A probe that cannot tell means "not honoured" (`**The chroma location**`).
+- A new builder that reads a file must put it first; `the_chroma_reset_goes_ahead_of_every_video_input` (golden corpus)
+  and `unreset_inputs` in the other builders' tests are the guard. `lavfi` / `rawvideo` inputs carry no tag.
+- The tone map sits behind the reset too and nothing writes the tag back: an HDR `center` / `topleft` source reads `left`
+  on every path (older builds drop the tag in `scale`; only a tone map ahead of every scale ever saw it) (`**The tone map
+  sits behind the reset**`).
+- Known gap: 4:2:2 with a 90 / 270 display rotation is converted by autorotate's own `scale` before the reset, so 9.1
+  differs from 9.0.2 in chroma (still, export and GPU agree) (`Known gap: 4:2:2 footage`).
+- `export_resource` (the queue's lane) treats the reset as free; any other code that reads filter names must too.
+- A test that states an argv pins the reset (`pin_chroma_reset`): the machine's ffmpeg is not its subject.
+- Honouring the tag properly is an open improvement; hardware-frame chains (the fast proxy) are left alone.
 
 ## The BT.709 label (`model::bt709_labels`, `BT709_LABEL` = `setparams=colorspace=bt709`)
 

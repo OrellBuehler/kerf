@@ -632,8 +632,8 @@ pub struct GpuCaps {
     pub translucent_approximate: bool,
     /// The compositor draws the RGB round trip of a layer below full opacity whose picture has an **odd side** as this FFmpeg's swscale
     /// does it (`kerf-gpu`'s `roundtrip_probe::odd_translucency`, measured on the export's own filter text over odd pictures of every
-    /// shape: the unscaled converter leaves an odd width's last column unwritten, an odd height takes the scaler's generic path, and
-    /// the way back makes the last chroma column of an odd width from pixel pairs (6.1) or from a scaled row (9.0)). Off, such a layer
+    /// shape: the unscaled converter leaves an odd width's last column unwritten before 9.1, an odd height takes the scaler's generic
+    /// path, and the way back makes the last chroma column of an odd width from pixel pairs (6.1) or from a scaled row (9.0)). Off, such a layer
     /// is refused (`Unsupported::Geometry`, "a translucent layer of odd size"). Only meaningful with `translucent_approximate` off;
     /// [`GpuCaps::A0`] leaves it off.
     pub translucent_odd: bool,

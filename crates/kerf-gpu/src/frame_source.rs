@@ -317,15 +317,29 @@ pub fn run_args(path: &str, seek: Option<&str>, hwaccel: Option<&str>) -> Vec<St
 /// [`run_args`] for a run that hands the frames over in `format`. A 4:4:4 run (a layer drawn from its full-resolution chroma,
 /// [`kerf_core::PlanLayer::wide_chroma`]) converts nothing: the planes are the decoder's, as the export's chain receives them.
 pub fn run_args_in(path: &str, seek: Option<&str>, hwaccel: Option<&str>, format: DecodeFormat) -> Vec<String> {
-    run_args_full(path, seek, hwaccel, kerf_core::fps_mode_flag(), format)
+    run_args_full(
+        path,
+        seek,
+        hwaccel,
+        kerf_core::fps_mode_flag(),
+        format,
+        kerf_core::chroma_reset(),
+    )
 }
 
 #[cfg(test)]
 fn run_args_with(path: &str, seek: Option<&str>, hwaccel: Option<&str>, fps_mode: &str) -> Vec<String> {
-    run_args_full(path, seek, hwaccel, fps_mode, DecodeFormat::Yuv420p8)
+    run_args_full(path, seek, hwaccel, fps_mode, DecodeFormat::Yuv420p8, "")
 }
 
-fn run_args_full(path: &str, seek: Option<&str>, hwaccel: Option<&str>, fps_mode: &str, format: DecodeFormat) -> Vec<String> {
+fn run_args_full(
+    path: &str,
+    seek: Option<&str>,
+    hwaccel: Option<&str>,
+    fps_mode: &str,
+    format: DecodeFormat,
+    reset: &str,
+) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-nostats", "-nostdin", "-loglevel", "info"]
         .map(String::from)
         .into();
@@ -337,6 +351,10 @@ fn run_args_full(path: &str, seek: Option<&str>, hwaccel: Option<&str>, fps_mode
         args.extend(["-ss".to_string(), seek.to_string()]);
     }
     args.extend(["-i".to_string(), path.to_string()]);
+    let chain = match format {
+        DecodeFormat::Yuv420p8 => "showinfo=checksum=0,scale=out_range=tv,setpts=N/TB",
+        DecodeFormat::Yuv444p8 => "showinfo=checksum=0,setpts=N/TB",
+    };
     args.extend(
         [
             "-an",
@@ -345,10 +363,7 @@ fn run_args_full(path: &str, seek: Option<&str>, hwaccel: Option<&str>, fps_mode
             "-map",
             "0:v:0",
             "-vf",
-            match format {
-                DecodeFormat::Yuv420p8 => "showinfo=checksum=0,scale=out_range=tv,setpts=N/TB",
-                DecodeFormat::Yuv444p8 => "showinfo=checksum=0,setpts=N/TB",
-            },
+            &format!("{reset}{chain}"),
             fps_mode,
             "passthrough",
             "-f",
@@ -1662,6 +1677,19 @@ mod tests {
         // An FFmpeg before 5.1 spells the same option `-vsync`.
         let old = run_args_with("/m/a.mp4", None, None, "-vsync").join(" ");
         assert!(old.contains("-vsync passthrough") && !old.contains("-fps_mode"), "{old}");
+        // Where the tag is honoured, the reset comes ahead of everything that reads the frames.
+        for format in [DecodeFormat::Yuv420p8, DecodeFormat::Yuv444p8] {
+            let reset = run_args_full(
+                "/m/a.mp4",
+                None,
+                None,
+                "-fps_mode",
+                format,
+                "setparams=chroma_location=unspecified,",
+            );
+            let chain = &reset[reset.iter().position(|a| a == "-vf").unwrap() + 1];
+            assert!(chain.starts_with("setparams=chroma_location=unspecified,showinfo"), "{chain}");
+        }
         // The probed spelling is one of the two.
         let probed = run_args("/m/a.mp4", None, None).join(" ");
         assert!(probed.contains("-fps_mode passthrough") || probed.contains("-vsync passthrough"));

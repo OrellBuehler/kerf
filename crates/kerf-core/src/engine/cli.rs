@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+use super::chroma_reset;
 use super::colors::{safe_color, valid_color};
 use super::cpu;
 use super::decode_policy::{

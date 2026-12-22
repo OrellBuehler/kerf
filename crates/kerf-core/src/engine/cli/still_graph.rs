@@ -223,7 +223,8 @@ pub(super) fn build_still_args_rendered(
             )
         });
         chains.push(format!(
-            "[{n}:v]{tone}{steady}{chain}[v{n}]",
+            "[{n}:v]{reset}{tone}{steady}{chain}[v{n}]",
+            reset = chroma_reset(),
             chain = still_clip_chain_graded(
                 &tf,
                 &ac.color(),

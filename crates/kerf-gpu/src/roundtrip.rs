@@ -35,10 +35,10 @@
 //!   see [`kerf_core::layer_geometry::ffmpeg_alpha`].
 //!
 //! **Odd sizes** take other routes through swscale and are reproduced too ([`yuv_to_rgb`], [`rgb_to_yuv`], [`OddWidth`]): an odd width
-//! leaves the unscaled converter's last pixel unwritten (a zeroed, transparent one), an odd height takes the scaler's generic path
-//! (with the full-chroma functions for an odd width as well), and the way back reads the pixel past an odd row (zero) on FFmpeg 6.1 and
-//! scales the row on 9.0. [`crate::roundtrip_probe::odd_translucency`] measures which, and `GpuCaps::translucent_odd` says whether the plan
-//! may hand such a layer to the compositor.
+//! leaves the unscaled converter's last pixel unwritten (a zeroed, transparent one) before FFmpeg 9.1, an odd height takes the scaler's
+//! generic path (with the full-chroma functions for an odd width as well), and the way back reads the pixel past an odd row (zero) on
+//! FFmpeg 6.1 and scales the row from 9.0. [`crate::roundtrip_probe::odd_translucency`] measures which, and `GpuCaps::translucent_odd`
+//! says whether the plan may hand such a layer to the compositor.
 
 use kerf_core::YuvMatrix;
 
@@ -214,7 +214,8 @@ impl Rgb2Yuv {
     }
 }
 
-/// How the way back (`argb -> yuva420p`) makes the chroma of a picture of **odd width**, which depends on the swscale it runs on.
+/// How a picture of **odd width** goes through the round trip, which depends on the swscale it runs on: whether the way in writes the
+/// last pixel of a row, and how the way back (`argb -> yuva420p`) makes the chroma.
 ///
 /// * [`OddWidth::Pairs`] (FFmpeg 6.1): the chroma is the sum of horizontal pixel pairs (`bgr24ToUV_half`), and the last pair of a
 ///   row is the last pixel and the one after it, **in the row's padding**, which the graph's frame pool zeroed when it allocated
@@ -222,12 +223,15 @@ impl Rgb2Yuv {
 /// * [`OddWidth::Scaled`] (FFmpeg 9.0): `sws_init_context` no longer halves the chroma of an RGB source of odd width
 ///   (`!(srcW & 1)`), so it is made for every pixel (`rgb24ToUV_c`) and the horizontal bicubic scaler brings the row to the chroma
 ///   plane's width, its edge taps clamped to the last pixel: nothing is read past the line.
+/// * [`OddWidth::Filled`] (FFmpeg 9.1): the way back of `Scaled`, and the unscaled converter of the way in writes the last pixel of
+///   an odd row (upstream 1edc467c5e), converted as any other, so the column keeps its alpha.
 ///
-/// Even widths are the pairs on both. The compositor follows the one `roundtrip_probe` measured.
+/// Even widths are the pairs on all three. The compositor follows the one `roundtrip_probe` measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OddWidth {
     Pairs,
     Scaled,
+    Filled,
 }
 
 /// `roundToInt16` of swscale's `utils.c`.
@@ -282,23 +286,25 @@ impl FullChroma {
 /// (`ceil(w / 2)` by `ceil(h / 2)`). Three conversions, by the picture's sides:
 ///
 /// * **even height**: the unscaled converter ([`Yuv2Rgb`]'s tables, the chroma of a pixel that of its 2x2 block). Its tail loop
-///   stops at `w & !1`, so **an odd width leaves the last pixel as the buffer was**: the pool zeroed it, so it is 0, 0, 0 and
-///   the alpha is 0 (it comes out as `[0, 0, 0]` here, and the plane's alpha is [`zero_last_column`]'s).
+///   stops at `w & !1`, so **an odd width leaves the last pixel as the buffer was** ([`zero_last_column`]; not on
+///   [`OddWidth::Filled`]): the pool zeroed it, so it is 0, 0, 0 and the alpha is 0 (it comes out as `[0, 0, 0]` here, and
+///   the plane's alpha is the caller's).
 /// * **odd height, even width**: not the unscaled converter (`!(dstH & 1)`) but the generic scaler, whose chroma is brought from
 ///   `ceil(h / 2)` rows to `h` by the bicubic vertical filter (12-bit weights, `>> 19`) and then looked up in the same tables.
 /// * **odd height and width**: the same with the full-chroma functions: the chroma is also scaled to the width by the horizontal
 ///   filter (14-bit weights, `>> 7`, 15 bits), and the colour is the 13-bit arithmetic of [`FullChroma`].
 ///
 /// `None` for a picture the filter tables do not cover.
-pub fn yuv_to_rgb(planes: [&[u8]; 3], (w, h): (usize, usize), matrix: YuvMatrix) -> Option<Vec<u8>> {
+pub fn yuv_to_rgb(planes: [&[u8]; 3], (w, h): (usize, usize), matrix: YuvMatrix, odd: OddWidth) -> Option<Vec<u8>> {
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let [y, u, v] = planes;
     let t = Yuv2Rgb::new(matrix);
     let mut rgb = Vec::with_capacity(w * h * 3);
     if h.is_multiple_of(2) {
+        let unwritten = zero_last_column(w, h, odd);
         for r in 0..h {
             for x in 0..w {
-                if x + 1 == w && w % 2 == 1 {
+                if x + 1 == w && unwritten {
                     rgb.extend([0u8; 3]);
                     continue;
                 }
@@ -377,9 +383,9 @@ pub fn yuv_to_rgb(planes: [&[u8]; 3], (w, h): (usize, usize), matrix: YuvMatrix)
 
 /// Whether the conversion before `colorchannelmixer` leaves the picture's last column unwritten, so that its alpha is 0 and the
 /// whole column is transparent: an odd width the unscaled converter's tail loop does not reach (an odd height takes the scaler,
-/// which writes every pixel).
-pub fn zero_last_column(w: usize, h: usize) -> bool {
-    w % 2 == 1 && h.is_multiple_of(2)
+/// which writes every pixel, and so does the converter of [`OddWidth::Filled`]).
+pub fn zero_last_column(w: usize, h: usize, odd: OddWidth) -> bool {
+    w % 2 == 1 && h.is_multiple_of(2) && odd != OddWidth::Filled
 }
 
 /// `argb -> yuva420p` of an `rgb` picture (`w * h * 3` bytes) of any size with `back`'s matrix: the luma of every pixel, the chroma of
@@ -399,7 +405,7 @@ pub fn rgb_to_yuv(rgb: &[u8], (w, h): (usize, usize), back: YuvMatrix, odd: OddW
         .collect();
     let mut u15 = vec![0i32; cw * h];
     let mut v15 = vec![0i32; cw * h];
-    if w % 2 == 1 && odd == OddWidth::Scaled {
+    if w % 2 == 1 && odd != OddWidth::Pairs {
         let horizontal = crate::sws::bicubic(w as u32, cw as u32, crate::sws::ONE_HORIZONTAL)?;
         for y in 0..h {
             for x in 0..cw {

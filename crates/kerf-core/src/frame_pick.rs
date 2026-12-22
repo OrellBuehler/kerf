@@ -32,7 +32,8 @@
 //!    `overlay=eof_action=pass` shows nothing under it. That end is what holds a slowed clip's last frame for its whole share of the
 //!    window, and what drops the last frame of a sped-up or reversed one whose slot lies past
 //!    it: at a clip's closing edge **the clip is drawn or not by this rule**, not by the
-//!    overlay's `enable`.
+//!    overlay's `enable`. From FFmpeg 9.1 one stream is not dropped: one that ends on the very slot it starts
+//!    on still puts that frame out ([`FpsPick::keeps_eof_frame`]).
 //!
 //! **A clip whose chain pins its `fps`** (`fps=fps=R:start_time=S`: a moving zoom or position, a keyed crop, a moving
 //! still: [`FpsPick::pinned`]) is another rounding. With `start_time` the filter rounds each input time **relative to
@@ -142,6 +143,11 @@ pub struct FpsPick {
     /// [`picture_delay`] of a late first picture): a moving zoom or position (the placement), a keyed crop and a
     /// moving still. See the [module](self).
     pub pinned: bool,
+    /// This ffmpeg's `fps` puts out a frame for a stream that ends on the slot it starts on, unless its last frame
+    /// ends at or before the pinned start (FFmpeg 9.1, `vf_fps.c`'s `first_output_due`; the builds before drop
+    /// it). Measured, `engine::fps_keeps_eof_frame`; `None` where it could not be, which is read as the builds
+    /// before until [`Pick::undecided`] says the frame depends on it.
+    pub keeps_eof_frame: Option<bool>,
 }
 
 impl Pick {
@@ -444,8 +450,21 @@ fn run(pick: &FpsPick, frames: &Frames) -> Option<Run> {
     // The status ends the stream at `end_slot`, unoffset; the last frame's own slot, which a pinned `fps` has offset, can
     // lie past it (the filter acknowledges the status only with one frame left buffered, so the frame before the last
     // is put out until the last one's slot has come, and that one ends the stream). An unpinned frame's slot never does.
-    let last = run.slot(diff(frames.pts(to - 1), shift));
-    run.end = run.end_slot(beyond).max(last).min(end_frame(pick.end, pick.fps));
+    let last_rel = diff(frames.pts(to - 1), shift);
+    let (last, status) = (run.slot(last_rel), run.end_slot(beyond));
+    let mut end = status.max(last);
+    // A stream that ends on the slot it starts on (every frame of it in that one slot) is empty, but from FFmpeg 9.1:
+    // there the filter still puts the last of them out, unless it ends at or before the pinned start.
+    let first = run.first_slot(run.first);
+    if pick.keeps_eof_frame == Some(true) && status == first && last == first {
+        let trimmed = run
+            .pin
+            .is_some_and(|(in_off, _)| run.stamp(last_rel) < in_off && run.stamp(beyond) <= in_off);
+        if !trimmed {
+            end = first.saturating_add(1);
+        }
+    }
+    run.end = end.min(end_frame(pick.end, pick.fps));
     Some(run)
 }
 
@@ -637,6 +656,21 @@ impl Pick {
         }
     }
 
+    /// Whether the frame this picks over `read` depends on [`FpsPick::keeps_eof_frame`], and that is not known.
+    pub fn undecided(&self, read: &SourceFrames) -> bool {
+        let Pick::Fps(p) = *self else { return false };
+        let picked = |keeps| {
+            fps_pick(
+                &FpsPick {
+                    keeps_eof_frame: Some(keeps),
+                    ..p
+                },
+                read,
+            )
+        };
+        p.keeps_eof_frame.is_none() && picked(true) != picked(false)
+    }
+
     /// How many frames of the clip the layer's chain has passed on before the one this pick shows,
     /// over the frames `read` (a cursor's, or the file's): for an export frame ([`Pick::Fps`]) its
     /// index in the clip's `fps` output, counted from the slot of the window's first frame, which
@@ -728,6 +762,7 @@ mod tests {
             lead: 0.0,
             image: None,
             pinned: false,
+            keeps_eof_frame: Some(false),
         }
     }
 
@@ -744,8 +779,16 @@ mod tests {
     /// `vf_fps.c`'s state machine, step by step (`config_props`, `read_frame`, `write_frame`, `update_eof_pts`), over frames
     /// already stamped by `setpts` (`stamps`, in the input's time base `tb`): what each output tick shows, as an index
     /// into `stamps`, from the first tick put out through the last. No offsets unless `start_us` (the whole microseconds
-    /// `start_time * 1e6` truncates to) is given: `next_pts` starts at the first frame's slot then.
-    fn simulate_fps(stamps: &[i64], tb: Rational, fps: Rational, start_us: Option<i64>, status: i64) -> (i64, Vec<usize>) {
+    /// `start_time * 1e6` truncates to) is given: `next_pts` starts at the first frame's slot then. `keeps` is FFmpeg 9.1's
+    /// `first_output_due`.
+    fn simulate_fps(
+        stamps: &[i64],
+        tb: Rational,
+        fps: Rational,
+        start_us: Option<i64>,
+        status: i64,
+        keeps: bool,
+    ) -> (i64, Vec<usize>) {
         let near = |a: i64, b: i128, c: i128| rescale_near(i128::from(a), b, c) as i64;
         let (to_out, to_us) = (
             |a: i64| {
@@ -768,6 +811,7 @@ mod tests {
         let slots: Vec<i64> = stamps.iter().map(|&p| out_off + to_out(p - in_off)).collect();
         // (No `eof_action=pass`: the status is rounded like any frame, and carries no offsets.)
         let status_pts = to_out(status);
+        let trimmed = start_us.is_some() && stamps[stamps.len() - 1] < in_off && status <= in_off;
         let mut next = if start_us.is_some() { out_off } else { slots[0] };
         let first = next;
         let (mut cur, mut out) = (0usize, Vec::new());
@@ -775,7 +819,10 @@ mod tests {
             let last = cur + 1 == slots.len();
             if !last && slots[cur + 1] <= next {
                 cur += 1;
-            } else if last && status_pts <= next {
+            } else if last
+                && status_pts <= next
+                && !(keeps && out.is_empty() && !trimmed && slots[cur] == next && status_pts == next)
+            {
                 break;
             } else {
                 out.push(cur);
@@ -830,7 +877,7 @@ mod tests {
                         let beyond = pts[pts.len() - 1] + step;
                         let status = r.stamp(beyond);
                         let micros = (start * 1e6) as i64;
-                        let (first, shows) = simulate_fps(&stamps, tb, rate, Some(micros), status);
+                        let (first, shows) = simulate_fps(&stamps, tb, rate, Some(micros), status, false);
                         let plain = FpsPick { pinned: false, ..base };
                         for (k, want) in shows.iter().enumerate() {
                             let frame = u64::try_from(first).unwrap() + k as u64;
@@ -880,6 +927,92 @@ mod tests {
             differs > 100,
             "the plain pick must be the wrong one somewhere: {differs} of {compared}"
         );
+    }
+
+    /// Where the end-of-stream probe could not tell, only the frame the two answers differ on is undecided.
+    #[test]
+    fn an_unmeasured_end_of_stream_leaves_only_the_frame_it_decides_undecided() {
+        let tb = Rational { num: 1, den: 15_360 };
+        let long: Vec<i64> = (0..90).map(|i| i * 512).collect();
+        let over = |pts| SourceFrames {
+            pts,
+            time_base: tb,
+            start_us: 0,
+            last_duration: 512,
+        };
+        let at = |k, keeps_eof_frame| {
+            Pick::Fps(FpsPick {
+                keeps_eof_frame,
+                ..pick((0.0, 100.0), 0.0, 1.0, false, (1, 1), k)
+            })
+        };
+        // One frame of 1/30 s at 1 fps ends on the slot it starts on: output 0 is that frame, or nothing.
+        let sole = over(&long[..1]);
+        assert_eq!(at(0, Some(true)).select(&sole), Some(0));
+        assert_eq!(at(0, Some(false)).select(&sole), None);
+        assert!(at(0, None).undecided(&sole));
+        assert!(!at(1, None).undecided(&sole));
+        assert!(!at(0, Some(false)).undecided(&sole));
+        assert!(!at(0, Some(true)).undecided(&sole));
+        // A stream that reaches a second slot reads the same either way.
+        assert!((0..5).all(|k| !at(k, None).undecided(&over(&long))));
+        assert!(!Pick::AtOrAfter(0.0).undecided(&sole));
+    }
+
+    /// From 9.1 a stream that ends on the slot it starts on puts its last frame out there; before, nothing. Held to the state
+    /// machine with that rule and without it, over streams of one to four frames, pinned and not.
+    #[test]
+    fn a_stream_that_ends_where_it_starts_puts_one_frame_out_only_where_the_filter_keeps_it() {
+        let tb = Rational { num: 1, den: 15_360 };
+        let (mut sole, mut compared) = (0, 0);
+        for n in 1..=4i64 {
+            for step in [1i64, 256, 512] {
+                let pts: Vec<i64> = (0..n).map(|i| i * step).collect();
+                for fps in [(1, 1), (10, 1), (24, 1), (30_000, 1001), (30, 1), (60, 1)] {
+                    for start in [0.0, 0.37, 0.52, 1.013, 2.0] {
+                        for (speed, pinned, last_duration) in
+                            [(1.0, false, step), (2.0, false, 1), (0.5, true, step), (1.0, true, 1)]
+                        {
+                            let base = FpsPick {
+                                pinned,
+                                ..pick((0.0, 100.0), start, speed, false, fps, 0)
+                            };
+                            let src = SourceFrames {
+                                pts: &pts,
+                                time_base: tb,
+                                start_us: 0,
+                                last_duration,
+                            };
+                            let r = run(&base, &frames_of(&base, &src)).expect("a run");
+                            let stamps: Vec<i64> = pts.iter().map(|&p| r.stamp(p)).collect();
+                            let status = r.stamp(pts[pts.len() - 1] + last_duration);
+                            let micros = pinned.then_some((start * 1e6) as i64);
+                            let rate = Rational::new(fps.0, fps.1).unwrap();
+                            for keeps_eof_frame in [false, true] {
+                                let p = FpsPick {
+                                    keeps_eof_frame: Some(keeps_eof_frame),
+                                    ..base
+                                };
+                                let (first, shows) = simulate_fps(&stamps, tb, rate, micros, status, keeps_eof_frame);
+                                let at = format!("n {n} step {step} @{fps:?} start {start} speed {speed} pinned {pinned} keeps {keeps_eof_frame}");
+                                let (got_first, end) = fps_span(&p, &src).expect("a span");
+                                assert_eq!((got_first, end.max(got_first)), (first, first + shows.len() as i64), "{at}");
+                                for k in (first - 2).max(0)..first + shows.len() as i64 + 2 {
+                                    let want = k
+                                        .checked_sub(first)
+                                        .and_then(|i| shows.get(usize::try_from(i).ok()?).copied());
+                                    assert_eq!(fps_pick(&FpsPick { frame: k as u64, ..p }, &src), want, "{at}: output {k}");
+                                    compared += 1;
+                                }
+                                let without = simulate_fps(&stamps, tb, rate, micros, status, false).1;
+                                sole += usize::from(without.is_empty() && !shows.is_empty());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(sole > 100 && compared > 1000, "{sole} sole frames of {compared}");
     }
 
     /// A difference or a slot at the end of the integers stays there: no wrap in a release build, no panic in a debug one.
@@ -1663,6 +1796,7 @@ mod tests {
                 lead: 0.0,
                 image: None,
                 pinned: rnd(2) == 0,
+                keeps_eof_frame: Some(rnd(2) == 0),
             };
             let full = SourceFrames {
                 pts: &pts,

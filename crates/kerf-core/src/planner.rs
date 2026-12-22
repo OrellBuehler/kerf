@@ -93,6 +93,11 @@ pub struct PlanRequest<'a> {
     pub media: &'a dyn MediaResolver,
     /// The plan stands for an export that renders this delivery **alone** in its ffmpeg process ([`PlanRequest::alone`]). Not said by default.
     pub alone: bool,
+    /// Whether the FFmpeg in use puts out the sole frame of a stream that ends where it starts
+    /// ([`FpsPick::keeps_eof_frame`](crate::frame_pick::FpsPick)), for a Motion plan: `None` measures it
+    /// (`fps_keeps_eof_frame()`, which blocks on its first call), a test pins it. One that cannot be measured
+    /// leaves the picks not knowing ([`Pick::undecided`](crate::frame_pick::Pick::undecided)).
+    pub keeps_eof_frame: Option<bool>,
 }
 
 impl PlanRequest<'static> {
@@ -103,6 +108,7 @@ impl PlanRequest<'static> {
             color,
             media: &OriginalMedia,
             alone: false,
+            keeps_eof_frame: None,
         }
     }
 
@@ -113,6 +119,7 @@ impl PlanRequest<'static> {
             color,
             media: &OriginalMedia,
             alone: false,
+            keeps_eof_frame: None,
         }
     }
 }
@@ -125,6 +132,7 @@ impl PlanRequest<'_> {
             color: self.color,
             media,
             alone: self.alone,
+            keeps_eof_frame: self.keeps_eof_frame,
         }
     }
 
@@ -214,6 +222,8 @@ pub struct Planner {
     overlays: Vec<PlannedText>,
     /// The floating animated SVG titles: their windows and what draws their pictures (`RenderPlan::svg`).
     svg: Vec<PlannedSvg>,
+    /// What a Motion pick is made with ([`PlanRequest::keeps_eof_frame`]).
+    keeps_eof_frame: Option<bool>,
 }
 
 /// A floating animated SVG title with what is worked out once for the cut: the fonts it is drawn with, and in an export the output
@@ -601,6 +611,9 @@ impl Planner {
             tracks,
             overlays,
             svg,
+            keeps_eof_frame: req
+                .keeps_eof_frame
+                .or_else(|| motion.then(crate::engine::fps_keeps_eof_frame).flatten()),
         })
     }
 
@@ -840,6 +853,7 @@ impl Planner {
                         // The chain pins its `fps` to the clip's start for a moving zoom or position (the placement),
                         // a keyed crop and a moving still (`keyed_crop_fps`).
                         pinned: planned.animated.is_some_and(|a| a.places || a.crop || a.still_motion),
+                        keeps_eof_frame: self.keeps_eof_frame,
                     })
                 } else if asset.is_image {
                     Pick::AtOrAfter(0.0)
@@ -1178,6 +1192,7 @@ mod tests {
             opts,
             PlanRequest {
                 mode,
+                keeps_eof_frame: Some(false),
                 ..PlanRequest::still(FIXED)
             },
         )
@@ -4545,6 +4560,25 @@ mod tests {
     // ---- picks, the media a plan describes, spans and the hand-over ----------------------
 
     #[test]
+    fn an_export_pick_carries_the_end_of_stream_answer_the_probe_gave() {
+        let assets = [asset()];
+        let tl = single(vec![make_clip(assets[0].id, 0.0, 2.0, 0.0)]);
+        for answer in [None, Some(false), Some(true)] {
+            let plan = crate::engine::with_fps_eof(answer, || {
+                Planner::new(&tl, &assets, &opts(30.0), PlanRequest::motion(FIXED))
+                    .unwrap()
+                    .at_frame(0)
+                    .unwrap()
+            });
+            assert!(
+                matches!(plan.layers[0].pick, Pick::Fps(p) if p.keeps_eof_frame == answer),
+                "{answer:?}: {:?}",
+                plan.layers[0].pick
+            );
+        }
+    }
+
+    #[test]
     fn a_still_asks_for_the_frame_ss_lands_on_and_an_export_frame_carries_the_fps_pick() {
         let (a, img) = (asset(), crate::engine::test_support::img_asset(Uuid::new_v4()));
         let mut back = make_clip(a.id, 2.0, 6.0, 1.0);
@@ -4571,6 +4605,7 @@ mod tests {
             lead: 0.0,
             image: None,
             pinned: false,
+            keeps_eof_frame: Some(false),
         };
         assert_eq!(export.layers[0].pick, Pick::Fps(want));
         // A still image is a run of frames made up from the delivery rate (`-loop 1 -framerate`).

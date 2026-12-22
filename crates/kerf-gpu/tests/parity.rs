@@ -165,6 +165,8 @@
 #![allow(clippy::print_stderr)]
 
 mod common;
+#[path = "common/narrow.rs"]
+mod narrow;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -846,8 +848,15 @@ fn check_with(case: &str, tl: &Timeline, assets: &[Asset], times: &[f64], opts: 
         let (_, _, want444) =
             kerf_core::timeline_frame_yuv_cancellable(tl, assets, opts, t, size.0, &|| false).expect("the FFmpeg still's planes");
 
-        let (frame, timings) = compositor().render_plan(&plan, size).expect("GPU render");
-        assert_eq!((frame.width as usize, frame.height as usize), (w, h));
+        // (Inside a `narrow::Scope` a canvas under 16 px wide may refuse to hand out RGB: its planes are still drawn and held.)
+        let rendered = match compositor().render_plan(&plan, size) {
+            Ok(rendered) => Some(rendered),
+            Err(e) if narrow::refusal(&e.to_string()) => None,
+            Err(e) => panic!("GPU render: {e:?}"),
+        };
+        if let Some((frame, _)) = &rendered {
+            assert_eq!((frame.width as usize, frame.height as usize), (w, h));
+        }
         // The layers' frames from long-lived runs: identical to the one-shot decode's, not merely close.
         let shared = shared_frames(&plan.layers).unwrap_or_else(|e| panic!("{case} @ {t}: the frame source: {e}"));
         let oneshot = kerf_gpu::decode_layers(&plan.layers).expect("decode");
@@ -860,16 +869,21 @@ fn check_with(case: &str, tl: &Timeline, assets: &[Asset], times: &[f64], opts: 
                 describe_difference(a.as_deref(), b.as_ref())
             );
         }
-        let gpu_rgb = rgba_to_rgb(&frame.data);
+        let gpu_rgb = rendered.as_ref().map(|(frame, _)| rgba_to_rgb(&frame.data));
         // A frame with no layer under text has no YUV composite: FFmpeg hands the black base to `drawtext` and on to the PNG as RGB,
         // never converting it, and so does the compositor. There the RGB the compositor reads back is the PNG, to the sample.
         let in_rgb = plan.layers.is_empty() && !plan.overlays.is_empty();
         let (planes_n, planes_max, got_rgb, display) = if in_rgb {
-            (0, 0, gpu_rgb.clone(), false)
+            (0, 0, gpu_rgb.clone().expect("a frame with no layer is handed out"), false)
         } else {
-            let drawn = compositor()
-                .composite_yuv(&plan, &oneshot, size)
-                .unwrap_or_else(|e| panic!("{case} @ {t}: the GPU's planes: {e}"));
+            let drawn = match compositor().composite_yuv(&plan, &oneshot, size) {
+                Ok(drawn) => drawn,
+                Err(e) if narrow::refusal(&e.to_string()) => {
+                    narrow::left();
+                    continue;
+                }
+                Err(e) => panic!("{case} @ {t}: the GPU's planes: {e}"),
+            };
             let got444 = ffmpeg_over_planes(&drawn, (w, h), "format=yuv444p", "yuv444p");
             let (planes_n, planes_max) = differ(&got444, &want444);
             let got_rgb = ffmpeg_over_planes(
@@ -881,15 +895,20 @@ fn check_with(case: &str, tl: &Timeline, assets: &[Asset], times: &[f64], opts: 
             let display = w % 2 == 0 && h % 2 == 0 && kerf_gpu::grade::measured() == kerf_gpu::grade::Kernels::Match;
             (planes_n, planes_max, got_rgb, display)
         };
+        narrow::drew();
+        let display = display && gpu_rgb.is_some();
         let (png_n, png_max) = differ(&got_rgb, &reference);
-        let (display_n, display_max) = if display { differ(&gpu_rgb, &got_rgb) } else { (0, 0) };
+        let (display_n, display_max) = match &gpu_rgb {
+            Some(gpu_rgb) if display => differ(gpu_rgb, &got_rgb),
+            _ => (0, 0),
+        };
         figures.push([planes_n, png_n, display_n]);
         let line = format!(
             "{case:<28} t={t:<7} {w}x{h} layers={} differing samples: planes {planes_n} (max {planes_max}), png {png_n} (max {png_max}), display {display_n} (max {display_max}{}) (decode {:.0} ms, composite {:.0} ms)",
             plan.layers.len(),
             if display { "" } else { ", not judged" },
-            timings.decode.as_secs_f64() * 1e3,
-            timings.composite.as_secs_f64() * 1e3,
+            rendered.as_ref().map_or(0.0, |(_, t)| t.decode.as_secs_f64() * 1e3),
+            rendered.as_ref().map_or(0.0, |(_, t)| t.composite.as_secs_f64() * 1e3),
         );
         eprintln!("{line}");
         report().lock().unwrap().insert(format!("{case} {t:08.4}"), line);
@@ -5493,8 +5512,9 @@ fn text_in_a_colour_bitmap_font_is_not_drawn_in_colour_by_anyone() {
 fn ffmpeg_scaled_planes(layer: &kerf_core::PlanLayer, w: u32, h: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let seek = format!("{}", layer.source_time);
     // A complex graph, as the product's: an unflagged `scale` there runs the filter's own default algorithm (bilinear
-    // before FFmpeg 5.0), where `-vf` is handed the command line's bicubic.
-    let scale = format!("[0:v]scale={w}:{h}[o]");
+    // before FFmpeg 5.0), where `-vf` is handed the command line's bicubic. The product's also opens with the chroma
+    // reset where this FFmpeg honours a frame's chroma location.
+    let scale = format!("[0:v]{}scale={w}:{h}[o]", kerf_core::chroma_reset());
     let mut args = vec!["-ss", &seek, "-i", &layer.path];
     if layer.is_image {
         args = vec!["-i", &layer.path];
@@ -6613,6 +6633,8 @@ impl MoTally {
                 continue;
             }
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_with(case, tl, assets, &[t], opts))) {
+                // (Left to FFmpeg as narrow: the `narrow::Scope` counts it.)
+                Ok(figures) if figures.is_empty() => {}
                 Ok(_) => self.drawn += 1,
                 Err(e) => self.failures.push(format!("{case} @ {t}: {}", mo_panic_text(e.as_ref()))),
             }
@@ -14266,8 +14288,7 @@ fn checker_bf_still(case: &str, tl: &Timeline, assets: &[Asset], t: f64) -> bool
     let plan = RenderPlan::at(tl, assets, &ExportOptions::default(), t, policy()).expect("plan");
     let why = reasons(&plan, plan.size(u32::MAX));
     if why.is_empty() {
-        check(case, tl, assets, &[t]);
-        return true;
+        return !check_with(case, tl, assets, &[t], &ExportOptions::default()).is_empty();
     }
     let joined = why.join("; ");
     assert!(
@@ -14286,6 +14307,7 @@ fn checker_bf_still(case: &str, tl: &Timeline, assets: &[Asset], t: f64) -> bool
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_bf_stills_over_shapes_frames_and_pairs_of_matrices() {
+    let scope = narrow::Scope::open();
     let dir = common::media_dir("parity-media-bf");
     std::fs::create_dir_all(&dir).unwrap();
     let shapes: [(&str, (u32, u32)); 5] = [
@@ -14366,6 +14388,7 @@ fn checker_bf_stills_over_shapes_frames_and_pairs_of_matrices() {
     }
     eprintln!("checker/bf stills: {drawn} drawn and exact, {refused} refused");
     assert!(drawn >= 60, "only {drawn} stills were drawn");
+    scope.close("bf shapes and matrices", 63);
 }
 
 /// A fit that converts the matrix without resizing the picture (its width or its height is the frame's, bars of one pixel to hundreds, an odd
@@ -18177,6 +18200,7 @@ fn checker_mt2_stills_cropped_retimed_and_filled_pictures_with_effects() {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_mt2_stills_slivers_of_picture_in_a_large_frame() {
+    let scope = narrow::Scope::open();
     let mut tally = MoTally::default();
     for (w, h, canvas) in [
         (160, 2, (160, 400)),
@@ -18220,6 +18244,7 @@ fn checker_mt2_stills_slivers_of_picture_in_a_large_frame() {
             "a sharpen on a frame under 8 rows",
         ],
     );
+    scope.close("mt2 slivers", 36);
 }
 
 /// Every refusal the letterbox change adds or keeps, drawn anyway: one line per frame, `EXACT` where the refusal is wider than it has to be,
@@ -18493,6 +18518,7 @@ fn checker_mt2_stills_bars_through_every_eq_extreme() {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_mt2_stills_narrow_frames() {
+    let scope = narrow::Scope::open();
     use kerf_core::VideoEffect as E;
     let mut tally = MoTally::default();
     for w in [6u32, 8, 10, 12, 14, 16, 18, 20, 24, 30, 34, 40, 66] {
@@ -18523,6 +18549,7 @@ fn checker_mt2_stills_narrow_frames() {
         30,
         &["a blur on a plane", "under two samples", "a vignette", "a sharpen"],
     );
+    scope.close("mt2 narrow frames", 47);
 }
 
 /// What a letterbox still leaves to FFmpeg, each held refused by the plan with FFmpeg rendering the frame: a chroma key (an alpha plane cut from the
@@ -21092,6 +21119,7 @@ fn bf2_assert_cap_not_the_reason(family: &str, tally: &MoTally) {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_bf2_stills_thin_bars_extreme_aspects_and_ragged_frames() {
+    let scope = narrow::Scope::open();
     let dir = common::media_dir("parity-media-bf2");
     let mut tally = MoTally::default();
     let mut cases: Vec<Bf2Named> = [
@@ -21160,6 +21188,7 @@ fn checker_bf2_stills_thin_bars_extreme_aspects_and_ragged_frames() {
     }
     bf2_assert_cap_not_the_reason("thin bars and ragged frames", &tally);
     tally.finish("bf2 thin bars, aspects, ragged frames", 40);
+    scope.close("bf2 thin bars", 120);
 }
 
 /// One timeline, a preview at every width: the frame the fill is made at is the preview's (`plan.size(max_width)`), so a single cut sweeps
@@ -21685,11 +21714,82 @@ fn a_blurred_fill_behind_a_converted_layer_is_exact_on_the_corners_of_the_yuv_cu
         ("a tall frame", (640, 64), (360, 640), "ramp", ("bt709", "bt2020nc")),
         ("a ragged frame", (222, 174), (98, 58), "cube", ("smpte170m", "bt2020nc")),
     ];
+    let narrow = kerf_gpu::display_probe::narrow() != kerf_gpu::display_probe::Display::Match;
     for (name, pic, frame, look, (from, to)) in cases {
         let bottom = bf2_footage(&dir, frame, look, from, "yuv420p", 10);
         let top = bf2_footage(&dir, pic, look, to, "yuv420p", 10);
         let tl = bf2_dissolve(&bottom, &top, frame, TransitionKind::Crossfade);
-        check(&format!("bf2/canary {name} {look} {from}->{to}"), &tl, &[bottom, top], &[1.3]);
+        let case = format!("bf2/canary {name} {look} {from}->{to}");
+        // (The fill's thumbnail is what is taken to RGB to be converted: too narrow for this FFmpeg's converter to be the model's,
+        // where it converts at all.)
+        let thumbnail = (frame.0 / 16 * 2).max(4);
+        if narrow && thumbnail < kerf_gpu::display_probe::NARROW_WIDTH && policy() == CompositeColorPolicy::BottomLayerTag {
+            check_refused(&case, &tl, &[bottom, top], 1.3, Refusal::Render("px wide taken to RGB"));
+        } else {
+            check(&case, &tl, &[bottom, top], &[1.3]);
+        }
+    }
+}
+
+/// Under `display_probe::NARROW_WIDTH` FFmpeg may convert to RGB with another kernel (9.1 does), which is probed apart: what is that
+/// narrow is refused where that probe is not a match, and only that.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn a_picture_too_narrow_for_the_probed_converter_is_refused_only_there() {
+    use kerf_gpu::display_probe::{Display, NARROW_WIDTH};
+    let dir = common::media_dir("parity-media-narrow");
+    // Footage of the canvas' own size: nothing is resized, so the conversion is all that is looked at.
+    let plan_of = |width: u32, grade: &kerf_core::Grade| {
+        let footage = bf2_footage(&dir, (width, 10), "cube", "smpte170m", "yuv420p", 10);
+        let mut c = clip(&footage, 0.0, 2.0, 0.0);
+        c.grade = grade.clone();
+        let tl = timeline(vec![vec![c]], Some(Delivery::new(width, 10, Fit::Cover)));
+        RenderPlan::at(&tl, std::slice::from_ref(&footage), &ExportOptions::default(), 0.5, policy()).expect("plan")
+    };
+    let pinned = |narrow: &Display| {
+        Compositor::new(gpu())
+            .expect("a compositor")
+            .with_grade_kernels(kerf_gpu::grade::kernels())
+            .with_display(Display::Match)
+            .with_narrow_display(narrow.clone())
+    };
+    let differs = Display::Differs("pinned".into());
+    let refused = |result: Result<(), kerf_gpu::GpuError>, width: u32| {
+        let err = result.expect_err("the render should refuse");
+        let want = format!("{width} px wide taken to RGB");
+        assert!(
+            matches!(&err, kerf_gpu::GpuError::Unsupported(why) if why.contains(&want)),
+            "{err}"
+        );
+    };
+    let narrow = NARROW_WIDTH - 2;
+    for (width, pin, drawn) in [
+        (narrow, &differs, false),
+        (narrow, &Display::Match, true),
+        (NARROW_WIDTH, &differs, true),
+    ] {
+        // The frame handed out as RGB.
+        let plan = plan_of(width, &kerf_core::Grade::default());
+        let out = pinned(pin).render_plan(&plan, plan.size(u32::MAX)).map(|_| ());
+        if drawn {
+            out.unwrap_or_else(|e| panic!("{width} px wide: {e}"));
+        } else {
+            refused(out, width);
+        }
+        // A grade, which takes the picture to RGB on the way.
+        let grade = &grades()
+            .into_iter()
+            .find(|(name, _)| *name == "curves")
+            .expect("the curves")
+            .1;
+        let plan = plan_of(width, grade);
+        let frames = kerf_gpu::decode_layers(&plan.layers).expect("decode");
+        let out = pinned(pin).composite_yuv(&plan, &frames, plan.size(u32::MAX)).map(|_| ());
+        if drawn {
+            out.unwrap_or_else(|e| panic!("{width} px wide, graded: {e}"));
+        } else {
+            refused(out, width);
+        }
     }
 }
 
@@ -21839,6 +21939,7 @@ fn checker_bf2_stills_a_decider_of_another_format_or_range_under_a_converted_fil
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_bf2_stills_the_smallest_and_the_largest_frames() {
+    let scope = narrow::Scope::open();
     let dir = common::media_dir("parity-media-bf2");
     let mut tally = MoTally::default();
     let cases: [Bf2Case; 16] = [
@@ -21874,6 +21975,7 @@ fn checker_bf2_stills_the_smallest_and_the_largest_frames() {
     }
     bf2_assert_cap_not_the_reason("the smallest and the largest frames", &tally);
     tally.finish("bf2 the smallest and the largest frames", 10);
+    scope.close("bf2 smallest and largest", 18);
 }
 
 /// The fill is drawn only where this FFmpeg's was proven (`convert::scaled()` is `Match`: `GpuCaps::matrix_convert_fill`); where the probe
@@ -22473,6 +22575,7 @@ impl P4Tally {
             let caps = compositor().caps();
             let wide = plan.layers.iter().any(|l| plan.takes_444(l, &caps, size));
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_with(case, tl, assets, &[t], opts))) {
+                Ok(figures) if figures.is_empty() => {}
                 Ok(_) => {
                     if wide {
                         self.wide += 1;
@@ -22641,6 +22744,7 @@ fn checker_444b_stills_canvases_that_are_not_multiples_of_4_8_or_16() {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_444b_stills_extreme_aspects_and_enlargements() {
+    let scope = narrow::Scope::open();
     let _ = compositor();
     let mut tally = P4Tally::default();
     let sources = [
@@ -22674,6 +22778,7 @@ fn checker_444b_stills_extreme_aspects_and_enlargements() {
         }
     }
     tally.finish("extreme aspects", 20);
+    scope.close("444b extreme aspects", 81);
 }
 
 /// **The scaler's table limit**: swscale builds a second scaler past 256 taps, and a 4:4:4 picture's chroma shrinks twice as steeply as its luma. A
@@ -22683,6 +22788,7 @@ fn checker_444b_stills_extreme_aspects_and_enlargements() {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn checker_444b_stills_shrinks_at_the_table_limit() {
+    let scope = narrow::Scope::open();
     let _ = compositor();
     let mut tally = P4Tally::default();
     for len in (1236..=1300u32).step_by(2) {
@@ -22714,6 +22820,7 @@ fn checker_444b_stills_shrinks_at_the_table_limit() {
         }
     }
     tally.finish("table limit", 10);
+    scope.close("444b table limit", 52);
 }
 
 /// **Crop windows at odd offsets and even ones**: the engine's static `crop` ahead of the fit, in whole samples on every edge of a 640x360 picture (an odd offset
@@ -28907,4 +29014,463 @@ fn checker_sp_stills_sx_a_zoomed_out_stretch_on_the_edge_of_a_pixel_where_the_or
         );
     }
     run.finish("a zoomed-out stretch where the order of the product decides");
+}
+
+// ---- FFmpeg 9.1: cases the checker added -------------------------------------------------------
+
+/// `-display_rotation` over a lossless file of `pix`: FFmpeg's autorotate turns it ahead of the graph, and a 4:2:2 picture
+/// is converted on the way (`transpose` takes no 4:2:2), ahead of anything Kerf puts at the head of its chain.
+fn ff91_turned(dir: &Path, stored: (u32, u32), pix: &str, degrees: i32, loc: Option<u8>) -> Asset {
+    let base = bf2::footage(dir, stored, "cube", "smpte170m", pix, 10, 2);
+    let stem = format!("{}x{}-{pix}", stored.0, stored.1);
+    let base = match loc {
+        None => std::path::PathBuf::from(&base.path),
+        Some(loc) => {
+            let path = dir.join(format!("{stem}-at{loc}.mp4"));
+            if !path.exists() {
+                common::ffmpeg(&[
+                    "-i",
+                    &base.path,
+                    "-c",
+                    "copy",
+                    "-bsf:v",
+                    &format!("h264_metadata=chroma_sample_loc_type={loc}"),
+                    path.to_str().unwrap(),
+                ]);
+            }
+            path
+        }
+    };
+    let path = if degrees == 0 {
+        base
+    } else {
+        let at = loc.map_or_else(String::new, |loc| format!("-at{loc}"));
+        let path = dir.join(format!("{stem}{at}-turned{degrees}.mp4"));
+        if !path.exists() {
+            common::ffmpeg(&[
+                "-display_rotation",
+                &degrees.to_string(),
+                "-i",
+                base.to_str().unwrap(),
+                "-c",
+                "copy",
+                path.to_str().unwrap(),
+            ]);
+        }
+        path
+    };
+    Project::probe_asset(&path).expect("probe the turned file")
+}
+
+/// 4:2:2 turned a quarter, which FFmpeg converts ahead of anything Kerf says about the chroma location (`left`, `center`,
+/// `topleft`): whatever it makes of it, the compositor's frame is FFmpeg's still or the plan says no.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_stills_turned_422_footage() {
+    let dir = common::media_dir("parity-media-ff91");
+    let mut tally = MoTally::default();
+    let bottom = bf2_footage(&dir, (320, 192), "cube", "bt709", "yuv420p", 10);
+    for pix in ["yuv422p", "yuv422p10le"] {
+        for (degrees, loc) in [
+            (0, None),
+            (180, None),
+            (90, None),
+            (90, Some(0)),
+            (90, Some(1)),
+            (90, Some(2)),
+            (270, None),
+            (270, Some(0)),
+            (270, Some(1)),
+            (270, Some(2)),
+        ] {
+            let turned = ff91_turned(&dir, (320, 180), pix, degrees, loc);
+            let tag = loc.map_or_else(|| "untagged".to_string(), |l| format!("loc {l}"));
+            let alone = timeline(vec![vec![clip(&turned, 0.0, 2.0, 0.0)]], None);
+            tally.still(
+                &format!("checker/ff91/turned {degrees} {pix} {tag} alone"),
+                &alone,
+                std::slice::from_ref(&turned),
+                &[0.0, 0.7],
+            );
+            let dissolve = bf2_dissolve(&bottom, &turned, (320, 192), TransitionKind::Crossfade);
+            tally.still(
+                &format!("checker/ff91/turned {degrees} {pix} {tag} dissolving in"),
+                &dissolve,
+                &[bottom.clone(), turned.clone()],
+                &[1.2],
+            );
+        }
+    }
+    tally.finish("ff91 turned 4:2:2", 40);
+}
+
+/// Sources that differ in where they say their chroma sits (`left`, `topleft`, `bottom`, a full-range JPEG stream's `center`),
+/// on one frame.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_stills_differently_tagged_sources_on_one_frame() {
+    let dir = common::media_dir("parity-media-ff91");
+    let mut tally = MoTally::default();
+    let frame = (320u32, 192u32);
+    let left = bf2::located(&dir, frame, "cube", "bt709", "left", 10, 2);
+    let topleft = bf2::located(&dir, frame, "ramp", "bt709", "topleft", 10, 2);
+    let bottom = bf2::located(&dir, (240, 180), "cube", "smpte170m", "bottom", 10, 2);
+    let jpeg = bf2_footage(&dir, (180, 320), "cube", "smpte170m", "yuvj420p", 10);
+    let assets = [left.clone(), topleft.clone(), bottom.clone(), jpeg.clone()];
+    let delivery = Some(Delivery::new(frame.0, frame.1, Fit::Blur));
+
+    for (name, kind) in [
+        ("crossfade", TransitionKind::Crossfade),
+        ("slide", TransitionKind::SlideLeft),
+        ("push", TransitionKind::PushUp),
+        ("dip to black", TransitionKind::DipToBlack),
+        ("dip to white", TransitionKind::DipToWhite),
+    ] {
+        for (pair, a, b) in [
+            ("left/topleft", &left, &topleft),
+            ("topleft/jpeg", &topleft, &jpeg),
+            ("jpeg/bottom", &jpeg, &bottom),
+        ] {
+            let tl = bf2_dissolve(a, b, frame, kind);
+            tally.still(&format!("checker/ff91/{name} {pair}"), &tl, &assets, &[1.2, 1.4]);
+        }
+    }
+
+    let pip = |edit: &dyn Fn(&mut Clip, &mut Clip)| {
+        let mut over = clip(&jpeg, 0.0, 2.0, 0.0);
+        over.transform.scale = 0.5;
+        over.transform.pos_x = 0.2;
+        let mut third = clip(&bottom, 0.0, 2.0, 0.0);
+        third.transform.scale = 0.4;
+        third.transform.pos_x = -0.25;
+        third.transform.pos_y = 0.25;
+        edit(&mut over, &mut third);
+        timeline(vec![vec![clip(&left, 0.0, 2.0, 0.0)], vec![over], vec![third]], delivery)
+    };
+    tally.still("checker/ff91/three tags stacked", &pip(&|_, _| {}), &assets, &[0.3, 1.1]);
+    tally.still(
+        "checker/ff91/three tags, masked",
+        &pip(&|o, t| {
+            o.mask = Some(mo_mask(kerf_core::MaskShape::Ellipse, (0.5, 0.5), (0.7, 0.7), 0.2, false));
+            t.mask = Some(mo_mask(kerf_core::MaskShape::Rect, (0.5, 0.5), (0.6, 0.6), 0.0, true));
+        }),
+        &assets,
+        &[0.3],
+    );
+    tally.still(
+        "checker/ff91/three tags, keyed zoom",
+        &pip(&|o, _| {
+            let base = kerf_core::Keyframe::from_transform(0.0, &o.transform);
+            o.keyframes = vec![
+                base,
+                kerf_core::Keyframe {
+                    time: 2.0,
+                    scale: 1.3,
+                    ..base
+                },
+            ];
+        }),
+        &assets,
+        &[0.5, 1.5],
+    );
+    tally.still(
+        "checker/ff91/three tags, speed ramp",
+        &pip(&|o, _| {
+            o.speed_ramp = vec![
+                kerf_core::SpeedKey {
+                    time: 0.0,
+                    speed: 0.5,
+                    easing: kerf_core::RampEasing::Linear,
+                },
+                kerf_core::SpeedKey {
+                    time: 2.0,
+                    speed: 2.0,
+                    easing: kerf_core::RampEasing::Linear,
+                },
+            ];
+        }),
+        &assets,
+        &[0.5],
+    );
+    tally.finish("ff91 differently tagged", 0);
+}
+
+/// A frame the plan accepts and the render refuses for being narrow is FFmpeg's; drawn with the narrow converter taken for
+/// the model it must differ (else the refusal is wider than it has to be). `true` when it was such a frame.
+fn ff91_narrow_refusal(name: &str, tl: &Timeline, assets: &[Asset], tally: &mut MoTally, needless: &mut Vec<String>) -> bool {
+    use kerf_gpu::display_probe::Display;
+    let opts = ExportOptions::default();
+    let plan = RenderPlan::at(tl, assets, &opts, 0.5, policy()).expect("plan");
+    let size = plan.size(u32::MAX);
+    let plan = plan.for_render(size);
+    if !reasons(&plan, size).is_empty() {
+        return false;
+    }
+    let Err(e) = compositor().render_plan(&plan, size) else {
+        return false;
+    };
+    if !e.to_string().contains("px wide taken to RGB") {
+        return false;
+    }
+    let pinned = Compositor::new(gpu())
+        .expect("a compositor")
+        .with_grade_kernels(kerf_gpu::grade::kernels())
+        .with_display(Display::Match)
+        .with_narrow_display(Display::Match);
+    let Ok((frame, _)) = pinned.render_plan(&plan, size) else {
+        tally.refused.push(format!("{name}: refused both ways: {e}"));
+        return true;
+    };
+    let scratch = common::media_dir("parity-ref");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let png = scratch.join(format!("ff91-narrow-{}.png", name.replace(['/', ' '], "_")));
+    export_still(tl, assets, &opts, 0.5, &png, ImageFormat::Png, 0).expect("FFmpeg still");
+    let want = ffmpeg(&["-i", png.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+    let _ = std::fs::remove_file(&png);
+    let got = rgba_to_rgb(&frame.data);
+    let differ = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+    let max = got.iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+    eprintln!(
+        "{name}: refused ({e}), drawn anyway differs in {differ} of {} samples, max {max}",
+        want.len()
+    );
+    if differ == 0 {
+        needless.push(name.to_string());
+    }
+    tally.refused.push(format!("{name}: narrow"));
+    true
+}
+
+/// Widths either side of the narrow bound (14..19, the odd ones too), as the canvas and as a graded layer over a wide one.
+/// What is drawn is FFmpeg's to the sample. What is refused for being narrow is drawn anyway and must not be: a refusal no
+/// frame needs is wider than it has to be.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_stills_widths_round_the_narrow_bound() {
+    let dir = common::media_dir("parity-media-ff91");
+    let mut tally = MoTally::default();
+    let bg = bf2_footage(&dir, (320, 192), "cube", "bt709", "yuv420p", 10);
+    let curves = grades().into_iter().find(|(n, _)| *n == "curves").expect("curves").1;
+    let mut cases: Vec<(String, Timeline, Vec<Asset>)> = Vec::new();
+    for w in [14u32, 15, 16, 17, 18, 19] {
+        for pix in ["yuv420p", "yuv444p"] {
+            if pix == "yuv420p" && w % 2 == 1 {
+                continue;
+            }
+            let footage = bf2::footage(&dir, (w, 24), "cube", "smpte170m", pix, 10, 2);
+            for graded in [false, true] {
+                let mut c = clip(&footage, 0.0, 2.0, 0.0);
+                if graded {
+                    c.grade = curves.clone();
+                }
+                cases.push((
+                    format!("checker/ff91/canvas {w} px {pix}{}", if graded { " graded" } else { "" }),
+                    timeline(vec![vec![c]], Some(Delivery::new(w, 24, Fit::Cover))),
+                    vec![footage.clone()],
+                ));
+            }
+            let mut over = clip(&footage, 0.0, 2.0, 0.0);
+            over.transform.scale = f64::from(w) / 320.0;
+            over.grade = curves.clone();
+            cases.push((
+                format!("checker/ff91/layer {w} px {pix} graded over a wide canvas"),
+                timeline(
+                    vec![vec![clip(&bg, 0.0, 2.0, 0.0)], vec![over]],
+                    Some(Delivery::new(320, 192, Fit::Cover)),
+                ),
+                vec![bg.clone(), footage],
+            ));
+        }
+    }
+    // A canvas of that width cut out of a wide picture: only the frame handed out is narrow, odd widths included.
+    let wide = bf2_footage(&dir, (64, 48), "cube", "smpte170m", "yuv420p", 10);
+    for w in [14u32, 15, 16, 17] {
+        cases.push((
+            format!("checker/ff91/canvas {w} px cut out of a wide picture"),
+            timeline(vec![vec![clip(&wide, 0.0, 2.0, 0.0)]], Some(Delivery::new(w, 48, Fit::Cover))),
+            vec![wide.clone()],
+        ));
+    }
+    let mut needless = Vec::new();
+    for (name, tl, assets) in &cases {
+        if !ff91_narrow_refusal(name, tl, assets, &mut tally, &mut needless) {
+            tally.still(name, tl, assets, &[0.5]);
+        }
+    }
+    assert!(needless.is_empty(), "refused as narrow, though drawn exactly: {needless:?}");
+    tally.finish("ff91 narrow widths", 0);
+}
+
+/// A layer cropped to a narrow column of a wide picture, over a wide one of the same matrix: what takes the narrow layer to RGB
+/// (a grade, an enlargement, a turn of matrix) is judged by the narrow converter, whatever the canvas is.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_stills_a_narrow_column_of_a_wide_layer() {
+    let dir = common::media_dir("parity-media-ff91");
+    let mut tally = MoTally::default();
+    let mut needless = Vec::new();
+    let curves = grades().into_iter().find(|(n, _)| *n == "curves").expect("curves").1;
+    let bg = bf2_footage(&dir, (320, 192), "cube", "bt709", "yuv420p", 10);
+    for tag in ["bt709", "smpte170m"] {
+        let top = bf2_footage(&dir, (320, 192), "ramp", tag, "yuv420p", 10);
+        for w in [8u32, 14, 15, 16, 18] {
+            for fit in [Fit::Cover, Fit::Contain] {
+                for graded in [false, true] {
+                    let mut c = clip(&top, 0.0, 2.0, 0.0);
+                    let side = f64::from(320 - w) / 640.0;
+                    c.transform.crop_left = side;
+                    c.transform.crop_right = side;
+                    if graded {
+                        c.grade = curves.clone();
+                    }
+                    let tl = timeline(
+                        vec![vec![clip(&bg, 0.0, 2.0, 0.0)], vec![c]],
+                        Some(Delivery::new(320, 192, fit)),
+                    );
+                    let name = format!(
+                        "checker/ff91/column {w} px {tag} {fit:?}{}",
+                        if graded { " graded" } else { "" }
+                    );
+                    let assets = [bg.clone(), top.clone()];
+                    if !ff91_narrow_refusal(&name, &tl, &assets, &mut tally, &mut needless) {
+                        tally.still(&name, &tl, &assets, &[0.5]);
+                    }
+                }
+            }
+        }
+    }
+    assert!(needless.is_empty(), "refused as narrow, though drawn exactly: {needless:?}");
+    tally.finish("ff91 narrow column", 0);
+}
+
+/// A layer of another matrix over a blurred fill in a small frame: the fill's thumbnail is under 16 px wide, and the pass that
+/// converts it on the way up takes it to RGB.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_stills_a_narrow_thumbnail_under_a_converted_fill() {
+    let dir = common::media_dir("parity-media-ff91");
+    let mut tally = MoTally::default();
+    let mut needless = Vec::new();
+    for (w, h) in [(64u32, 48u32), (96, 64), (112, 80), (120, 80), (128, 96), (160, 96)] {
+        for (from, to) in [("bt709", "smpte170m"), ("smpte170m", "bt2020nc")] {
+            let bottom = bf2_footage(&dir, (w, h), "cube", from, "yuv420p", 10);
+            let top = bf2_footage(&dir, (h, w), "ramp", to, "yuv420p", 10);
+            let tl = bf2_dissolve(&bottom, &top, (w, h), TransitionKind::Crossfade);
+            let name = format!("checker/ff91/fill {w}x{h} {from}->{to}");
+            let assets = [bottom, top];
+            let opts = ExportOptions::default();
+            let plan = RenderPlan::at(&tl, &assets, &opts, 1.2, policy()).expect("plan");
+            let size = plan.size(u32::MAX);
+            let plan = plan.for_render(size);
+            let why = reasons(&plan, size);
+            if !why.is_empty() {
+                tally.refused.push(format!("{name}: {}", why.join("; ")));
+                continue;
+            }
+            match compositor().render_plan(&plan, size) {
+                Ok(_) => tally.still(&name, &tl, &assets, &[1.2]),
+                Err(e) if e.to_string().contains("px wide taken to RGB") => {
+                    let pinned = Compositor::new(gpu())
+                        .expect("a compositor")
+                        .with_grade_kernels(kerf_gpu::grade::kernels())
+                        .with_display(kerf_gpu::display_probe::Display::Match)
+                        .with_narrow_display(kerf_gpu::display_probe::Display::Match);
+                    let (frame, _) = pinned.render_plan(&plan, size).expect("drawn anyway");
+                    let scratch = common::media_dir("parity-ref");
+                    std::fs::create_dir_all(&scratch).unwrap();
+                    let png = scratch.join(format!("ff91-fill-{w}x{h}-{from}.png"));
+                    export_still(&tl, &assets, &opts, 1.2, &png, ImageFormat::Png, 0).expect("FFmpeg still");
+                    let want = ffmpeg(&["-i", png.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]);
+                    let _ = std::fs::remove_file(&png);
+                    let got = rgba_to_rgb(&frame.data);
+                    let differ = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+                    let max = got.iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+                    eprintln!(
+                        "{name}: refused ({e}), drawn anyway differs in {differ} of {} samples, max {max}",
+                        want.len()
+                    );
+                    if differ == 0 {
+                        needless.push(name.clone());
+                    }
+                    tally.refused.push(format!("{name}: narrow"));
+                }
+                Err(e) => tally.refused.push(format!("{name}: {e}")),
+            }
+        }
+    }
+    eprintln!("refused though exact: {needless:?}");
+    tally.finish("ff91 narrow thumbnail", 0);
+}
+
+/// A layer of another matrix over a wide picture, fitted to a column a few samples wide by the one `scale` that resizes it and
+/// converts its matrix (swscale's cascade), which takes the picture through RGB at the column's width. What is drawn is FFmpeg's
+/// still to the sample; a column the compositor refuses as narrow is FFmpeg's.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_stills_a_layer_resized_into_another_matrix_to_a_few_px() {
+    let _scope = narrow::Scope::open();
+    let dir = common::media_dir("parity-media-ff91");
+    let mut tally = MoTally::default();
+    for dw in [2u32, 4, 6, 8, 10, 14, 16, 18] {
+        for dh in [8u32, 100] {
+            // (An even offset for the column in the frame.)
+            let canvas = (200 + (200 - dw) % 4, dh);
+            let bottom = bf2_footage(&dir, canvas, "cube", "bt709", "yuv420p", 10);
+            let top = bf2_footage(&dir, (3 * dw, 3 * dh), "ramp", "smpte170m", "yuv420p", 10);
+            let tl = timeline(
+                vec![vec![clip(&bottom, 0.0, 2.0, 0.0)], vec![clip(&top, 0.0, 2.0, 0.0)]],
+                Some(Delivery::new(canvas.0, canvas.1, Fit::Contain)),
+            );
+            tally.still(&format!("checker/ff91/cascade to {dw}x{dh}"), &tl, &[bottom, top], &[0.5]);
+        }
+    }
+    tally.finish("ff91 narrow cascade", 4);
+}
+
+/// A layer below full opacity goes through RGB and back (`colorchannelmixer`), whatever its width: a layer a few samples wide,
+/// of a source that wide or a column cropped out of a wide one, even and odd, is FFmpeg's still to the sample, or refused.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_stills_a_narrow_translucent_layer() {
+    let dir = common::media_dir("parity-media-ff91");
+    let mut tally = MoTally::default();
+    let mut needless = Vec::new();
+    let wide = bf2_footage(&dir, (320, 192), "ramp", "smpte170m", "yuv420p", 10);
+    for w in [2u32, 3, 4, 6, 7, 8, 14, 15, 16] {
+        for h in [24u32, 25] {
+            let canvas = ((w + 200).next_multiple_of(4), h);
+            let pix = if w % 2 == 1 || h % 2 == 1 { "yuv444p" } else { "yuv420p" };
+            let bg = bf2_footage(&dir, (320, 192), "cube", "bt709", "yuv420p", 10);
+            let footage = bf2::footage(&dir, (w, h), "ramp", "bt709", pix, 10, 2);
+            let mut over = clip(&footage, 0.0, 2.0, 0.0);
+            over.transform.opacity = 0.5;
+            let name = format!("checker/ff91/translucent {w}x{h}");
+            let tl = timeline(
+                vec![vec![clip(&bg, 0.0, 2.0, 0.0)], vec![over]],
+                Some(Delivery::new(canvas.0, canvas.1, Fit::Contain)),
+            );
+            let assets = [bg, footage];
+            if !ff91_narrow_refusal(&name, &tl, &assets, &mut tally, &mut needless) {
+                tally.still(&name, &tl, &assets, &[0.5]);
+            }
+        }
+        if w % 2 == 0 {
+            let mut over = clip(&wide, 0.0, 2.0, 0.0);
+            let side = f64::from(320 - w) / 640.0;
+            over.transform.crop_left = side;
+            over.transform.crop_right = side;
+            over.transform.opacity = 0.5;
+            let name = format!("checker/ff91/translucent column {w} px");
+            let tl = timeline(
+                vec![vec![clip(&wide, 0.0, 2.0, 0.0)], vec![over]],
+                Some(Delivery::new(320, 192, Fit::Cover)),
+            );
+            let assets = [wide.clone()];
+            if !ff91_narrow_refusal(&name, &tl, &assets, &mut tally, &mut needless) {
+                tally.still(&name, &tl, &assets, &[0.5]);
+            }
+        }
+    }
+    assert!(needless.is_empty(), "refused as narrow, though drawn exactly: {needless:?}");
+    tally.finish("ff91 narrow translucent", 8);
 }

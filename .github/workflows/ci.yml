@@ -173,7 +173,7 @@ jobs:
   #
   # Two kinds of FFmpeg. `system` is the distro package (6.1 on ubuntu-24.04, pinned: 26.04's is 8.0) —
   # the oldest thing a Linux user is likely to point Kerf at. `pinned` is the
-  # exact build `scripts/fetch-ffmpeg.mjs` resolves for that OS — 9.0, what the
+  # exact build `scripts/fetch-ffmpeg.mjs` resolves for that OS — 9.1, what the
   # Windows installer ships, and the only place the FFmpeg 8+ code paths (the
   # `-/filter_complex` graph spill) run at all. On Windows it is also where the
   # path quoting and the 32767-char command line finally get exercised. A dead

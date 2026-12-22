@@ -496,6 +496,8 @@ pub(super) fn part_contents(plan: &PartsPlan, part: &Part) -> PartContents {
             image: Some(plan.rate),
             // (A still that restarts here is a plain one: a moving still's `fps` is pinned, and it is FFmpeg's whole.)
             pinned: false,
+            // (The same answer either way: an empty run and a one-frame one are both over before this part.)
+            keeps_eof_frame: Some(false),
         };
         let Some((first, end)) = fps_span(&pick, &SourceFrames::NONE) else {
             continue;
@@ -699,7 +701,8 @@ pub(super) fn build_final_args(
 
     let sound = build_filter_complex(cut, assets, &plan.fmt, cut.duration(), opts, false, want_audio, &inputs);
     let picture = format!(
-        "[0:v]settb=expr={den}/{num},setpts=N[outv]",
+        "[0:v]{reset}settb=expr={den}/{num},setpts=N[outv]",
+        reset = chroma_reset(),
         den = plan.rate.den,
         num = plan.rate.num
     );

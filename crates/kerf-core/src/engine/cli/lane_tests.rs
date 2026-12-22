@@ -179,6 +179,19 @@ fn two_inputs_each_handed_a_decoder_and_a_picture_over_them_are_hardware_too() {
 }
 
 #[test]
+fn the_chroma_reset_at_the_head_of_a_chain_does_not_cost_the_export_the_hardware() {
+    let facts = by_path(vec![("/a.mp4", h264_420())]);
+    let of = |filter: &str| {
+        let graph = PLAIN_GRAPH.replace("[0:v]", &format!("[0:v]{filter},"));
+        let a = export("h264_amf", "-hwaccel d3d11va -i /a.mp4", &graph);
+        export_resource(&a, &facts, true)
+    };
+    assert_eq!(of(crate::engine::CHROMA_RESET_FILTER), Resource::Gpu);
+    // Only that one: another `setparams` is work nobody has judged.
+    assert_eq!(of("setparams=colorspace=bt709"), Resource::Cpu);
+}
+
+#[test]
 fn an_export_with_any_doubt_is_the_cores() {
     let facts = by_path(vec![
         ("/a.mp4", h264_420()),

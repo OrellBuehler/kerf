@@ -256,10 +256,10 @@ fn ffmpeg_layer(case: &Case, pic: &Picture, alpha: &[u8], extra: &[&str]) -> Vec
 
 fn model(case: &Case, pic: &Picture, alpha: &[u8], back: YuvMatrix, odd: OddWidth) -> Option<Vec<Vec<u8>>> {
     let (w, h) = pic.size;
-    let rgb = roundtrip::yuv_to_rgb([&pic.y, &pic.u, &pic.v], (w, h), case.forward)?;
+    let rgb = roundtrip::yuv_to_rgb([&pic.y, &pic.u, &pic.v], (w, h), case.forward, odd)?;
     let [y, u, v] = roundtrip::rgb_to_yuv(&rgb, (w, h), back, odd)?;
     let mut a: Vec<u8> = alpha.iter().map(|l| ffmpeg_alpha_of(*l, case.opacity, &[])).collect();
-    if roundtrip::zero_last_column(w, h) {
+    if roundtrip::zero_last_column(w, h, odd) {
         for r in 0..h {
             a[r * w + w - 1] = 0;
         }

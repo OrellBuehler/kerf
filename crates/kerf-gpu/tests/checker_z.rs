@@ -29,6 +29,9 @@
     clippy::chunks_exact_to_as_chunks
 )]
 
+#[path = "common/narrow.rs"]
+mod narrow;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -864,17 +867,24 @@ impl Suite {
             && (kerf_gpu::grade::measured() == kerf_gpu::grade::Kernels::Match
                 || std::env::var_os("KERF_Z_FORCE_DISPLAY").is_some())
         {
-            let (frame, _) = compositor().render_plan(&plan, size).expect("GPU render");
-            let rgb: Vec<u8> = frame
-                .data
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect();
-            let disp = Diff::of(&got_rgb, &rgb, w * 3);
-            if disp.n > 0 {
-                errs.push(format!("display: {}", disp.text("RGB")));
+            match compositor().render_plan(&plan, size) {
+                Ok((frame, _)) => {
+                    narrow::drew();
+                    let rgb: Vec<u8> = frame
+                        .data
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .flat_map(|p| [p[0], p[1], p[2]])
+                        .collect();
+                    let disp = Diff::of(&got_rgb, &rgb, w * 3);
+                    if disp.n > 0 {
+                        errs.push(format!("display: {}", disp.text("RGB")));
+                    }
+                }
+                // (The planes and the PNG above are still held: only the display is left to FFmpeg.)
+                Err(e) if narrow::refusal(&e.to_string()) => narrow::left(),
+                Err(e) => panic!("GPU render: {e:?}"),
             }
         }
         if errs.is_empty() {
@@ -1540,6 +1550,7 @@ fn z_blur_in_a_still() {
 #[test]
 #[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
 fn z_the_display_conversion_at_every_width_and_range() {
+    let scope = narrow::Scope::open();
     let (m, mut s) = (std_media(), Suite::new("display"));
     for (w, h) in [
         (2u32, 2u32),
@@ -1593,6 +1604,7 @@ fn z_the_display_conversion_at_every_width_and_range() {
         s.still(&format!("ramp {w}x{h}"), &tl, &a, 0.5, Expect::Any);
     }
     s.finish();
+    scope.close("z display conversion through the compositor", 28);
 }
 
 // ---- full-range pictures in a still and in an export ----------------------------------------------

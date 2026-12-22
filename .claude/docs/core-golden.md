@@ -49,10 +49,11 @@
   `KERF_GOLDEN_BLESS=1 cargo test -p kerf-core --no-default-features golden -- --nocapture`
   (exactly `1`): it rewrites **all three** files and says so, and `git diff` is the guard —
   only the files you meant to change should move. It is **machine-independent**: the
-  builders read the machine in nine places and each is pinned (the sixth is the animated titles' cache
+  builders read the machine in ten places and each is pinned (the sixth is the animated titles' cache
   directory, `svg::raster::with_pinned_dir`; the seventh `afftdn_delays()`, pinned by `with_afftdn_delay` to the
   delaying filter of FFmpeg 5.1 on, the old spelling being unit-tested; the eighth and ninth are whether the ffmpeg has
-  vid.stab, `with_vidstab`, and the stabilization analyses on disk, `stabilize::pinned`) — the preview's
+  vid.stab, `with_vidstab`, and the stabilization analyses on disk, `stabilize::pinned`; the tenth is whether
+  `scale` honours a frame's chroma location, `with_chroma_reset`, pinned **off**: `engine-cli.md` "The chroma location") — the preview's
   `decode_hwaccel()` (through `build_preview_args_with`), `zscale_available()` (a `cfg(test)`
   thread-local override; every HDR case is built both ways), `alimiter_latency_available()`
   (the same kind of override, `with_alimiter_latency`; every case is built with the option,
@@ -72,6 +73,9 @@
   table (`family needle` lines, plus the branch `transition_fx` took and a few structural
   tags) fails the test if a family hits fewer than 20 cases — the generator stopped covering
   it, or the argv text changed; digest and coverage failures are reported together.
+  The reset has no corpus of its own: `the_chroma_reset_goes_ahead_of_every_video_input` builds every case (parts
+  included) with it on, requires every video input to open with it (`unreset_inputs`), and requires the argv with the
+  resets taken out to be the corpus's own. A builder outside the corpus is covered by a test of its own module.
   `KERF_GOLDEN_CASES=<file>` writes a digest per case (diff base vs change to find the case
   in a failing block), `KERF_GOLDEN_DUMP=<n>` prints one case's argv,
   `KERF_GOLDEN_COVERAGE=1` the thinnest families. Two intended changes since it landed:

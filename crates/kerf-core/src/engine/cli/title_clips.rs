@@ -71,6 +71,7 @@ fn joined(args: &[String]) -> String {
 
 #[test]
 fn an_export_reads_each_titles_pictures_and_stamps_them_onto_the_grid() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let (tl, assets) = cut();
     let args = with_pinned_dir(PIN, || build_export_args(&tl, &assets, "/out.mp4", &opts(30.0))).unwrap();
     let text = joined(&args);

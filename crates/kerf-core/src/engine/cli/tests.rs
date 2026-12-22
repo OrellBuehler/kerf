@@ -237,6 +237,7 @@ fn proxy_args_with_hw_encoder_spell_quality_per_family_and_stay_all_intra() {
 
 #[test]
 fn an_ordinary_proxy_is_the_same_argv_it_always_was() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     // Nothing here may change for a source that starts its video with its
     // container: that is every file whose proxy is already cached and right.
     assert_eq!(
@@ -249,6 +250,7 @@ fn an_ordinary_proxy_is_the_same_argv_it_always_was() {
 
 #[test]
 fn a_late_video_start_is_filled_by_one_held_frame_and_keeps_every_timestamp() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let args = build_proxy_args(
         "/in.mov",
         "/out.mp4",
@@ -659,6 +661,7 @@ fn a_read_that_goes_quiet_is_killed_and_one_that_reports_is_not() {
 
 #[test]
 fn a_contact_sheet_drops_the_head_pad_clone_when_it_reads_from_the_start_only() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let padded = "/home/u/.cache/kerf/proxies/0123456789abcdef.lead.mp4";
     let plain = "/home/u/.cache/kerf/proxies/0123456789abcdef.mp4";
     let vf = |path: &str, start: f64| {
@@ -1597,7 +1600,8 @@ fn tuned_proxy_reads_are_the_same_picture_as_the_untuned_ones() {
     let vf = "scale='min(320,iw)':-2";
     let grab = frame_jpeg(&proxy, 1.5, 320, 4, true).unwrap();
     assert!(jpeg(&grab));
-    let untuned = run_frame_decode(&ffmpeg_bin(), &proxy, 1.5, vf, "mjpeg", Some(4), true, None, false, None).unwrap();
+    let chain = frame_vf(vf, None);
+    let untuned = run_frame_decode(&ffmpeg_bin(), &proxy, 1.5, &chain, "mjpeg", Some(4), true, None, false, None).unwrap();
     assert_eq!(grab, untuned, "the grab differs");
 
     // The stream: a second of frames, read from the proxy with the hardware dropped.
@@ -2321,6 +2325,7 @@ fn proxy_encode_reports_progress_and_can_be_cancelled() {
 
 #[test]
 fn filter_complex_positions_and_overlays_clips() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     // One clip with audio, one from a video-only asset, on one video track.
     let with_audio = test_asset(vec![video_stream(1920, 1080, 30.0), audio_stream(48_000, 2)]);
     let video_only = test_asset(vec![video_stream(3840, 2160, 24.0)]);
@@ -2372,6 +2377,7 @@ fn filter_complex_positions_and_overlays_clips() {
 
 #[test]
 fn filter_complex_layers_multiple_tracks() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     // Interview on V1 (video+audio), B-roll over it on V2 (video only).
     let interview = test_asset(vec![video_stream(1920, 1080, 30.0), audio_stream(48_000, 2)]);
     let broll = test_asset(vec![video_stream(1920, 1080, 30.0)]);
@@ -4485,6 +4491,7 @@ fn contact_sheet_respects_a_subrange() {
 
 #[test]
 fn timeline_frame_composites_the_active_clip() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let asset = test_asset(vec![video_stream(1920, 1080, 30.0)]);
     let assets = vec![asset.clone()];
     // Source 5..15 at timeline 0; at t=2 the mapped source time is 7.
@@ -6705,6 +6712,7 @@ fn head_clips_emit_no_fast_seek() {
 
 #[test]
 fn a_still_image_is_decoded_once_and_held_not_seeked() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let asset = img_asset(Uuid::new_v4());
     // A full-length still placed deep in the timeline (t=12) — a non-image
     // clip there would gain an `-ss`; a still must not.
@@ -7670,6 +7678,7 @@ fn build_export_args_hwaccel_decode_is_per_input_and_opt_in() {
 
 #[test]
 fn build_export_args_dedupes_identical_inputs_with_split() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let asset = av_asset(Uuid::new_v4(), 30.0);
     // The same source window on two video tracks (e.g. a composite) must decode
     // once: one `-i`, fanned out to both consumers with split / asplit.
@@ -9220,6 +9229,7 @@ fn a_smart_cropped_clip_crops_before_the_fit_so_cover_has_nothing_left_to_take()
 
 #[test]
 fn a_blurred_fill_puts_the_fitted_picture_over_a_blurred_cover_copy() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     assert_eq!(
         blur_fill(1080, 1920, "", ":flags=bicubic", false, "bf0"),
         "split[bf0b][bf0f];\
@@ -12113,4 +12123,111 @@ fn vfr_cut_keeps_duration_and_av_sync() {
         let nearest = beeps.iter().map(|b| (b - f).abs()).fold(f64::MAX, f64::min);
         assert!(nearest < 0.08, "flash at {f} has no beep within 80ms (beeps {beeps:?})");
     }
+}
+
+/// The decodes that are not a graph of the golden corpus reset their input too, on an ffmpeg that honours the tag.
+#[test]
+fn every_other_decode_resets_its_input_first() {
+    use crate::engine::{unreset_inputs, with_chroma_reset};
+    with_chroma_reset(true, || {
+        let file = Path::new("/media/a.mp4");
+        let tone = "zscale=t=linear,format=yuv420p";
+        let mut argvs = vec![
+            build_proxy_args("/media/a.mp4", "/c/p.mp4", 2, 960, "libx264", None, None, None),
+            build_proxy_args(
+                "/media/a.mp4",
+                "/c/p.mp4",
+                2,
+                960,
+                "libx264",
+                Some("auto"),
+                Some(tone),
+                Some("-vsync"),
+            ),
+            build_scene_args(file, 0.3, Some("auto")),
+            build_salience_args(file, 1.0, 2.0),
+            build_contact_sheet_args("/media/a.mp4", 0.0, 9.0, 3, 3, 320, 5, Some(tone)).0,
+            build_stitch_args("/media/front.insv", "/media/rear.insv", "/c/360.mp4", "libx264", None),
+        ];
+        // The two that are built into the command where they are spawned.
+        let spawned = |chain: String| ["-i", "/media/a.mp4", "-vf", &chain].map(String::from).to_vec();
+        argvs.push(spawned(frame_vf("scale=320:-2", None)));
+        argvs.push(spawned(frame_vf("scale=320:-2", Some(tone.to_string()))));
+        let mut picture = vec!["-i".to_string(), "/c/cover.png".to_string()];
+        picture.extend(picture_reset_args());
+        argvs.push(picture);
+        for args in &argvs {
+            assert_eq!(unreset_inputs(args), Vec::<String>::new(), "{args:?}");
+        }
+    });
+    with_chroma_reset(false, || {
+        assert_eq!(frame_vf("scale=320:-2", None), "scale=320:-2");
+        assert_eq!(picture_reset_args(), Vec::<String>::new());
+    });
+}
+
+/// `zscale` reads a frame's chroma location, so the reset stands ahead of the tone map too: on an ffmpeg that honours
+/// the tag, a `topleft` source is mapped as a `left` one is, by the still and by the export alike.
+#[test]
+#[ignore = "needs ffmpeg with zscale"]
+fn a_topleft_hdr_source_is_tone_mapped_as_a_left_one_by_the_still_and_the_export() {
+    if chroma_reset().is_empty() || !tonemap_filter(Hdr::Hlg).contains("zscale") {
+        skip("skipped: this ffmpeg reads no chroma location, or has no zscale");
+        return;
+    }
+    let dir = Scratch::new("hdr-tag");
+    let base = dir.join("hlg.mp4");
+    run_ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=128x72:rate=10:duration=0.8",
+        "-vf",
+        "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-qp",
+        "0",
+        base.to_str().unwrap(),
+    ]);
+    // `chroma_sample_loc_type` 0 is `left`, 2 `topleft`.
+    let drawn = |loc: u8| {
+        let file = dir.join(&format!("at{loc}.mp4"));
+        let bsf = format!(
+            "h264_metadata=chroma_sample_loc_type={loc}:colour_primaries=9:transfer_characteristics=18:matrix_coefficients=9"
+        );
+        let (from, to) = (base.to_str().unwrap(), file.to_str().unwrap());
+        run_ffmpeg(&["-i", from, "-c", "copy", "-bsf:v", &bsf, to]);
+        let asset = probed_asset(&file);
+        assert!(asset.hdr().is_some());
+        let timeline = single(vec![make_clip(asset.id, 0.0, 0.8, 0.0)]);
+        let assets = std::slice::from_ref(&asset);
+        let (_, _, still) =
+            timeline_frame_yuv_cancellable(&timeline, assets, &ExportOptions::default(), 0.3, u32::MAX, &|| false)
+                .expect("still");
+        let out = dir.join(&format!("export{loc}.mkv"));
+        let lossless = ExportOptions {
+            container: Container::Mkv,
+            video_codec: Some("libx264".into()),
+            rate_control: RateControl::Lossless,
+            ..ExportOptions::default()
+        };
+        render_with(&timeline, assets, &out, &lossless).expect("export");
+        let vf = format!("select=eq(n\\,3),{}scale,format=yuv444p", chroma_reset());
+        let export = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&out)
+            .args(["-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"])
+            .output()
+            .expect("run ffmpeg")
+            .stdout;
+        (still, export)
+    };
+    let off = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(x, y)| x != y).count();
+    let (left, topleft) = (drawn(0), drawn(2));
+    assert_eq!((topleft.0.len(), topleft.1.len()), (128 * 72 * 3, 128 * 72 * 3));
+    assert_eq!(off(&topleft.0, &topleft.1), 0, "the still is not the export's frame");
+    assert_eq!(off(&topleft.0, &left.0), 0, "the tag shows");
 }

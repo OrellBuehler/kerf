@@ -131,6 +131,9 @@ real filter on every build, not assumed from a version number.
 - `run_args` must end the chain in `setpts=N/TB` AFTER `showinfo` printed the file's own pts (a repeated
   timestamp otherwise makes the y4m muxer log `Non-monotonic DTS` mid-line, losing the prefix).
   (`the chain ends in`)
+- Every decode of a file (`decode_args`, `still_copy_args`, `run_args`, the 4:4:4 ones included, which gain a `-vf` for it)
+  opens with the engine's `kerf_core::chroma_reset()` (empty but on a build that honours the tag, `engine-cli.md`), ahead of
+  any filter or `-pix_fmt` conversion; `prepare` / `prepare_timeline` measure it. (`opens with the engine's chroma reset`)
 - Only `Pick::AtOrAfter` is served (keyed by `kerf_core::seek_ticks(t, tb)`); `Before` / `Fps` are a cursor's
   and `Unsupported`; a still is one cached one-shot. (`Only `Pick::AtOrAfter` is served`)
 - Guarantee: a returned frame equals the one-shot decode (`decode_layer`, `-ss t`) byte for byte; `-ss t` is NOT
@@ -195,6 +198,8 @@ real filter on every build, not assumed from a version number.
 - `cursor.pick` answers `Pick::select` over the whole file only where `-ss` lands on the frame the timestamps
   say; otherwise (late keyframe landing) it answers over the frames it was given, not proven against the export;
   `FrameSource::cursor` refuses files a router run marked. (`where `-ss` lands on the frame`)
+- An end-of-stream probe that could not tell (`FpsPick::keeps_eof_frame: None`) refuses only the output frame the two
+  answers differ on (`refuse_undecided`, cursor and copied stills). (`refuses that one output frame`)
 - Keeps every timestamp but only pixels a later pick can show; reversed clips hold their whole window, capped by
   `window_cap_bytes` (512 MiB; past it `Unsupported`). FORWARD ONLY (a dropped frame's pick is an error).
   (`**Forward only**`)
@@ -661,6 +666,14 @@ real filter on every build, not assumed from a version number.
   `GpuError::Unsupported`, preview is FFmpeg's); YUV outputs and layer-free frames are unaffected. It is not a
   plan reason. A harness that renders RGB reads `display()` in its priming or pins `with_display(Match)`; the
   self-test checks RGB only on `Match`. (`**Anything but `Match` (an unmeasured probe and `Unknown` included)`)
+- Widths under `NARROW_WIDTH` (16) have their own probe (`display_probe::narrow()`; FFmpeg 9.1 converts them
+  with another kernel). A new step that takes a picture to RGB with the x86 kernel asks `rgb_width` at its call
+  in the composite, not inside the pass (the passes' test entries are held to the CPU model only).
+  (`**Pictures under 16 px wide are judged apart**`)
+- The cascade (a scale that converts as it resizes) has another writer and its own probe
+  (`display_probe::narrow_scaled()`, `NARROW_SCALED_WIDTH` 8: FFmpeg 9.1 writes under 8 px with C code), asked by
+  `convert::scaled`; refused inside `scale_convert_planes` (`scaled_rgb_width`, pin `with_narrow_scaled_display`),
+  because its test entry is held to FFmpeg. (`**A scale that converts as it resizes is judged apart again**`)
 
 ## Translucent round trip and odd sizes
 
@@ -680,8 +693,9 @@ real filter on every build, not assumed from a version number.
   height = unscaled converter where an odd width's last pixel is NEVER written (frame pool zero: transparent
   black column, `zero_col`); odd height = generic scaler (and with odd width `SWS_FULL_CHR_H_INT`, 32-bit
   WRAPPING `yuv2rgb_write_full` arithmetic, `FullChroma`); 6.1 `argb -> yuva420p` pairs read the zero padding
-  (`OddWidth::Pairs`), 9.0 scales the row (`OddWidth::Scaled`). (`**neither is garbage**`)
-- `odd_translucency()` (`ODD_PAIRS` / `ODD_SCALED`, nine cases on 47x31 / 47x32 / 48x31) decides; `Unknown` is
+  (`OddWidth::Pairs`), 9.0 scales the row (`OddWidth::Scaled`), 9.1 also WRITES the last pixel of an even-height
+  odd width (`OddWidth::Filled`, `zero_col` off). (`**neither is garbage**`)
+- `odd_translucency()` (`ODD_PAIRS` / `ODD_SCALED` / `ODD_FILLED`, nine cases on 47x31 / 47x32 / 48x31) decides; `Unknown` is
   not kept and draws nothing odd; the plan (`translucent_odd_refusal`) draws plain / colour-corrected / masked /
   keyed / dissolving odd layers and keeps FFmpeg's sides under 16 (7-row filter takes another path), turns,
   blend, grade, effects other than the key, fade to black and dip to white. (`**What the plan draws**`)

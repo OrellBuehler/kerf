@@ -195,8 +195,8 @@ struct ComposeParams {
     black: u32,
     alpha: u32,
     ramp: u32,
-    /// `[zero_col, 0, 0]`: the layer's last column is transparent (an odd width and an even height, below full opacity: the conversion
-    /// before `colorchannelmixer` never writes it, `roundtrip::zero_last_column`).
+    /// `[zero_col, 0, 0]`: the layer's last column is transparent (an odd width and an even height, below full opacity, where the
+    /// conversion before `colorchannelmixer` never writes it: `roundtrip::zero_last_column`).
     pad2: [u32; 3],
 }
 
@@ -226,7 +226,7 @@ struct RoundTripParams {
     white: [i32; 2],
     /// The grade's vertical pass (`fs_chroma_v_x86`): the sum's start constant.
     start: i32,
-    /// `fs_rgb`'s `[zero_col, full_rows, 0]`: 1 when the last column is the zeroed buffer's (an odd width and an even height), 1 when the
+    /// `fs_rgb`'s `[zero_col, full_rows, 0]`: 1 when the last column is the zeroed buffer's (`zero_last_column`), 1 when the
     /// chroma planes are as tall as the picture already (an odd height: `fs_chroma_up`'s).
     pad: [i32; 3],
     /// `fs_rgb_full`'s `yuv2rgb_write_full` constants (`roundtrip::FullChroma`): `yCoeff`, `yOffset`, `v2r`, `v2g`, `u2g`, `u2b`, 0, 0.
@@ -413,6 +413,12 @@ pub struct Compositor {
     /// Whether this FFmpeg converts `yuv420p` to RGB as the display pass does, when pinned ([`Compositor::with_display`]); else measured
     /// ([`crate::display_probe::measured`]). Anything but a match and no RGB frame is handed out ([`Compositor::display_refusal`]).
     display: Option<crate::display_probe::Display>,
+    /// The same for pictures under [`crate::display_probe::NARROW_WIDTH`], when pinned ([`Compositor::with_narrow_display`]); else
+    /// measured ([`crate::display_probe::narrow_measured`]).
+    narrow: Option<crate::display_probe::Display>,
+    /// Whether the cascade's results under [`crate::display_probe::NARROW_SCALED_WIDTH`] are the model's, when pinned
+    /// ([`Compositor::with_narrow_scaled_display`]); else measured ([`crate::display_probe::narrow_scaled_measured`]).
+    narrow_scaled: Option<crate::display_probe::Display>,
     /// The chains of the kinds of picture whose moving stills are drawn, when a host pinned them ([`Compositor::with_still_motion`]); else
     /// measured ([`crate::still_probe::measured`]).
     still_motion: Option<kerf_core::StillKinds>,
@@ -961,6 +967,8 @@ fn asking(mut caps: GpuCaps) -> GpuCaps {
 /// Call it from a blocking thread **off the render lock**, with the plan in hand, so the first such
 /// frame does not pay for it under the lock; a compositor pinned with [`Compositor::with_geq_edge`] needs none of it.
 pub fn prepare(plan: &RenderPlan) {
+    // (Every decode asks whether to reset the chroma location: measured here, not by the first of them.)
+    let _ = kerf_core::chroma_reset();
     if plan.layers.iter().any(|l| l.mask.is_some() || l.keyed_alpha.is_some()) {
         let _ = kerf_core::geq_edge();
     }
@@ -1128,6 +1136,7 @@ fn prepare_stills(plan: &RenderPlan) -> Stills {
 /// (the playback stream, the render bar) calls it once, off the frame loop and the render lock, so that the frames read only what has
 /// been measured ([`Compositor::caps`]) and none of them waits on a probe.
 pub fn prepare_timeline(timeline: &kerf_core::Timeline) {
+    let _ = kerf_core::chroma_reset();
     let clips = || timeline.tracks.iter().flat_map(|t| &t.clips);
     if clips().any(|c| c.mask.is_some() || c.is_keyed(kerf_core::Property::Opacity)) {
         let _ = kerf_core::geq_edge();
@@ -1429,9 +1438,7 @@ impl Compositor {
             self.placement.clone().unwrap_or_else(crate::placement_probe::measured),
             self.geq_edge(),
             self.translucency.clone().unwrap_or_else(crate::roundtrip_probe::measured),
-            self.odd_translucency
-                .clone()
-                .unwrap_or_else(crate::roundtrip_probe::measured_odd),
+            self.odd_measured(),
             self.blur.clone().unwrap_or_else(crate::blur_probe::measured),
             crate::blur_probe::measured_lanes(),
             self.svg_pin.clone().unwrap_or_else(crate::svg::measured),
@@ -1565,7 +1572,7 @@ impl Compositor {
         // The round trip of a layer below full opacity is drawn only where this FFmpeg's conversions were measured to be the model's.
         caps.translucent_approximate = translucency != crate::roundtrip_probe::Translucency::Match;
         // ... and one with an odd side only where this FFmpeg's odd sizes follow a model the compositor has (the unscaled converter's
-        // unwritten column, the scaler's route for an odd height, the way back's last chroma column: `roundtrip_probe::odd_translucency`).
+        // last column, the scaler's route for an odd height, the way back's last chroma column: `roundtrip_probe::odd_translucency`).
         caps.translucent_odd = !caps.translucent_approximate && odd.model().is_some();
         if kernels != crate::grade::Kernels::Match {
             caps.grade = GradeKinds::NONE;
@@ -1754,6 +1761,12 @@ impl Compositor {
         self
     }
 
+    fn odd_measured(&self) -> crate::roundtrip_probe::OddTranslucency {
+        self.odd_translucency
+            .clone()
+            .unwrap_or_else(crate::roundtrip_probe::measured_odd)
+    }
+
     /// Pin whether this FFmpeg's `gblur` is the model's, instead of what [`prepare`] measured ([`crate::blur_probe::measured`]; a render
     /// never runs the probe): for a host that knows its ffmpeg, and for tests. Anything but `Match` takes the blur out of
     /// [`Compositor::caps`], and the render refuses one.
@@ -1773,20 +1786,77 @@ impl Compositor {
         self
     }
 
+    /// Pin [`Compositor::with_display`]'s answer for pictures under [`crate::display_probe::NARROW_WIDTH`], instead of what
+    /// [`prepare`] measured ([`crate::display_probe::narrow_measured`]).
+    #[must_use]
+    pub fn with_narrow_display(mut self, narrow: crate::display_probe::Display) -> Self {
+        self.narrow = Some(narrow);
+        self
+    }
+
+    /// The same for a scale that converts as it resizes, to under [`crate::display_probe::NARROW_SCALED_WIDTH`]
+    /// ([`crate::display_probe::narrow_scaled_measured`]).
+    #[must_use]
+    pub fn with_narrow_scaled_display(mut self, narrow: crate::display_probe::Display) -> Self {
+        self.narrow_scaled = Some(narrow);
+        self
+    }
+
+    /// Why a step that takes a picture `width` wide to RGB cannot be the model's: under [`crate::display_probe::NARROW_WIDTH`] FFmpeg
+    /// may convert with another kernel than the display pass, the grade and the conversions of a matrix are made of, which is measured
+    /// apart. Anything but a match refuses it.
+    fn narrow_refusal(&self, width: u32) -> Option<GpuError> {
+        let narrow = crate::display_probe::NARROW_WIDTH;
+        if width >= narrow {
+            return None;
+        }
+        let measured = self.narrow.clone().unwrap_or_else(crate::display_probe::narrow_measured);
+        (measured != crate::display_probe::Display::Match).then(|| {
+            GpuError::Unsupported(format!(
+                "a picture {width} px wide taken to RGB: this FFmpeg's yuv420p -> rgb24 under {narrow} px is not measured to be the compositor's ({measured:?})"
+            ))
+        })
+    }
+
+    fn rgb_width(&self, width: u32) -> Result<(), GpuError> {
+        self.narrow_refusal(width).map_or(Ok(()), Err)
+    }
+
+    /// [`Compositor::rgb_width`] for the first step of the cascade, which scales as it converts: under
+    /// [`crate::display_probe::NARROW_SCALED_WIDTH`] FFmpeg may write it with other code than the model's. That is a separate
+    /// change from the unscaled converter's, so neither measurement stands for the other.
+    fn scaled_rgb_width(&self, width: u32) -> Result<(), GpuError> {
+        let narrow = crate::display_probe::NARROW_SCALED_WIDTH;
+        if width >= narrow {
+            return Ok(());
+        }
+        let measured = self
+            .narrow_scaled
+            .clone()
+            .unwrap_or_else(crate::display_probe::narrow_scaled_measured);
+        if measured == crate::display_probe::Display::Match {
+            return Ok(());
+        }
+        Err(GpuError::Unsupported(format!(
+            "a picture {width} px wide taken to RGB: this FFmpeg's scaled yuv420p -> bgr24 under {narrow} px is not measured to be the compositor's ({measured:?})"
+        )))
+    }
+
     /// Why the finished composite of `plan` cannot be handed out as RGB, if it cannot: the display pass converts in the integers of
     /// swscale's x86 `yuv420p -> rgb24` kernel, and on a machine whose FFmpeg converts otherwise (or has not been measured) RGB
     /// that is shown as FFmpeg's would be a level or two off. A frame with no layer is the black base, which every kernel converts
     /// to 0 and which is never converted at all under text.
-    fn display_refusal(&self, plan: &RenderPlan) -> Option<GpuError> {
+    fn display_refusal(&self, plan: &RenderPlan, size: (u32, u32)) -> Option<GpuError> {
         if plan.layers.is_empty() {
             return None;
         }
         let measured = self.display.clone().unwrap_or_else(crate::display_probe::measured);
-        (measured != crate::display_probe::Display::Match).then(|| {
-            GpuError::Unsupported(format!(
+        if measured != crate::display_probe::Display::Match {
+            return Some(GpuError::Unsupported(format!(
                 "a frame handed out as RGB: this FFmpeg's yuv420p -> rgb24 conversion is not measured to be the display pass's ({measured:?})"
-            ))
-        })
+            )));
+        }
+        self.narrow_refusal(size.0)
     }
 
     /// Pin the chains of the kinds of picture whose moving stills are drawn, instead of what [`crate::still_probe`] measured on the
@@ -2110,6 +2180,8 @@ impl Compositor {
                 blur: None,
                 svg_pin: None,
                 display: None,
+                narrow: None,
+                narrow_scaled: None,
                 still_motion: None,
                 key_terms: OnceLock::new(),
                 ten_bit: None,
@@ -2438,14 +2510,7 @@ impl Compositor {
         let (cw, ch) = (pu.w, pu.h);
         // A picture with an odd side takes other routes through swscale (`roundtrip::yuv_to_rgb`, `rgb_to_yuv`): drawn where the odd-size
         // probe found this build's, and not under a dip to white (the plan refuses it too).
-        let odd = round_trip_model(
-            &self
-                .odd_translucency
-                .clone()
-                .unwrap_or_else(crate::roundtrip_probe::measured_odd),
-            (w, h),
-            white.iter().any(|f| *f < FADE_FULL),
-        )?;
+        let odd = round_trip_model(&self.odd_measured(), (w, h), white.iter().any(|f| *f < FADE_FULL))?;
         let t = Yuv2Rgb::new(forward);
         let b = Rgb2Yuv::new(back);
         let params = RoundTripParams {
@@ -2460,7 +2525,11 @@ impl Compositor {
             taps: 0,
             white: white.map(|f| f as i32),
             start: 0,
-            pad: [i32::from(crate::roundtrip::zero_last_column(w as usize, h as usize)), 0, 0],
+            pad: [
+                i32::from(crate::roundtrip::zero_last_column(w as usize, h as usize, odd)),
+                0,
+                0,
+            ],
             full: [0; 8],
         };
         let rgb = if h % 2 == 1 {
@@ -2482,7 +2551,7 @@ impl Compositor {
         let bind = self.rt_bind(&self.convert_layout, &params, &[&rgb.view]);
         self.pass(enc, &self.rt_luma, &luma.view, &bind, None, None);
 
-        let inter = if w % 2 == 1 && odd == crate::roundtrip::OddWidth::Scaled {
+        let inter = if w % 2 == 1 && odd != crate::roundtrip::OddWidth::Pairs {
             self.scaled_chroma_h(enc, &rgb, &params)?
         } else {
             let inter = self.plane("rt chroma", cw, h, CHROMA_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
@@ -2809,6 +2878,7 @@ impl Compositor {
                         "a blurred fill whose up-scale converts the matrix, under a table of the layer's own".into(),
                     ));
                 }
+                self.rgb_width(blurred[0].w)?;
                 self.enlarge_convert_planes(enc, &blurred, fill.fill.frame, from, to)?
             }
             None => std::array::from_fn(|pi| {
@@ -3922,7 +3992,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         if output != Output::Yuv {
-            if let Some(refused) = self.display_refusal(plan) {
+            if let Some(refused) = self.display_refusal(plan, size) {
                 return Err(refused);
             }
             // The export of a 10-bit delivery is handed out as its planes (`composite_yuv10_*`): an RGB picture of the 8-bit composite is not
@@ -4390,6 +4460,7 @@ impl Compositor {
             let geom: &LayerGeometry = match fill {
                 Some(fill) => {
                     if let Some(c) = converted.filter(|c| c.fill_cascade && !c.cascade) {
+                        self.rgb_width(current[0].w)?;
                         current = self.convert_matrix(&mut enc, &current, c.from, plan.canvas.matrix)?;
                     }
                     let converts = converted.filter(|c| c.fill_cascade).map(|c| (c.from, plan.canvas.matrix));
@@ -4427,6 +4498,7 @@ impl Compositor {
                 geom
             };
             if let Some(grade) = &look.grade {
+                self.rgb_width(current[0].w)?;
                 current = self.grade_planes(&mut enc, &current, grade)?;
             }
             // A layer of another matrix than the composite's is converted into it after the chain's last scale and
@@ -4446,6 +4518,7 @@ impl Compositor {
                     fades.fade_in = FADE_FULL;
                     fades.fade_out = FADE_FULL;
                 }
+                self.rgb_width(current[0].w)?;
                 current = self.convert_matrix(&mut enc, &current, c.from, plan.canvas.matrix)?;
             }
             let fades = &fades;
@@ -4530,6 +4603,7 @@ impl Compositor {
                 current = if geom.translucent {
                     self.translucent_planes(&mut enc, &current, forward, plan.canvas.matrix, white)?
                 } else {
+                    self.rgb_width(current[0].w)?;
                     self.white_planes(&mut enc, &current, forward, plan.canvas.matrix, white)?
                 };
             }
@@ -4597,7 +4671,11 @@ impl Compositor {
             let (pcw, pch) = chroma_size(geom.picture.0, geom.picture.1);
             // The round trip of an odd width with an even height leaves the picture's last column unwritten: transparent, in luma and
             // chroma alike (the integer blend, whose alpha is not the hardware's).
-            let zero_col = geom.translucent && crate::roundtrip::zero_last_column(lw as usize, lh as usize);
+            let zero_col = geom.translucent
+                && self
+                    .odd_measured()
+                    .model()
+                    .is_some_and(|odd| crate::roundtrip::zero_last_column(lw as usize, lh as usize, odd));
             let mut params = ComposeParams {
                 opacity: [
                     layer.keyed_alpha.map_or(geom.opacity, |a| f32::from(a) / 255.0),
@@ -5040,7 +5118,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         let t0 = Instant::now();
@@ -5077,7 +5155,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         refuse_prefetch(hint)?;
@@ -5138,7 +5216,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         refuse_prefetch(hint)?;
@@ -5180,7 +5258,7 @@ impl Compositor {
             return Err(GpuError::Unsupported(join_reasons(&reasons)));
         }
         // (Ahead of the decode: a frame that cannot be handed out as RGB is not worth decoding.)
-        if let Some(refused) = self.display_refusal(plan) {
+        if let Some(refused) = self.display_refusal(plan, size) {
             return Err(refused);
         }
         let t0 = Instant::now();

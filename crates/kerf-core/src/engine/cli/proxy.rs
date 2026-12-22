@@ -363,9 +363,10 @@ pub(super) fn build_proxy_args(
         args.push("-hwaccel".to_string());
         args.push(hw.to_string());
     }
+    let reset = chroma_reset();
     let chain = match tonemap {
-        Some(t) => format!("scale='min({width},iw)':-2:flags=bilinear,{t}"),
-        None => format!("scale='min({width},iw)':-2:flags=bilinear"),
+        Some(t) => format!("{reset}scale='min({width},iw)':-2:flags=bilinear,{t}"),
+        None => format!("{reset}scale='min({width},iw)':-2:flags=bilinear"),
     };
     args.extend(["-i".to_string(), src.to_string(), "-an".to_string()]);
     if head_pad.is_some() {

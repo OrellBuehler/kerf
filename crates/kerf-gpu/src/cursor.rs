@@ -94,6 +94,18 @@ struct Watch {
     killed: AtomicBool,
 }
 
+/// Refuses the one output frame that depends on whether this ffmpeg's `fps` keeps the sole frame of a stream, where
+/// that could not be measured.
+pub(crate) fn refuse_undecided(pick: &Pick, path: &str, read: &SourceFrames) -> Result<(), GpuError> {
+    match pick {
+        Pick::Fps(p) if pick.undecided(read) => Err(GpuError::Unsupported(format!(
+            "{path}: whether this ffmpeg's `fps` keeps the sole frame of a stream could not be measured, and output frame {} depends on it",
+            p.frame
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// See the [module](self).
 pub struct FrameCursor {
     path: String,
@@ -266,14 +278,14 @@ impl FrameCursor {
             };
             match progress {
                 PickProgress::Ready { shown, keep_from } => {
-                    self.count = self.time_base.and_then(|time_base| {
-                        pick.output_index(&SourceFrames {
-                            pts: &self.pts,
-                            time_base,
-                            start_us: 0,
-                            last_duration: if self.eof { self.last_duration } else { 0 },
-                        })
+                    let read = self.time_base.map(|time_base| SourceFrames {
+                        pts: &self.pts,
+                        time_base,
+                        start_us: 0,
+                        last_duration: if self.eof { self.last_duration } else { 0 },
                     });
+                    refuse_undecided(pick, &self.path, read.as_ref().unwrap_or(&SourceFrames::NONE))?;
+                    self.count = read.and_then(|read| pick.output_index(&read));
                     let frame = match shown {
                         None => None,
                         Some(i) => Some(self.held(i)?),

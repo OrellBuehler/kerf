@@ -30,6 +30,22 @@ mod colors;
 mod geq_edge;
 pub use geq_edge::{geq_edge, geq_edge_measured, geq_penultimate_plane, GeqEdge};
 
+// A yes/no fact about this ffmpeg, measured by behaviour once.
+mod probed;
+
+// Whether this ffmpeg's `fps` puts out the one frame of a stream that ends where it starts: measured, once.
+mod fps_eof;
+pub use fps_eof::fps_keeps_eof_frame;
+#[cfg(test)]
+pub(crate) use fps_eof::with_fps_eof;
+
+// Whether this ffmpeg's scaler honours a frame's chroma location: measured, once.
+mod chroma_location;
+pub use chroma_location::chroma_reset;
+pub(crate) use chroma_location::RESET_FILTER as CHROMA_RESET_FILTER;
+#[cfg(test)]
+pub(crate) use chroma_location::{pin_chroma_reset, unreset_inputs, with_chroma_reset};
+
 // What the decodes ask `ffprobe` per file, bounded and remembered: container, HDR, start, and
 // whether a seek lands on a keyframe.
 mod source_probe;

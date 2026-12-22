@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use kerf_core::{GpuCaps, Pick, PlanLayer, RenderPlan, SourceFrames};
 use uuid::Uuid;
 
-use crate::cursor::{CursorConfig, FrameCursor};
+use crate::cursor::{refuse_undecided, CursorConfig, FrameCursor};
 use crate::frame_cache::DecodeFormat;
 use crate::frame_source::FrameSource;
 use crate::gpu::GpuError;
@@ -271,6 +271,7 @@ impl MotionFrames {
                         layer.name
                     )));
                 }
+                refuse_undecided(&layer.pick, &layer.name, &SourceFrames::NONE)?;
                 let shown = layer.pick.select(&SourceFrames::NONE).is_some();
                 frames.push(if shown {
                     self.source.still_copy(layer, crate::copies::Wait::Decode)?

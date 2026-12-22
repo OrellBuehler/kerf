@@ -221,6 +221,7 @@ fn an_untagged_hd_clip_is_labelled_beside_a_tagged_one_in_all_four_builders() {
 
 #[test]
 fn the_label_is_the_first_filter_of_the_chain_so_nothing_converts_the_picture_ahead_of_it() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     let k = kit();
     let mut over = pip(&k.hd, 0.0);
     over.transform.opacity = 0.6;
@@ -307,6 +308,7 @@ fn nothing_is_labelled_without_a_matrix_named_in_the_graph() {
 
 #[test]
 fn a_graph_without_a_labelled_clip_is_the_graph_it_always_was() {
+    let _pin = crate::engine::pin_chroma_reset(false);
     // No `setparams` anywhere, and none of the label's text: a project without a mixed stack is
     // byte-identical (the golden oracle holds this for the whole corpus).
     let k = kit();

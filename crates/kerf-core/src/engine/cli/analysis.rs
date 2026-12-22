@@ -164,6 +164,18 @@ struct ScenePass {
     why: String,
 }
 
+/// The argv of one scene pass over `path` (pure, before the thread caps).
+pub(super) fn build_scene_args(path: &Path, threshold: f64, hw: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-nostats".into()];
+    if let Some(hw) = hw {
+        args.extend(["-hwaccel".into(), hw.into()]);
+    }
+    args.extend(["-i".into(), path.to_string_lossy().into_owned()]);
+    let filter = format!("{}{}", chroma_reset(), scene_filter(threshold));
+    args.extend(["-map", "0:v:0?", "-vf", &filter, "-f", "null", "-"].map(String::from));
+    args
+}
+
 /// One scene-detection pass over `path`: the cut times and whether ffmpeg ended cleanly; the
 /// flag is what lets a caller with somewhere else to read (the original, behind a proxy) tell.
 /// A run that goes [`READ_STALL`] without a word is killed and is an error, not a short list of
@@ -172,7 +184,6 @@ fn scene_pass(path: &Path, threshold: f64, cancel: &dyn Fn() -> bool) -> Result<
     use std::sync::atomic::Ordering;
 
     let bin = ffmpeg_bin();
-    let filter = scene_filter(threshold);
     // Probed before queueing: a hung probe must not hold the one heavy-job slot.
     let hw = decode_hwaccel_for(path, Reading::Whole);
     // The whole file is decoded, so this queues behind any other heavy job.
@@ -181,12 +192,7 @@ fn scene_pass(path: &Path, threshold: f64, cancel: &dyn Fn() -> bool) -> Result<
         return Err(Error::Cancelled);
     }
     let run = |hw: Option<&str>| {
-        let mut args: Vec<String> = vec!["-hide_banner".into(), "-nostats".into()];
-        if let Some(hw) = hw {
-            args.extend(["-hwaccel".into(), hw.into()]);
-        }
-        args.extend(["-i".into(), path.to_string_lossy().into_owned()]);
-        args.extend(["-map", "0:v:0?", "-vf", &filter, "-f", "null", "-"].map(String::from));
+        let mut args = build_scene_args(path, threshold, hw);
         cpu::limit_args(&mut args, cpu.budget());
         let mut cmd = bg_command(&bin);
         cmd.args(PROGRESS_ON_STDERR).args(&args);
@@ -365,7 +371,8 @@ pub(super) fn build_salience_args(path: &Path, start: f64, end: f64) -> Vec<Stri
     args.push("0:v:0?".into());
     args.push("-vf".into());
     args.push(format!(
-        "fps={fps:.4},scale={SALIENCE_COLS}:{SALIENCE_ROWS}:flags=bilinear,format=gray"
+        "{reset}fps={fps:.4},scale={SALIENCE_COLS}:{SALIENCE_ROWS}:flags=bilinear,format=gray",
+        reset = chroma_reset()
     ));
     args.push("-frames:v".into());
     args.push(SALIENCE_SAMPLES.to_string());

@@ -79,7 +79,9 @@ pub enum OddTranslucency {
     Pairs,
     /// The chroma made for every pixel and scaled to the plane's width (9.0).
     Scaled,
-    /// Neither: the detail names the case.
+    /// [`OddTranslucency::Scaled`]'s way back, and the last pixel of an odd row written on the way in (9.1).
+    Filled,
+    /// None of them: the detail names the case.
     Differs(String),
     /// Not measured yet, or the probe could not tell (asked again after a backoff).
     Unknown,
@@ -91,31 +93,25 @@ impl OddTranslucency {
         match self {
             Self::Pairs => Some(OddWidth::Pairs),
             Self::Scaled => Some(OddWidth::Scaled),
+            Self::Filled => Some(OddWidth::Filled),
             Self::Differs(_) | Self::Unknown => None,
         }
     }
 }
 
-/// The odd cases held to the pairs model, and to the scaled one: each its own probe, so that each is kept for good or asked again after a
-/// backoff by itself. The scaled one only runs when the pairs one found a difference.
+/// The odd cases held to each model: each its own probe, so that each is kept for good or asked again after a backoff by itself. A
+/// model only runs when the ones before it found a difference.
 static ODD_PAIRS: Probe = Probe::new();
 static ODD_SCALED: Probe = Probe::new();
+static ODD_FILLED: Probe = Probe::new();
 
 /// What is known of the odd sizes without running anything.
 pub fn measured_odd() -> OddTranslucency {
-    match measure::known(&ODD_PAIRS) {
-        Verdict::Match => OddTranslucency::Pairs,
-        Verdict::Unknown => OddTranslucency::Unknown,
-        Verdict::Differs(pairs) => match measure::known(&ODD_SCALED) {
-            Verdict::Match => OddTranslucency::Scaled,
-            Verdict::Unknown => OddTranslucency::Unknown,
-            Verdict::Differs(scaled) => OddTranslucency::Differs(format!("pairs: {pairs}; scaled: {scaled}")),
-        },
-    }
+    odd_over(&|model| measure::known(model_state(model)))
 }
 
 /// The odd sizes, measured on the first call (the cases of the round trip on three odd pictures, a few dozen short `ffmpeg` children, each
-/// bounded by 20 s and 30 s in all; the scaled model's run only follows a pairs run that found a difference), under the same rules as
+/// bounded by 20 s and 30 s in all; a model's run only follows the ones before it finding a difference), under the same rules as
 /// [`translucency`]: the export's own filter text, no lock held, a caller that arrives while it runs takes its answer.
 pub fn odd_translucency() -> OddTranslucency {
     odd_over(&|model| measure::cached(model_state(model), Instant::now(), TIMING, |b| probe_odd(b, &[], model)))
@@ -130,6 +126,7 @@ fn model_state(model: OddWidth) -> &'static Probe {
     match model {
         OddWidth::Pairs => &ODD_PAIRS,
         OddWidth::Scaled => &ODD_SCALED,
+        OddWidth::Filled => &ODD_FILLED,
     }
 }
 
@@ -140,7 +137,13 @@ fn odd_over(ask: &dyn Fn(OddWidth) -> Verdict) -> OddTranslucency {
         Verdict::Differs(pairs) => match ask(OddWidth::Scaled) {
             Verdict::Match => OddTranslucency::Scaled,
             Verdict::Unknown => OddTranslucency::Unknown,
-            Verdict::Differs(scaled) => OddTranslucency::Differs(format!("pairs: {pairs}; scaled: {scaled}")),
+            Verdict::Differs(scaled) => match ask(OddWidth::Filled) {
+                Verdict::Match => OddTranslucency::Filled,
+                Verdict::Unknown => OddTranslucency::Unknown,
+                Verdict::Differs(filled) => {
+                    OddTranslucency::Differs(format!("pairs: {pairs}; scaled: {scaled}; filled: {filled}"))
+                }
+            },
         },
     }
 }
@@ -284,8 +287,8 @@ pub(crate) fn model_with_alpha_plane(
     model_with_alpha_odd(planes, (w, h), alpha, forward, back, OddWidth::Pairs)
 }
 
-/// [`model_with_alpha_plane`] for a picture of any size (`planes` at `ceil(w / 2)` by `ceil(h / 2)` for the chroma), the way back
-/// making an odd width's last chroma column as `odd` says. An unwritten last column (an odd width and an even height) has the alpha 0.
+/// [`model_with_alpha_plane`] for a picture of any size (`planes` at `ceil(w / 2)` by `ceil(h / 2)` for the chroma), an odd width
+/// going through as `odd` says. An unwritten last column (an odd width and an even height, before 9.1) has the alpha 0.
 pub(crate) fn model_with_alpha_odd(
     planes: [&[u8]; 3],
     (w, h): (usize, usize),
@@ -294,10 +297,10 @@ pub(crate) fn model_with_alpha_odd(
     back: YuvMatrix,
     odd: OddWidth,
 ) -> [Vec<u8>; 4] {
-    let rgb = roundtrip::yuv_to_rgb(planes, (w, h), forward).expect("a picture the filter tables cover");
+    let rgb = roundtrip::yuv_to_rgb(planes, (w, h), forward, odd).expect("a picture the filter tables cover");
     let [y, u, v] = roundtrip::rgb_to_yuv(&rgb, (w, h), back, odd).expect("a picture the filter tables cover");
     let mut alpha = alpha.to_vec();
-    if roundtrip::zero_last_column(w, h) {
+    if roundtrip::zero_last_column(w, h, odd) {
         for row in 0..h {
             alpha[row * w + w - 1] = 0;
         }
@@ -860,33 +863,30 @@ mod tests {
     #[test]
     #[ignore = "needs ffmpeg"]
     #[allow(clippy::print_stderr)]
-    fn this_ffmpeg_makes_an_odd_widths_last_chroma_column_as_one_of_the_two_models_does() {
+    fn this_ffmpeg_takes_an_odd_width_through_rgb_as_exactly_one_model_does() {
         let budget = Budget::new(&TIMING);
-        let pairs = probe_odd(&budget, &[], OddWidth::Pairs);
-        let scaled = probe_odd(&budget, &[], OddWidth::Scaled);
-        eprintln!("odd sizes, pairs: {pairs:?}");
-        eprintln!("odd sizes, scaled: {scaled:?}");
-        assert!(
-            [&pairs, &scaled].iter().all(|v| **v != Translucency::Unknown),
-            "the probe could not run"
-        );
+        let found = MODELS.map(|m| probe_odd(&budget, &[], m));
+        for (model, verdict) in MODELS.iter().zip(&found) {
+            eprintln!("odd sizes, {model:?}: {verdict:?}");
+        }
+        assert!(found.iter().all(|v| *v != Translucency::Unknown), "the probe could not run");
         assert_eq!(
-            [&pairs, &scaled].iter().filter(|v| ***v == Translucency::Match).count(),
+            found.iter().filter(|v| **v == Translucency::Match).count(),
             1,
             "exactly one model holds"
         );
-        assert_eq!(pairs, probe_odd(&Budget::new(&TIMING), &[], OddWidth::Pairs));
-        eprintln!(
-            "the odd sizes: {:?}",
-            odd_over(&|m| if m == OddWidth::Pairs { pairs.clone() } else { scaled.clone() })
-        );
+        assert_eq!(found[0], probe_odd(&Budget::new(&TIMING), &[], OddWidth::Pairs));
+        let verdict = |m: OddWidth| found[MODELS.iter().position(|x| *x == m).unwrap()].clone();
+        eprintln!("the odd sizes: {:?}", odd_over(&verdict));
     }
 
-    /// The odd cases have teeth: a machine with none of the SIMD kernels is neither model (the even cases already say so).
+    const MODELS: [OddWidth; 3] = [OddWidth::Pairs, OddWidth::Scaled, OddWidth::Filled];
+
+    /// The odd cases have teeth: a machine with none of the SIMD kernels is no model (the even cases already say so).
     #[test]
     #[ignore = "needs ffmpeg"]
-    fn a_build_with_no_simd_kernels_is_neither_odd_model() {
-        for model in [OddWidth::Pairs, OddWidth::Scaled] {
+    fn a_build_with_no_simd_kernels_is_no_odd_model() {
+        for model in MODELS {
             let found = probe_odd(&Budget::new(&TIMING), &["-cpuflags", "0"], model);
             assert!(matches!(found, Translucency::Differs(_)), "{model:?}: {found:?}");
         }
@@ -900,13 +900,21 @@ mod tests {
     #[allow(clippy::print_stderr)]
     fn a_model_of_the_odd_sizes_that_is_not_ffmpegs_is_differs() {
         let budget = Budget::new(&TIMING);
-        let held = [OddWidth::Pairs, OddWidth::Scaled]
+        let held = MODELS
             .into_iter()
             .find(|m| probe_odd(&budget, &[], *m) == Translucency::Match)
-            .expect("one of the two routes is this FFmpeg's");
-        let opaque_column = |planes: [&[u8]; 3], size: (usize, usize), alpha: &[u8], f: YuvMatrix, b: YuvMatrix| {
+            .expect("one of the routes is this FFmpeg's");
+        // The last column the other way: opaque where the model leaves it unwritten, transparent where it writes it.
+        let other_column = |planes: [&[u8]; 3], size: (usize, usize), alpha: &[u8], f: YuvMatrix, b: YuvMatrix| {
             let mut out = model_with_alpha_odd(planes, size, alpha, f, b, held);
-            out[3] = alpha.to_vec();
+            let (w, h) = size;
+            if held != OddWidth::Filled {
+                out[3] = alpha.to_vec();
+            } else if w % 2 == 1 && h.is_multiple_of(2) {
+                for row in 0..h {
+                    out[3][row * w + w - 1] = 0;
+                }
+            }
             out
         };
         let bright_last_row = |planes: [&[u8]; 3], size: (usize, usize), alpha: &[u8], f: YuvMatrix, b: YuvMatrix| {
@@ -919,16 +927,16 @@ mod tests {
             }
             out
         };
-        let other = if held == OddWidth::Pairs {
-            OddWidth::Scaled
-        } else {
+        let other = if held == OddWidth::Scaled {
             OddWidth::Pairs
+        } else {
+            OddWidth::Scaled
         };
         let wrong_route = |planes: [&[u8]; 3], size: (usize, usize), alpha: &[u8], f: YuvMatrix, b: YuvMatrix| {
             model_with_alpha_odd(planes, size, alpha, f, b, other)
         };
         for (name, model) in [
-            ("an opaque last column", &opaque_column as &Model),
+            ("the last column the other way", &other_column as &Model),
             ("a luma level off in the last row", &bright_last_row),
             ("the other build's last chroma column", &wrong_route),
         ] {
@@ -949,7 +957,7 @@ mod tests {
         let mut rng = Lcg(0x1234_5678_9abc_def0);
         let (y, u, v) = (rng.bytes(w * h), rng.bytes(w * h / 4), rng.bytes(w * h / 4));
         let alpha = vec![154u8; w * h];
-        for odd in [OddWidth::Pairs, OddWidth::Scaled] {
+        for odd in MODELS {
             let got = model_with_alpha_odd([&y, &u, &v], PROBE, &alpha, YuvMatrix::Bt709, YuvMatrix::Bt601, odd);
             let t = roundtrip::Yuv2Rgb::new(YuvMatrix::Bt709);
             let mut want_rgb = Vec::new();
@@ -966,27 +974,22 @@ mod tests {
         }
     }
 
-    /// An odd width with an even height has its last column transparent and the rest of the alpha plane as it came; any other size's is
-    /// untouched.
+    /// An odd width with an even height has its last column transparent before 9.1 and the rest of the alpha plane as it came; any other
+    /// size's is untouched, and 9.1 writes the column.
     #[test]
     fn an_unwritten_last_column_is_transparent() {
-        for ((w, h), zeroed) in [
-            ((47usize, 32usize), true),
-            ((47, 31), false),
-            ((48, 31), false),
-            ((48, 32), false),
+        for ((w, h), odd, zeroed) in [
+            ((47usize, 32usize), OddWidth::Pairs, true),
+            ((47, 32), OddWidth::Scaled, true),
+            ((47, 32), OddWidth::Filled, false),
+            ((47, 31), OddWidth::Pairs, false),
+            ((48, 31), OddWidth::Pairs, false),
+            ((48, 32), OddWidth::Pairs, false),
         ] {
             let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
             let (y, u, v) = (vec![90u8; w * h], vec![110u8; cw * ch], vec![150u8; cw * ch]);
             let alpha = vec![154u8; w * h];
-            let got = model_with_alpha_odd(
-                [&y, &u, &v],
-                (w, h),
-                &alpha,
-                YuvMatrix::Bt601,
-                YuvMatrix::Bt601,
-                OddWidth::Pairs,
-            );
+            let got = model_with_alpha_odd([&y, &u, &v], (w, h), &alpha, YuvMatrix::Bt601, YuvMatrix::Bt601, odd);
             let last: Vec<u8> = (0..h).map(|r| got[3][r * w + w - 1]).collect();
             let rest = (0..h).flat_map(|r| got[3][r * w..r * w + w - 1].to_vec()).all(|a| a == 154);
             assert!(rest, "{w}x{h}");

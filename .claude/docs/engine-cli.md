@@ -2226,6 +2226,32 @@ so the feature is **only** activated through these forwards — which is what ma
   a stripped-tag phone file does not abort the graph with "no path between
   colorspaces". Assets saved before these fields existed deserialize as SDR with
   the coded size; re-importing the file re-probes it.
+  **The chroma location** (`engine/chroma_location.rs`, `chroma_reset()`). FFmpeg 9.1's `scale` (the ones ffmpeg
+  auto-inserts included) resamples chroma from where the frame is tagged; every build before it reads every picture as
+  `center`. Measured on 9.1: `left`-tagged H.264 / HEVC drew different pixels on every 4:2:0 to RGB path (131 tests),
+  and HEVC's topleft / a JPEG's center reached the output file's tag. So where the tag is honoured, every chain over a
+  video or picture input opens with `setparams=chroma_location=unspecified,`, after which 9.1 is byte for byte 9.0.2
+  (pixels and the output's tag, libx264 / libx265 / prores / vp9, left / center / topleft sources). Elsewhere the argv
+  is unchanged. **Selected by behaviour, never by version**: one run converts the same samples tagged `left` and `center`
+  to 4:4:4 and compares (after `-h filter=setparams` shows the option at all: 6.1 has none, and is taken not to honour);
+  a probe that fails or times out is "not honoured" and retried after a backoff. Not measured on 6.1 (CI) or on the
+  macOS builds. Honouring the tag instead (chroma drawn where the file put it) is an open improvement: it changes every
+  9.1 pixel and the GPU's conversions with it. **Where it goes**: the export's clip pads (the `split` of a shared input,
+  a part's and `together`'s), the stills, the playback stream and scrub (same graphs), title pictures, the concat of
+  parts, stitch (each lens on a chain of its own), software proxies, filmstrip thumbnails, `decode_frame`, contact and
+  timeline sheets, scene / salience / stabilization reads, `transcode_image`, and the GPU's decodes. Not the fast (GPU)
+  proxy: its frames never leave the device and no software filter reads them (not tried: no device here); every reader of
+  such a proxy resets it. `-hwaccel` paths hand software frames to the graph, so the reset sits after the download.
+  **The tone map sits behind the reset** like everything else. `zscale` reads the tag, but before 9.1 `vf_scale` drops
+  it, so there the tone map saw it only where it came ahead of every scale (an unstabilised still, a stabilised chain)
+  while the export read `left`. Nothing writes the tag back. On 9.1 the still, export, proxy, stream and stabilised
+  chains of a `center` / `topleft` HDR source all read `left`, and export, stream, proxy and extract are 9.0.2's
+  exactly; 9.0.2's unstabilised still and stabilised chains differ from them, as they differ from 9.0.2's own export
+  (measured: 128x72 10-bit, HLG and PQ).
+  **Known gap: 4:2:2 footage with a 90 / 270 display rotation.** Autorotate's `transpose` takes no 4:2:2, so FFmpeg puts a
+  `scale` (`yuv422p` to `yuv444p`) ahead of the chain, which reads the tag on 9.1 before the reset can take it off.
+  Stills, export and the GPU still agree with each other; the picture differs from 9.0.2's (chroma only, 45 to 68 levels
+  at most on test charts, Y identical).
   **The BT.709 label** (`model::bt709_labels`, `BT709_LABEL` = `setparams=colorspace=bt709`). FFmpeg reads a picture
   that names no matrix as BT.601, every player shows untagged HD as BT.709, and FFmpeg 9 negotiates the matrix along
   the graph: untagged HD beside a BT.709 clip is *converted* from the BT.601 it was read as (its colours 28 dB off the footage's,
@@ -2295,7 +2321,7 @@ so the feature is **only** activated through these forwards — which is what ma
   every policy because the builders cannot ask for the policy: `composite_color_policy()` is measured *by running
   `build_still_args`* under its own mutex, so a builder that asked would deadlock, and a non-probing read would
   answer differently before and after the first probe. The plan mirrors it (`PlanStream::matrix()` is BT.709 for a
-  labelled layer under any policy, which a translucent round trip reads).
+  labelled layer under any policy, which a translucent round trip reads). The reset is metadata only, so `export_resource` (which queue lane an export takes) counts it as `null`; a test that states an argv pins it off (`pin_chroma_reset`), since the machine's ffmpeg is not its subject.
 
 **Scopes** (`scopes.rs`, pure but for `timeline_scopes`). The frame is `timeline_frame_yuv_cancellable` (`timeline_scopes_cancellable` is the cancel-taking entry; `timeline_scopes` passes none): the still's own graph with a
 `StillOutput::Yuv444Pipe` sink (`-f rawvideo -pix_fmt yuv444p`, a new sink, so no golden moves), from the **originals**

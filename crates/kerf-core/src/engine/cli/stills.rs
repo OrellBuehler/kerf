@@ -154,6 +154,7 @@ pub fn transcode_image(input: &Path, output: &Path, codec: &[&str], cancel: &dyn
     let mut cmd = command(&bin);
     cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(input)
+        .args(picture_reset_args())
         .args(["-frames:v", "1"])
         .args(codec)
         .args(["-f", "image2", "-update", "1", "-y"])
@@ -177,6 +178,14 @@ pub fn transcode_image(input: &Path, output: &Path, codec: &[&str], cancel: &dyn
         discard_partial(output, before);
     }
     result
+}
+
+/// The `-vf` that [`transcode_image`] runs: the reset alone, where there is one.
+pub(super) fn picture_reset_args() -> Vec<String> {
+    match chroma_reset().trim_end_matches(',') {
+        "" => Vec::new(),
+        reset => vec!["-vf".to_string(), reset.to_string()],
+    }
 }
 
 /// Run a composited still through ffmpeg, retrying in software if hardware

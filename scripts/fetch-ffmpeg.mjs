@@ -49,20 +49,20 @@ function hostTriple() {
   return m[1].trim();
 }
 
-// FFmpeg 9.0 across all three platforms. BtbN's dated `autobuild-*` tags are
-// immutable, unlike the rolling `latest` tag; the `-gpl-9.0` assets track the
-// 9.0 release branch rather than a master snapshot. They are also *pruned* after
+// FFmpeg 9.1 across all three platforms. BtbN's dated `autobuild-*` tags are
+// immutable, unlike the rolling `latest` tag; the `-gpl-9.1` assets track the
+// 9.1 release branch rather than a master snapshot. They are also *pruned* after
 // about two weeks, so a pin left alone eventually 404s the Windows release build
 // (it did, for 0.21.0) — re-pin to a current tag with `--print-hashes` when it
 // does, or before cutting a release that has been a while coming. Note these builds are
 // configured `--disable-whisper`, so the bundled binary has no `whisper` filter
 // — transcription on a bundled platform needs the `whisper` cargo feature.
-const BTBN_TAG = "autobuild-2026-10-31-12-59";
-const BTBN_BUILD = "n9.0.2-39-g7adfbe40dc";
-const BTBN_BRANCH = "9.0";
-const BTBN = `https://github.com/BtbN/FFmpeg-Builds/releases/download/${BTBN_TAG}`;
+const BTBN_TAG = "autobuild-2026-11-30-12-45";
+const BTBN_BUILD = "n9.1-7-gb19b76de55";
+const BTBN_BRANCH = "9.1";
+const BTBN = `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${BTBN_TAG}`;
 // evermeet.cx serves per-version URLs alongside its rolling `getrelease` ones.
-const EVERMEET = "9.0.2";
+const EVERMEET = "9.1";
 
 // One or more archives per target; each contributes some of {ffmpeg, ffprobe}.
 const SOURCES = sources({ btbn: BTBN, build: BTBN_BUILD, branch: BTBN_BRANCH, evermeet: EVERMEET });
@@ -74,7 +74,7 @@ function sources({ btbn: BTBN, build: BTBN_BUILD, branch: BTBN_BRANCH, evermeet:
       archives: [
         {
           url: `${BTBN}/ffmpeg-${BTBN_BUILD}-win64-gpl-${BTBN_BRANCH}.zip`,
-          sha256: "693f3e224bc184b40524a62ca47526cfebaf2504414021b92fe75f677ad868b9",
+          sha256: "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14",
           wants: ["ffmpeg.exe", "ffprobe.exe"],
         },
       ],
@@ -84,7 +84,7 @@ function sources({ btbn: BTBN, build: BTBN_BUILD, branch: BTBN_BRANCH, evermeet:
       archives: [
         {
           url: `${BTBN}/ffmpeg-${BTBN_BUILD}-linux64-gpl-${BTBN_BRANCH}.tar.xz`,
-          sha256: "73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3",
+          sha256: "1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173",
           wants: ["ffmpeg", "ffprobe"],
         },
       ],
@@ -94,12 +94,12 @@ function sources({ btbn: BTBN, build: BTBN_BUILD, branch: BTBN_BRANCH, evermeet:
       archives: [
         {
           url: `https://evermeet.cx/ffmpeg/ffmpeg-${EVERMEET}.zip`,
-          sha256: "4acc0be580f9b2788029eb7bd4d645ff87968911b0a62aeeb3940d42d54558d5",
+          sha256: "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",
           wants: ["ffmpeg"],
         },
         {
           url: `https://evermeet.cx/ffmpeg/ffprobe-${EVERMEET}.zip`,
-          sha256: "24a9c968cd4da72d99c7245e914b921815835eb6dff01d99868031aebaf1d439",
+          sha256: "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",
           wants: ["ffprobe"],
         },
       ],
@@ -229,7 +229,7 @@ async function json(url) {
 // rewrites this file. The digests are taken from what was just downloaded —
 // the same trust-on-first-use as `--print-hashes`, minus the copy-paste.
 if (process.argv.includes("--repin")) {
-  const releases = await json("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=20");
+  const releases = await json("https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases?per_page=20");
   const branch = BTBN_BRANCH.replaceAll(".", "\\.");
   const assetRe = new RegExp(`^ffmpeg-(n${branch}[^-]*(?:-\\d+-g[0-9a-f]+)?)-win64-gpl-${branch}\\.zip$`);
   let next = null;
@@ -249,7 +249,7 @@ if (process.argv.includes("--repin")) {
   if (ev.version !== evProbe.version) throw new Error(`evermeet ffmpeg ${ev.version} vs ffprobe ${evProbe.version}`);
 
   const fresh = sources({
-    btbn: `https://github.com/BtbN/FFmpeg-Builds/releases/download/${next.tag}`,
+    btbn: `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${next.tag}`,
     build: next.build,
     branch: BTBN_BRANCH,
     evermeet: ev.version,

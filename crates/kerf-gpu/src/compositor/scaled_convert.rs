@@ -151,6 +151,7 @@ impl Compositor {
         if let Some(why) = stage.cascade_refusal() {
             return Err(GpuError::Unsupported(why.to_string()));
         }
+        self.scaled_rgb_width(stage.scaled.0)?;
         let too_far =
             || GpuError::Unsupported("a scale that converts the matrix, at a ratio swscale needs two passes for".into());
         let (sw, sh) = (stage.src.w, stage.src.h);
@@ -293,5 +294,39 @@ impl Compositor {
                 v,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::display_probe::Display;
+    use crate::gpu::GpuOptions;
+
+    #[test]
+    #[ignore = "needs an adapter (lavapipe is enough)"]
+    fn a_result_narrower_than_the_packed_writers_block_is_drawn_only_where_measured_as_the_models() {
+        let frame = YuvFrame {
+            width: 24,
+            height: 32,
+            y: vec![100; 24 * 32],
+            u: vec![110; 12 * 16],
+            v: vec![140; 12 * 16],
+        };
+        let pinned = |found: Display| {
+            let gpu = Gpu::new(GpuOptions::for_tests()).expect("a GPU adapter (install mesa-vulkan-drivers for lavapipe)");
+            Compositor::new(gpu).expect("a compositor").with_narrow_scaled_display(found)
+        };
+        let draw = |compositor: &Compositor, width| {
+            compositor.scale_convert_yuv(&frame, (width, 16), YuvMatrix::Bt709, YuvMatrix::Bt601)
+        };
+        let differs = pinned(Display::Differs("a test".into()));
+        let Err(GpuError::Unsupported(why)) = draw(&differs, 6) else {
+            panic!("a 6 px result is drawn where FFmpeg's differs");
+        };
+        assert!(why.contains("a picture 6 px wide taken to RGB"), "{why}");
+        draw(&differs, 8).expect("8 px is the writers' first block");
+        assert!(draw(&pinned(Display::Unknown), 6).is_err());
+        draw(&pinned(Display::Match), 6).expect("measured as the model's");
     }
 }
