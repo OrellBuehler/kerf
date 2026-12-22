@@ -610,23 +610,12 @@ pub(super) fn build_filter_complex_with(
                 .is_none()
                 .then(|| still_motion_for(clip, assets, fmt, &fx[*flat]))
                 .flatten();
-            let sited;
-            let chain_fx = match assets.iter().find(|a| a.id == clip.asset_id && fx[*flat].hdr.is_some()) {
-                Some(a) => {
-                    sited = ClipFx {
-                        siting: tone_siting(Path::new(&a.path)),
-                        ..fx[*flat]
-                    };
-                    &sited
-                }
-                None => &fx[*flat],
-            };
             chains.push(format!(
                 "[{src}]{reset}{chain}[v{flat}]",
                 chain = video_clip_chain_stamped(
                     clip,
                     clip_fmt,
-                    chain_fx,
+                    &fx[*flat],
                     is_image(clip),
                     stamp,
                     picture_of(clip),

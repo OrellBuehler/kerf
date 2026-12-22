@@ -90,9 +90,6 @@ fn is_proxy_named(path: &str, suffix: &str) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ClipFx {
     pub tail: f64,
-    /// The chroma location the tone map is to be told, where the frames' own tag was taken off ahead of it
-    /// (set by the graph builder, `engine::cli::tone_siting`).
-    pub siting: Option<&'static str>,
     pub xfade_in: f64,
     pub black_in: f64,
     pub black_out: f64,

@@ -116,7 +116,7 @@ use serde::{Deserialize, Serialize};
 use super::chroma_reset;
 use super::cli::{
     command, decode_hwaccel_for_asset, disable_hwaccel, ffmpeg_bin, ffprobe_bin, fnv1a, launch_err, reap, source_hdr, source_key,
-    tone_siting, tonemap_filter_at,
+    tonemap_filter,
 };
 use super::cpu;
 use super::peaks::drain_tail;
@@ -887,7 +887,7 @@ fn decode_once(path: &Path, plan: &Plan, hwaccel: Option<&str>, keyframes_only: 
         .ok_or_else(|| Error::Engine("asset path is not valid UTF-8".to_string()))?;
     // The conversion an HDR original needs; a proxy answers `None` (it was
     // converted when it was encoded), so it is never done twice.
-    let tonemap = source_hdr(path).map(|hdr| tonemap_filter_at(hdr, tone_siting(path)));
+    let tonemap = source_hdr(path).map(tonemap_filter);
     let mut args = build_thumb_args(src, plan, tonemap.as_deref(), hwaccel, keyframes_only);
     let granted = cpu::budget();
     cpu::cap_args(

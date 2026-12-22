@@ -2242,10 +2242,16 @@ so the feature is **only** activated through these forwards — which is what ma
   timeline sheets, scene / salience / stabilization reads, `transcode_image`, and the GPU's decodes. Not the fast (GPU)
   proxy: its frames never leave the device and no software filter reads them (not tried: no device here); every reader of
   such a proxy resets it. `-hwaccel` paths hand software frames to the graph, so the reset sits after the download.
-  **`zscale` reads the tag on every build** (zimg), and takes an untagged frame for `left`: a tone-mapped source that says
-  `center` / `topleft` / ... (`SourceTraits::chroma_location`, `tone_siting`) has it written back for the tone map and
-  reset again after it (`tonemap_filter_at`; `ClipFx::siting` carries it into the clip chain), else its HDR picture moves
-  (measured: up to 86 levels in luma for topleft).
+  **The tone map sits behind the reset** like everything else. `zscale` reads the tag, but before 9.1 `vf_scale` drops
+  it, so there the tone map saw it only where it came ahead of every scale (an unstabilised still, a stabilised chain)
+  while the export read `left`. Nothing writes the tag back. On 9.1 the still, export, proxy, stream and stabilised
+  chains of a `center` / `topleft` HDR source all read `left`, and export, stream, proxy and extract are 9.0.2's
+  exactly; 9.0.2's unstabilised still and stabilised chains differ from them, as they differ from 9.0.2's own export
+  (measured: 128x72 10-bit, HLG and PQ).
+  **Known gap: 4:2:2 footage with a 90 / 270 display rotation.** Autorotate's `transpose` takes no 4:2:2, so FFmpeg puts a
+  `scale` (`yuv422p` to `yuv444p`) ahead of the chain, which reads the tag on 9.1 before the reset can take it off.
+  Stills, export and the GPU still agree with each other; the picture differs from 9.0.2's (chroma only, 45 to 68 levels
+  at most on test charts, Y identical).
   **The BT.709 label** (`model::bt709_labels`, `BT709_LABEL` = `setparams=colorspace=bt709`). FFmpeg reads a picture
   that names no matrix as BT.601, every player shows untagged HD as BT.709, and FFmpeg 9 negotiates the matrix along
   the graph: untagged HD beside a BT.709 clip is *converted* from the BT.601 it was read as (its colours 28 dB off the footage's,

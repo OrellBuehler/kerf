@@ -496,7 +496,7 @@ pub(super) fn video_clip_chain_stamped(
         let start = stab.and_then(Stabilizer::trim_start).unwrap_or(trim_start);
         p.push(format!("trim=start={}:end={}", start - seek, trim_end - seek));
         if let Some(hdr) = fx.hdr.filter(|_| stab.is_some()) {
-            p.push(tonemap_filter_at(hdr, fx.siting));
+            p.push(tonemap_filter(hdr));
         }
         p.extend(stab.map(Stabilizer::filters));
         // (A moving still's frames are one picture: reversing them changes nothing but the memory.)
@@ -716,7 +716,7 @@ pub(super) fn video_clip_chain_stamped(
     // meant to act on the SDR picture.
     // (A stabilized clip was tone-mapped before it was steadied, above.)
     if let Some(hdr) = fx.hdr.filter(|_| stab.is_none() || stamp.is_some()) {
-        p.push(tonemap_filter_at(hdr, fx.siting));
+        p.push(tonemap_filter(hdr));
     }
     // Color correction must run BEFORE any alpha plane is established: ffmpeg's `eq`
     // has no alpha-capable input format, so the graph would otherwise auto-insert a

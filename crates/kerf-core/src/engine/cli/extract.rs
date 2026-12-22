@@ -232,7 +232,7 @@ pub(super) fn decode_frame(
         return Err(Error::Cancelled);
     }
     let time_secs = time_secs.max(0.0);
-    let vf = frame_vf(vf, source_hdr(path).map(|hdr| tonemap_filter_at(hdr, tone_siting(path))));
+    let vf = frame_vf(vf, source_hdr(path).map(tonemap_filter));
     let vf = vf.as_str();
     // Cache key captures everything that determines the bytes (path, time,
     // filter — which includes the target width — codec, quality and whether the
@@ -412,7 +412,7 @@ pub fn contact_sheet_cancellable(
     let path = path
         .to_str()
         .ok_or_else(|| Error::Engine("asset path is not valid UTF-8".to_string()))?;
-    let tonemap = source_hdr(Path::new(path)).map(|hdr| tonemap_filter_at(hdr, tone_siting(Path::new(path))));
+    let tonemap = source_hdr(Path::new(path)).map(tonemap_filter);
     let (mut args, times) = build_contact_sheet_args(path, start, end, columns, rows, cell_width, quality, tonemap.as_deref());
     let bin = ffmpeg_bin();
     // Deliberately ungated: this is how an agent *looks* at the footage, and

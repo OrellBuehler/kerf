@@ -12166,43 +12166,68 @@ fn every_other_decode_resets_its_input_first() {
     });
 }
 
-/// `zscale` reads the tag on every ffmpeg, so a file that says other than `left` is told so again for its tone map,
-/// and the frames are untagged again after it.
+/// `zscale` reads a frame's chroma location, so the reset stands ahead of the tone map too: on an ffmpeg that honours
+/// the tag, a `topleft` source is mapped as a `left` one is, by the still and by the export alike.
 #[test]
-fn an_hdr_source_off_the_left_edge_is_tone_mapped_from_where_it_says() {
-    use crate::engine::with_chroma_reset;
-    let path = "/media/hdr-topleft.mp4";
-    seed_source_chroma(Path::new(path), "topleft");
-    let mut stream = video_stream(1920, 1080, 25.0);
-    stream.color_transfer = Some("arib-std-b67".to_string());
-    let mut asset = test_asset(vec![stream]);
-    asset.path = path.to_string();
-    let timeline = timeline_of(vec![video_track(vec![make_clip(asset.id, 0.0, 2.0, 0.0)])]);
-    let assets = [asset];
-    let graphs = |honoured: bool| {
-        with_chroma_reset(honoured, || {
-            with_zscale(true, || {
-                let opts = ExportOptions::default();
-                let export = build_export_args(&timeline, &assets, "/out.mp4", &opts).unwrap();
-                let still = build_still_args(&timeline, &assets, &opts, 1.0, u32::MAX, None, &StillOutput::RgbPipe).unwrap();
-                [export, still].map(|args| {
-                    let at = args.iter().position(|a| a == "-filter_complex").unwrap();
-                    args[at + 1].clone()
-                })
-            })
-        })
-    };
-    let tone = tonemap_chain(Hdr::Hlg, true);
-    const RESET: &str = "setparams=chroma_location=unspecified";
-    for graph in graphs(true) {
-        assert!(graph.contains(&format!("[0:v]{RESET},")), "{graph}");
-        assert!(
-            graph.contains(&format!("setparams=chroma_location=topleft,{tone},{RESET}")),
-            "{graph}"
+#[ignore = "needs ffmpeg with zscale"]
+fn a_topleft_hdr_source_is_tone_mapped_as_a_left_one_by_the_still_and_the_export() {
+    if chroma_reset().is_empty() || !tonemap_filter(Hdr::Hlg).contains("zscale") {
+        skip("skipped: this ffmpeg reads no chroma location, or has no zscale");
+        return;
+    }
+    let dir = Scratch::new("hdr-tag");
+    let base = dir.join("hlg.mp4");
+    run_ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=128x72:rate=10:duration=0.8",
+        "-vf",
+        "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-qp",
+        "0",
+        base.to_str().unwrap(),
+    ]);
+    // `chroma_sample_loc_type` 0 is `left`, 2 `topleft`.
+    let drawn = |loc: u8| {
+        let file = dir.join(&format!("at{loc}.mp4"));
+        let bsf = format!(
+            "h264_metadata=chroma_sample_loc_type={loc}:colour_primaries=9:transfer_characteristics=18:matrix_coefficients=9"
         );
-    }
-    for graph in graphs(false) {
-        assert!(!graph.contains("chroma_location"), "{graph}");
-        assert!(graph.contains(&tone), "{graph}");
-    }
+        let (from, to) = (base.to_str().unwrap(), file.to_str().unwrap());
+        run_ffmpeg(&["-i", from, "-c", "copy", "-bsf:v", &bsf, to]);
+        let asset = probed_asset(&file);
+        assert!(asset.hdr().is_some());
+        let timeline = single(vec![make_clip(asset.id, 0.0, 0.8, 0.0)]);
+        let assets = std::slice::from_ref(&asset);
+        let (_, _, still) =
+            timeline_frame_yuv_cancellable(&timeline, assets, &ExportOptions::default(), 0.3, u32::MAX, &|| false)
+                .expect("still");
+        let out = dir.join(&format!("export{loc}.mkv"));
+        let lossless = ExportOptions {
+            container: Container::Mkv,
+            video_codec: Some("libx264".into()),
+            rate_control: RateControl::Lossless,
+            ..ExportOptions::default()
+        };
+        render_with(&timeline, assets, &out, &lossless).expect("export");
+        let vf = format!("select=eq(n\\,3),{}scale,format=yuv444p", chroma_reset());
+        let export = command(&ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&out)
+            .args(["-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"])
+            .output()
+            .expect("run ffmpeg")
+            .stdout;
+        (still, export)
+    };
+    let off = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(x, y)| x != y).count();
+    let (left, topleft) = (drawn(0), drawn(2));
+    assert_eq!((topleft.0.len(), topleft.1.len()), (128 * 72 * 3, 128 * 72 * 3));
+    assert_eq!(off(&topleft.0, &topleft.1), 0, "the still is not the export's frame");
+    assert_eq!(off(&topleft.0, &left.0), 0, "the tag shows");
 }

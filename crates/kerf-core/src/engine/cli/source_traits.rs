@@ -92,30 +92,6 @@ pub(in crate::engine) fn tonemap_filter(hdr: Hdr) -> String {
     tonemap_chain(hdr, zscale_available())
 }
 
-/// [`tonemap_filter`] behind a [`chroma_reset`]: `zscale` reads a frame's chroma location on every ffmpeg, so a
-/// file that says other than `left` (what an untagged frame is taken for) has it written back (`siting`,
-/// [`tone_siting`]) for the tone map and taken off again after it.
-pub(in crate::engine) fn tonemap_filter_at(hdr: Hdr, siting: Option<&str>) -> String {
-    let tone = tonemap_filter(hdr);
-    match siting {
-        Some(at) => format!(
-            "setparams=chroma_location={at},{tone},{}",
-            chroma_reset().trim_end_matches(',')
-        ),
-        None => tone,
-    }
-}
-
-/// What [`tonemap_filter_at`] has to tell the tone map of the file at `path`: nothing where no chain resets the
-/// frames (the file is not probed then), where there is no `zscale` to read it, or where the file says `left` or
-/// nothing.
-pub(in crate::engine) fn tone_siting(path: &Path) -> Option<&'static str> {
-    if chroma_reset().is_empty() || !zscale_available() {
-        return None;
-    }
-    source_traits(path)?.chroma_location
-}
-
 /// The filter that labels a picture BT.709 without touching a pixel (`setparams`), for an untagged
 /// HD input that shares a graph with one naming a matrix ([`crate::model::bt709_labels`]). Not the
 /// `-colorspace` output option, which FFmpeg 9 takes as an order to convert into that matrix on the
@@ -154,8 +130,6 @@ pub(crate) struct SourceTraits {
     pub luma_plane: bool,
     /// The stream's tick (`stream.time_base`, `(numerator, denominator)` seconds); `None` when the probe did not print one.
     pub time_base: Option<(u32, u32)>,
-    /// The stream's chroma location where it is one an untagged frame is not taken for (anything but `left`).
-    pub chroma_location: Option<&'static str>,
 }
 
 /// Whether a picture of this `pix_fmt` keeps its luma alone in plane 0: planar or semi-planar
@@ -230,17 +204,6 @@ pub(crate) fn seed_source_time_base(path: &Path, time_base: Option<(u32, u32)>) 
     let _ = source_traits_cache().get(path, || Some(traits));
 }
 
-/// Make the cache hold a probe of `path` that found its chroma at `at`, as one of the file would have left.
-#[cfg(test)]
-pub(crate) fn seed_source_chroma(path: &Path, at: &'static str) {
-    let traits = SourceTraits {
-        described: true,
-        chroma_location: Some(at),
-        ..SourceTraits::default()
-    };
-    let _ = source_traits_cache().get(path, || Some(traits));
-}
-
 fn source_traits_cache() -> &'static ProbeCache<SourceTraits> {
     static CACHE: OnceLock<ProbeCache<SourceTraits>> = OnceLock::new();
     CACHE.get_or_init(ProbeCache::new)
@@ -260,7 +223,7 @@ pub(super) fn probe_source_traits(ffprobe: &str, path: &Path, timeout: std::time
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=color_transfer,color_range,start_time,codec_name,pix_fmt,time_base,chroma_location:format=start_time,format_name",
+        "stream=color_transfer,color_range,start_time,codec_name,pix_fmt,time_base:format=start_time,format_name",
     ])
     // JSON rather than `csv`/`default`: the stream and the format both have a
     // `start_time`, and a file with side data (a phone's display matrix) makes
@@ -330,9 +293,6 @@ pub(super) fn parse_source_traits(json: &str) -> SourceTraits {
         bits: pix_fmt_bits_420(text("pix_fmt")),
         luma_plane: luma_plane_pix_fmt(text("pix_fmt")),
         time_base: parse_time_base(text("time_base")),
-        chroma_location: ["center", "topleft", "top", "bottomleft", "bottom"]
-            .into_iter()
-            .find(|name| *name == text("chroma_location")),
     }
 }
 

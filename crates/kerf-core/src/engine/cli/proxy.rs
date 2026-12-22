@@ -671,7 +671,7 @@ fn software_build(job: &ProxyJob<'_>, hooks: &mut Hooks<'_>) -> Result<PathBuf> 
     }
     let granted = cpu.budget();
     let threads = proxy_threads(granted);
-    let tonemap = traits.hdr.map(|hdr| tonemap_filter_at(hdr, tone_siting(Path::new(src))));
+    let tonemap = traits.hdr.map(tonemap_filter);
     let head_pad = needs_head_pad(traits.lead).then(fps_mode_flag);
     let mut run = |hw_decode: Option<&str>| -> Result<Streamed> {
         let mut args = proxy_encode_args(
