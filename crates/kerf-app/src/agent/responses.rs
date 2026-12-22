@@ -156,10 +156,46 @@ pub(crate) fn request_body(spec: &RequestSpec) -> Value {
 /// What has been heard of one output item.
 #[derive(Default)]
 struct Heard {
+    /// The item's id, where the events before it was whole named one.
+    id: String,
     /// The words streamed so far, in a block that is open while this is not empty and the item is not done.
     words: String,
     arguments: String,
     done: bool,
+}
+
+impl Heard {
+    /// Whether what was heard can be `item`'s, going by its id and by what kind of deltas came.
+    fn may_be(&self, item: &Value) -> bool {
+        let named = item["id"].as_str().unwrap_or("");
+        !self.done
+            && (self.id.is_empty() || named.is_empty() || self.id == named)
+            && (self.words.is_empty() || item["type"] == "message")
+            && (self.arguments.is_empty() || item["type"] == "function_call")
+    }
+
+    /// Whether it is `item`'s: the same id, or deltas that add up to what it says.
+    fn is(&self, item: &Value) -> bool {
+        self.may_be(item)
+            && ((!self.id.is_empty() && item["id"] == self.id.as_str())
+                || (!self.words.is_empty() && self.words == words_of(item))
+                || (!self.arguments.is_empty() && item["arguments"] == self.arguments.as_str()))
+    }
+}
+
+/// Whether `listed` is the item an event reported as `taken`: by the server's own `call_id` or `id`, or by what it
+/// says where they have neither in common.
+fn same_item(taken: &Value, listed: &Value) -> bool {
+    if taken["type"] != listed["type"] {
+        return false;
+    }
+    let id = |item: &Value, key: &str| item[key].as_str().filter(|id| !id.is_empty()).map(str::to_string);
+    for key in ["call_id", "id"] {
+        if let (Some(a), Some(b)) = (id(taken, key), id(listed, key)) {
+            return a == b;
+        }
+    }
+    taken["name"] == listed["name"] && taken["arguments"] == listed["arguments"] && words_of(taken) == words_of(listed)
 }
 
 /// One answer's events, told as Messages API events. An item's blocks are placed by its `output_index`: what the
@@ -171,6 +207,8 @@ pub(crate) struct Translator {
     ended: bool,
     called: bool,
     items: BTreeMap<u64, Heard>,
+    /// The items taken so far, as the server sent them: the response at the end lists them again.
+    taken: Vec<Value>,
 }
 
 fn start(index: usize, block: Value) -> Value {
@@ -216,6 +254,7 @@ impl Translator {
             ended: false,
             called: false,
             items: BTreeMap::new(),
+            taken: Vec::new(),
         }
     }
 
@@ -236,6 +275,9 @@ impl Translator {
         }
         let at = event["output_index"].as_u64().unwrap_or(0);
         let delta = event["delta"].as_str().unwrap_or("");
+        if let Some(id) = event["item_id"].as_str() {
+            self.items.entry(at).or_default().id = id.to_string();
+        }
         match kind {
             "response.output_text.delta" | "response.refusal.delta" => self.say(at, delta, &mut out),
             "response.function_call_arguments.delta" => self.items.entry(at).or_default().arguments.push_str(delta),
@@ -274,6 +316,7 @@ impl Translator {
         if !item.is_object() || self.items.get(&at).is_some_and(|h| h.done) {
             return;
         }
+        let sent = item;
         let mut item = item.clone();
         let shown = place_of(at);
         match item["type"].as_str() {
@@ -317,13 +360,37 @@ impl Translator {
             _ => {}
         }
         self.items.entry(at).or_default().done = true;
+        self.taken.push(sent.clone());
         out.extend([start(shown + 1, json!({ "type": ITEM, "item": item })), stop(shown + 1)]);
     }
 
-    /// The answer is over: whatever was not reported item by item is taken from the whole response.
+    /// Where a listed item no event reported goes: where its deltas were heard, else its place in the list, else past
+    /// everything heard.
+    fn unreported(&self, position: u64, item: &Value) -> u64 {
+        if let Some((at, _)) = self.items.iter().find(|(_, h)| h.is(item)) {
+            return *at;
+        }
+        if self.items.get(&position).is_none_or(|h| h.may_be(item)) {
+            return position;
+        }
+        self.items.keys().next_back().map_or(0, |last| last.saturating_add(1))
+    }
+
+    /// The answer is over: whatever was not reported item by item is taken from the whole response. A reported one is
+    /// known by the server's ids, not its place in the list, which may not be its `output_index`: taken twice, a call
+    /// would run twice.
     fn end(&mut self, response: &Value, incomplete: Option<&str>, out: &mut Vec<Value>) {
-        for (at, item) in response["output"].as_array().into_iter().flatten().enumerate() {
-            self.item(at as u64, item, out);
+        let mut reported = std::mem::take(&mut self.taken);
+        for (position, item) in response["output"].as_array().into_iter().flatten().enumerate() {
+            match reported.iter().position(|taken| same_item(taken, item)) {
+                Some(found) => {
+                    reported.swap_remove(found);
+                }
+                None => {
+                    let at = self.unreported(position as u64, item);
+                    self.item(at, item, out);
+                }
+            }
         }
         let unfinished: Vec<(u64, Value)> = self
             .items
@@ -496,6 +563,61 @@ mod tests {
 
     fn calls(turn: &ModelTurn) -> Vec<(String, String, Value)> {
         turn.tool_uses().into_iter().map(|u| (u.id, u.name, u.input)).collect()
+    }
+
+    fn replayed(turn: ModelTurn) -> Value {
+        let messages = [json!({ "role": "assistant", "content": turn.content })];
+        request_body(&spec(&messages, &[]))["input"].clone()
+    }
+
+    #[test]
+    fn an_item_the_events_reported_is_not_taken_again_when_the_response_lists_it() {
+        let reasoning = json!({ "type": "reasoning", "id": "rs_1", "summary": [] });
+        let message = json!({ "type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{ "type": "output_text", "text": "Cut.", "annotations": [] }] });
+        let call = json!({ "type": "function_call", "id": "fc_1", "call_id": "call_a", "name": "split", "arguments": "{\"at\":1}" });
+        let ran = vec![("call_a".to_string(), "split".to_string(), json!({ "at": 1 }))];
+
+        // Indices that count from 1.
+        let (turn, shown) = answer(
+            &[],
+            vec![text_delta(1, "Cut."), done(1, &message), done(2, &call), completed(json!([message, call]))],
+        );
+        let turn = turn.unwrap();
+        assert_eq!((shown.as_str(), calls(&turn)), ("Cut.", ran.clone()));
+        assert_eq!(replayed(turn), json!([message, call]));
+
+        // A listed item that no event reported, ahead of those that were.
+        let (turn, _) = answer(
+            &[],
+            vec![done(0, &message), done(1, &call), completed(json!([reasoning, message, call]))],
+        );
+        assert_eq!(calls(&turn.unwrap()), ran);
+
+        // A call no event reported, listed where a reported item's index is.
+        let (turn, _) = answer(&[], vec![done(1, &message), completed(json!([message, call]))]);
+        assert_eq!(calls(&turn.unwrap()), ran);
+
+        // Deltas and no whole items: each is found by its id, or by what the deltas add up to.
+        for named in [true, false] {
+            let mut words = text_delta(1, "Cut.");
+            let mut arguments =
+                json!({ "type": "response.function_call_arguments.delta", "output_index": 2, "delta": "{\"at\":1}" });
+            if named {
+                words["item_id"] = json!("msg_1");
+                arguments["item_id"] = json!("fc_1");
+            }
+            let (turn, shown) = answer(&[], vec![words, arguments, completed(json!([reasoning, message, call]))]);
+            let turn = turn.unwrap();
+            assert_eq!((shown.as_str(), calls(&turn)), ("Cut.", ran.clone()), "named: {named}");
+            assert_eq!(turn.text(), "Cut.", "named: {named}");
+        }
+
+        // Items without ids are known by what they say, and two alike that no event reported are two calls.
+        let bare = json!({ "type": "function_call", "name": "split", "arguments": "{}" });
+        let (turn, _) = answer(&[], vec![done(1, &bare), completed(json!([bare]))]);
+        assert_eq!(calls(&turn.unwrap()).len(), 1);
+        let (turn, _) = answer(&[], vec![completed(json!([bare, bare]))]);
+        assert_eq!(calls(&turn.unwrap()).len(), 2);
     }
 
     #[test]
