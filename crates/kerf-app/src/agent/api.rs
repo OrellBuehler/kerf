@@ -865,7 +865,7 @@ impl Transport for HttpTransport {
                     if linger.is_none() && finished {
                         linger = Some(tokio::time::Instant::now() + LINGER);
                     }
-                    on_event(event)
+                    on_event(event);
                 }
             }
         }
