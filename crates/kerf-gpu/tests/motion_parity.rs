@@ -30154,3 +30154,183 @@ fn checker_sx_motion_a_stretched_clip_in_each_transition_and_two_stretched_layer
     }
     run.finish("sx transitions, layers and a display matrix");
 }
+
+// ---- FFmpeg 9.1: cases the checker added -------------------------------------------------------
+
+/// `frames` numbered frames at `rate`, lossless, with B-frames (presentation order is not coding order at the end of the file).
+fn ff91_footage(rate: &str, frames: u32, ext: &str) -> Asset {
+    let dir = common::media_dir("motion-media-ff91");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("counted-{}-{frames}.{ext}", rate.replace('/', "_")));
+    if !path.exists() {
+        ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("testsrc2=size=160x90:rate={rate},setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown"),
+            "-frames:v",
+            &frames.to_string(),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-bf",
+            "2",
+            "-qp",
+            "0",
+            "-g",
+            "5",
+            "-pix_fmt",
+            "yuv420p",
+            path.to_str().unwrap(),
+        ]);
+    }
+    Project::probe_asset(&path).expect("probe the counted footage")
+}
+
+/// Every frame the export of `tl` has, against the plan's: exact, or refused. Returns `(frames, drawn, refused)` and what differs.
+fn ff91_every_frame(case: &str, tl: &Timeline, assets: &[Asset], fps: f64) -> ((usize, usize, usize), Vec<String>) {
+    let slug: String = case
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let opts = at_fps(fps);
+    let played = export(&slug, tl, assets, &opts);
+    let planner = Planner::new(tl, assets, &opts, PlanRequest::motion(policy())).expect("planner");
+    let size = (played.w as u32, played.h as u32);
+    let mut motion = MotionFrames::new(frame_source());
+    let (mut drawn_count, mut refused) = (0, 0);
+    let mut bad = Vec::new();
+    for k in 0..played.count() as u64 {
+        let plan = planner.at_frame(k).expect("plan");
+        if !plan.reasons(&compositor().caps(), size).is_empty() {
+            refused += 1;
+            continue;
+        }
+        let plan = plan.for_decode(&compositor().caps(), size);
+        let picture = match motion.frames(&plan) {
+            Ok(p) => p,
+            Err(e) => {
+                bad.push(format!("{case}: frame {k}: {e}"));
+                continue;
+            }
+        };
+        let drawn = compositor()
+            .composite_yuv_counted(&plan, &picture, motion.counts(), size)
+            .unwrap_or_else(|e| panic!("{case}: frame {k}: {e}"));
+        drawn_count += 1;
+        let want = played.planes(k as usize);
+        let got = planes_of(&drawn);
+        let stats: Vec<PlaneStats> = (0..3).map(|p| PlaneStats::of(want[p], got[p])).collect();
+        if stats.iter().any(|s| s.differing > 0) {
+            bad.push(format!(
+                "{case}: frame {k}: Y {} (max {}), U {} (max {}), V {} (max {})",
+                stats[0].differing, stats[0].max, stats[1].differing, stats[1].max, stats[2].differing, stats[2].max
+            ));
+        }
+    }
+    ((played.count(), drawn_count, refused), bad)
+}
+
+/// Clips of one, two and three source frames that end exactly at the file's end (where `fps` sees a lone frame at end of
+/// stream): forwards, reversed, held by a slow speed, at odd export rates and off the frame grid, over another clip and alone.
+#[test]
+#[ignore = "needs ffmpeg and a GPU adapter (lavapipe is enough)"]
+fn checker_ff91_tiny_clips_at_the_end_of_the_file() {
+    let mut bad = Vec::new();
+    let mut totals = (0, 0, 0, 0);
+    let mut case_no = 0;
+    for (rate, num, den, ext) in [
+        ("10", 10.0, 1.0, "mp4"),
+        ("25", 25.0, 1.0, "mp4"),
+        ("30000/1001", 30000.0, 1001.0, "mp4"),
+        ("7", 7.0, 1.0, "mkv"),
+    ] {
+        let a = ff91_footage(rate, 20, ext);
+        let src = num / den;
+        let under = ff91_footage("30", 60, "mp4");
+        for n in [1u32, 2, 3] {
+            let end = a.duration;
+            let begin = end - f64::from(n) / src;
+            for (i, (speed, reversed, start, fps)) in [
+                (1.0, false, 0.0, src),
+                (1.0, false, 0.0, 30.0),
+                (1.0, false, 0.013, 24.0),
+                (1.0, true, 0.0, 30.0),
+                (0.25, false, 0.0, src),
+                (0.25, true, 0.05, 30000.0 / 1001.0),
+                (2.0, false, 0.0, src),
+                (3.0, false, 0.0, 60.0),
+                (0.7, false, 0.0, src / 2.0),
+                (1.0, false, 1.0 / 60.0, src * 2.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut c = clip(&a, begin, end, start);
+                c.speed = if reversed { -speed } else { speed };
+                let over = (i + n as usize).is_multiple_of(3);
+                let mut tracks = vec![vec![c]];
+                let mut assets = vec![a.clone()];
+                if over {
+                    tracks.insert(0, vec![clip(&under, 0.0, 1.5, 0.0)]);
+                    assets.push(under.clone());
+                }
+                let tl = timeline(tracks, None);
+                case_no += 1;
+                let case = format!(
+                    "checker/ff91/eof {rate}.{ext} last {n}, speed {}{speed}, start {start:.3}, {fps:.3} fps{}",
+                    if reversed { "-" } else { "" },
+                    if over { ", over" } else { "" }
+                );
+                if tl.duration() * fps < 0.5 {
+                    continue;
+                }
+                let (count, failed) = ff91_every_frame(&case, &tl, &assets, fps);
+                totals = (totals.0 + 1, totals.1 + count.0, totals.2 + count.1, totals.3 + count.2);
+                bad.extend(failed);
+            }
+        }
+    }
+    // A stream that ends on the slot it starts on: an export rate far below the source's (or a fast clip), a frame or two,
+    // placed over a longer clip so that the export has frames for it.
+    let under = ff91_footage("30", 60, "mp4");
+    for (rate, src, ext) in [
+        ("25", 25.0, "mp4"),
+        ("30000/1001", 30000.0 / 1001.0, "mp4"),
+        ("60", 60.0, "mkv"),
+    ] {
+        let a = ff91_footage(rate, 20, ext);
+        for n in [1u32, 2] {
+            for (speed, start, fps) in [
+                (1.0, 0.5, 10.0),
+                (1.0, 0.0, 10.0),
+                (1.0, 0.52, 8.0),
+                (1.0, 0.549, 10.0),
+                (2.0, 0.5, 15.0),
+                (4.0, 1.0, src),
+                (3.0, 0.2, 24.0),
+                (1.0, 1.01, 5.0),
+            ] {
+                let mut c = clip(&a, a.duration - f64::from(n) / src, a.duration, start);
+                c.speed = speed;
+                let tl = timeline(vec![vec![clip(&under, 0.0, 1.5, 0.0)], vec![c]], None);
+                case_no += 1;
+                let case =
+                    format!("checker/ff91/eof sole frame {rate}.{ext} last {n}, speed {speed}, start {start}, {fps:.3} fps");
+                let (count, failed) = ff91_every_frame(&case, &tl, &[under.clone(), a.clone()], fps);
+                totals = (totals.0 + 1, totals.1 + count.0, totals.2 + count.1, totals.3 + count.2);
+                bad.extend(failed);
+            }
+        }
+    }
+    eprintln!(
+        "ff91 eof: {} cuts, {} export frames, {} drawn, {} refused, {} failures of {case_no} cases",
+        totals.0,
+        totals.1,
+        totals.2,
+        totals.3,
+        bad.len()
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
