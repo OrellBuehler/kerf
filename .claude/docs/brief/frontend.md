@@ -906,10 +906,14 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   (`Enter in the field is the field's own key`).
 - Sending follows `provider.missing` (`key` / `url` / `model`), never `key_set`; each has its own sentence and leads to its own
   field (`missingCopy`, `openSection('agent', row)`). Every sentence names the provider in use; the composer names the model and,
-  for anything but Anthropic, the host, in a short panel too (`With something missing`).
+  for anything but Anthropic, the host, in a short panel too (`With something missing`). While a run is going every such name
+  is the run's (`chat.destination`), not the settings' (`while a run is going they are the run's`). No sentence says footage
+  stays on the computer: `local` is only where the server is (`what that passes on`).
 - Settings › Agent: `assistant-provider` first, then for Anthropic / OpenAI key and model, for a custom server address, format,
   model, key (`assistant-url` / `-format` are `only: 'custom'` in the search index); unsaved text is per provider; a key is never
   shown again (`The assistant's providers`).
+- A key typed for one server is never saved for another: the custom key is bound to the address it was typed for and goes
+  with an edit of it (`KeyEntry` / `CustomServer`, `A key typed for one server`).
 - Nothing acts on an address that is not saved: key, model, format and Refresh `await address.settle()`; `setAgentApiKey`
   sends the `url` on screen; a button that waits for the address holds the field's focus on `mousedown`, or the blur's save moves
   it and the click is lost (`Nothing acts on an address that is not saved`).
