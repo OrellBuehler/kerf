@@ -1,15 +1,15 @@
 // A provider's API key as it is being entered (Settings › Agent). A custom server's key is for the server the address
 // field named when it was typed: an edit of the address takes it away, and it is sent only once that address is saved.
+// Its refusal and *Replace* are that server's too, and are not shown for another.
 
 import { AddressField } from './agent-address.svelte';
 
 export const ADDRESS_FIRST = 'Save the server address first.';
 
 export class KeyEntry {
-	error = $state<string | null>(null);
 	busy = $state(false);
-	/** A key is saved and another is being typed over it. */
-	replacing = $state(false);
+	#error = $state<string | null>(null);
+	#replacing = $state(false);
 	#text = $state('');
 	/** The spellings of the address it was typed for. */
 	#for = $state.raw<string[]>([]);
@@ -18,23 +18,42 @@ export class KeyEntry {
 	/** `shown` is the address the page names, for a key that belongs to one. */
 	constructor(private readonly shown: () => string = () => '') {}
 
-	/** What is typed, while the page still names the server it was typed for. */
+	/** Whether the page still names the server that what is held here is for. */
+	#here() {
+		return this.#for.includes(this.shown().trim());
+	}
+
 	get draft(): string {
-		return this.#for.includes(this.shown().trim()) ? this.#text : '';
+		return this.#here() ? this.#text : '';
+	}
+
+	get error(): string | null {
+		return this.#here() ? this.#error : null;
+	}
+
+	/** A key is saved and another is being typed over it. */
+	get replacing(): boolean {
+		return this.#here() && this.#replacing;
+	}
+
+	set replacing(on: boolean) {
+		if (on && !this.#here()) this.type('');
+		this.#replacing = on;
 	}
 
 	type(text: string) {
+		if (!this.#here()) this.#replacing = false;
 		this.#text = text;
 		this.#for = [this.shown().trim()];
-		this.error = null;
+		this.#error = null;
 	}
 
 	/** Nothing is typed, and a save still waiting does not go. */
 	clear() {
 		this.#cleared++;
 		this.#text = '';
-		this.error = null;
-		this.replacing = false;
+		this.#error = null;
+		this.#replacing = false;
 	}
 
 	/** The address it was typed for was saved as `to` (a trailing slash dropped, the host in lower case). */
@@ -47,7 +66,7 @@ export class KeyEntry {
 		const key = this.draft.trim();
 		if (!key || this.busy) return false;
 		this.busy = true;
-		this.error = null;
+		this.#error = null;
 		const cleared = this.#cleared;
 		try {
 			const saved = await settle();
@@ -56,10 +75,10 @@ export class KeyEntry {
 			if (this.draft.trim() !== key) return false;
 			await send(key);
 			this.#text = '';
-			this.replacing = false;
+			this.#replacing = false;
 			return true;
 		} catch (e) {
-			if (cleared === this.#cleared) this.error = e instanceof Error ? e.message : String(e);
+			if (cleared === this.#cleared) this.#error = e instanceof Error ? e.message : String(e);
 			return false;
 		} finally {
 			this.busy = false;

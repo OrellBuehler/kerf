@@ -145,6 +145,23 @@ describe('a custom server’s key', () => {
 		expect(state.keys).toEqual([]);
 	});
 
+	test('its refusal and Replace are not shown for a server the address changed to elsewhere', async () => {
+		const { server, key, state } = fields();
+		key.replacing = true;
+		key.type('ka');
+		await server.saveKey(async () => {
+			throw new Error('not that key');
+		});
+		expect(key.replacing).toBe(true);
+		expect(key.error).toBe('not that key');
+		state.saved = 'http://c';
+		expect(key.replacing).toBe(false);
+		expect(key.error).toBeNull();
+		key.type('kc');
+		expect(key.replacing).toBe(false);
+		expect(key.error).toBeNull();
+	});
+
 	test('giving up a key while it waits for the address sends nothing', async () => {
 		const { address, key, state, save, accept } = fields();
 		address.type('http://b');
