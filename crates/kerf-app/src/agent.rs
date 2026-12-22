@@ -6,14 +6,15 @@
 //! in-memory pipe and calls it with rmcp's client, so a call takes the same router, the same checks and the
 //! same staging as one over HTTP (an in-app conversation is an MCP session of its own,
 //! [`crate::mcp::AppSession`]). [`chat`] is the loop, [`provider`] where the requests go and in what format,
-//! [`api`] the Messages API and the transport, [`chat_completions`] the other format, all testable without a
-//! network; [`key`] keeps the API keys.
+//! [`api`] the Messages API and the transport, [`chat_completions`] and [`responses`] the other formats, all
+//! testable without a network; [`key`] keeps the API keys.
 
 mod api;
 mod chat;
 mod chat_completions;
 pub(crate) mod key;
 mod provider;
+mod responses;
 #[cfg(test)]
 mod smoke;
 mod state;

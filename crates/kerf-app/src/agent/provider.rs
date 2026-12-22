@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 use ureq::http::Uri;
 
 use super::api::{self, ApiError, RequestSpec, API_VERSION, DEFAULT_MODEL, MODELS};
-use super::chat_completions;
 use super::key::ApiKey;
+use super::{chat_completions, responses};
 use crate::settings::Settings;
 
 pub(crate) const DEFAULT_OPENAI_MODEL: &str = "gpt-6.2-sol";
@@ -64,15 +64,17 @@ impl AgentFormat {
 
     pub(crate) fn request_body(self, spec: &RequestSpec) -> Value {
         match self {
-            Self::Messages | Self::Responses => api::request_body(spec),
+            Self::Messages => api::request_body(spec),
             Self::ChatCompletions => chat_completions::request_body(spec),
+            Self::Responses => responses::request_body(spec),
         }
     }
 
     pub(crate) fn translator(self, spec: &RequestSpec) -> Translator {
         match self {
-            Self::Messages | Self::Responses => Translator::Same,
+            Self::Messages => Translator::Same,
             Self::ChatCompletions => Translator::Completions(Box::new(chat_completions::Translator::new(spec))),
+            Self::Responses => Translator::Responses(Box::new(responses::Translator::new(spec))),
         }
     }
 }
@@ -81,6 +83,7 @@ impl AgentFormat {
 pub(crate) enum Translator {
     Same,
     Completions(Box<chat_completions::Translator>),
+    Responses(Box<responses::Translator>),
 }
 
 impl Translator {
@@ -88,13 +91,15 @@ impl Translator {
         match self {
             Self::Same => vec![event],
             Self::Completions(t) => t.push(&event),
+            Self::Responses(t) => t.push(&event),
         }
     }
 
     /// The events left once the stream has ended without failing.
     pub(crate) fn finish(&mut self) -> Vec<Value> {
         match self {
-            Self::Same => Vec::new(),
+            // Its last event ends the answer itself.
+            Self::Same | Self::Responses(_) => Vec::new(),
             Self::Completions(t) => t.finish(),
         }
     }

@@ -2854,6 +2854,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_loop_finds_a_tool_calls_it_and_sees_its_picture_over_responses() {
+        let thought = json!({ "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "opaque" });
+        let function = |id: &str, name: &str, arguments: Value| json!({ "type": "function_call", "id": format!("fc_{id}"), "call_id": id, "name": name, "arguments": arguments.to_string(), "status": "completed" });
+        let spoken = json!({ "type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{ "type": "output_text", "text": "A title card.", "annotations": [] }] });
+        let (seen, items, called) = over_http(
+            AgentFormat::Responses,
+            vec![
+                Answer::ok(response(&[
+                    thought.clone(),
+                    function("call_1", "find_tools", json!({ "query": "get_frame" })),
+                ])),
+                Answer::ok(response(&[function("call_2", "get_frame", json!({ "time": 2.0 }))])),
+                Answer::ok(response(&[spoken])),
+            ],
+        )
+        .await;
+        assert_eq!(called, ["get_frame"]);
+        assert_eq!(answered(&items), ["A title card."]);
+        for request in &seen {
+            assert_eq!(request.line, "POST /v1/responses HTTP/1.1");
+            assert_eq!(request.header("authorization"), Some("bearer local-key"));
+            assert_eq!(request.header("x-api-key"), None);
+        }
+        let first = seen[0].json();
+        assert_eq!(first["store"], false);
+        assert_eq!(first["tools"][0]["name"], "find_tools");
+        let last = seen[2].json();
+        let input = last["input"].as_array().unwrap();
+        let kinds: Vec<&str> = input.iter().map(|i| i["type"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "message",
+                "reasoning",
+                "function_call",
+                "function_call_output",
+                "function_call",
+                "function_call_output"
+            ]
+        );
+        assert_eq!(input[1], thought, "replayed as it came");
+        assert_eq!(input[5]["output"][1]["image_url"], "data:image/jpeg;base64,QUJD");
+    }
+
+    #[tokio::test]
     async fn the_loop_finds_a_tool_calls_it_and_sees_its_picture_over_messages() {
         let (seen, items, called) = over_http(
             AgentFormat::Messages,

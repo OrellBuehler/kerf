@@ -748,8 +748,16 @@ fn run_request(agent: &ureq::Agent, transport: &HttpTransport, payload: &[u8], t
                     break;
                 }
                 if let Ok(event) = serde_json::from_str::<Value>(&scrub(data, key)) {
+                    // Responses says it is over in an event, and a server may keep the connection open past it.
+                    let last = matches!(
+                        event["type"].as_str(),
+                        Some("response.completed" | "response.incomplete" | "response.failed")
+                    );
                     if tx.send(Msg::Event(event)).is_err() {
                         return Ok(());
+                    }
+                    if last {
+                        break;
                     }
                 }
             }
@@ -949,6 +957,17 @@ pub(crate) mod script {
             .collect()
     }
 
+    /// One Responses answer as a server streams it: each item when done, then the whole response.
+    pub(crate) fn response(items: &[Value]) -> String {
+        let mut events = vec![json!({ "type": "response.created", "response": { "status": "in_progress" } })];
+        for (index, item) in items.iter().enumerate() {
+            events.push(json!({ "type": "response.output_item.added", "output_index": index, "item": { "type": item["type"] } }));
+            events.push(json!({ "type": "response.output_item.done", "output_index": index, "item": item }));
+        }
+        events.push(json!({ "type": "response.completed", "response": { "status": "completed", "output": items, "usage": { "input_tokens": 10, "output_tokens": 2 } } }));
+        sse(&events)
+    }
+
     /// One Chat Completions answer as a server streams it: words, or calls with their arguments in two pieces.
     pub(crate) fn completion(text: &str, calls: &[(&str, &str, Value)]) -> String {
         let mut chunks = Vec::new();
@@ -991,6 +1010,14 @@ pub(crate) mod script {
         pub(crate) fn json(&self) -> Value {
             serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {}", self.body))
         }
+    }
+
+    /// An address nothing listens on: a port that is bound, so no other test is given it, and never listened to.
+    pub(crate) fn nobody() -> (tokio::net::TcpSocket, String) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let url = format!("http://{}", socket.local_addr().unwrap());
+        (socket, url)
     }
 
     /// A server on a local socket that answers one request with each of `answers`, in order, and then stops
@@ -1538,8 +1565,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_is_not_running_is_said_to_be_so_and_is_not_asked_again() {
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let place = own_server(&format!("http://{closed}/v1"), AgentFormat::ChatCompletions);
+        let (_held, nobody) = nobody();
+        let place = own_server(&format!("{nobody}/v1"), AgentFormat::ChatCompletions);
         let transport = HttpTransport::to(&place, None);
         assert_eq!(
             (transport.patience, transport.stall),

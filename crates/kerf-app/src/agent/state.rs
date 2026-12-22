@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use super::api::{HttpTransport, Transport};
 use super::chat::{system_prompt, ChatEvent, ChatItem, ChatLevel, ChatUsage, Conversation, Outcome, Run, RunConfig, Sink};
 use super::key;
-use super::provider::{self, AgentFormat, AgentModels, AgentProvider, ChatProvider, ModelChoice, Place};
+use super::provider::{self, AgentModels, AgentProvider, ChatProvider, ModelChoice, Place};
 use super::tools::{definitions, McpTools, ToolHost};
 use crate::mcp::AppSession;
 use crate::shell::{Host, Shell};
@@ -274,9 +274,6 @@ impl AgentChat {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Err("Type what you want done.".to_string());
-        }
-        if place.format == AgentFormat::Responses {
-            return Err("The Responses format is not supported yet.".to_string());
         }
         let sink = EventSink(app.clone());
         let generation = generation_of(&project);
@@ -949,8 +946,8 @@ mod tests {
         chat.send(app.clone(), project.clone(), "hello").unwrap();
         idle(&chat).await;
 
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        pointed_at(&app, &format!("http://{closed}"));
+        let (_held, gone) = nobody();
+        pointed_at(&app, &gone);
         chat.send(app.clone(), project.clone(), "still there?").unwrap();
         idle(&chat).await;
         let snapshot = chat.snapshot(&app, &project);
@@ -1033,6 +1030,8 @@ mod tests {
         assert!(moved.contains("redirect"), "{moved}");
         assert_eq!(server.seen().len(), 3, "the redirect is not followed");
 
+        let (_held, nowhere) = nobody();
+        pointed_at(&app, &nowhere);
         let gone = models(&app);
         assert!(gone.models.is_empty());
         assert!(gone.error.unwrap().contains("Nothing is listening"));
