@@ -80,7 +80,7 @@ export function missingCopy(missing: ChatMissing, p: ChatProvider): MissingCopy 
 				status: 'No server address',
 				ask: `Set the address of your server ${then}`,
 				button: 'Set the address',
-				placeholder: 'Set the server address to start',
+				placeholder: 'Set an address to start',
 				hint: 'Set the address of your server to talk to the assistant here, in',
 				row: 'assistant-url'
 			};

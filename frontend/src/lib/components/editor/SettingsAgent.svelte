@@ -51,7 +51,6 @@
 	const keySet = $derived(current !== null && chat.keySet);
 	const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 	let gone = false;
-	onDestroy(() => (gone = true));
 	$effect(() => void chat.load());
 
 	async function pickProvider(next: AgentProvider) {
@@ -85,14 +84,26 @@
 				throw e;
 			}
 			if (settings.agentCustomUrl === before) return;
-			keyErrors.custom = modelErrors.custom = formatError = null;
+			forgetRefusals();
 			replacing.custom = false;
 		}
 	);
+	/** What was said of the custom server's other fields was said of an address that is being changed. */
+	const forgetRefusals = () => (keyErrors.custom = modelErrors.custom = formatError = null);
+	// Closing the page takes the reason with it: a press on the close button saves the address, is refused, and closes.
+	onDestroy(() => {
+		gone = true;
+		if (address.error) toast.error("Couldn't save the server address", { description: address.error });
+	});
 	const ADDRESS_FIRST = 'Save the server address first.';
 	const unsaved = $derived(kind === 'custom' && address.unsaved);
 	/** A key, a model or a format of a server of the user's own waits for its address, and does not go without it. */
 	const addressSettled = () => (kind === 'custom' ? address.settle() : Promise.resolve(true));
+	/** On a button that waits for the address: leaving the field would save it, and the list that comes back can move the
+	 *  button before the press ends. The click saves the address itself. */
+	function holdAddressFocus(e: MouseEvent) {
+		if (unsaved) e.preventDefault();
+	}
 
 	function onAddressKey(e: KeyboardEvent) {
 		if (e.key === 'Enter') {
@@ -103,6 +114,7 @@
 			e.preventDefault();
 			e.stopPropagation();
 			address.restore();
+			forgetRefusals();
 		}
 	}
 
@@ -439,6 +451,7 @@
 					size="sm"
 					disabled={keyBusy[kind] || !keyDrafts[kind].trim()}
 					aria-disabled={unsaved ? 'true' : undefined}
+					onmousedown={holdAddressFocus}
 					data-testid="assistant-key-save">Save key</Btn
 				>
 				{#if replacing[kind]}
@@ -493,6 +506,7 @@
 					disabled={modelUnchanged || !modelValue.trim()}
 					aria-disabled={unsaved ? 'true' : undefined}
 					data-testid="assistant-model-apply"
+					onmousedown={holdAddressFocus}
 					onclick={applyModel}>Apply</Btn
 				>
 			</div>
@@ -516,6 +530,7 @@
 						disabled={kind === 'custom' && !settings.agentCustomUrl && !unsaved}
 						aria-disabled={unsaved ? 'true' : undefined}
 						data-testid="assistant-models-refresh"
+						onmousedown={holdAddressFocus}
 						onclick={refreshList}>Refresh</Btn
 					>
 				</div>
@@ -561,7 +576,10 @@
 			type="text"
 			inputmode="url"
 			value={address.value}
-			oninput={(e) => address.type(e.currentTarget.value)}
+			oninput={(e) => {
+				address.type(e.currentTarget.value);
+				forgetRefusals();
+			}}
 			onkeydown={onAddressKey}
 			onblur={() => void address.save()}
 			spellcheck="false"
