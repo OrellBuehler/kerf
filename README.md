@@ -115,7 +115,7 @@ and (for the default `ffmpeg` feature) the FFmpeg development libraries + `clang
 No agent to set up? Open the **Agent** panel, add your own Anthropic API key in Settings › Agent
 (or click *Add an API key* in the panel), and describe what you want in the chat. Kerf runs the
 model and the tool loop itself, with the same tools an external agent gets, and its edits stage
-into a proposal you review exactly like any agent's. The model is a setting (Sonnet 5.5 by default).
+into a proposal you review exactly like any agent's. The model is a setting (Sonnet 5.6 by default).
 
 - **Your key, your bill.** Requests go from the app straight to `api.anthropic.com` on your
   account. The key lives in a file in Kerf's settings folder that only your user can read; it never

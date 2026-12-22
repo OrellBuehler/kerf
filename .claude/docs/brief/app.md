@@ -248,9 +248,15 @@ Commands live in `commands/<module>.rs` (`library`, `project`, `analysis`, `voic
 - Conversation state is in memory per project (`Project::generation()` clears it), never persisted; the page folds
   `agent-chat` events by `seq` over the `agent_chat_state` snapshot (`**State**`: an event at or below the snapshot's `seq` is
   ignored).
+- **The history is append-only**: a `thinking` block is bound to `system`, `tools` and every earlier message (a 400 on the
+  5.6 models otherwise). Whatever edits something already sent drops every thinking block (`drop_thinking`: images trimmed
+  or stripped, an unfinished tool search taken out before the user's next words); a "bound to a different conversation"
+  400 does the same, once per request. Nothing that differs from run to run goes into `system` or `tools`, no beta header
+  (`**The history is append-only**`).
 - The key is the file `anthropic-api-key` (0600 on Unix), never a `Settings` field, so no settings read, event or MCP tool
   can return it; the page learns only `key_set`. No OS keychain (`**The key** is one file`). The model is the `agent_model`
-  setting (default `claude-sonnet-5-5`), read per send (`**The model** is the`).
+  setting (default `claude-sonnet-5-6`), read per send (`**The model** is the`). No `output_config.effort` is sent: the 5.6
+  models default to `medium` and a custom id may refuse the field (`custom model id may be one`).
 
 ## Settings (`settings.rs`)
 

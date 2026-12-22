@@ -8,10 +8,12 @@
 import { applyChatEvent, emptyChat, type ChatState } from './agent-chat';
 import type { ChatEvent, ChatItem, ChatSnapshot, ChatUsage, ModelChoice } from './types';
 
-export const HARNESS_DEFAULT_MODEL = 'claude-sonnet-5-5';
+export const HARNESS_DEFAULT_MODEL = 'claude-sonnet-5-6';
 export const HARNESS_MODELS: ModelChoice[] = [
 	{ id: 'claude-fable-5-2', label: 'Fable 5.2' },
+	{ id: 'claude-opus-5-6', label: 'Opus 5.6' },
 	{ id: 'claude-opus-5-5', label: 'Opus 5.5' },
+	{ id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
 	{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
 	{ id: 'claude-haiku-5-5', label: 'Haiku 5.5' }
 ];
@@ -36,7 +38,7 @@ export function harnessAgentModel(): string {
 }
 
 export function setHarnessAgentModel(model: string) {
-	if (model.trim() && !/^[A-Za-z0-9._:-]{1,80}$/.test(model.trim())) throw new Error('a model id is letters, digits and - . _ : only (claude-sonnet-5-5)');
+	if (model.trim() && !/^[A-Za-z0-9._:-]{1,80}$/.test(model.trim())) throw new Error('a model id is letters, digits and - . _ : only (claude-sonnet-5-6)');
 	try {
 		localStorage.setItem(MODEL_KEY, model.trim() || HARNESS_DEFAULT_MODEL);
 	} catch {

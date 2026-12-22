@@ -473,6 +473,52 @@ mod tests {
         assert_eq!(clips(&project, true), 3, "both splits are in the one proposal");
     }
 
+    struct Recorded(Arc<Scripted>);
+
+    impl Transport for Recorded {
+        async fn stream(
+            &self,
+            body: &serde_json::Value,
+            on_event: &mut (dyn FnMut(serde_json::Value) + Send),
+            cancel: &CancellationToken,
+        ) -> Result<(), super::super::api::ApiError> {
+            self.0.stream(body, on_event, cancel).await
+        }
+    }
+
+    /// `system` and `tools` are built anew for every run, and the thinking blocks of earlier runs are bound to
+    /// them: a value that differed from run to run (a date, the project's name) would have them refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_run_of_a_conversation_sends_the_same_system_and_tools_and_only_appends() {
+        let (app, project) = headless();
+        let clip = with_clip(&project);
+        let chat = AgentChat::default();
+        let script = Arc::new(Scripted::new(vec![
+            Step::Events(tools(vec![call(
+                "toolu_1",
+                "split_at",
+                json!({ "clip_id": clip.to_string(), "at": 2.0 }),
+            )])),
+            Step::Events(text("Split.")),
+            Step::Events(tools(vec![call("toolu_2", "timeline_summary", json!({}))])),
+            Step::Events(text("Two clips.")),
+        ]));
+        for said in ["split at 2 s", "how many clips now?"] {
+            chat.send_with(app.clone(), project.clone(), said, Recorded(script.clone()))
+                .unwrap();
+            idle(&chat).await;
+        }
+        let sent = script.sent();
+        assert_eq!(sent.len(), 4);
+        for pair in sent.windows(2) {
+            assert_eq!(pair[1]["system"].to_string(), pair[0]["system"].to_string());
+            assert_eq!(pair[1]["tools"].to_string(), pair[0]["tools"].to_string());
+            let before = pair[0]["messages"].as_array().unwrap();
+            let after = pair[1]["messages"].as_array().unwrap();
+            assert_eq!(json!(after[..before.len()]).to_string(), json!(before).to_string());
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_run_at_a_time_and_stop_ends_it() {
         let (app, project) = headless();
