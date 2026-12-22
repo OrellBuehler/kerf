@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import './test-runes';
 import { AddressField } from './agent-address.svelte';
 
-// The order of events around the custom server's address: a key, a model or a format is for the server the address
-// names, so what follows a save of the address waits for its answer and does not go when the answer is no.
+// The order of events around the custom server's address: what follows a save of the address waits for its answer and
+// does not go when the answer is no (`agent-key.test.ts` has the key that waits).
 
 /** A stored address whose saves answer when the test says, in any order. */
 function server(saved = 'http://old/v1') {
-	const state = { saved, sent: [] as string[], keys: [] as string[] };
+	const state = { saved, sent: [] as string[], edits: 0 };
 	const pending: { url: string; ok: () => void; no: (why: string) => void }[] = [];
 	const field = new AddressField(
 		() => state.saved,
@@ -22,19 +22,22 @@ function server(saved = 'http://old/v1') {
 					},
 					no: (why) => reject(new Error(why))
 				});
-			})
+			}),
+		() => state.edits++
 	);
-	/** What the page does when a key is saved. */
-	const saveKey = async (key: string) => {
-		if (await field.settle()) state.keys.push(`${key} for ${state.saved}`);
-	};
 	const answer = async (i = 0, why?: string) => {
 		const [p] = pending.splice(i, 1);
 		if (why) p.no(why);
 		else p.ok();
 		await new Promise((resolve) => setTimeout(resolve, 0));
 	};
-	return { field, state, pending, saveKey, answer };
+	/** Whether the field came to show the address in force, once it has said so. */
+	const settling = () => {
+		const settled = { value: null as boolean | null };
+		void field.settle().then((v) => (settled.value = v));
+		return settled;
+	};
+	return { field, state, pending, settling, answer };
 }
 
 describe('the address field', () => {
@@ -52,60 +55,55 @@ describe('the address field', () => {
 		expect(field.unsaved).toBe(false);
 	});
 
-	test('leaving the field and clicking Save key is one save of the address, and the key waits for it', async () => {
-		const { field, state, saveKey, answer } = server();
+	test('leaving the field and then needing the address is one save of it, waited for', async () => {
+		const { field, state, settling, answer } = server();
 		field.type(' http://new/v1 ');
 		void field.save();
-		const key = saveKey('k');
+		const settled = settling();
 		await Promise.resolve();
 		expect(state.sent).toEqual(['http://new/v1']);
-		expect(state.keys).toEqual([]);
+		expect(settled.value).toBeNull();
 		await answer();
-		await key;
-		expect(state.keys).toEqual(['k for http://new/v1']);
+		expect(settled.value).toBe(true);
 		expect(field.value).toBe('http://new/v1');
 		expect(field.draft).toBeNull();
 	});
 
-	test('a refused address keeps the typed words and its reason, and the key does not go', async () => {
-		const { field, state, saveKey, answer } = server();
+	test('a refused address keeps the typed words and its reason, and is not settled', async () => {
+		const { field, state, settling, answer } = server();
 		field.type('http://example.com');
 		void field.save();
-		const key = saveKey('k');
+		const settled = settling();
 		await answer(0, 'Use https.');
-		await key;
-		expect(state.keys).toEqual([]);
+		expect(settled.value).toBe(false);
 		expect(field.value).toBe('http://example.com');
 		expect(field.error).toBe('Use https.');
 		expect(field.unsaved).toBe(true);
-		// Trying again asks again, and is refused again: still no key.
-		const again = saveKey('k');
+		// Trying again asks again, and is refused again.
+		const again = settling();
 		await answer(0, 'Use https.');
-		await again;
-		expect(state.keys).toEqual([]);
+		expect(again.value).toBe(false);
 		expect(state.saved).toBe('http://old/v1');
 	});
 
-	test('an address typed and not saved is saved before the key', async () => {
-		const { field, state, saveKey, answer } = server();
+	test('an address typed and not saved is saved by whoever needs it', async () => {
+		const { field, state, settling, answer } = server();
 		field.type('http://new/v1');
-		const key = saveKey('k');
+		const settled = settling();
 		expect(state.sent).toEqual(['http://new/v1']);
 		await answer();
-		await key;
-		expect(state.keys).toEqual(['k for http://new/v1']);
+		expect(settled.value).toBe(true);
 	});
 
-	test('words typed while a save is on its way are not saved by that answer, and hold the key back', async () => {
-		const { field, state, saveKey, answer } = server();
+	test('words typed while a save is on its way are not saved by that answer, and are not settled', async () => {
+		const { field, state, settling, answer } = server();
 		field.type('http://a');
-		const key = saveKey('k');
+		const settled = settling();
 		field.type('http://ab');
 		await answer();
-		await key;
+		expect(settled.value).toBe(false);
 		expect(state.saved).toBe('http://a');
 		expect(field.value).toBe('http://ab');
-		expect(state.keys).toEqual([]);
 	});
 
 	test('a refusal that comes after the words changed is not shown under the new ones', async () => {
@@ -118,19 +116,18 @@ describe('the address field', () => {
 		expect(field.value).toBe('http://ab');
 	});
 
-	test('the key waits for every save on its way, not only the one it began with', async () => {
-		const { field, state, saveKey, answer } = server();
+	test('settling waits for every save on its way, not only the one it began with', async () => {
+		const { field, state, settling, answer } = server();
 		field.type('http://a');
 		void field.save();
-		const key = saveKey('k');
+		const settled = settling();
 		field.type('http://b');
 		void field.save();
 		await answer(0);
-		expect(state.keys).toEqual([]);
+		expect(settled.value).toBeNull();
 		await answer(0);
-		await key;
+		expect(settled.value).toBe(true);
 		expect(state.sent).toEqual(['http://a', 'http://b']);
-		expect(state.keys).toEqual(['k for http://b']);
 	});
 
 	test('the first of two saves of the same words does not speak for the later one', async () => {
@@ -162,6 +159,20 @@ describe('the address field', () => {
 		await answer();
 		expect(state.saved).toBe('http://old/v1');
 		expect(field.value).toBe('http://old/v1');
+	});
+
+	test('typing and giving up are told of; a save that lands, or words already saved, are not', async () => {
+		const { field, state, answer } = server();
+		field.type('http://a');
+		void field.save();
+		await answer();
+		expect(state.edits).toBe(1);
+		field.type('http://a ');
+		await field.save();
+		expect(state.edits).toBe(2);
+		field.type('http://b');
+		field.restore();
+		expect(state.edits).toBe(4);
 	});
 
 	test('the saved address typed back with nothing on its way is not written again', async () => {

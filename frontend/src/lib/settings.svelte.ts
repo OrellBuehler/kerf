@@ -488,9 +488,11 @@ class SettingsStore {
 
 	/** Write the assistant's settings. Unlike `write` a refusal is the caller's to show, in the backend's words, beside the
 	 *  field it came from. */
-	private async writeAssistant(patch: SettingsPatch) {
+	private async writeAssistant(patch: SettingsPatch): Promise<SettingsView> {
 		try {
-			this.absorb(await this.assistantQueue.run(() => setSettings(patch)));
+			const view = await this.assistantQueue.run(() => setSettings(patch));
+			this.absorb(view);
+			return view;
 		} catch (e) {
 			await this.load();
 			throw e;
@@ -507,9 +509,11 @@ class SettingsStore {
 		return this.writeAssistant({ agent_custom_format: format });
 	}
 
-	/** Not shown before it is saved: the backend refuses some addresses and tidies the others. */
-	setAgentCustomUrl(url: string) {
-		return this.writeAssistant({ agent_custom_url: url });
+	/** Not shown before it is saved: the backend refuses some addresses and tidies the others. Resolves to it as saved. */
+	async setAgentCustomUrl(url: string): Promise<string> {
+		const view = await this.writeAssistant({ agent_custom_url: url });
+		// This write's own answer, taken even while a later write is queued (`absorb` leaves the field alone then).
+		return (this.agentCustomUrl = view.agent_custom_url);
 	}
 
 	/** Choose the model of `kind`. An id the backend does not accept is refused, and the model in force is what is shown. */

@@ -15,9 +15,9 @@
 	import { settings } from '#lib/settings.svelte';
 	import { agentModels, agentStatus, clearAgentApiKey, confirmAction, mcpConnectionInfo, regenerateMcpToken, setAgentApiKey, setMcpSettings } from '#lib/api';
 	import { chat } from '#lib/agent-chat.svelte';
-	import { AddressField } from '#lib/agent-address.svelte';
+	import { ADDRESS_FIRST, CustomServer, KeyEntry } from '#lib/agent-key.svelte';
 	import { ModelList, NO_LIST, type ModelListState } from '#lib/agent-models';
-	import { FORMATS, PROVIDERS, destinationLine, listStatus } from '#lib/agent-provider';
+	import { FORMATS, PROVIDERS, destinationLine, listStatus, runningNote } from '#lib/agent-provider';
 	import { CONFIRM, type ConfirmCopy } from '#lib/confirm-copy';
 	import { toast } from '#lib/notifications.svelte';
 	import {
@@ -48,6 +48,7 @@
 	const kind = $derived(settings.agentProvider);
 	/** What the chat last read, while it is this provider's: nothing of another's is ever shown as this one's. */
 	const current = $derived(chat.provider?.kind === kind ? chat.provider : null);
+	const stillGoing = $derived(current && chat.running && chat.destination ? runningNote(chat.destination.provider, current) : '');
 	const keySet = $derived(current !== null && chat.keySet);
 	const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 	let gone = false;
@@ -64,38 +65,35 @@
 
 	// What was typed and is not saved is each provider's own, so switching loses nothing and mixes nothing.
 	const each = <T,>(value: T): Record<AgentProvider, T> => ({ anthropic: value, openai: value, custom: value });
-	let keyDrafts = $state(each(''));
-	let keyErrors = $state(each<string | null>(null));
-	let keyBusy = $state(each(false));
-	let replacing = $state(each(false));
 	let modelDrafts = $state(each<string | null>(null));
 	let modelErrors = $state(each<string | null>(null));
 	let formatError = $state<string | null>(null);
 
-	// The address of a server of the user's own: saved on Enter or on leaving the field, never per keystroke.
-	const address = new AddressField(
+	// A server of the user's own. Its address is saved on Enter or on leaving the field, never per keystroke, and what was
+	// typed or refused for its other fields goes with an address that is changed.
+	const server = new CustomServer(
 		() => settings.agentCustomUrl,
 		async (url) => {
 			const before = settings.agentCustomUrl;
 			try {
-				await chat.reconfigure(() => settings.setAgentCustomUrl(url));
+				const saved = await chat.reconfigure(() => settings.setAgentCustomUrl(url));
+				if (saved !== before) forgetRefusals();
+				return saved;
 			} catch (e) {
 				if (gone) toast.error("Couldn't save the server address", { description: reason(e) });
 				throw e;
 			}
-			if (settings.agentCustomUrl === before) return;
-			forgetRefusals();
-			replacing.custom = false;
-		}
+		},
+		() => forgetRefusals()
 	);
-	/** What was said of the custom server's other fields was said of an address that is being changed. */
-	const forgetRefusals = () => (keyErrors.custom = modelErrors.custom = formatError = null);
+	const address = server.address;
+	const forgetRefusals = () => (modelErrors.custom = formatError = null);
+	const keys: Record<AgentProvider, KeyEntry> = { anthropic: new KeyEntry(), openai: new KeyEntry(), custom: server.key };
 	// Closing the page takes the reason with it: a press on the close button saves the address, is refused, and closes.
 	onDestroy(() => {
 		gone = true;
 		if (address.error) toast.error("Couldn't save the server address", { description: address.error });
 	});
-	const ADDRESS_FIRST = 'Save the server address first.';
 	const unsaved = $derived(kind === 'custom' && address.unsaved);
 	/** A key, a model or a format of a server of the user's own waits for its address, and does not go without it. */
 	const addressSettled = () => (kind === 'custom' ? address.settle() : Promise.resolve(true));
@@ -114,7 +112,6 @@
 			e.preventDefault();
 			e.stopPropagation();
 			address.restore();
-			forgetRefusals();
 		}
 	}
 
@@ -154,41 +151,29 @@
 
 	async function saveKey() {
 		const k = kind;
-		const key = keyDrafts[k].trim();
-		if (!key || keyBusy[k]) return;
-		keyBusy[k] = true;
-		keyErrors[k] = null;
-		try {
-			if (!(await addressSettled())) throw new Error(ADDRESS_FIRST);
-			const url = k === 'custom' ? settings.agentCustomUrl : undefined;
-			await settings.assistantQueue.run(() => setAgentApiKey(k, key, url));
-			keyDrafts[k] = '';
-			replacing[k] = false;
-			await chat.reload();
-			toast.success('Saved the API key');
-			relist(k);
-		} catch (e) {
-			keyErrors[k] = reason(e);
-		} finally {
-			keyBusy[k] = false;
-		}
+		const send = (key: string, url?: string) => settings.assistantQueue.run(() => setAgentApiKey(k, key, url));
+		const saved = await (k === 'custom' ? server.saveKey(send) : keys[k].save(async () => true, (key) => send(key)));
+		if (!saved) return;
+		await chat.reload();
+		toast.success('Saved the API key');
+		relist(k);
 	}
 
 	async function removeKey() {
 		const k = kind;
 		const c = k === 'custom' ? CONFIRM.removeServerKey : CONFIRM.removeApiKey;
 		if (!(await confirmAction(c.message, c.title, c))) return;
-		keyBusy[k] = true;
+		keys[k].busy = true;
 		try {
 			await settings.assistantQueue.run(() => clearAgentApiKey(k));
-			replacing[k] = false;
+			keys[k].replacing = false;
 			await chat.reload();
 			toast.success('Removed the API key');
 			relist(k);
 		} catch (e) {
 			toast.error("Couldn't remove the API key", { description: reason(e) });
 		} finally {
-			keyBusy[k] = false;
+			keys[k].busy = false;
 		}
 	}
 
@@ -415,10 +400,10 @@
 				</span>
 			{/if}
 		{/snippet}
-		{#if keySet && !replacing[kind]}
+		{#if keySet && !keys[kind].replacing && !unsaved}
 			<div style="display:flex;gap:6px;align-items:center">
-				<Btn size="sm" variant="secondary" icon="refresh-cw" iconSize={12} data-testid="assistant-key-replace" onclick={() => (replacing[kind] = true)}>Replace…</Btn>
-				<Btn size="sm" variant="secondary" icon="trash" iconSize={12} disabled={keyBusy[kind]} data-testid="assistant-key-remove" onclick={removeKey}>Remove</Btn>
+				<Btn size="sm" variant="secondary" icon="refresh-cw" iconSize={12} data-testid="assistant-key-replace" onclick={() => (keys[kind].replacing = true)}>Replace…</Btn>
+				<Btn size="sm" variant="secondary" icon="trash" iconSize={12} disabled={keys[kind].busy} data-testid="assistant-key-remove" onclick={removeKey}>Remove</Btn>
 			</div>
 		{:else}
 			<form
@@ -430,18 +415,15 @@
 			>
 				<input
 					type="password"
-					value={keyDrafts[kind]}
-					oninput={(e) => {
-						keyDrafts[kind] = e.currentTarget.value;
-						keyErrors[kind] = null;
-					}}
+					value={keys[kind].draft}
+					oninput={(e) => keys[kind].type(e.currentTarget.value)}
 					disabled={kind === 'custom' && !address.value.trim()}
 					autocomplete="off"
 					spellcheck="false"
 					placeholder={KEY_PLACEHOLDERS[kind]}
 					aria-label={KEY_LABELS[kind]}
-					aria-invalid={keyErrors[kind] ? 'true' : undefined}
-					aria-describedby={keyErrors[kind] ? `${uid}-key-error` : unsaved ? `${uid}-key-state` : undefined}
+					aria-invalid={keys[kind].error ? 'true' : undefined}
+					aria-describedby={keys[kind].error ? `${uid}-key-error` : unsaved ? `${uid}-key-state` : undefined}
 					data-testid="assistant-key-input"
 					class="field"
 				/>
@@ -449,17 +431,17 @@
 					type="submit"
 					variant="primary"
 					size="sm"
-					disabled={keyBusy[kind] || !keyDrafts[kind].trim()}
+					disabled={keys[kind].busy || !keys[kind].draft.trim()}
 					aria-disabled={unsaved ? 'true' : undefined}
 					onmousedown={holdAddressFocus}
 					data-testid="assistant-key-save">Save key</Btn
 				>
-				{#if replacing[kind]}
-					<Btn size="sm" variant="ghost" onclick={() => ((replacing[kind] = false), (keyDrafts[kind] = ''), (keyErrors[kind] = null))}>Cancel</Btn>
+				{#if keys[kind].replacing}
+					<Btn size="sm" variant="ghost" onclick={() => keys[kind].clear()}>Cancel</Btn>
 				{/if}
 			</form>
-			{#if keyErrors[kind]}
-				<div id="{uid}-key-error" role="alert" data-testid="assistant-key-error" class="refused">{keyErrors[kind]}</div>
+			{#if keys[kind].error}
+				<div id="{uid}-key-error" role="alert" data-testid="assistant-key-error" class="refused">{keys[kind].error}</div>
 			{/if}
 		{/if}
 	</SettingRow>
@@ -564,6 +546,7 @@
 	<ChoiceChips label="Assistant provider" testid="assistant-provider" value={kind} options={PROVIDERS} onpick={(p: AgentProvider) => void pickProvider(p)} />
 	<div data-testid="assistant-destination" aria-live="polite" style="margin-top:8px;min-height:19px;font-size:12px;line-height:1.55;color:var(--text-secondary);overflow-wrap:anywhere">
 		{current ? destinationLine(current) : ''}
+		{stillGoing}
 	</div>
 </SettingRow>
 
@@ -576,10 +559,7 @@
 			type="text"
 			inputmode="url"
 			value={address.value}
-			oninput={(e) => {
-				address.type(e.currentTarget.value);
-				forgetRefusals();
-			}}
+			oninput={(e) => address.type(e.currentTarget.value)}
 			onkeydown={onAddressKey}
 			onblur={() => void address.save()}
 			spellcheck="false"

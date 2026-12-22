@@ -12,7 +12,9 @@ export class AddressField {
 	constructor(
 		private readonly saved: () => string,
 		/** Save an address; rejects with why not. */
-		private readonly write: (url: string) => Promise<unknown>
+		private readonly write: (url: string) => Promise<unknown>,
+		/** The user changed what the field names (typed, or gave it up): what was entered for the old one is not for it. */
+		private readonly edited: () => void = () => {}
 	) {}
 
 	get value(): string {
@@ -27,10 +29,16 @@ export class AddressField {
 	type(text: string) {
 		this.draft = text;
 		this.error = null;
+		this.edited();
 	}
 
-	/** Back to the saved address. */
+	/** Back to the saved address, dropping what was typed. */
 	restore() {
+		this.#clear();
+		this.edited();
+	}
+
+	#clear() {
 		this.draft = null;
 		this.error = null;
 	}
@@ -41,7 +49,7 @@ export class AddressField {
 		if (wanted === undefined) return this.#saving?.done ?? Promise.resolve();
 		if (this.#saving?.url === wanted) return this.#saving.done;
 		if (wanted === this.saved() && !this.#saving) {
-			this.restore();
+			this.#clear();
 			return Promise.resolve();
 		}
 		const saving = { url: wanted, done: Promise.resolve() };
@@ -55,7 +63,7 @@ export class AddressField {
 		const latest = () => this.#saving === saving && this.draft?.trim() === saving.url;
 		try {
 			await this.write(saving.url);
-			if (latest()) this.restore();
+			if (latest()) this.#clear();
 		} catch (e) {
 			if (latest()) this.error = e instanceof Error ? e.message : String(e);
 		} finally {
