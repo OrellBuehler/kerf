@@ -81,8 +81,9 @@ jobs:
           pkg_v=$(python3 -c 'import json;print(json.load(open("frontend/package.json"))["version"])')
           tauri_v=$(python3 -c 'import json;print(json.load(open("crates/kerf-app/tauri.conf.json"))["version"])')
           npm_v=$(python3 -c 'import json;print(json.load(open("npm/kerf-mcp/package.json"))["version"])')
-          echo "tag=$want cargo=$cargo_v package.json=$pkg_v tauri.conf.json=$tauri_v npm/kerf-mcp=$npm_v"
-          for got in "$cargo_v" "$pkg_v" "$tauri_v" "$npm_v"; do
+          entry_v=$(python3 -c 'import json;d=json.load(open("npm/kerf-mcp/server.json"));print("/".join(sorted({d["version"],*(p["version"] for p in d["packages"])})))')
+          echo "tag=$want cargo=$cargo_v package.json=$pkg_v tauri.conf.json=$tauri_v npm/kerf-mcp=$npm_v server.json=$entry_v"
+          for got in "$cargo_v" "$pkg_v" "$tauri_v" "$npm_v" "$entry_v"; do
             [ "$got" = "$want" ] || { echo "::error::version mismatch: tag '$want' vs '$got'"; exit 1; }
           done
 

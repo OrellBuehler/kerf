@@ -1,0 +1,52 @@
+{
+	"$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+	"name": "io.github.OrellBuehler/kerf",
+	"title": "Kerf",
+	"description": "Edit video and audio without re-encoding: see frames, cut, caption, grade, mix and export.",
+	"version": "0.35.0",
+	"websiteUrl": "https://orellbuehler.github.io/kerf/",
+	"repository": {
+		"url": "https://github.com/OrellBuehler/kerf",
+		"source": "github",
+		"subfolder": "npm/kerf-mcp"
+	},
+	"packages": [
+		{
+			"registryType": "npm",
+			"registryBaseUrl": "https://registry.npmjs.org",
+			"identifier": "kerf-mcp",
+			"version": "0.35.0",
+			"runtimeHint": "npx",
+			"transport": { "type": "stdio" },
+			"packageArguments": [
+				{
+					"type": "named",
+					"name": "--project",
+					"description": "A .kerf project file to open at the start",
+					"format": "filepath",
+					"isRequired": false
+				}
+			],
+			"environmentVariables": [
+				{
+					"name": "KERF_MCP_HOME",
+					"description": "Where the downloaded Kerf release is kept (default: the user's cache directory)",
+					"format": "filepath",
+					"isRequired": false
+				},
+				{
+					"name": "KERF_FFMPEG",
+					"description": "The ffmpeg binary to use instead of the one on the PATH",
+					"format": "filepath",
+					"isRequired": false
+				},
+				{
+					"name": "KERF_FFPROBE",
+					"description": "The ffprobe binary to use instead of the one on the PATH",
+					"format": "filepath",
+					"isRequired": false
+				}
+			]
+		}
+	]
+}

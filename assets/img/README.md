@@ -9,31 +9,25 @@ here appears in both places.
 app icon is the same mark on navy: `crates/kerf-app/icons/icon-source.svg` is the 1024px
 master every bundled icon is generated from (`bunx @tauri-apps/cli@2 icon <png> -o crates/kerf-app/icons`).
 
-## Shot list
+## Screenshots
 
-Capture these from the running desktop app (dark theme, a real project loaded) and save
-them here with the **exact filenames** below. PNG, retina if you can. Aim for a populated
-timeline — a few clips across two or three tracks, a waveform, a scene marker or two.
+| Filename                   | What it shows                                                              | Used by                                             |
+| -------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------- |
+| `screenshot-editor.webp`   | The full editor: library, preview, inspector, timeline                     | README, under the badges                            |
+| `screenshot-agent.webp`    | The Agent panel after a request, its proposal outlined on the timeline     | README, "The built-in assistant"; site, `#assistant` |
 
-| Filename                     | What to capture                                                                 | Wire into                |
-| ---------------------------- | ------------------------------------------------------------------------------- | ------------------------ |
-| `screenshot-editor.png`      | The **full editor** window — title bar, media bin, preview, multi-track timeline. Hero shot. | README, under the badges |
-| `screenshot-agent.png`       | The **agent panel** — task queue (a `ready` task with Apply/Dismiss) + history. | README, after Features   |
-| `screenshot-inspector.png`   | The **inspector** — an effects chain, the Transform/keyframe panel, or overlays. | README, after Features   |
+2880x1800 WebP (1440x900 at twice the density, quality 90), under 500 KB each: the commit hook refuses more.
 
-**Nothing references these yet.** The README used to carry `<img>` tags for all three and
-rendered three broken-image placeholders on the repo page instead, so the tags were
-removed — add one back next to the file you drop in, not before. `screenshot-timeline.png`
-(a tight crop of the timeline — clips, waveforms, beat ticks, playhead) is a nice-to-have
-for the features section.
+**How they were made (2026-12-23).** From the browser harness (`bun run dev`) in a headless browser, not from the
+desktop app: the interface is the real one, the project and the conversation are samples. The harness has no
+decoder, so the capture script answered its frame and filmstrip calls with real frames of three short clips. The
+clips are cut and sped up from NASA's "4K Earth Views Extended Cut for Earth Day 2021"
+(`jsc2021m000138`, images.nasa.gov). NASA's footage is free to use with NASA named as the source and no
+endorsement implied, so **keep "Footage: NASA" beside the images**.
 
-Tips:
-- Hide any OS chrome; capture just the app window.
-- A 16:10-ish crop reads best in the README hero (≈ 880 px wide as displayed).
-- Keep the amber playhead visible — it's the brand's signature.
-
-The landing site does not embed them either — it renders animated CSS/SVG mockups
-instead — so a shot dropped here is a README-only change until you wire it in there too.
+A shot of the desktop app with a real project may replace either file under the same name. Dark theme, no OS chrome,
+the amber playhead visible, no file names or faces that are not yours to publish. An inspector shot (an effects
+chain or keyframes) is still missing.
 
 ## `og.png` — the social-card image
 

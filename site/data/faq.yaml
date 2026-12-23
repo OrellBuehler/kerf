@@ -16,10 +16,20 @@
     export round-trip and no second copy of the truth.
 - q: Which AI assistants can drive Kerf?
   a: >-
-    Any MCP client. The desktop app hosts a streamable-HTTP MCP server on
+    The built-in assistant, or any MCP client. The desktop app hosts a streamable-HTTP MCP server on
     127.0.0.1:7777/mcp, so Claude Code, Claude Desktop or any HTTP-capable Model Context
     Protocol client connects with a single command and starts editing. Settings ▸ Agent
     shows that command, with your access token filled in, for several clients.
+- q: Can I use Kerf's AI without setting up an agent?
+  a: >-
+    Yes. The Agent panel has a built-in assistant: add your own API key for Anthropic or
+    OpenAI, or the address of a model server such as Ollama or LM Studio, and describe the
+    edit. It has the same tools as a connected agent, and your provider bills you directly.
+- q: Does my footage leave my computer?
+  a: >-
+    Only what the AI looks at. Editing, analysis and export run on your machine. When you use
+    the built-in assistant, frames and transcripts it asks for are sent to the provider you
+    picked; an agent you connect sends what it reads to its own provider.
 - q: Does the AI change my timeline without asking?
   a: >-
     No. Agent edits build a staged proposal, not your cut. The review card shows a real
@@ -40,7 +50,7 @@
 - q: Which platforms does Kerf run on?
   a: >-
     macOS 10.15 or later (Apple silicon and Intel .dmg), Windows 10/11 x64 (.exe
-    installer or .msi) and Linux x86_64 (AppImage, .deb, .rpm). The app keeps itself up
+    installer or .msi) and Linux x86_64 and arm64 (AppImage, .deb, .rpm). The app keeps itself up
     to date over a signature-verified update feed.
 - q: Do I need FFmpeg installed?
   a: >-

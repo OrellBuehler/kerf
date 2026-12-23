@@ -109,6 +109,22 @@
         {{ partial "mock-session.html" . }}
         <figcaption>One loop of a real session: skim → cut → preview → hand back a diff. You apply — or discard.</figcaption>
       </figure>
+      <div id="assistant" class="assistant">
+        <div class="section-head reveal">
+          <span class="kicker agent">Built-in assistant</span>
+          <h2>No agent to set up?<br />Just ask in the app.</h2>
+          <p class="sub">Open the Agent panel, add your own API key and say what you want. The assistant
+          works with the same tools as any connected agent, and its edits wait in the same
+          proposal. It runs on Anthropic, OpenAI, or a server of your own such as Ollama or
+          LM Studio. Frames and transcripts of your footage go to the provider you pick, and
+          the panel says which host that is.</p>
+        </div>
+        <figure class="shot reveal">
+          <img src="{{ "img/screenshot-agent.webp" | relURL }}" width="2880" height="1800" loading="lazy" decoding="async"
+            alt="Kerf's Agent panel after a request: the tools the assistant used, its answer, and three proposed changes outlined on the timeline with Preview, Apply and Discard" />
+          <figcaption>A sample conversation: the steps on the right, the proposal waiting on the timeline. Footage: NASA.</figcaption>
+        </figure>
+      </div>
     </div>
   </section>
 
@@ -265,6 +281,8 @@ cargo run -p kerf-app</code></pre>
         </article>
         <article class="get-card">
           <h3>Then point an agent at it</h3>
+          <p class="fine">Or use the <a href="#assistant">built-in assistant</a>: it needs only an API key,
+          or a model server of yours.</p>
           <pre><code>claude mcp add --transport http \
   kerf {{ $mcp }} \
   --header "Authorization: Bearer &lt;token&gt;"</code></pre>

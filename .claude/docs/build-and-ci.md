@@ -236,3 +236,10 @@ merge runs this seconds after the tag, an hour before the installers exist) and 
 regenerates the pins; `release.yml`'s `version-check` includes it, and its `npm-launcher` job publishes after
 `updater-manifest` with npm's trusted publishing (OIDC, `id-token: write`, no token: the package on npmjs.com names this repository
 and `release.yml` as its publisher; a version already there is skipped).
+
+**The MCP registry entry** is `npm/kerf-mcp/server.json` (`io.github.OrellBuehler/kerf`, the npm package over stdio). The
+registry accepts it only if the npm package **of that version** carries the same name as `mcpName` in its
+`package.json`, and a published npm version never changes: 0.35.0 went out without it, so the first version that can be
+listed is the one after. It is published by hand, once npm has the release, from `npm/kerf-mcp`:
+`mcp-publisher login github`, then `mcp-publisher publish`. Both version fields move with the release
+(`prepare-release.yml`; by hand, change both), and `launcher.yml` and `version-check` compare them.
