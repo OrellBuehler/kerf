@@ -9,7 +9,8 @@
 Kerf is a cross-platform desktop editor with an **embedded MCP server**, so an LLM
 (Claude, or any MCP client) can analyze your footage and assemble the cut through the
 **same engine the GUI uses, on the same live project** — and it can actually *see* the
-frames it's editing. Nothing is re-encoded until you export.
+frames it's editing. No agent at hand? Kerf has a [built-in assistant](#the-built-in-assistant)
+that runs on your own API key or a model server of yours. Nothing is re-encoded until you export.
 
 **[kerf website](https://orellbuehler.github.io/kerf/)** · [download](https://orellbuehler.github.io/kerf/#get) · [FAQ](https://orellbuehler.github.io/kerf/#faq)
 
@@ -19,6 +20,10 @@ frames it's editing. Nothing is re-encoded until you export.
 [![Rust](https://img.shields.io/badge/Rust-1.95+-dea584.svg?logo=rust&logoColor=white)](https://rustup.rs)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB.svg?logo=tauri&logoColor=white)](https://tauri.app)
 [![Stars](https://img.shields.io/github/stars/OrellBuehler/kerf?style=flat&color=e29d2e)](https://github.com/OrellBuehler/kerf/stargazers)
+
+<img src="assets/img/screenshot-editor.webp" alt="The Kerf editor: media library, preview, inspector and a timeline with a title, three clips and music" width="880" />
+
+<sub>A sample project in the browser build of Kerf's interface. Footage: NASA.</sub>
 
 </div>
 
@@ -118,6 +123,11 @@ tool loop itself, with the same tools an external agent gets, and its edits stag
 you review exactly like any agent's. The provider is a setting: Anthropic (the default, with
 Sonnet 5.6), OpenAI, or a server of your own, on this computer or elsewhere, that speaks the
 Chat Completions, Responses or Messages format.
+
+<p align="center">
+<img src="assets/img/screenshot-agent.webp" alt="The Agent panel after a request: the tools the assistant used, its answer, and three proposed changes outlined on the timeline with Preview, Apply and Discard" width="880" />
+<br /><sub>What a request looks like: the assistant's steps on the right, its proposal waiting on the timeline. A sample conversation. Footage: NASA.</sub>
+</p>
 
 - **Your key, your bill.** Requests go from the app straight to the provider you picked, on your
   account: `api.anthropic.com`, `api.openai.com` or the address you typed. A key lives in a file in

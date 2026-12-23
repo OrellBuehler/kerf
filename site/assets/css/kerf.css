@@ -336,6 +336,10 @@ h1 {
   margin: 0;
 }
 
+.assistant {
+  margin-top: 72px;
+}
+
 /* ---------------- Bands ---------------- */
 .band {
   padding: 78px 0;
@@ -700,6 +704,7 @@ code {
 }
 .foot-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 22px;
   font-size: 14px;
   font-weight: 500;
