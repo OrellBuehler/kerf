@@ -45,6 +45,8 @@ jobs:
             || { echo "::error::'$VERSION' is not a semver version (no leading v)"; exit 1; }
           sed -i '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "'"$VERSION"'"/' Cargo.toml
           sed -i '0,/"version": ".*"/ s//"version": "'"$VERSION"'"/' frontend/package.json crates/kerf-app/tauri.conf.json npm/kerf-mcp/package.json
+          # The MCP registry entry names the version twice: its own and its npm package's.
+          sed -i 's/"version": ".*"/"version": "'"$VERSION"'"/' npm/kerf-mcp/server.json
           # Only the workspace members' own entries move; no dependency is touched.
           cargo update --workspace
           git diff --stat
@@ -67,7 +69,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add Cargo.toml Cargo.lock frontend/package.json crates/kerf-app/tauri.conf.json scripts/fetch-ffmpeg.mjs npm/kerf-mcp/package.json npm/kerf-mcp/ffmpeg-pins.json
+          git add Cargo.toml Cargo.lock frontend/package.json crates/kerf-app/tauri.conf.json scripts/fetch-ffmpeg.mjs npm/kerf-mcp/package.json npm/kerf-mcp/server.json npm/kerf-mcp/ffmpeg-pins.json
           git commit -m "release $VERSION" -m "Re-pins the bundled FFmpeg: $pin."
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "HEAD:refs/heads/$branch"
           gh workflow run ci.yml --ref "$branch"

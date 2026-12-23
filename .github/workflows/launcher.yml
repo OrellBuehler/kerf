@@ -37,7 +37,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: ffmpeg-pins.json is what fetch-ffmpeg.mjs pins
         run: bun scripts/fetch-ffmpeg.mjs --pins | diff - npm/kerf-mcp/ffmpeg-pins.json
-      - name: The launcher verifies with the updater's key, and carries the app's version
+      - name: The launcher verifies with the updater's key, and it and its registry entry carry the app's version
         run: |
           python3 - <<'PY'
           import base64, json, re, sys
@@ -45,12 +45,20 @@ jobs:
           key = base64.b64decode(conf["plugins"]["updater"]["pubkey"]).decode().strip().splitlines()[-1]
           src = open("npm/kerf-mcp/bin/kerf-mcp.mjs").read()
           got = re.search(r'const PUBKEY = "([^"]+)"', src).group(1)
-          pkg = json.load(open("npm/kerf-mcp/package.json"))["version"]
+          package = json.load(open("npm/kerf-mcp/package.json"))
+          pkg = package["version"]
+          entry = json.load(open("npm/kerf-mcp/server.json"))
           ok = True
           if got != key:
               print(f"::error::the launcher's PUBKEY is not tauri.conf.json's updater key"); ok = False
           if pkg != conf["version"]:
               print(f"::error::npm/kerf-mcp is {pkg}, the app is {conf['version']}"); ok = False
+          for got in [entry["version"], *(p["version"] for p in entry["packages"])]:
+              if got != conf["version"]:
+                  print(f"::error::npm/kerf-mcp/server.json is {got}, the app is {conf['version']}"); ok = False
+          # The registry takes an npm package only when it names the entry it belongs to.
+          if package.get("mcpName") != entry["name"]:
+              print(f"::error::package.json's mcpName is {package.get('mcpName')}, server.json's name is {entry['name']}"); ok = False
           sys.exit(0 if ok else 1)
           PY
 
