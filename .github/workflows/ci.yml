@@ -636,6 +636,11 @@ jobs:
       # frontend for no extra coverage.
       - name: Check with in-process whisper
         run: cargo check -p kerf-core --no-default-features --features whisper --locked
+      # No other job runs a test with the feature on. One platform is enough, and this
+      # is the one that runs on every pull request.
+      - name: Test in-process whisper
+        if: matrix.platform == 'ubuntu-22.04-arm'
+        run: cargo test -p kerf-core --lib --no-default-features --features whisper --locked in_process_transcription
       # The release builds a second macOS bundle for x86_64 on the arm64 runner —
       # a cross-compile of whisper.cpp, which is the part most likely to break.
       - name: Check the cross-compiled macOS target
