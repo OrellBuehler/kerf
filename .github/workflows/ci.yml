@@ -630,6 +630,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: whisper-${{ matrix.platform }}
+          env-vars: GGML_
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # kerf-core is where whisper-rs is actually used; kerf-app only forwards the
       # feature, and checking it would drag in the Tauri toolchain and a built
@@ -644,6 +645,9 @@ jobs:
           rustup target add x86_64-apple-darwin
           cargo check -p kerf-core --no-default-features --features whisper --locked \
             --target x86_64-apple-darwin
+      - name: Check the CPU whisper.cpp was built for
+        shell: bash
+        run: scripts/check-whisper-cpu.sh
 
   # One status that is green only when every job above is — a single required
   # check for the ruleset instead of a list that has to track the matrix.

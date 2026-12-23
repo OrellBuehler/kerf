@@ -281,6 +281,10 @@ jobs:
           # user's ffmpeg was configured, and --locked builds exactly the
           # dependency versions in the committed Cargo.lock.
           args: "${{ matrix.args }} --config '${{ matrix.config }}' -- --no-default-features --features whisper --locked"
+      # CI checked the same on this commit before anything was built here; this is the build that ships.
+      - name: Check the CPU whisper.cpp was built for
+        shell: bash
+        run: scripts/check-whisper-cpu.sh
       # Check the bundle the updater installs on every Mac, not the one left in
       # the build tree: signed by the Developer ID, hardened, entitled to load the
       # downloaded ONNX Runtime, and carrying its stapled notarization ticket.
