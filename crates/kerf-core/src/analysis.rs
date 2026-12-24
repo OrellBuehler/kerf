@@ -276,7 +276,7 @@ impl Transcriber for WhisperFilterTranscriber {
 /// setup either.
 #[cfg(feature = "whisper")]
 pub struct WhisperTranscriber {
-    /// Spoken language hint (e.g. `"en"`); `None` lets whisper auto-detect.
+    /// Spoken language hint (e.g. `"en"`); `None` detects it.
     pub language: Option<String>,
 }
 
@@ -342,6 +342,12 @@ fn run_whisper_rs(
     let ctx = WhisperContext::new_with_params(&model, WhisperContextParameters::default())
         .map_err(|e| Error::Engine(format!("whisper: failed to load model: {e}")))?;
     let mut state = ctx.create_state().map_err(|e| Error::Engine(format!("whisper: {e}")))?;
+
+    // An English-only model has no other language to pick.
+    let language = match language.filter(|l| l != "auto") {
+        None if ctx.is_multilingual() => detect_language(&mut state, samples, threads).map(str::to_string),
+        hint => hint,
+    };
 
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     // whisper.cpp otherwise sizes its thread pool from the machine, not from
@@ -413,6 +419,49 @@ fn run_whisper_rs(
         });
     }
     Ok(segments)
+}
+
+/// The language spoken in `samples` (16 kHz mono). whisper's own detection hears the first 30 s
+/// only, and a silent or musical opening gets an arbitrary answer, so this listens on through
+/// the clip until it is sure.
+#[cfg(feature = "whisper")]
+fn detect_language(state: &mut whisper_rs::WhisperState, samples: &[f32], threads: usize) -> Option<&'static str> {
+    let guesses = language_windows(samples).filter_map(|window| {
+        state.pcm_to_mel(window, threads).ok()?;
+        let (id, probs) = state.lang_detect(0, threads).ok()?;
+        Some((id, *probs.get(id as usize)?))
+    });
+    let (id, confidence) = surest_language(guesses)?;
+    let language = whisper_rs::get_lang_str(id)?;
+    tracing::info!(language, confidence, "detected the spoken language");
+    Some(language)
+}
+
+/// The 30 s stretches to detect the language on: the first, then others spread over the clip,
+/// at most eight so that a long clip without speech costs little.
+#[cfg(any(feature = "whisper", test))]
+fn language_windows(samples: &[f32]) -> impl Iterator<Item = &[f32]> {
+    const WINDOW: usize = 30 * 16_000;
+    const MAX_WINDOWS: usize = 8;
+    let step = samples.len().div_ceil(WINDOW * MAX_WINDOWS).max(1);
+    samples.chunks(WINDOW).step_by(step)
+}
+
+/// The first `(language, probability)` whisper is sure of, else the likeliest. Speech measures
+/// 0.87 and up with `tiny` and `base`; silence, noise and music mostly stay below 0.5.
+#[cfg(any(feature = "whisper", test))]
+fn surest_language(guesses: impl Iterator<Item = (i32, f32)>) -> Option<(i32, f32)> {
+    const SURE: f32 = 0.8;
+    let mut best: Option<(i32, f32)> = None;
+    for guess in guesses {
+        if best.is_none_or(|(_, p)| guess.1 > p) {
+            best = Some(guess);
+        }
+        if guess.1 >= SURE {
+            break;
+        }
+    }
+    best
 }
 
 /// Which speech-to-text backend a transcription would use, and whether its model
@@ -1304,6 +1353,28 @@ mod tests {
 
     /// The pass's cancel reaches the provider that is running, not only the gaps between steps:
     /// a whole-file ffmpeg read used to run on to its end after Stop.
+    #[test]
+    fn the_language_is_the_first_sure_guess_else_the_likeliest() {
+        let mut asked = 0;
+        let intro_then_speech = [(0, 0.4), (2, 0.99), (0, 1.0)].into_iter().inspect(|_| asked += 1);
+        assert_eq!(surest_language(intro_then_speech), Some((2, 0.99)));
+        assert_eq!(asked, 2);
+        assert_eq!(surest_language([(0, 0.3), (2, 0.6), (5, 0.5)].into_iter()), Some((2, 0.6)));
+        assert_eq!(surest_language(std::iter::empty()), None);
+    }
+
+    #[test]
+    fn language_detection_listens_across_the_clip_in_few_windows() {
+        let secs = |s: usize| vec![0.0_f32; s * 16_000];
+        let lens = |s: &[f32]| language_windows(s).map(|w| w.len() / 16_000).collect::<Vec<_>>();
+        assert_eq!(lens(&secs(10)), [10]);
+        assert_eq!(lens(&secs(70)), [30, 30, 10]);
+        assert_eq!(lens(&secs(240)).len(), 8);
+        assert_eq!(lens(&secs(270)).len(), 5);
+        assert_eq!(lens(&secs(3600)).len(), 8);
+        assert!(lens(&[]).is_empty());
+    }
+
     #[test]
     fn a_running_step_is_handed_the_cancel_and_stops_when_it_trips() {
         use std::sync::atomic::{AtomicBool, Ordering};
