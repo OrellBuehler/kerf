@@ -215,13 +215,19 @@ features, and `transcription_status` then answers with FFmpeg's `whisper` filter
 The cost, 30 s of audio with the `base` model on 4 threads: AVX2 against AVX-512 1.8 s / 1.5 s on Linux, nothing against
 `-march=native` on an AVX2 machine. Lower is not worth it: AVX or SSE4.2 alone takes 14 s, plain `armv8-a` 4.0 s against
 1.05 s for both SVE and the baseline. ggml's own runtime dispatch (`GGML_CPU_ALL_VARIANTS`) needs shared libraries, and
-whisper-rs links it statically. On Windows it is 18.1 s / 12.4 s, because the cmake crate drops `/O2` for the Visual
-Studio generator and ggml is built unoptimised: with `/O2` back (`CMAKE_{C,CXX}_FLAGS_RELEASE`) one runner went from 29.8 s
-to 1.9 s. Not done yet.
+whisper-rs links it statically.
+**Optimised on Windows only because the action says so.** For the Visual Studio generator the cmake crate replaces CMake's
+Release flags, to say `/MD` or `/MT`, and leaves `/O2` out, so up to v0.35.0 whisper.cpp was unoptimised there.
+Kerf's own transcription of 33 s of speech (`base` model, a 4-core runner) took 48.4 s, and takes 6.0 s with `/O2`.
+The action puts CMake's own flags back through `CMAKE_{C,CXX}_FLAGS_RELEASE`, which whisper-rs-sys passes on and the crate
+then leaves alone. They are written with dashes, because Git Bash can turn a variable that starts with `/` into a path. A
+dev build (CI's `whisper` job) keeps them, going by the crate's code: only a release build shows the problem. Building from source on Windows
+with `--features whisper` needs the same two variables.
 **Caches:** whisper-rs-sys passes every `GGML_*` variable to cmake but prints no `rerun-if-env-changed`, so cargo calls
 objects built with other flags fresh. A job with a cargo cache runs the action *before* `rust-cache` and gives it
-`env-vars: GGML_`, which puts the values in the key (releases build uncached). `scripts/check-whisper-cpu.sh` runs after
-each of those builds and fails on a native or a below-baseline one, reading the CMake cache in the target directory.
+`env-vars: GGML_`, which puts the values in the key (`CMAKE_*` always is; releases build uncached).
+`scripts/check-whisper-cpu.sh` runs after each of those builds and fails on a native, a below-baseline or (on Windows) an
+unoptimised one, reading what CMake configured in the target directory.
 **Hosted image** (`deploy/`, `deploy/README.md`): `deploy/Dockerfile` builds kerf-app like a release
 (`--no-default-features --features whisper`, whisper.cpp pinned to AVX2 via `GGML_*` instead of `-march=native`) with
 the frontend and the pinned Linux FFmpeg (`fetch-ffmpeg.mjs`) in their own stages, on Debian trixie, `linux/amd64` only (WebKitGTK runtime
