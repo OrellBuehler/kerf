@@ -176,7 +176,7 @@ fn bright_centre(frame: &[u8]) -> Option<(f64, f64)> {
             n += w;
         }
     }
-    (n > 0.0).then(|| (sx / n, sy / n))
+    (n > 0.0).then_some((sx / n, sy / n))
 }
 
 fn key(time: f64, value: f64, easing: Easing) -> PropertyKey {

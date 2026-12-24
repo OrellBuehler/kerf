@@ -443,7 +443,7 @@ fn centroid(frame: &[u8], (w, h): (u32, u32), hit: fn([i32; 3]) -> bool) -> Opti
             }
         }
     }
-    (n > 0.0).then(|| (sx / n, sy / n))
+    (n > 0.0).then_some((sx / n, sy / n))
 }
 
 /// The stretch is the picture's own: each quadrant's centroid is where the transform puts it — the picture's
@@ -734,7 +734,7 @@ fn yellow_at(frame: &[u8], (w, h): (u32, u32)) -> Option<(f64, f64)> {
             }
         }
     }
-    (n > 0.0).then(|| (sx / n, sy / n))
+    (n > 0.0).then_some((sx / n, sy / n))
 }
 
 /// A stretched picture is drawn in the box the layer geometry works out for it: held (the zoom's `scale`, its own stage

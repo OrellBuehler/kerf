@@ -106,7 +106,7 @@ const ETA_MIN_SECS: f64 = 1.0;
 /// footage, decoding up to a range's start) is not part of the rate — with `remaining` of the bar
 /// still to go. `None` until there is enough of a rate to extrapolate.
 pub(super) fn eta_secs(since_first: f64, advanced: f64, remaining: f64) -> Option<f64> {
-    (advanced >= ETA_MIN_ADVANCE && since_first >= ETA_MIN_SECS && remaining >= 0.0).then(|| since_first * remaining / advanced)
+    (advanced >= ETA_MIN_ADVANCE && since_first >= ETA_MIN_SECS && remaining >= 0.0).then_some(since_first * remaining / advanced)
 }
 
 /// The time left across variants rendered one after another (pure): the variant under way has
@@ -119,7 +119,7 @@ pub(super) fn variants_eta(this: Option<f64>, fraction: f64, remaining: usize) -
         return Some(this);
     }
     let left = 1.0 - fraction.clamp(0.0, 1.0);
-    (left > 0.02).then(|| this + remaining as f64 * this / left)
+    (left > 0.02).then_some(this + remaining as f64 * this / left)
 }
 
 /// One finished block of ffmpeg's `-progress` stream.
