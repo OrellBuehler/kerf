@@ -422,7 +422,9 @@ Two further optional features need a fuller toolchain and are off by default:
 transcription; set `KERF_WHISPER_MODEL`). The **downloadable release bundles are built
 with `whisper`**, so transcription there never depends on the local `ffmpeg` having been
 built `--enable-whisper`; a build from source falls back to that filter unless you pass
-`--features whisper` (cmake + a C++ compiler + libclang).
+`--features whisper` (cmake + a C++ compiler + libclang). That built-in transcription needs
+a CPU with AVX2 on Windows and x64 Linux (Intel Core since 2013, AMD since 2015) and an ARMv8.2
+one on arm64 Linux (Raspberry Pi 5, not 4); everything else in Kerf runs without.
 
 ---
 

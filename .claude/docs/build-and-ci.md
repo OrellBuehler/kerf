@@ -197,6 +197,31 @@ only holds a read-only token, so it never checks out PR code, and it accepts the
 `pr-number` artifact only when that PR's head is the commit the run built.
 `workflow_run` fires only for workflows on the default branch, so a PR that adds
 or changes the commenter is not commented on by its own version.
+**The CPU whisper.cpp is built for.** ggml compiles for the build machine by default (`-march=native`, `/arch:AVX512`,
+`-mcpu=…`), so what a release needed was whatever CPU GitHub handed out that day: v0.32.0, v0.33.0 and v0.35.0 for
+Windows and v0.33.0 to v0.35.0 for x64 Linux came out with AVX-512, v0.32.0 and v0.34.0 for arm64 Linux with SVE, and on
+a CPU without it the app dies of an illegal instruction at the first transcription (which an import starts by itself).
+`.github/actions/whisper-toolchain` pins it for `release.yml`, `pr-build.yml` and CI's `whisper` job:
+
+| Build | Compiled for | Oldest CPU that transcribes |
+| --- | --- | --- |
+| Windows x64, Linux x64 | AVX2, FMA, F16C, BMI2 | Intel Haswell (2013; its Pentiums and Celerons lack AVX2), AMD Excavator (2015) |
+| Linux arm64 | `armv8.2-a+dotprod+fp16` | Cortex-A76 (Raspberry Pi 5), Apple M1, Graviton2; not a Raspberry Pi 4 |
+| macOS arm64 | the compiler's default, `apple-m1` (what native gave on the M1 runner) | any |
+| macOS x64 | the compiler's default, no AVX (a cross-compile, so never native) | any |
+
+An older CPU runs everything but the in-process whisper: `cpu_runs_whisper` (kerf-core `analysis.rs`) asks for the same
+features, and `transcription_status` then answers with FFmpeg's `whisper` filter or the reason. **Move the two together.**
+The cost, 30 s of audio with the `base` model on 4 threads: AVX2 against AVX-512 1.8 s / 1.5 s on Linux, nothing against
+`-march=native` on an AVX2 machine. Lower is not worth it: AVX or SSE4.2 alone takes 14 s, plain `armv8-a` 4.0 s against
+1.05 s for both SVE and the baseline. ggml's own runtime dispatch (`GGML_CPU_ALL_VARIANTS`) needs shared libraries, and
+whisper-rs links it statically. On Windows it is 18.1 s / 12.4 s, because the cmake crate drops `/O2` for the Visual
+Studio generator and ggml is built unoptimised: with `/O2` back (`CMAKE_{C,CXX}_FLAGS_RELEASE`) one runner went from 29.8 s
+to 1.9 s. Not done yet.
+**Caches:** whisper-rs-sys passes every `GGML_*` variable to cmake but prints no `rerun-if-env-changed`, so cargo calls
+objects built with other flags fresh. A job with a cargo cache runs the action *before* `rust-cache` and gives it
+`env-vars: GGML_`, which puts the values in the key (releases build uncached). `scripts/check-whisper-cpu.sh` runs after
+each of those builds and fails on a native or a below-baseline one, reading the CMake cache in the target directory.
 **Hosted image** (`deploy/`, `deploy/README.md`): `deploy/Dockerfile` builds kerf-app like a release
 (`--no-default-features --features whisper`, whisper.cpp pinned to AVX2 via `GGML_*` instead of `-march=native`) with
 the frontend and the pinned Linux FFmpeg (`fetch-ffmpeg.mjs`) in their own stages, on Debian trixie, `linux/amd64` only (WebKitGTK runtime
