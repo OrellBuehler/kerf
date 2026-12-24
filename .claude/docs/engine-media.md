@@ -187,7 +187,13 @@ whatever the socket is doing; `download_speech_model_cancellable(name, progress,
 hooked entry point, `download_speech_model` the no-hooks wrapper). Which model: `set_speech_model` (the GUI
 picker, persisted in project meta under `speech_model`) → `KERF_WHISPER_MODEL` (still
 accepts a *path*, for existing setups) → `base`. `KERF_WHISPER_LANGUAGE` sets the
-language hint, `KERF_WHISPER_MODEL_URL` an offline model mirror. `transcription_status()`
+language, `KERF_WHISPER_MODEL_URL` an offline model mirror. **With no language set it is detected**, and
+an English-only model skips that. whisper-rs *defaults to English*, not to detection: a language left unset
+made every non-English clip come out as invented English, up to 0.35.0. whisper's own `auto` hears the first 30 s only
+and answers arbitrarily for silence or music (German after a 40 s silent intro read as English), so in process
+`detect_language` asks up to eight 30 s windows spread over the clip until one is ≥ 0.8 sure (speech measured
+≥ 0.87 with `tiny` and `base`, non-speech mostly < 0.5) and otherwise takes the likeliest: one language per clip, one extra
+encoder pass when the clip opens with speech. The filter gets `language=auto` and detects per 30 s window. `transcription_status()`
 reports which backend is live, the model, and whether it still has to be fetched — the
 transcript tab and an agent both read it to explain an empty transcript. A release's in-process whisper is
 compiled for a fixed CPU baseline; on an older CPU `transcription_backend` passes it over (`cpu_runs_whisper`)
