@@ -195,7 +195,9 @@ and answers arbitrarily for silence or music (German after a 40 s silent intro r
 ≥ 0.87 with `tiny` and `base`, non-speech mostly < 0.5) and otherwise takes the likeliest: one language per clip, one extra
 encoder pass when the clip opens with speech. The filter gets `language=auto` and detects per 30 s window. `transcription_status()`
 reports which backend is live, the model, and whether it still has to be fetched — the
-transcript tab and an agent both read it to explain an empty transcript.
+transcript tab and an agent both read it to explain an empty transcript. A release's in-process whisper is
+compiled for a fixed CPU baseline; on an older CPU `transcription_backend` passes it over (`cpu_runs_whisper`)
+for the filter, or says so, because running it would kill the app.
 `analyze_asset_steps` streams a per-step `AnalysisProgress`
 (`waiting`/`silence`/`scenes`/`loudness`/`rhythm`/`download_model`/`transcribe`/`done`), and
 transcription runs **last** so the cheap results are cached — each finished step is handed to the
@@ -408,7 +410,8 @@ bundles are built `--features whisper`** (`release.yml`), because the bundled Wi
 FFmpeg is a `--disable-whisper` build and a release with no in-process backend would
 have no transcription at all there. `.github/actions/whisper-toolchain` installs and
 *verifies* that toolchain (a missing libclang is not an error to whisper-rs-sys — it
-silently falls back to its bundled Linux-generated bindings), and CI's `whisper` job
+silently falls back to its bundled Linux-generated bindings), pins the CPU whisper.cpp is built for
+(`build-and-ci.md`, "The CPU whisper.cpp is built for"), and CI's `whisper` job
 compiles the feature on every release runner (arm64 Linux included), plus the x86_64 macOS cross-compile the
 release does, so it can't break for the first time during a release; on arm64 Linux it also runs the feature's
 tests (name one `…in_process_transcription…`). **whisper-rs 0.16 leaks every closure its `set_*_callback_safe`

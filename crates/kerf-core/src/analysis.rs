@@ -567,17 +567,52 @@ pub fn set_auto_analysis(settings: AutoAnalysis) {
 
 /// Whether a speech-to-text backend exists, and if not, why.
 pub fn transcription_backend() -> std::result::Result<&'static str, String> {
-    if cfg!(feature = "whisper") {
+    pick_backend(cfg!(feature = "whisper"), cpu_runs_whisper(), whisper::filter_available)
+}
+
+fn pick_backend(
+    in_process: bool,
+    cpu_ok: bool,
+    filter_available: impl FnOnce() -> bool,
+) -> std::result::Result<&'static str, String> {
+    if in_process && cpu_ok {
         Ok("libwhisper")
-    } else if whisper::filter_available() {
+    } else if filter_available() {
         Ok("ffmpeg_filter")
     } else {
-        Err(
-            "no speech-to-text backend: this build has no in-process whisper, and the `ffmpeg` \
-             binary has no `whisper` filter (FFmpeg 8.0+ built with --enable-whisper)"
-                .to_string(),
-        )
+        let in_process = if in_process {
+            "this computer's processor is too old for the built-in whisper (it needs AVX2, FMA, F16C and BMI2 on \
+             x86-64, fp16 and dotprod on arm64)"
+        } else {
+            "this build has no in-process whisper"
+        };
+        Err(format!(
+            "no speech-to-text backend: {in_process}, and the `ffmpeg` binary has no `whisper` filter \
+             (FFmpeg 8.0+ built with --enable-whisper)"
+        ))
     }
+}
+
+/// Whether this CPU has what whisper.cpp was compiled for. A release pins that
+/// (`.github/actions/whisper-toolchain`), and below it the first inference is an illegal
+/// instruction, which takes the app down. A build without the pin is for the machine that made it.
+fn cpu_runs_whisper() -> bool {
+    if option_env!("GGML_NATIVE") != Some("OFF") {
+        return true;
+    }
+    #[cfg(all(target_arch = "x86_64", not(target_os = "macos")))]
+    let ok = std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("fma")
+        && std::arch::is_x86_feature_detected!("f16c")
+        && std::arch::is_x86_feature_detected!("bmi2");
+    #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+    let ok = std::arch::is_aarch64_feature_detected!("fp16") && std::arch::is_aarch64_feature_detected!("dotprod");
+    #[cfg(not(any(
+        all(target_arch = "x86_64", not(target_os = "macos")),
+        all(target_arch = "aarch64", target_os = "linux")
+    )))]
+    let ok = true;
+    ok
 }
 
 /// Describe the speech-to-text backend this build would use.
@@ -756,26 +791,23 @@ impl<'a> AnalysisProviders<'a> {
 }
 
 /// The transcription backend for this build: the in-process one when the
-/// `whisper` feature is compiled in, otherwise FFmpeg's `whisper` filter when
-/// the local binary has it, otherwise nothing.
+/// `whisper` feature is compiled in and this CPU can run it, otherwise FFmpeg's
+/// `whisper` filter when the local binary has it, otherwise nothing.
 ///
 /// The in-process backend wins when both are present: it is the one Kerf ships,
 /// so its behaviour is the same on every machine, whereas the filter's exists
 /// only if whoever built that ffmpeg opted into it.
-#[cfg(feature = "whisper")]
 fn default_transcriber() -> Option<Box<dyn Transcriber>> {
-    Some(Box::new(WhisperTranscriber {
-        language: configured_language(),
-    }))
-}
-
-#[cfg(not(feature = "whisper"))]
-fn default_transcriber() -> Option<Box<dyn Transcriber>> {
-    whisper::filter_available().then(|| {
-        Box::new(WhisperFilterTranscriber {
+    match transcription_backend() {
+        #[cfg(feature = "whisper")]
+        Ok("libwhisper") => Some(Box::new(WhisperTranscriber {
             language: configured_language(),
-        }) as Box<dyn Transcriber>
-    })
+        })),
+        Ok(_) => Some(Box::new(WhisperFilterTranscriber {
+            language: configured_language(),
+        })),
+        Err(_) => None,
+    }
 }
 
 /// The spoken-language hint from `KERF_WHISPER_LANGUAGE` (e.g. `de`); unset
@@ -1188,6 +1220,17 @@ mod tests {
             crate::engine::test_support::video_stream(1920, 1080, 30.0),
             crate::engine::test_support::audio_stream(48_000, 2),
         ])
+    }
+
+    #[test]
+    fn a_cpu_below_the_whisper_baseline_falls_back_or_says_why() {
+        assert_eq!(pick_backend(true, true, || unreachable!()), Ok("libwhisper"));
+        assert_eq!(pick_backend(true, false, || true), Ok("ffmpeg_filter"));
+        assert_eq!(pick_backend(false, true, || true), Ok("ffmpeg_filter"));
+        assert!(pick_backend(true, false, || false).unwrap_err().contains("too old"));
+        assert!(pick_backend(false, true, || false)
+            .unwrap_err()
+            .contains("no in-process whisper"));
     }
 
     #[test]

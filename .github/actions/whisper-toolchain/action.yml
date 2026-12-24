@@ -1,12 +1,30 @@
 name: whisper.cpp build toolchain
 description: >-
   Install what the `whisper` cargo feature needs to build whisper.cpp from
-  source: cmake, a C++ compiler, and libclang for bindgen. Shared by the release
-  bundles and by the CI job that rehearses them, so the two cannot drift.
+  source: cmake, a C++ compiler, and libclang for bindgen, and pin the CPU it is
+  compiled for. Shared by the release bundles, the PR bundles and the CI job that
+  rehearses them, so they cannot drift.
 
 runs:
   using: composite
   steps:
+    # whisper.cpp defaults to the CPU of the machine that builds it (-march=native): on a
+    # runner with AVX-512 or SVE that is an app which dies of an illegal instruction on most
+    # other machines as soon as it transcribes. Off, ggml targets AVX2 / FMA / F16C / BMI2 on
+    # x86-64 Linux and Windows, and the compiler's default on macOS; on arm64 Linux that default
+    # (armv8-a) transcribes 4x slower than one with half-precision arithmetic. kerf-core's
+    # `cpu_runs_whisper` asks for the same features before it uses the in-process whisper.
+    # whisper-rs-sys hands every GGML_* variable to cmake but does not tell cargo to rebuild
+    # when one changes, so a job with a cargo cache runs this action before restoring it and
+    # lists GGML_ in the cache key. `scripts/check-whisper-cpu.sh` checks what was built.
+    - name: Target a portable CPU
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        echo "GGML_NATIVE=OFF" >> "$GITHUB_ENV"
+        if [ "$RUNNER_OS-$RUNNER_ARCH" = "Linux-ARM64" ]; then
+          echo "GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16" >> "$GITHUB_ENV"
+        fi
+
     - name: Install cmake + libclang (Linux)
       if: runner.os == 'Linux'
       uses: ./.github/actions/apt-install
