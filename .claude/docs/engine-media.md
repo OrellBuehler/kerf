@@ -410,7 +410,11 @@ have no transcription at all there. `.github/actions/whisper-toolchain` installs
 *verifies* that toolchain (a missing libclang is not an error to whisper-rs-sys — it
 silently falls back to its bundled Linux-generated bindings), and CI's `whisper` job
 compiles the feature on every release runner (arm64 Linux included), plus the x86_64 macOS cross-compile the
-release does, so it can't break for the first time during a release. On macOS it
+release does, so it can't break for the first time during a release; on arm64 Linux it also runs the feature's
+tests (name one `…in_process_transcription…`). **whisper-rs 0.16 leaks every closure its `set_*_callback_safe`
+takes** (`Box::into_raw`, never freed), so a callback must not own anything whose drop matters:
+`run_whisper_rs` gives it a `Weak` of the progress sender. Owned by the closure, the sender kept the channel
+open and every in-process transcription hung at 100 %, holding the heavy-job slot, up to 0.35.0. On macOS it
 also sets `MACOSX_DEPLOYMENT_TARGET` to `bundle.macOS.minimumSystemVersion`
 (**10.15**, raised from Tauri's 10.13 default): ggml reaches for
 `std::filesystem`, which libc++ marks unavailable below 10.15, so the floor is
