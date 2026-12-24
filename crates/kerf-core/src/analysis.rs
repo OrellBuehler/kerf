@@ -356,9 +356,15 @@ fn run_whisper_rs(
     params.set_print_timestamps(false);
     // Per-token times, from which each segment's words are assembled.
     params.set_token_timestamps(true);
+    // whisper-rs leaks this closure (`Box::into_raw`, never freed), so it only borrows the
+    // sender: owned by it, the channel would never close and the caller would wait forever.
+    let progress = std::rc::Rc::new(progress);
+    let sender = std::rc::Rc::downgrade(&progress);
     params.set_progress_callback_safe(move |pct: i32| {
-        // The receiver is gone only if the caller gave up; dropping is fine.
-        let _ = progress.send(pct);
+        if let Some(tx) = sender.upgrade() {
+            // The receiver is gone only if the caller gave up; dropping is fine.
+            let _ = tx.send(pct);
+        }
     });
 
     state
@@ -1886,6 +1892,31 @@ mod tests {
         let out = refine_transcript_media(&a, lines, &mut |_| {}, &|| true).unwrap();
         assert_eq!(out[0].words.len(), 2);
         assert_eq!(out[0].speaker, None);
+    }
+
+    /// whisper-rs never frees the progress closure, so the sender must not live in it: the pump in
+    /// `WhisperTranscriber::transcribe` ends only when the channel closes. The model is whisper.cpp's
+    /// "empty model for testing" (a header, no weights), and audio under 100 ms returns before
+    /// inference, so this needs no download.
+    #[cfg(feature = "whisper")]
+    #[test]
+    fn the_progress_channel_closes_when_in_process_transcription_ends() {
+        let model = std::env::temp_dir().join(format!("kerf-empty-model-{}.bin", Uuid::new_v4()));
+        let mut bytes = 0x6767_6d6c_u32.to_le_bytes().to_vec();
+        let hparams = [51_864, 1500, 64, 1, 4, 448, 64, 1, 4, 80, 1];
+        let (n_mel, n_fft, vocab) = (80, 201, 0);
+        for v in hparams.into_iter().chain([n_mel, n_fft]) {
+            bytes.extend(i32::to_le_bytes(v));
+        }
+        bytes.resize(bytes.len() + (n_mel * n_fft) as usize * size_of::<f32>(), 0);
+        bytes.extend(i32::to_le_bytes(vocab));
+        std::fs::write(&model, bytes).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let out = run_whisper_rs(&[0.0; 800], model.clone(), None, 1, tx);
+        let _ = std::fs::remove_file(&model);
+        assert!(out.unwrap().is_empty());
+        assert_eq!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
     }
 
     /// The refinement through the real ffmpeg decode: a 48 kHz stereo WAV with a tone in two
