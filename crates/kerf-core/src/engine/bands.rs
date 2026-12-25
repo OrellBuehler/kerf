@@ -308,9 +308,9 @@ impl BandMeter {
             .zip(&self.meta)
             .map(|(a, (start, end, label))| {
                 let db = |ms: f64| (ms > SILENCE_MS).then(|| 10.0 * ms.log10());
-                let rms = (a.samples > 0).then(|| a.square / a.samples as f64).and_then(db);
+                let rms = (a.samples > 0).then_some(a.square / a.samples as f64).and_then(db);
                 let lufs = (a.samples > 0)
-                    .then(|| a.k_square / a.samples as f64)
+                    .then_some(a.k_square / a.samples as f64)
                     .and_then(|ms| (ms > SILENCE_MS).then(|| -0.691 + 10.0 * ms.log10()));
                 let bands = if a.frames == 0 {
                     Vec::new()

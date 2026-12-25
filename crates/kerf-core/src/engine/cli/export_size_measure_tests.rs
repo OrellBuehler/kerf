@@ -682,6 +682,12 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     dir
 }
 
+/// Whether a stand-in has said who it is: the whole line, because the shell makes the file before it writes to it.
+#[cfg(unix)]
+fn said_who(pid: &Path) -> bool {
+    std::fs::read_to_string(pid).is_ok_and(|text| text.ends_with('\n'))
+}
+
 /// Whether process `pid` is still there (not merely a zombie left unreaped by whoever started it).
 #[cfg(unix)]
 fn alive(pid: &str) -> bool {
@@ -817,7 +823,7 @@ fn a_cancel_stops_a_running_sample_and_it_is_gone() {
     let (tl, assets, opts) = crf_cut(60.0);
     let started = Instant::now();
     // Cancel once the encode has said who it is: it is already running.
-    let cancel = || pid.exists();
+    let cancel = || said_who(&pid);
     let got = with_ffmpeg(&bin, || {
         measure_export_size(&tl, &assets, &opts, &[], DEFAULT_MEASURE_BUDGET, &mut never, &cancel)
     });
@@ -869,7 +875,7 @@ fn a_cancel_during_the_probe_stops_it() {
         let started = Instant::now();
         let flag = dir.join("pid");
         // Cancel once the probe has said who it is.
-        let cancel = || flag.exists();
+        let cancel = || said_who(&flag);
         let got = measure_export_size(&tl, &assets, &opts, &[], DEFAULT_MEASURE_BUDGET, &mut never, &cancel);
         assert!(matches!(got, Err(Error::Cancelled)), "{got:?}");
         assert!(started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
@@ -895,7 +901,7 @@ fn a_newer_measurement_supersedes_an_older_one_still_running() {
             })
         });
         // The older one is running when the newer one starts.
-        while !pid.exists() {
+        while !said_who(&pid) {
             std::thread::sleep(Duration::from_millis(20));
         }
         let newer = with_ffmpeg(&fails, || {

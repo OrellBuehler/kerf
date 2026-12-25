@@ -471,7 +471,7 @@ fn status_under(input: &ProxyInput, size: ProxySize, mode: PreviewSource) -> Pro
 /// Time left in a build that is `fraction` done after `elapsed` (once there is enough
 /// of it to extrapolate from).
 fn eta(fraction: f64, elapsed: Duration) -> Option<f64> {
-    (fraction > estimate::ETA_FROM).then(|| elapsed.as_secs_f64() * (1.0 - fraction) / fraction)
+    (fraction > estimate::ETA_FROM).then_some(elapsed.as_secs_f64() * (1.0 - fraction) / fraction)
 }
 
 /// The statuses of several assets at once.

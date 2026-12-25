@@ -36,7 +36,7 @@ pub(super) fn pixel_seconds(width: u32, height: u32, duration: f64) -> f64 {
 
 /// The rate of a build that finished: `None` when the numbers say nothing.
 pub(super) fn sample(pixel_seconds: f64, wall_secs: f64) -> Option<f64> {
-    (pixel_seconds > 0.0 && wall_secs.is_finite() && wall_secs >= MIN_WALL_SECS).then(|| pixel_seconds / wall_secs)
+    (pixel_seconds > 0.0 && wall_secs.is_finite() && wall_secs >= MIN_WALL_SECS).then_some(pixel_seconds / wall_secs)
 }
 
 /// `previous` moved a step toward `sample`.
@@ -51,7 +51,7 @@ pub(super) fn smooth(previous: Option<f64>, sample: f64) -> f64 {
 /// until it is past [`ETA_FROM`].
 pub(super) fn live_sample(pixel_seconds: f64, fraction: f64, elapsed_secs: f64) -> Option<(f64, f64)> {
     (pixel_seconds > 0.0 && fraction > ETA_FROM && fraction <= 1.0 && elapsed_secs > 0.0 && elapsed_secs.is_finite())
-        .then(|| (pixel_seconds * fraction / elapsed_secs, fraction))
+        .then_some((pixel_seconds * fraction / elapsed_secs, fraction))
 }
 
 /// The rate the estimates use: the smoothed rate of the builds that finished, moved toward each

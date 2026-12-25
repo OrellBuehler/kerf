@@ -1,9 +1,9 @@
 name: whisper.cpp build toolchain
 description: >-
   Install what the `whisper` cargo feature needs to build whisper.cpp from
-  source: cmake, a C++ compiler, and libclang for bindgen, and pin the CPU it is
-  compiled for. Shared by the release bundles, the PR bundles and the CI job that
-  rehearses them, so they cannot drift.
+  source: cmake, a C++ compiler, and libclang for bindgen, pin the CPU it is
+  compiled for, and keep it optimised on Windows. Shared by the release bundles,
+  the PR bundles and the CI job that rehearses them, so they cannot drift.
 
 runs:
   using: composite
@@ -24,6 +24,19 @@ runs:
         if [ "$RUNNER_OS-$RUNNER_ARCH" = "Linux-ARM64" ]; then
           echo "GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16" >> "$GITHUB_ENV"
         fi
+
+    # The cmake crate replaces CMake's Release flags for the Visual Studio generator (to say /MD
+    # or /MT) and leaves /O2 out, so a release build of whisper.cpp there is unoptimised and
+    # transcribes 8x slower. whisper-rs-sys passes CMAKE_* variables on, and the crate
+    # keeps its hands off a variable that is set: these are CMake's own defaults. Dashes, not
+    # slashes: Git Bash can rewrite a variable that starts with one into a path. CMAKE_ is always
+    # part of rust-cache's key.
+    - name: Optimise whisper.cpp (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> "$GITHUB_ENV"
+        echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> "$GITHUB_ENV"
 
     - name: Install cmake + libclang (Linux)
       if: runner.os == 'Linux'
