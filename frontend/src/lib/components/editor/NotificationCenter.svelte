@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import Btn from './Btn.svelte';
@@ -153,13 +154,13 @@
 								</span>
 							{/if}
 							<span
-								use:tip={clock(n)}
+								{@attach fromAction(tip, () => clock(n))}
 								style="font-family:var(--font-mono);font-size:var(--text-2xs);color:var(--text-muted)">{age(n)}</span
 							>
 						</div>
 						<button
 							onclick={() => notifications.markRead(n.id, !n.read)}
-							use:tip={n.read ? 'Mark as unread' : 'Mark as read'}
+							{@attach fromAction(tip, () => n.read ? 'Mark as unread' : 'Mark as read')}
 							aria-label={n.read ? 'Mark as unread' : 'Mark as read'}
 							style="flex:none;width:24px;height:24px;display:grid;place-items:center;border:none;background:none;cursor:pointer;color:{n.read
 								? 'var(--text-disabled)'
@@ -173,7 +174,7 @@
 						</button>
 						<button
 							onclick={() => notifications.remove(n.id)}
-							use:tip={'Remove'}
+							{@attach fromAction(tip, () => 'Remove')}
 							aria-label="Remove notification"
 							style="flex:none;width:24px;height:24px;display:grid;place-items:center;border:none;background:none;cursor:pointer;color:var(--text-muted)"
 						>

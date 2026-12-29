@@ -3,6 +3,7 @@
 	// it has become (`relink_asset`: same kind of media, about the same length; the clips and the place in the library
 	// stay) or taken out of the project. The dialog opens by itself when a project comes up with some missing, and
 	// the bin's badge and the Inspector's callout reach it too.
+	import { fromAction } from 'svelte/attachments';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
@@ -62,7 +63,7 @@
 							</span>
 						</div>
 						<div
-							use:tip={m.path}
+							{@attach fromAction(tip, () => m.path)}
 							style="margin-top:2px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
 						>
 							{shortPath(m.path)}

@@ -25,7 +25,7 @@
 
 <div style="display:flex;flex-wrap:wrap;gap:6px;padding:2px 0">
 	{#each VARIANT_PRESETS as p (p.id)}
-		{@const on = ui.deliverShapes.includes(p.id)}
+		{const on = $derived(ui.deliverShapes.includes(p.id))}
 		<Chip pressed={on} title={p.hint} onclick={() => ui.toggleDeliverShape(p.id)}>{p.label}</Chip>
 	{/each}
 </div>

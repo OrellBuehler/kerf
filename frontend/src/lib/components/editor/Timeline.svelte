@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import Badge from './Badge.svelte';
 	import ClipOverlays from './ClipOverlays.svelte';
@@ -2807,7 +2808,7 @@
 
 <!-- The number beside the pointer while a gesture is held: amber at a limit, red when the edit would be refused. -->
 {#snippet readoutChip(r: Readout, x: number, y: number)}
-	{@const line = r.tone === 'refused' ? 'var(--red-500)' : r.tone === 'limit' ? 'var(--warning)' : 'var(--border-strong)'}
+	{const line = $derived(r.tone === 'refused' ? 'var(--red-500)' : r.tone === 'limit' ? 'var(--warning)' : 'var(--border-strong)')}
 	<div
 		role="status"
 		aria-live="off"
@@ -2927,7 +2928,7 @@
 		{#if editor.busy}<Badge tone="agent" dot>working…</Badge>{/if}
 		{#if editor.selectedClips.length > 1}
 			<span
-				use:tip={{
+				{@attach fromAction(tip, () => ({
 					text: 'Drag any of them to move them all',
 					detail: [
 						settings.shortcut('edit.delete') ? `${settings.shortcut('edit.delete')} removes them all` : '',
@@ -2935,7 +2936,7 @@
 					]
 						.filter(Boolean)
 						.join('\n')
-				}}
+				}))}
 				style="font-size:10px;color:var(--kerf-300)">{editor.selectedClips.length} selected</span
 			>
 		{/if}
@@ -2943,13 +2944,13 @@
 			<!-- Alt is down: whatever is dragged, trimmed or cut now leaves linked clips where they are. -->
 			<span
 				data-alt-chip
-				use:tip={ALT_HINT}
+				{@attach fromAction(tip, () => ALT_HINT)}
 				style="display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:1px 6px;border-radius:4px;border:var(--line-width) solid var(--warning);color:var(--orange-400);background:var(--warning-surface)"
 				><Icon n="unlink" s={10} />links off</span
 			>
 		{/if}
 		{#if editor.selectedClip}
-			{@const sc = editor.selectedClip}
+			{const sc = $derived(editor.selectedClip)}
 			<span style="display:inline-flex;align-items:center;gap:6px">
 				<span
 					style="font:var(--type-overline);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--text-muted)"
@@ -2988,7 +2989,7 @@
 					step="0.001"
 					value={zoomToSlider(ui.zoom)}
 					oninput={(e) => (ui.zoom = clampZoom(sliderToZoom(+e.currentTarget.value), editor.duration))}
-					use:tip={{ text: `Zoom — ${zoomLabel(ui.zoom)}`, detail: `${settings.modLabel('primary')} + wheel zooms at the cursor` }}
+					{@attach fromAction(tip, () => ({ text: `Zoom — ${zoomLabel(ui.zoom)}`, detail: `${settings.modLabel('primary')} + wheel zooms at the cursor` }))}
 					aria-label="Timeline zoom"
 					style="width:90px;height:24px;margin:0 4px"
 				/>
@@ -3139,7 +3140,7 @@
 				>
 					<TimecodeField entry="timeline" describedby="timeline-cut-length" />
 					<span aria-hidden="true" style="font-size:11px;color:var(--text-muted)">/</span>
-					<span id="timeline-cut-length" use:tip={'The length of the cut'} style="font-size:11px;color:var(--text-muted)"
+					<span id="timeline-cut-length" {@attach fromAction(tip, () => 'The length of the cut')} style="font-size:11px;color:var(--text-muted)"
 						>{tc(editor.duration)}</span
 					>
 				</span>
@@ -3148,7 +3149,7 @@
 					<span
 						role="img"
 						aria-label="Ripple mode is on"
-						use:tip={'Ripple mode is on — edits pull the later clips on their track along'}
+						{@attach fromAction(tip, () => 'Ripple mode is on — edits pull the later clips on their track along')}
 						style="display:inline-flex;color:var(--kerf-300)"><Icon n="between-horizontal-start" s={12} /></span
 					>
 				{/if}
@@ -3157,7 +3158,7 @@
 				<!-- Nothing on the titles lane: a strip, and the whole of its header adds a title. -->
 				<button
 					data-title-add
-					use:tip={settings.tip('Add a title at the playhead', 'title.add')}
+					{@attach fromAction(tip, () => settings.tip('Add a title at the playhead', 'title.add'))}
 					aria-label="Add a title"
 					disabled={editor.busy}
 					onclick={addTitleHere}
@@ -3176,7 +3177,7 @@
 					>Titles · {titleCount}</span
 				>
 				<button
-					use:tip={settings.tip('Add a title at the playhead', 'title.add')}
+					{@attach fromAction(tip, () => settings.tip('Add a title at the playhead', 'title.add'))}
 					aria-label="Add a title"
 					disabled={editor.busy}
 					onclick={addTitleHere}
@@ -3186,7 +3187,7 @@
 			</div>
 			{/if}
 			{#each drawn as t (t.id)}
-				{@const mark = diff?.tracks.get(t.id)}
+				{const mark = $derived(diff?.tracks.get(t.id))}
 				<div
 					role="presentation"
 					data-track-header={t.id}
@@ -3202,7 +3203,7 @@
 				<div style="display:flex;align-items:center;gap:5px">
 					<!-- The name is the track's height menu (so is the header's right-click). -->
 					<button
-						use:tip={`${t.name} — ${PRESET_LABEL[ui.trackPreset(t.id)]} height (${ui.trackPx(t.id)} px). Click to change.`}
+						{@attach fromAction(tip, () => `${t.name} — ${PRESET_LABEL[ui.trackPreset(t.id)]} height (${ui.trackPx(t.id)} px). Click to change.`)}
 						aria-label="Track {t.name} height"
 						aria-haspopup="menu"
 						onclick={(e) => openHeightMenu(e, t)}
@@ -3215,9 +3216,9 @@
 					<span style="flex:1;min-width:0"></span>
 					{#if t.kind === 'audio'}
 						<button
-							use:tip={t.duck
+							{@attach fromAction(tip, () => t.duck
 								? 'Ducking on — this track dips under the rest of the mix on export (the preview plays it at its fader)'
-								: 'Duck this track under the rest of the mix on export (the preview plays it at its fader)'}
+								: 'Duck this track under the rest of the mix on export (the preview plays it at its fader)')}
 							aria-label="Toggle ducking"
 							onclick={() => void editor.setTrackDuck(t.id, !t.duck).catch(err)}
 							style="background:{t.duck ? 'var(--kerf-500)' : 'none'};border:var(--line-width) solid {t.duck
@@ -3229,13 +3230,13 @@
 						>
 					{/if}
 					<button
-						use:tip={t.muted
+						{@attach fromAction(tip, () => t.muted
 							? t.kind === 'video'
 								? 'Hidden — click to show'
 								: 'Muted — click to unmute'
 							: t.kind === 'video'
 								? 'Hide this track'
-								: 'Mute this track'}
+								: 'Mute this track')}
 						aria-label="Toggle mute"
 						aria-pressed={!!t.muted}
 						onclick={() => void editor.setTrackMuted(t.id, !t.muted).catch(err)}
@@ -3245,14 +3246,14 @@
 						><Icon n={t.kind === 'video' ? (t.muted ? 'eye-off' : 'eye') : t.muted ? 'volume-x' : 'volume-2'} s={12} /></button
 					>
 					<button
-						use:tip={t.solo ? 'Soloed — click to clear' : 'Solo this track'}
+						{@attach fromAction(tip, () => t.solo ? 'Soloed — click to clear' : 'Solo this track')}
 						aria-label="Toggle solo"
 						aria-pressed={!!t.solo}
 						onclick={() => void editor.setTrackSolo(t.id, !t.solo).catch(err)}
 						style={flagBtn(!!t.solo, 'var(--kerf-400)')}>S</button
 					>
 					<button
-						use:tip={t.locked ? 'Locked — click to unlock' : 'Lock this track against edits'}
+						{@attach fromAction(tip, () => t.locked ? 'Locked — click to unlock' : 'Lock this track against edits')}
 						aria-label="Toggle lock"
 						aria-pressed={!!t.locked}
 						onclick={() => void editor.setTrackLocked(t.id, !t.locked).catch(err)}
@@ -3264,7 +3265,7 @@
 						><Icon n={t.locked ? 'lock' : 'lock-open'} s={12} /></button
 					>
 					<button
-						use:tip={'Remove track'}
+						{@attach fromAction(tip, () => 'Remove track')}
 						aria-label="Remove track"
 						onclick={() => onRemoveTrack(t)}
 						style="background:none;border:none;cursor:pointer;color:var(--text-muted);display:grid;place-items:center;padding:0;min-width:26px;min-height:26px;flex:none"
@@ -3287,7 +3288,7 @@
 								value={gainToFader(t.volume ?? 1)}
 								disabled={editor.locked}
 								aria-label="{t.name} level"
-								use:tip={`Level ${gainLabel(t.volume ?? 1)} — double-click for unity`}
+								{@attach fromAction(tip, () => `Level ${gainLabel(t.volume ?? 1)} — double-click for unity`)}
 								onchange={(e) => void editor.setTrackVolume(t.id, faderToGain(+e.currentTarget.value)).catch(err)}
 								ondblclick={() => void editor.setTrackVolume(t.id, 1).catch(err)}
 								style="flex:1;min-width:0;height:20px;--slider-accent:var(--kerf-400);cursor:pointer"
@@ -3300,7 +3301,7 @@
 								value={t.pan ?? 0}
 								disabled={editor.locked}
 								aria-label="{t.name} pan"
-								use:tip={`Pan ${panLabel(t.pan ?? 0)} — double-click to centre`}
+								{@attach fromAction(tip, () => `Pan ${panLabel(t.pan ?? 0)} — double-click to centre`)}
 								onchange={(e) => void editor.setTrackPan(t.id, +e.currentTarget.value).catch(err)}
 								ondblclick={() => void editor.setTrackPan(t.id, 0).catch(err)}
 								style="width:48px;flex:none;height:20px;--slider-accent:var(--text-muted);cursor:pointer"
@@ -3372,7 +3373,7 @@
 				{/each}
 				{#each sceneXs as x (x)}
 					<span
-						use:tip={'Detected scene cut'}
+						{@attach fromAction(tip, () => 'Detected scene cut')}
 						style="position:absolute;left:{x}px;top:0;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--scene-marker);transform:translateX(-50%)"
 					></span>
 				{/each}
@@ -3388,11 +3389,11 @@
 				{/each}
 				<!-- user markers: click seeks, drag moves, double-click renames -->
 				{#each editor.markers as m (m.id)}
-					{@const mt = markerDrag?.id === m.id ? markerDrag.time : m.time}
-					{@const accent = m.color || 'var(--agent-400)'}
+					{const mt = $derived(markerDrag?.id === m.id ? markerDrag.time : m.time)}
+					{const accent = $derived(m.color || 'var(--agent-400)')}
 					<span
 						role="presentation"
-						use:tip={markerTip(m, tc(mt))}
+						{@attach fromAction(tip, () => markerTip(m, tc(mt)))}
 						onpointerdown={(e) => onMarkerPointerDown(e, m)}
 						ondblclick={() => (renaming = m.id)}
 						oncontextmenu={(e) => onMarkerContextMenu(e, m)}
@@ -3442,7 +3443,7 @@
 				{#if ui.markIn !== null}
 					<span
 						role="presentation"
-						use:tip={`Mark in ${tc(ui.markIn)} — drag to move${clearHint('range.clearIn')}`}
+						{@attach fromAction(tip, () => `Mark in ${tc(ui.markIn!)} — drag to move${clearHint('range.clearIn')}`)}
 						onpointerdown={(e) => onMarkPointerDown(e, 'in')}
 						style="position:absolute;left:{ui.markIn * pxPerSec -
 							3}px;top:0;bottom:0;width:12px;z-index:28;cursor:ew-resize;touch-action:none"
@@ -3456,7 +3457,7 @@
 				{#if ui.markOut !== null}
 					<span
 						role="presentation"
-						use:tip={`Mark out ${tc(ui.markOut)} — drag to move${clearHint('range.clearOut')}`}
+						{@attach fromAction(tip, () => `Mark out ${tc(ui.markOut!)} — drag to move${clearHint('range.clearOut')}`)}
 						onpointerdown={(e) => onMarkPointerDown(e, 'out')}
 						style="position:absolute;left:{ui.markOut * pxPerSec -
 							9}px;top:0;bottom:0;width:12px;z-index:28;cursor:ew-resize;touch-action:none"
@@ -3490,10 +3491,10 @@
 				style="height:{titleLaneH}px;border-bottom:1px solid var(--border-subtle);position:relative"
 			>
 				{#each editor.overlays as o (o.id)}
-					{@const live = titleDrag?.moved && titleDrag.id === o.id ? titleDrag : null}
-					{@const row = titleRows.get(o.id) ?? 0}
-					{@const width = Math.max(6, (o.end - o.start) * pxPerSec)}
-					{@const selected = editor.selectedOverlayId === o.id}
+					{const live = $derived(titleDrag?.moved && titleDrag.id === o.id ? titleDrag : null)}
+					{const row = $derived(titleRows.get(o.id) ?? 0)}
+					{const width = $derived(Math.max(6, (o.end - o.start) * pxPerSec))}
+					{const selected = $derived(editor.selectedOverlayId === o.id)}
 					<button
 						class="ktitle"
 						data-diff={diff?.titles.get(o.id)}
@@ -3501,7 +3502,7 @@
 						onpointerdown={(e) => onTitlePointerDown(e, o, 'move')}
 						oncontextmenu={(e) => onTitleContextMenu(e, o)}
 						onclick={(e) => e.stopPropagation()}
-						use:tip={`${o.generated ? 'Caption' : 'Title'}: ${o.text}`}
+						{@attach fromAction(tip, () => `${o.generated ? 'Caption' : 'Title'}: ${o.text}`)}
 						style="position:absolute;left:{o.start * pxPerSec}px;top:{titleMetrics.pad + row * titleMetrics.row}px;height:{titleMetrics.row - 3}px;width:{width}px;border-radius:2px;overflow:hidden;display:flex;align-items:center;padding:0 7px;touch-action:none;opacity:{live ? 0.4 : 1};cursor:{titleDrag ? 'grabbing' : 'grab'};text-align:left;background:{o.generated ? GENERATED_TITLE_FILL : 'var(--track-text)'};border:{selected ? '1.5px solid var(--kerf-400)' : `1px ${o.generated ? 'dashed' : 'solid'} var(--track-text-edge)`};box-shadow:{selected ? '0 0 0 1px var(--kerf-500)' : 'none'}"
 					>
 						<span
@@ -3531,10 +3532,10 @@
 					{/if}
 				{/each}
 				{#each editor.svgOverlays as o (o.id)}
-					{@const live = titleDrag?.moved && titleDrag.id === o.id ? titleDrag : null}
-					{@const row = titleRows.get(o.id) ?? 0}
-					{@const width = Math.max(6, (o.end - o.start) * pxPerSec)}
-					{@const selected = editor.selectedSvgOverlayId === o.id}
+					{const live = $derived(titleDrag?.moved && titleDrag.id === o.id ? titleDrag : null)}
+					{const row = $derived(titleRows.get(o.id) ?? 0)}
+					{const width = $derived(Math.max(6, (o.end - o.start) * pxPerSec))}
+					{const selected = $derived(editor.selectedSvgOverlayId === o.id)}
 					<!-- An animated SVG title: the same block as a title, in the same rows, behind a motion
 					     icon and its own fill and edge so it reads as artwork, not text. -->
 					<button
@@ -3544,7 +3545,7 @@
 						onpointerdown={(e) => onTitlePointerDown(e, o, 'move', 'svg')}
 						oncontextmenu={(e) => onSvgContextMenu(e, o)}
 						onclick={(e) => e.stopPropagation()}
-						use:tip={svgTooltip(o)}
+						{@attach fromAction(tip, () => svgTooltip(o))}
 						style="position:absolute;left:{o.start * pxPerSec}px;top:{titleMetrics.pad + row * titleMetrics.row}px;height:{titleMetrics.row - 3}px;width:{width}px;border-radius:2px;overflow:hidden;display:flex;align-items:center;gap:4px;padding:0 7px;touch-action:none;opacity:{live ? 0.4 : 1};cursor:{titleDrag ? 'grabbing' : 'grab'};text-align:left;background:{SVG_TITLE_FILL};border:{selected ? '1.5px solid var(--kerf-400)' : '1px solid var(--track-video-edge)'};box-shadow:{selected ? '0 0 0 1px var(--kerf-500)' : 'none'}"
 					>
 						{#if width > 34}<span style="position:relative;display:inline-flex;flex:none;color:var(--text-on-video)"><Icon n="orbit" s={titleMetrics.font + 1} /></span>{/if}
@@ -3633,27 +3634,25 @@
 						/>
 					{/if}
 					{#each buttonsOf(t) as c (c.id)}
-						{@const left = c.timeline_start * pxPerSec}
-						{@const width = Math.max(6, clipDuration(c) * pxPerSec)}
-						{@const selected = editor.isSelected(c.id)}
-						{@const primary = editor.selectedClipId === c.id}
-						{@const sliding =
-							!!tg?.moved &&
+						{const left = $derived(c.timeline_start * pxPerSec)}
+						{const width = $derived(Math.max(6, clipDuration(c) * pxPerSec))}
+						{const selected = $derived(editor.isSelected(c.id))}
+						{const primary = $derived(editor.selectedClipId === c.id)}
+						{const sliding = $derived(!!tg?.moved &&
 							tg.edit?.tool === 'slide' &&
-							(tg.edit.clipId === c.id || slidPartners.has(c.id))}
-						{@const dragging = ((drag?.moved || !!nudge) && dragIds.has(c.id)) || !!trimView?.shifted.has(c.id) || sliding}
+							(tg.edit.clipId === c.id || slidPartners.has(c.id)))}
+						{const dragging = $derived(((drag?.moved || !!nudge) && dragIds.has(c.id)) || !!trimView?.shifted.has(c.id) || sliding)}
 						<!-- A slip shows the footage moving under the clip's edges as it is dragged:
 						     the picture and the waveform are drawn from the window it would have — the
 						     clip's linked partners' too, which slip with it. -->
-						{@const shown =
-							tg?.moved && tg.edit?.tool === 'slip'
+						{const shown = $derived(tg?.moved && tg.edit?.tool === 'slip'
 								? (tgPreview?.ghosts.find((g) => g.id === c.id)?.clip ?? c)
-								: c}
-						{@const off = c.enabled === false || !renders(t)}
-						{@const badge = badges.get(c.id)}
-						{@const lit = hoverPartners.has(c.id)}
-						{@const title = titleOf(c)}
-						{@const name = title ? titleName(title) : editor.assetName(c.asset_id)}
+								: c)}
+						{const off = $derived(c.enabled === false || !renders(t))}
+						{const badge = $derived(badges.get(c.id))}
+						{const lit = $derived(hoverPartners.has(c.id))}
+						{const title = $derived(titleOf(c))}
+						{const name = $derived(title ? titleName(title) : editor.assetName(c.asset_id))}
 						<button
 							class="kclip"
 							tabindex={c.id === rovingId ? 0 : -1}
@@ -3661,7 +3660,7 @@
 							data-lit={lit ? '' : undefined}
 							data-diff={diff?.clips.get(c.id)}
 							data-touched={touched?.clips.has(c.id) ? '' : undefined}
-							use:tip={showsLabel(width) ? undefined : name}
+							{@attach fromAction(tip, () => showsLabel(width) ? undefined : name)}
 							data-linked={badge && badge.partners.length > 0 ? '' : undefined}
 							data-sound-detached={c.source_audio === false ? '' : undefined}
 							data-title-clip={title ? '' : undefined}
@@ -3718,7 +3717,7 @@
 								/>
 								{#each silenceRegions(shown) as r (r.left)}
 									<span
-										use:tip={'Detected silence'}
+										{@attach fromAction(tip, () => 'Detected silence')}
 										style="position:absolute;left:{r.left - left}px;top:3px;bottom:3px;width:{Math.max(2, r.width)}px;background:var(--silence-region);border:var(--line-width) solid color-mix(in srgb,var(--red-500) 30%,transparent);border-radius:2px"
 									></span>
 								{/each}
@@ -3745,7 +3744,7 @@
 							{/if}
 							{#if c.transition_in}
 								<span
-									use:tip={`${transitionLabel(c.transition_in.kind)} ${c.transition_in.duration.toFixed(2)}s`}
+									{@attach fromAction(tip, () => `${transitionLabel(c.transition_in!.kind)} ${c.transition_in!.duration.toFixed(2)}s`)}
 									style="position:absolute;left:0;top:0;bottom:0;width:{Math.min(
 										c.transition_in.duration * pxPerSec,
 										width
@@ -3759,7 +3758,7 @@
 							     window, the name stays at the window's left edge for as long as any of the clip is
 							     in it, and a clip too narrow for a name has none (its tooltip says it). -->
 							{#if showsLabel(width)}
-								{@const chip = t.kind === 'audio' || !!filmReady[c.id]}
+								{const chip = $derived(t.kind === 'audio' || !!filmReady[c.id])}
 								<span
 									class="kname"
 									data-chip={chip ? '' : undefined}
@@ -3770,7 +3769,7 @@
 							{#if isRamped(c) && width >= 40}
 								<span
 									data-ramp-badge
-									use:tip={`${rampSummary(c)} (average ${fmtSpeed(meanSpeed(c))})${(c.speed ?? 1) < 0 ? ', reversed' : ''}`}
+									{@attach fromAction(tip, () => `${rampSummary(c)} (average ${fmtSpeed(meanSpeed(c))})${(c.speed ?? 1) < 0 ? ', reversed' : ''}`)}
 									style="position:absolute;right:3px;top:3px;display:inline-flex;align-items:center;gap:3px;font-size:var(--text-2xs);font-weight:700;color:var(--text-on-video);background:color-mix(in srgb,var(--scrim) 55%,transparent);border-radius:3px;padding:1px 4px;pointer-events:none"
 								>
 									<svg width="14" height="9" viewBox="0 0 14 9" aria-hidden="true" style="flex:none"
@@ -3778,9 +3777,9 @@
 									>{fmtSpeed(meanSpeed(c), 2)}{(c.speed ?? 1) < 0 ? ' ⟲' : ''}</span
 								>
 							{:else if !isRamped(c) && (c.speed ?? 1) !== 1}
-								{@const sp = c.speed ?? 1}
+								{const sp = $derived(c.speed ?? 1)}
 								<span
-									use:tip={`Speed ${sp}×`}
+									{@attach fromAction(tip, () => `Speed ${sp}×`)}
 									style="position:absolute;right:3px;top:3px;font-size:var(--text-2xs);font-weight:700;color:var(--text-on-video);background:color-mix(in srgb,var(--scrim) 55%,transparent);border-radius:3px;padding:1px 4px;pointer-events:none"
 									>{sp < 0 ? `${Math.abs(sp)}× ⟲` : `${sp}×`}</span
 								>
@@ -3791,7 +3790,7 @@
 								     (the clip's own hover does that too); the tooltip says what Alt does. -->
 								<span
 									data-link-badge
-									use:tip={badge.title}
+									{@attach fromAction(tip, () => badge.title)}
 									style="position:absolute;right:8px;bottom:3px;z-index:3;display:inline-flex;align-items:center;gap:3px;padding:1px 4px;border-radius:3px;background:color-mix(in srgb,var(--scrim) 60%,transparent);color:{lit
 										? 'var(--kerf-200)'
 										: 'var(--text-on-video)'};box-shadow:{lit ? '0 0 0 1px var(--kerf-400)' : 'none'}"
@@ -3824,8 +3823,8 @@
 						</button>
 					{/each}
 					{#if ui.gap?.trackId === t.id}
-						{@const g = ui.gap}
-						{@const gw = (g.to - g.from) * pxPerSec}
+						{const g = $derived(ui.gap)}
+						{const gw = $derived((g.to - g.from) * pxPerSec)}
 						<!-- The gap the lane's menu is about to close: framed while the menu is open. It takes no pointer. -->
 						<span
 							data-gap
@@ -3860,7 +3859,7 @@
 
 			<!-- the marquee: what a drag on empty space is selecting -->
 			{#if marquee?.moved}
-				{@const r = normalizeRect({ x0: marquee.ax, y0: marquee.ay, x1: marquee.x, y1: marquee.y })}
+				{const r = $derived(normalizeRect({ x0: marquee.ax, y0: marquee.ay, x1: marquee.x, y1: marquee.y }))}
 				<div
 					style="position:absolute;left:{r.x0}px;top:{r.y0}px;width:{r.x1 - r.x0}px;height:{r.y1 - r.y0}px;border:var(--line-width) solid var(--kerf-400);background:var(--selection-fill);pointer-events:none;z-index:24"
 				></div>
@@ -3878,7 +3877,7 @@
 
 			<!-- an arrow-key nudge: how far the run has taken the clip, by the clip itself -->
 			{#if nudge && nudgeAt !== null && dragPlan}
-				{@const lane = lanesEl?.querySelector<HTMLElement>(`[data-lane][data-track-id="${nudge.trackId}"]`)}
+				{const lane = $derived(lanesEl?.querySelector<HTMLElement>(`[data-lane][data-track-id="${nudge.trackId}"]`))}
 				{@render readoutChip(
 					moveReadout({
 						delta: nudgeAt - nudge.origStart,

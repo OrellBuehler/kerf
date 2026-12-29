@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { tip, type TipInput } from '#lib/tip';
 
 	let {
@@ -37,7 +38,7 @@
 	aria-pressed={radio ? undefined : pressed}
 	aria-checked={radio ? pressed : undefined}
 	aria-disabled={pending ? 'true' : undefined}
-	use:tip={title}
+	{@attach fromAction(tip, () => title)}
 	onclick={(e: MouseEvent) => {
 		if (pending) return;
 		(onclick as ((e: MouseEvent) => void) | undefined)?.(e);

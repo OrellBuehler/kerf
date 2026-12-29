@@ -5,6 +5,7 @@
 	// starts (`initial`) and whether it is kept in the dialog when what had it goes (`rescue`).
 	// The body and the footer's contents are the dialog's own.
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import { mayClose, scrimClick, trapFocus, type CloseVia } from '#lib/modal';
@@ -65,7 +66,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-	use:trapFocus={{ initial, rescue }}
+	{@attach fromAction(trapFocus, () => ({ initial, rescue }))}
 	data-theme-scope={tokens ? '' : undefined}
 	role="dialog"
 	aria-modal="true"

@@ -53,6 +53,6 @@ describe('the project frame does not write per key', () => {
 		const source = read('ProjectFrame.svelte');
 		const selects = source.match(/<select\b/g) ?? [];
 		expect(selects.length).toBe(2);
-		expect(source.match(/use:chooseFromList/g)?.length).toBe(2);
+		expect(source.match(/\{@attach fromAction\(chooseFromList\)\}/g)?.length).toBe(2);
 	});
 });

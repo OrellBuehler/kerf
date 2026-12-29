@@ -5,6 +5,7 @@
 	// red spans show. Asked again a moment after the cut, the media, the setting or the Preview's
 	// width changes: one request in flight, the newest asked for once it lands.
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { editor } from '#lib/state.svelte';
 	import { settings } from '#lib/settings.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
@@ -71,7 +72,7 @@
 {#each shown as s (s.start)}
 	<span
 		data-render-bar={s.state}
-		use:tip={barTip(s, tc)}
+		{@attach fromAction(tip, () => barTip(s, tc))}
 		style="position:absolute;left:{s.start * pxPerSec}px;width:{Math.max(
 			1,
 			(s.end - s.start) * pxPerSec

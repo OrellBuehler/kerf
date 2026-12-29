@@ -11,6 +11,7 @@
 	 * pixels, so a zoom or a scroll in the meantime shows the old picture stretched
 	 * or shifted into the right place instead of a blank. */
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import type { Clip } from '#lib/types';
 	import { effectiveGain } from '#lib/mixer';
 	import { slowestSpeed } from '#lib/speed-ramp';
@@ -186,7 +187,7 @@
 		     for a file that failed, so a missing waveform is told apart from a
 		     loading one. -->
 		<div
-			use:tip={status === 'failed' ? `Waveform unavailable — ${failure}` : undefined}
+			{@attach fromAction(tip, () => status === 'failed' ? `Waveform unavailable — ${failure}` : undefined)}
 			style="position:absolute;inset:0;background:repeating-linear-gradient(90deg, var(--waveform) 0 1px, transparent 1px 3px);opacity:{status ===
 			'failed'
 				? 0.12

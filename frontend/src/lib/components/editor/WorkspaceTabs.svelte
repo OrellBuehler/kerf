@@ -17,6 +17,7 @@
 	// part, a fade at an edge says there is more that way, the wheel moves it, and the one on show is kept in view. A name
 	// that is long ends in an ellipsis at the button's maximum width (the browser cuts between grapheme clusters, never
 	// through a glyph); its tooltip has all of it.
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { workspace } from '#lib/workspace.svelte';
 	import { settings } from '#lib/settings.svelte';
@@ -260,13 +261,13 @@
 		style="position:relative;display:flex;align-items:center;gap:2px;flex:0 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior:contain;{mask}"
 	>
 		{#each entries as w (w.key)}
-			{@const on = workspace.shown === w.key}
-			{@const lifted = drag?.moving && drag.key === w.key}
+			{const on = $derived(workspace.shown === w.key)}
+			{const lifted = $derived(drag?.moving && drag.key === w.key)}
 			<button
 				class="k-tab"
 				data-workspace={w.key}
 				aria-pressed={on}
-				use:tip={w.builtin ? settings.tip(`${w.label} workspace`, `workspace.${w.key}` as ActionId, w.hint) : { text: `${w.label} workspace`, detail: w.hint }}
+				{@attach fromAction(tip, () => w.builtin ? settings.tip(`${w.label} workspace`, `workspace.${w.key}` as ActionId, w.hint) : { text: `${w.label} workspace`, detail: w.hint })}
 				onclick={(e) => choose(e, w.key)}
 				onkeydown={onKey}
 				onpointerdown={(e) => down(e, w.key)}
@@ -290,7 +291,7 @@
 		data-workspace-add
 		aria-label="Save the panels as a new workspace"
 		aria-disabled={full !== null}
-		use:tip={full ?? settings.tip('Save the panels as a new workspace', 'window.saveWorkspace', 'Keeps this arrangement under a name of your own.')}
+		{@attach fromAction(tip, () => full ?? settings.tip('Save the panels as a new workspace', 'window.saveWorkspace', 'Keeps this arrangement under a name of your own.'))}
 		onclick={(e) => {
 			workspace.askToSave();
 			if (e.detail > 0) (e.currentTarget as HTMLElement).blur();

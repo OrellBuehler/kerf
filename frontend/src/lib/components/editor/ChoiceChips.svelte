@@ -5,6 +5,7 @@
 	// height, one on look and one off look with every other chip in the panels; an option that cannot be chosen is
 	// `disabled` (out of the tab order and the arrows' way), `pending` holds the whole row while an edit is in flight
 	// without dropping focus.
+	import { fromAction } from 'svelte/attachments';
 	import Chip from './Chip.svelte';
 	import { roving } from '#lib/roving';
 	import { tabStop } from '#lib/menu-nav';
@@ -35,7 +36,7 @@
 	const stop = $derived(tabStop(options.map((o) => ({ checked: o.value === value, enabled: !o.disabled }))));
 </script>
 
-<div role="radiogroup" aria-label={label} aria-describedby={describedby} use:roving={{ follow }} style="display:flex;flex-wrap:wrap;gap:6px">
+<div role="radiogroup" aria-label={label} aria-describedby={describedby} {@attach fromAction(roving, () => ({ follow }))} style="display:flex;flex-wrap:wrap;gap:6px">
 	{#each options as o, i (o.value)}
 		<Chip
 			role="radio"

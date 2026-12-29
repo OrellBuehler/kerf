@@ -27,7 +27,7 @@ const code = (name: string) => {
 describe('the dialogs and the panel use the kit', () => {
 	test('every select is a `.k-select`', () => {
 		for (const f of DRAWN) {
-			for (const tag of code(f).match(/<select\b[^>]*>/g) ?? []) expect(tag, f).toContain('class="k-select"');
+			for (const tag of code(f).match(/<select\b(?:=>|[^>])*>/g) ?? []) expect(tag, f).toContain('class="k-select"');
 		}
 	});
 

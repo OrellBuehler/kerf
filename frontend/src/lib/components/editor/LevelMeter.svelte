@@ -56,7 +56,7 @@
 	<div class="channels">
 		{#each [meter.l, meter.r] as ch, i (i)}
 			<div class="col">
-				<div class="lamp" class:lit={ch.clipped} data-clip={ch.clipped ? '' : undefined}></div>
+				<div class={['lamp', { lit: ch.clipped }]} data-clip={ch.clipped ? '' : undefined}></div>
 				<div class="bar">
 					{#each ticks as t (t.db)}
 						<div class="grid" style="bottom:{(t.pos * 100).toFixed(2)}%"></div>
@@ -68,7 +68,7 @@
 						<div class="max" style="bottom:{(at(ch.max) * 100).toFixed(2)}%"></div>
 					{/if}
 					{#if ch.hold > METER_FLOOR_DB}
-						<div class="hold" class:hot={ch.hold >= -0.1} style="bottom:{(at(ch.hold) * 100).toFixed(2)}%"></div>
+						<div class={['hold', { hot: ch.hold >= -0.1 }]} style="bottom:{(at(ch.hold) * 100).toFixed(2)}%"></div>
 					{/if}
 				</div>
 			</div>

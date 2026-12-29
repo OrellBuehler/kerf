@@ -117,8 +117,8 @@
 				/>
 			</div>
 			{#each SECTIONS as s (s.id)}
-				{@const here = !searching && section === s.id}
-				{@const empty = searching && filtered.counts[s.id] === 0}
+				{const here = $derived(!searching && section === s.id)}
+				{const empty = $derived(searching && filtered.counts[s.id] === 0)}
 				<button
 					type="button"
 					onclick={() => pick(s.id)}
@@ -158,7 +158,7 @@
 					</div>
 				{/if}
 				{#each filtered.sections as id (id)}
-					{@const s = SECTIONS.find((x) => x.id === id)!}
+					{const s = $derived(SECTIONS.find((x) => x.id === id)!)}
 					<section data-section={id} aria-label={s.label} style="margin-bottom:18px">
 						<SectionHead label={s.label} level={3} icon={s.icon} rule={false} />
 						{#if id === 'keyboard'}

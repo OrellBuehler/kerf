@@ -5,6 +5,7 @@
 	// a button that only shows a state, like the delivery frame's menu, gives `on`; an action gives
 	// neither. Colors and states are `styles/controls.css` (`.k-tt`), so every theme gets them.
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { tip, tipText, type TipInput } from '#lib/tip';
 
@@ -49,7 +50,7 @@
 <button
 	type="button"
 	class="k-tt"
-	use:tip={title}
+	{@attach fromAction(tip, () => title)}
 	aria-label={children ? label : (label ?? (tipText(title) || undefined))}
 	aria-pressed={pressed ?? undefined}
 	data-on={lit || undefined}

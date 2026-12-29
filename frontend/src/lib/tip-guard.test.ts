@@ -5,7 +5,7 @@ import { parse } from 'svelte/compiler';
 import { posix, SRC, uiSources } from './test-sources';
 
 // The native `title=` tooltip is the OS's light-grey box on a dark editor, appears after a second,
-// cannot show a key and never shows for the keyboard. `use:tip` (`tip.ts`) replaced it, and this
+// cannot show a key and never shows for the keyboard. The `tip` action (`tip.ts`) replaced it, and this
 // keeps it replaced: a plain element with a `title` attribute fails here, and so does a component
 // that would pass one on to a plain element.
 
@@ -15,7 +15,7 @@ const EDITOR = 'lib/components/editor/';
 /** Plain elements that may carry a native `title`, by file, and why. Nothing today. */
 const NATIVE_TITLE_ALLOWED: Record<string, string> = {};
 
-/** Components that take a `title` and route it to `use:tip` (or, for the last three, mean something
+/** Components that take a `title` and route it to `tip` (or, for the last three, mean something
  *  else by it: a dialog's heading, a section's heading, an empty state's line). A component not listed
  *  would spread it onto its <button> as a native tooltip. */
 const TITLE_PROPS = new Set(['Btn', 'IconBtn', 'ToolbarToggle', 'Chip', 'Tile', 'Modal', 'InspectorSection', 'EmptyState', 'NumberField', 'SectionHead']);
@@ -58,7 +58,7 @@ const svelteFiles = uiSources(SRC)
 describe('tooltips', () => {
 	test('no plain element carries a native title', () => {
 		const offenders = svelteFiles.flatMap((f) =>
-			f in NATIVE_TITLE_ALLOWED ? [] : titled(f).filter((t) => t.plain).map((t) => `${t.at}  <${t.tag}> — use:tip`)
+			f in NATIVE_TITLE_ALLOWED ? [] : titled(f).filter((t) => t.plain).map((t) => `${t.at}  <${t.tag}> — attach tip`)
 		);
 		expect(offenders).toEqual([]);
 	});
@@ -80,7 +80,7 @@ describe('tooltips', () => {
 	test('the buttons route their title to the tip, not to the element', () => {
 		for (const name of ['Btn', 'IconBtn', 'ToolbarToggle']) {
 			const source = read(`${EDITOR}${name}.svelte`);
-			expect(source, name).toContain('use:tip={title}');
+			expect(source, name).toContain('{@attach fromAction(tip, () => title)}');
 			expect(source, name).not.toMatch(/\s\{title\}|\stitle=/);
 		}
 	});

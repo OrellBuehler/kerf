@@ -7,6 +7,7 @@
 	// `.k-head` in `styles/controls.css`. `data-section-head` marks the label, for code that looks a section up by its
 	// heading (`history-ui.ts`).
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { tip, type TipInput } from '#lib/tip';
 
@@ -42,7 +43,7 @@
 
 <svelte:element this={as} class="k-head" data-rule={rule ? '' : undefined} {...rest}>
 	{#if icon}<Icon n={icon} s={12} color="var(--text-muted)" />{/if}
-	<svelte:element this={level ? `h${level}` : 'span'} class="k-head-label" {id} data-section-head use:tip={title}
+	<svelte:element this={level ? `h${level}` : 'span'} class="k-head-label" {id} data-section-head {@attach fromAction(tip, () => title)}
 		>{label}</svelte:element
 	>
 	{#if rule}<span class="k-head-rule" aria-hidden="true"></span>{/if}

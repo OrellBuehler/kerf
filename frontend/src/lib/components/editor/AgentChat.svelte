@@ -73,10 +73,10 @@
 </script>
 
 {#snippet toolRow(item: Extract<ChatItem, { kind: 'tool' }>)}
-	{@const icon = TOOL_ICON[item.status]}
-	{@const detail = hasDetail(item)}
-	{@const shown = detail && open[item.id]}
-	{@const more = toolDetail(item)}
+	{const icon = $derived(TOOL_ICON[item.status])}
+	{const detail = $derived(hasDetail(item))}
+	{const shown = $derived(detail && open[item.id])}
+	{const more = $derived(toolDetail(item))}
 	<div data-testid="chat-tool" data-status={item.status}>
 		<button
 			type="button"
@@ -182,7 +182,7 @@
 				{:else if item.kind === 'tool'}
 					{@render toolRow(item)}
 				{:else}
-					{@const n = NOTICE[item.level]}
+					{const n = $derived(NOTICE[item.level])}
 					<div
 						role={item.level === 'error' ? 'alert' : 'status'}
 						data-testid="chat-notice"

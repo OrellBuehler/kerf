@@ -1,5 +1,6 @@
 <script lang="ts">
 	/* What a lane draws behind and around its clips: the empty-cut hint, the drag tint, what a proposal removes, a locked track's badge. */
+	import { fromAction } from 'svelte/attachments';
 	import Icon from '../Icon.svelte';
 	import { NAME_CHIP_PCT } from '#lib/clip-label';
 	import type { DiffView } from '#lib/staged-diff';
@@ -63,7 +64,7 @@
 	     stays at the left edge of the window as the lane scrolls. -->
 	<span
 		data-lock-badge
-		use:tip={`${t.name} is locked — unlock it to edit`}
+		{@attach fromAction(tip, () => `${t.name} is locked — unlock it to edit`)}
 		style="position:sticky;left:calc(var(--track-header-w) + 6px);top:0;z-index:20;display:inline-flex;align-items:center;margin:2px 0 0 6px;padding:2px 4px;border-radius:3px;pointer-events:none;color:var(--text-on-video);background:color-mix(in srgb,var(--scrim) {NAME_CHIP_PCT}%,transparent)"
 		><Icon n="lock" s={10} /></span
 	>

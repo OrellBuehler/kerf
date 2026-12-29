@@ -10,6 +10,7 @@
 	// showing the written value until `onCommit`'s promise settles, while it is still on what that went to. While an
 	// edit is in flight (`pending`) Enter and leaving write nothing, unless the host takes such a change to make it
 	// later (`whilePending="hand"`: a template's number is held until the edit in flight is done).
+	import { fromAction } from 'svelte/attachments';
 	import { tip, type TipInput } from '#lib/tip';
 	import { NumberEdit, format, refusalText, sameScope, type NumberSpec } from '#lib/number-field';
 
@@ -198,7 +199,7 @@
 		{disabled}
 		readonly={pending}
 		aria-disabled={pending || undefined}
-		use:tip={title}
+		{@attach fromAction(tip, () => title)}
 		onfocus={enter}
 		onblur={leave}
 		oninput={typed}

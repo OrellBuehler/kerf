@@ -5,6 +5,7 @@
 	// templates (`TemplatesSection`), the caption button (and which look it generates in), importing captions from
 	// a subtitle file, and the lane's list of what is there. The library's Titles tab; the Inspector edits the
 	// title that is selected and adds none.
+	import { fromAction } from 'svelte/attachments';
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Chip from './Chip.svelte';
@@ -278,7 +279,7 @@
 				<span style={fieldLabel}>Timing</span>
 				<div role="group" aria-label="Timing" style="display:flex;gap:5px;flex-wrap:wrap">
 					{#each IMPORT_BASES as b (b.id)}
-						{@const unavailable = b.id === 'source' && offered.length === 0}
+						{const unavailable = $derived(b.id === 'source' && offered.length === 0)}
 						<Chip pressed={choice.base === b.id} disabled={unavailable} onclick={() => (ui.captionImportBase = b.id)}>
 							{b.label}
 						</Chip>
@@ -374,12 +375,12 @@
 	</div>
 {/each}
 {#each svgOverlays as o (o.id)}
-	{@const picked = editor.selectedSvgOverlayId === o.id}
+	{const picked = $derived(editor.selectedSvgOverlayId === o.id)}
 	<div data-kind="svg" style="display:flex;align-items:center;gap:6px;padding:3px 0">
 		<button
 			onclick={() => pickSvgTitle(o)}
 			aria-pressed={picked}
-			use:tip={svgTooltip(o)}
+			{@attach fromAction(tip, () => svgTooltip(o))}
 			style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:transparent;border:none;cursor:pointer;text-align:left;color:{picked ? 'var(--kerf-300)' : 'var(--text-secondary)'};padding:4px 0"
 		>
 			<Icon n="orbit" s={12} />

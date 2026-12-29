@@ -10,6 +10,7 @@
 	import Btn from './Btn.svelte';
 	import NumberField from './NumberField.svelte';
 	import { onMount } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { editor } from '#lib/state.svelte';
 	import { listTextAnimationCurves, listTextAnimationPresets } from '#lib/api';
 	import { tip } from '#lib/tip';
@@ -216,7 +217,7 @@
 					value={choiceOf(t)}
 					aria-label="{labelOf(t)}: animation"
 					aria-disabled={editor.locked || undefined}
-					use:tip={presets.find((p) => p.id === choiceOf(t))?.description}
+					{@attach fromAction(tip, () => presets.find((p) => p.id === choiceOf(t))?.description)}
 					onchange={(e) => chooseAnimation(e.currentTarget, t)}
 				>
 					<option value="">No animation</option>
@@ -264,7 +265,7 @@
 					value={curveChoice(t)}
 					aria-label="{labelOf(t)}: motion curve"
 					aria-disabled={editor.locked || undefined}
-					use:tip={curves.find((c) => c.id === curveChoice(t))?.description ?? 'Curve of the movement, scale and rotation'}
+					{@attach fromAction(tip, () => curves.find((c) => c.id === curveChoice(t))?.description ?? 'Curve of the movement, scale and rotation')}
 					onchange={(e) => chooseCurve(e.currentTarget, t)}
 				>
 					{#each curves as c (c.id)}

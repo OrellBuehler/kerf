@@ -7,6 +7,7 @@
 	// are remembered (`settings.workspaces.library`), and shared by every
 	// workspace — the rail is a tool, not part of any one arrangement.
 	import { onMount, untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import type { DockviewApi, DockviewPanelApi } from 'dockview';
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -232,7 +233,7 @@
 		style="width:{LIBRARY_RAIL_WIDTH}px;flex:none;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;background:var(--surface-app);border-right:var(--line-width) solid var(--border-default);overflow-y:auto;overflow-x:hidden"
 	>
 		{#each LIBRARY_TAB_SPECS as t (t.id)}
-			{@const open = !collapsed && t.id === tab}
+			{const open = $derived(!collapsed && t.id === tab)}
 			<button
 				class="k-ibtn"
 				role="tab"
@@ -243,7 +244,7 @@
 				aria-selected={open}
 				aria-controls={open ? 'library-content' : undefined}
 				aria-label={t.label}
-				use:tip={open && solo ? `${t.label} — click to collapse` : `${t.label} — ${t.hint}`}
+				{@attach fromAction(tip, () => open && solo ? `${t.label} — click to collapse` : `${t.label} — ${t.hint}`)}
 				tabindex={t.id === focusTab ? 0 : -1}
 				onclick={(e) => pick(t.id, e)}
 				onfocus={() => (focusTab = t.id)}
@@ -265,9 +266,9 @@
 				style="height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 var(--panel-pad);border-bottom:var(--line-width) solid var(--border-subtle)"
 			>
 				<span
-					use:tip={assetCount > 0
+					{@attach fromAction(tip, () => assetCount > 0
 						? `${spec.hint}\n${filtered ? `${matching} of ${assetCount} assets match the filter` : `${assetCount} ${assetCount === 1 ? 'asset' : 'assets'} in the bin`}`
-						: spec.hint}
+						: spec.hint)}
 					style="flex:1;min-width:0;font:var(--type-overline);letter-spacing:var(--tracking-caps);text-transform:uppercase;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 					>{spec.label}{#if assetCount > 0}<span data-testid="media-count" style="margin-left:6px;font-variant-numeric:tabular-nums;text-transform:none">· {countLabel(matching, assetCount, filtered)}</span>{/if}</span
 				>
@@ -277,7 +278,7 @@
 							{#if editor.importProgress !== null}
 								<span
 									style="font-family:var(--font-mono);font-size:var(--text-xs);color:var(--text-muted)"
-									use:tip={'Stitching a 360 lens pair'}>{Math.round(editor.importProgress * 100)}%</span
+									{@attach fromAction(tip, () => 'Stitching a 360 lens pair')}>{Math.round(editor.importProgress * 100)}%</span
 								>
 							{/if}
 							<span class="kerf-spin" style="color:var(--kerf-400)"><Icon n="loader" s={14} /></span>

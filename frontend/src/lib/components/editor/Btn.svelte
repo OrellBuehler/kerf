@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { tip, type TipInput } from '#lib/tip';
 
@@ -40,7 +41,7 @@
 <button
 	{type}
 	class={['k-btn', klass]}
-	use:tip={title}
+	{@attach fromAction(tip, () => title)}
 	data-variant={variant}
 	data-size={size}
 	style={style || undefined}

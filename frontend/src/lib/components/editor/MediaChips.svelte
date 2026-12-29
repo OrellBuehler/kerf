@@ -9,6 +9,7 @@
 	// narrow bin row (`container: binrow`, under 240 px of content) draws the two states as one — `bin-status.ts` — so the row
 	// keeps to one line of them.
 	// A chip is a word (Silence, Scenes, Loudness, Rhythm, Transcript), not the two-to-four letter tag it used to be.
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { editor } from '#lib/state.svelte';
@@ -90,7 +91,7 @@
 		<button
 			type="button"
 			class="proxy-link"
-			use:tip={{ text: p.title, detail: `${p.detail} ${OPEN_QUEUE_HINT}` }}
+			{@attach fromAction(tip, () => ({ text: p.title, detail: `${p.detail} ${OPEN_QUEUE_HINT}` }))}
 			aria-label="{p.text}: {p.title} {p.detail} {OPEN_QUEUE_HINT}"
 			data-testid={testid}
 			data-state={state}
@@ -101,7 +102,7 @@
 			<span class="pill" data-look={p.look}>{@render mark(p.look)}{p.text}</span>
 		</button>
 	{:else}
-		<span class="hold" use:tip={p.detail ? `${p.title}\n${p.detail}` : p.title} data-testid={testid} data-state={state}>
+		<span class="hold" {@attach fromAction(tip, () => p.detail ? `${p.title}\n${p.detail}` : p.title)} data-testid={testid} data-state={state}>
 			<span class="pill" data-look={p.look}>{@render mark(p.look)}{p.text}</span>
 		</span>
 	{/if}
@@ -118,7 +119,7 @@
 			<span class="narrow" data-testid="status-merged">
 				{@render pill(merged.head, 'status-head', merged.head.look)}
 				{#if merged.more > 0}
-					<span use:tip={{ text: merged.others.map((o) => o.text).join(' · '), detail: merged.others.map((o) => o.title).join('\n') }} class="more" aria-label="and {merged.more} more: {merged.others.map((o) => o.text).join(', ')}">+{merged.more}</span>
+					<span {@attach fromAction(tip, () => ({ text: merged.others.map((o) => o.text).join(' · '), detail: merged.others.map((o) => o.title).join('\n') }))} class="more" aria-label="and {merged.more} more: {merged.others.map((o) => o.text).join(', ')}">+{merged.more}</span>
 				{/if}
 			</span>
 		{/if}
@@ -129,7 +130,7 @@
 				{#each chips as chip (chip.kind)}
 					<span
 						role="listitem"
-						use:tip={{ text: chip.title, detail: chip.state === 'done' ? undefined : chip.gives }}
+						{@attach fromAction(tip, () => ({ text: chip.title, detail: chip.state === 'done' ? undefined : chip.gives }))}
 						aria-label="{chip.title}. {chip.gives}"
 						data-testid="analysis-chip"
 						data-kind={chip.kind}

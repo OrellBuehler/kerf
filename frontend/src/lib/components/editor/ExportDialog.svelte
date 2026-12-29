@@ -848,7 +848,7 @@
 			</div>
 		{/if}
 		{#if refusal && !rendering}
-			{@const reason = reasonLines(refusal.reason)}
+			{const reason = $derived(reasonLines(refusal.reason))}
 			<!-- Bounded: the reason can be a dozen lines of ffmpeg's own output, and the form above must stay usable for a retry. -->
 			<div role="alert" style="padding:8px 16px;display:flex;flex-direction:column;gap:6px;background:var(--danger-surface)">
 				<div style="display:flex;align-items:flex-start;gap:8px">

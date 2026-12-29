@@ -4,6 +4,7 @@
 	// the user saved, a whole look: colour, grade and effects) the Inspector then shows, an effect is an entry in a
 	// clip's chain the Inspector then tunes — so this is the quick way in, and the Inspector stays the place to adjust.
 	import { tick } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -32,7 +33,6 @@
 		saveLookBlocked
 	} from '#lib/look-ops';
 	import { attempt } from '#lib/ops';
-	import type { Action } from 'svelte/action';
 
 	/** The clips a look or a tile goes on: every selected clip with a picture. */
 	const targets = $derived(lookSelection());
@@ -79,7 +79,7 @@
 	}
 	/** The name field takes the keyboard, with the name selected to be typed over, as it appears (once its value is in:
 	 *  `bind:value` fills it after the element is made). */
-	const takeFocus: Action<HTMLInputElement> = (field) => {
+	const takeFocus = (field: HTMLInputElement) => {
 		void tick().then(() => {
 			field.focus();
 			field.select();
@@ -164,7 +164,7 @@
 				<input
 					type="text"
 					data-look-name={look.id}
-					use:takeFocus
+					{@attach fromAction(takeFocus)}
 					aria-label="Name of the look"
 					maxlength={MAX_LOOK_NAME}
 					autocomplete="off"

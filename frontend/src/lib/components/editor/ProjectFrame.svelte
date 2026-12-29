@@ -3,6 +3,7 @@
 	// meets it, and the rate it plays and exports at. The Preview is this frame and so is an export, unless an export
 	// overrides it for itself. The timeline's Frame button and View › Project frame run the same commands, so they
 	// show what is set here and set the same thing (`menu-commands.ts`); this panel is where all three are in view.
+	import { fromAction } from 'svelte/attachments';
 	import ChoiceChips from './ChoiceChips.svelte';
 	import FormRow from './FormRow.svelte';
 	import { editor } from '#lib/state.svelte';
@@ -52,7 +53,7 @@
 				{id}
 				aria-describedby={describedby}
 				class="k-select"
-				use:chooseFromList
+				{@attach fromAction(chooseFromList)}
 				style="width:100%;max-width:240px"
 				disabled={held}
 				value={format.fit}
@@ -75,7 +76,7 @@
 				{id}
 				aria-describedby={describedby}
 				class="k-select"
-				use:chooseFromList
+				{@attach fromAction(chooseFromList)}
 				style="width:100%;max-width:240px"
 				disabled={held}
 				value={rates.value}

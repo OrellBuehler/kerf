@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { settings } from '#lib/settings.svelte';
@@ -306,7 +307,7 @@
 		<!-- A click on a picture selects its clip and can carry straight on into a move. -->
 		<div role="presentation" data-transform-hit onpointerdown={onHitDown} style="position:absolute;inset:0;pointer-events:auto"></div>
 		{#if refused}
-			<span data-transform-refused class="note" use:tip={TRANSFORM_REFUSED_UNPLACED}>Moving stretch, odd-height picture: transform in the Inspector</span>
+			<span data-transform-refused class="note" {@attach fromAction(tip, () => TRANSFORM_REFUSED_UNPLACED)}>Moving stretch, odd-height picture: transform in the Inspector</span>
 		{/if}
 		{#if live}
 			{#each live.guides as g (`${g.axis}${g.at}`)}
@@ -323,7 +324,7 @@
 			<div
 				role="presentation"
 				data-transform-box
-				use:tip={live ? undefined : hint}
+				{@attach fromAction(tip, () => live ? undefined : hint)}
 				onpointerdown={(e) => begin(e, selected, 'move')}
 				style="position:absolute;left:{pct(box.cx - box.w / 2, canvas.width)};top:{pct(box.cy - box.h / 2, canvas.height)};width:{pct(box.w, canvas.width)};height:{pct(box.h, canvas.height)};transform:rotate({box.angle}rad);box-sizing:border-box;pointer-events:auto;touch-action:none;user-select:none;cursor:{live ? 'grabbing' : 'move'};outline:1.5px solid var(--kerf-400);outline-offset:0;background:{live?.moved ? 'color-mix(in srgb,var(--kerf-400) 14%,transparent)' : 'transparent'}"
 			>

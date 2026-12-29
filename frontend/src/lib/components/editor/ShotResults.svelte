@@ -9,6 +9,7 @@
 	// The Media tab's Shots section: what the filter field's words find in the notes written about the footage
 	// (`set_shot_notes`), ranked by the backend (`search_footage`). A row opens the asset in the Inspector with its preview
 	// standing at the shot, or puts just that stretch on the timeline. The tiles answer to names, these rows to notes.
+	import { fromAction } from 'svelte/attachments';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -223,17 +224,17 @@
 			{#if ui.shotsOpen}
 				<ul id="bin-shot-list">
 					{#each hits as hit (hitKey(hit))}
-						{@const chips = rowChips(hit.tags.map((value) => ({ value })))}
-						{@const assetId = hit.asset_id}
-						{@const time = shotMiddle(hit)}
-						{@const path = assets.get(assetId)?.path}
-						{@const at = path ? shotKey(path, hit) : ''}
+						{const chips = $derived(rowChips(hit.tags.map((value) => ({ value }))))}
+						{const assetId = $derived(hit.asset_id)}
+						{const time = $derived(shotMiddle(hit))}
+						{const path = $derived(assets.get(assetId)?.path)}
+						{const at = $derived(path ? shotKey(path, hit) : '')}
 						<li class="shot" oncontextmenu={(e) => menu(e, hit)}>
 							<button
 								type="button"
 								class="row"
 								data-testid="shot-hit"
-								use:tip={{ text: hit.description, detail: 'Click to look at it in the Inspector · right-click for actions' }}
+								{@attach fromAction(tip, () => ({ text: hit.description, detail: 'Click to look at it in the Inspector · right-click for actions' }))}
 								onclick={(e) => {
 									release(e);
 									open(hit);

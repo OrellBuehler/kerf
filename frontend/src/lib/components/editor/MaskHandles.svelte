@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { settings } from '#lib/settings.svelte';
@@ -232,9 +233,9 @@
 	>
 		{#if refusal}
 			<!-- A picture the transform handles draw no box on has their note too, where this one goes: this one sits above it. -->
-			<span data-mask-refused class="note" style:bottom={layer.unplaced ? '31px' : undefined} use:tip={refusal}>Mask: set it in the Inspector</span>
+			<span data-mask-refused class="note" style:bottom={layer.unplaced ? '31px' : undefined} {@attach fromAction(tip, () => refusal)}>Mask: set it in the Inspector</span>
 		{:else if frame && m}
-			{@const [ku, kv] = featherKnob(m)}
+			{const [ku, kv] = $derived(featherKnob(m))}
 			<div
 				data-mask-frame
 				data-inverted={m.inverted ? '' : undefined}
@@ -277,11 +278,11 @@
 					{/each}
 				{/if}
 				{#each EDGES as h (h.edge)}
-					{@const [u, v] = edgeAt(m, h.edge)}
+					{const [u, v] = $derived(edgeAt(m, h.edge))}
 					<span
 						role="presentation"
 						data-mask-handle={h.edge}
-						use:tip={live ? undefined : hint}
+						{@attach fromAction(tip, () => live ? undefined : hint)}
 						onpointerdown={(e) => begin(e, h.edge)}
 						style="{handleCss}left:{pct(u)};top:{pct(v)};background:var(--text-on-video);border:1.5px solid var(--scrim);cursor:{resizeCursor(h.base, frame.angle)}"
 					></span>
@@ -289,14 +290,14 @@
 				<span
 					role="presentation"
 					data-mask-handle="feather"
-					use:tip={live ? undefined : hint}
+					{@attach fromAction(tip, () => live ? undefined : hint)}
 					onpointerdown={(e) => begin(e, 'feather')}
 					style="{handleCss}left:calc({pct(ku)} + {featherKnobOffset((m.width * frame.w * rootWidth) / canvas.width / 2)}px);top:{pct(kv)};background:var(--scrim);border:2px solid var(--text-on-video);cursor:{resizeCursor(90, frame.angle)}"
 				></span>
 				<span
 					role="presentation"
 					data-mask-handle="move"
-					use:tip={live ? undefined : hint}
+					{@attach fromAction(tip, () => live ? undefined : hint)}
 					onpointerdown={(e) => begin(e, 'move')}
 					style="{handleCss}left:{pct(m.x)};top:{pct(m.y)};width:16px;height:16px;background:color-mix(in srgb,var(--scrim) 45%,transparent);border:2px solid var(--text-on-video);cursor:{live ? 'grabbing' : 'move'}"
 				>

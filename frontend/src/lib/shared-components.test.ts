@@ -326,6 +326,6 @@ describe('ToolbarToggle', () => {
 
 	test('it carries no color inline', () => {
 		const source = read(`${EDITOR}ToolbarToggle.svelte`);
-		expect([...source.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]).join(' ')).not.toMatch(/(background|color|border)[a-z-]*:/);
+		expect([...source.matchAll(/<button\b(?:=>|[^>])*>/g)].map((m) => m[0]).join(' ')).not.toMatch(/(background|color|border)[a-z-]*:/);
 	});
 });

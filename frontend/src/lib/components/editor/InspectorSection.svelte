@@ -13,6 +13,7 @@
 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { tip } from '#lib/tip';
 	import { workspace } from '#lib/workspace.svelte';
 	import { inspectorMemory, sectionId } from '#lib/inspector-state';
@@ -42,7 +43,7 @@
 	>
 		<summary>
 			<span class="title">{title}</span>
-			{#if summary}<span class="value" use:tip={summary}>{summary}</span>{/if}
+			{#if summary}<span class="value" {@attach fromAction(tip, () => summary)}>{summary}</span>{/if}
 		</summary>
 		<div class="content">{@render children()}</div>
 	</details>

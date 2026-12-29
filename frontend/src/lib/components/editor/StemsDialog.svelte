@@ -3,6 +3,7 @@
 	// alone: the four stems join the bin) or from a clip (they are also laid under it on new tracks and
 	// the clip's own sound is switched off). The first run downloads the runtime and the model, so the
 	// dialog says so up front, then names each stage as it runs — the voiceover dialog's arrangement.
+	import { fromAction } from 'svelte/attachments';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
@@ -93,7 +94,7 @@
 		<div style="display:flex;flex-direction:column;gap:2px">
 			<span
 				style="font-size:13px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
-				use:tip={asset?.name ?? ''}>{asset?.name ?? ''}</span
+				{@attach fromAction(tip, () => asset?.name ?? '')}>{asset?.name ?? ''}</span
 			>
 			{#if placement}
 				<span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)"

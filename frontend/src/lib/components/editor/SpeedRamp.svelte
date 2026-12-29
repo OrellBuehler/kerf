@@ -8,6 +8,7 @@
 	// A write that changes nothing is not sent, and one on a clip that starts after a linked partner goes through
 	// the earliest partner (`planRampWrite`), so the partner's own keys before this clip's start survive.
 	// Keys are clip-local timeline seconds, like the engine's (`speed-ramp.ts` is the map they mean).
+	import { fromAction } from 'svelte/attachments';
 	import Btn from './Btn.svelte';
 	import Chip from './Chip.svelte';
 	import SectionHead from './SectionHead.svelte';
@@ -212,16 +213,16 @@
 <SectionHead label="Speed ramp" />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="plot" class:off bind:this={plot} ondblclick={addAtPointer} data-speed-ramp>
+<div class={['plot', { off }]} bind:this={plot} ondblclick={addAtPointer} data-speed-ramp>
 	{#if width > 0 && height > 0}
 		<svg class="lines" aria-hidden="true">
 			{#each ticks as v (v)}
-				<line class="grid" class:unity={v === 1} x1="0" x2="100%" y1={yOfSpeed(sAxis, v)} y2={yOfSpeed(sAxis, v)} />
+				<line class={['grid', { unity: v === 1 }]} x1="0" x2="100%" y1={yOfSpeed(sAxis, v)} y2={yOfSpeed(sAxis, v)} />
 			{/each}
 			{#if span > was + 1e-9}
 				<rect class="past" x={xOfTime(tAxis, was)} y="0" width={Math.max(0, xOfTime(tAxis, span) - xOfTime(tAxis, was))} height="100%" />
 			{/if}
-			<path class="curve" class:implied={!ramped && !drag} d={path} />
+			<path class={['curve', { implied: !ramped && !drag }]} d={path} />
 			{#if atPlayhead}
 				<line class="head" x1={xOfTime(tAxis, local)} x2={xOfTime(tAxis, local)} y1="0" y2="100%" />
 			{/if}
@@ -233,14 +234,12 @@
 			{#each keys as k, i (i)}
 				<button
 					type="button"
-					class="key"
-					class:on={picked === i}
-					class:hold={k.easing === 'hold'}
+					class={['key', { on: picked === i, hold: k.easing === 'hold' }]}
 					style="left:{xOfTime(tAxis, k.time) - HIT / 2}px;top:{yOfSpeed(sAxis, k.speed) - HIT / 2}px"
 					aria-label={keyName(k, i)}
 					aria-pressed={picked === i}
 					aria-disabled={off ? 'true' : undefined}
-					use:tip={keyName(k, i)}
+					{@attach fromAction(tip, () => keyName(k, i))}
 					data-key={i}
 					onfocus={() => (sel = i)}
 					onpointerdown={(e) => down(e, i)}

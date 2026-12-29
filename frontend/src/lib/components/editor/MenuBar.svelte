@@ -19,6 +19,7 @@
 	// Too narrow for five titles (`compact`), the bar becomes one "Menu" button
 	// whose entries are the five menus as submenus.
 	import { tick, untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import Kbd from './Kbd.svelte';
 	import { settings } from '#lib/settings.svelte';
@@ -496,7 +497,7 @@ import { measureRange } from '#lib/levels-view';
 		aria-label={path.length === 1 ? tops[path[0]].label : undefined}
 		aria-labelledby={path.length > 1 ? `kerf-menu-${key(path)}` : undefined}
 		tabindex="-1"
-		use:fit={sub}
+		{@attach fromAction(fit, () => sub)}
 		class="kerf-menu"
 		style="position:fixed;left:0;top:0;visibility:hidden;z-index:950;width:max-content;min-width:{sub ? 190 : 214}px;max-width:min(420px, calc(100vw - 12px));padding:4px;border-radius:var(--radius-md);background:var(--surface-raised);border:var(--line-width) solid var(--border-strong);box-shadow:var(--shadow-lg);font-family:var(--font-sans);-webkit-app-region:no-drag"
 	>
@@ -504,10 +505,10 @@ import { measureRange } from '#lib/levels-view';
 			{#if item.kind === 'separator'}
 				<div role="separator" style="height:var(--line-width);margin:4px 6px;background:var(--border-default)"></div>
 			{:else}
-				{@const p = [...path, j]}
-				{@const k = key(p)}
-				{@const off = 'disabled' in item && !!item.disabled}
-				{@const role = item.kind === 'submenu' ? 'menuitem' : (item.role ?? 'item')}
+				{const p = $derived([...path, j])}
+				{const k = $derived(key(p))}
+				{const off = $derived('disabled' in item && !!item.disabled)}
+				{const role = $derived(item.kind === 'submenu' ? 'menuitem' : (item.role ?? 'item'))}
 				<div role="none" style="position:relative">
 					<button
 						type="button"
@@ -518,7 +519,7 @@ import { measureRange } from '#lib/levels-view';
 						aria-haspopup={item.kind === 'submenu' ? 'menu' : undefined}
 						aria-expanded={item.kind === 'submenu' ? isOpen(p) : undefined}
 						aria-disabled={off || undefined}
-						use:tip={off ? (item.kind !== 'submenu' ? item.reason : undefined) : undefined}
+						{@attach fromAction(tip, () => off ? (item.kind !== 'submenu' ? item.reason : undefined) : undefined)}
 						tabindex="-1"
 						class="kerf-menu-item"
 						onclick={() => entryClick(p, item)}

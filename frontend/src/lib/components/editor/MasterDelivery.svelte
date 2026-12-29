@@ -46,11 +46,11 @@
 
 <MixerPopover label="Delivery" name={stale ? 'Delivery, out of date: the cut changed after this was measured' : 'Delivery'} {anchor} {onclose}>
 	<p class="against">Against {target.lufs} LUFS, {target.name}, and −1 dBTP.</p>
-	<p class="scope" class:stale>
+	<p class={['scope', { stale }]}>
 		{stale ? 'Out of date — the cut changed after this was measured. ' : ''}{scope}
 		{#if estimated}<Badge tone="warning" style="height:16px;padding:0 5px;font-size:var(--text-2xs)">estimated</Badge>{/if}
 	</p>
-	<dl class:stale aria-label="The cut against its delivery">
+	<dl class={{ stale }} aria-label="The cut against its delivery">
 		{#each rows as row (row.id)}
 			<div class="row {row.tone}">
 				<dt>{row.label}</dt>

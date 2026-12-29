@@ -26,6 +26,7 @@
 	 * gets fade handles; only a clip that plays an audio stream of its own gets a volume
 	 * line — a picture whose sound was detached does not (its volume is inert, the audio
 	 * clip linked to it carries the level), and its fades are the picture's alone. */
+	import { fromAction } from 'svelte/attachments';
 	import type { Keyframe, Clip } from '#lib/types';
 	import { clipDuration } from '#lib/types';
 	import { timeDisplay } from '#lib/time-display.svelte';
@@ -238,9 +239,7 @@
 <div
 	bind:this={root}
 	bind:clientHeight={height}
-	class="ov"
-	class:active={selected || busy}
-	class:interactive
+	class={['ov', { active: selected || busy, interactive }]}
 	style="width:{width}px"
 >
 	{#if (fadeInPx > 0 || fadeOutPx > 0) && height > 0}
@@ -258,11 +257,11 @@
 	{/if}
 
 	{#if sound && roomy}
-		<div class="vline" class:bent={volume !== 1} style="top:{lineAt}px"></div>
+		<div class={['vline', { bent: volume !== 1 }]} style="top:{lineAt}px"></div>
 		<div
 			role="presentation"
 			class="grab vgrab"
-			use:tip={`Volume ${gainLabel(volume)} — drag to change, double-click for 0 dB`}
+			{@attach fromAction(tip, () => `Volume ${gainLabel(volume)} — drag to change, double-click for 0 dB`)}
 			onpointerdown={onVolumeDown}
 			ondblclick={onVolumeReset}
 			onclick={stop}
@@ -274,7 +273,7 @@
 		<div
 			role="presentation"
 			class="grab fgrab"
-			use:tip={`Fade in ${fmtSeconds(fadeIn)} — drag to change, double-click to clear`}
+			{@attach fromAction(tip, () => `Fade in ${fmtSeconds(fadeIn)} — drag to change, double-click to clear`)}
 			onpointerdown={(e) => onFadeDown(e, 'in')}
 			ondblclick={(e) => onFadeClear(e, 'in')}
 			onclick={stop}
@@ -285,7 +284,7 @@
 		<div
 			role="presentation"
 			class="grab fgrab"
-			use:tip={`Fade out ${fmtSeconds(fadeOut)} — drag to change, double-click to clear`}
+			{@attach fromAction(tip, () => `Fade out ${fmtSeconds(fadeOut)} — drag to change, double-click to clear`)}
 			onpointerdown={(e) => onFadeDown(e, 'out')}
 			ondblclick={(e) => onFadeClear(e, 'out')}
 			onclick={stop}
@@ -298,9 +297,8 @@
 	{#each keyframes as k, i (i)}
 		<div
 			role="presentation"
-			class="kf"
-			class:blocked={tooled}
-			use:tip={`Keyframe at ${stamp(k.time)} — click to go there`}
+			class={['kf', { blocked: tooled }]}
+			{@attach fromAction(tip, () => `Keyframe at ${stamp(k.time)} — click to go there`)}
 			onpointerdown={stop}
 			onclick={(e) => onKeyframeClick(e, k)}
 			style="left:{Math.min(Math.max(k.time * pxPerSec, HANDLE / 2), Math.max(HANDLE / 2, width - HANDLE / 2)) - HANDLE / 2}px;top:{Math.max(0, height - HANDLE - 2)}px"
@@ -312,20 +310,18 @@
 	{#if !tooled && width > 24}
 		<div
 			role="presentation"
-			class="edge l"
-			class:locked
+			class={['edge l', { locked }]}
 			onpointerdown={(e) => onedge(e, 'l')}
 			style="top:{HANDLE_ZONE}px"
 		></div>
-		<div class="halo l" class:on={trimEdge === 'l'} class:locked></div>
+		<div class={['halo l', { on: trimEdge === 'l', locked }]}></div>
 		<div
 			role="presentation"
-			class="edge r"
-			class:locked
+			class={['edge r', { locked }]}
 			onpointerdown={(e) => onedge(e, 'r')}
 			style="top:{HANDLE_ZONE}px"
 		></div>
-		<div class="halo r" class:on={trimEdge === 'r'} class:locked></div>
+		<div class={['halo r', { on: trimEdge === 'r', locked }]}></div>
 	{/if}
 
 	{#if readout}

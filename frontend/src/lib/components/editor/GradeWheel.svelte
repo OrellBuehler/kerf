@@ -48,6 +48,7 @@
 	// letters of the page's shortcuts go on to the page), the arithmetic `grade-wheel.ts`'s. The layout is a container query on the
 	// section's box: three across when there is room, a row each when there is not, in the same order for the eye and for Tab.
 	import { onDestroy } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import GradeField from './GradeField.svelte';
 	import GradeSlider from './GradeSlider.svelte';
 	import Icon from './Icon.svelte';
@@ -236,13 +237,13 @@
 		aria-valuetext={wheelWords(shown)}
 		aria-disabled={locked || undefined}
 		aria-describedby="{uid}-keys"
-		use:tip={{ text: `${label} color wheel`, detail: `Drag the puck, or focus it and use the keys.\n${DISC_NOTE}` }}
+		{@attach fromAction(tip, () => ({ text: `${label} color wheel`, detail: `Drag the puck, or focus it and use the keys.\n${DISC_NOTE}` }))}
 		onpointerdown={down}
 		ondblclick={centre}
 		{onkeydown}
 		onblur={() => keys.blur()}
 	>
-		<canvas use:paint></canvas>
+		<canvas {@attach fromAction(paint)}></canvas>
 		<span class="puck" style="left:{at.left}%;top:{at.top}%"></span>
 	</div>
 	<span id="{uid}-keys" class="vh">{DISC_NOTE}</span>

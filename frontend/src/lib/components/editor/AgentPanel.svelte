@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import Badge from './Badge.svelte';
 	import Btn from './Btn.svelte';
@@ -447,8 +448,8 @@
 {/snippet}
 
 {#snippet taskCard(t: Task)}
-	{@const s = STATUS_MAP[t.status]}
-	{@const meta = metaFor(t)}
+	{const s = $derived(STATUS_MAP[t.status])}
+	{const meta = $derived(metaFor(t))}
 	<div
 		style="border-radius:var(--radius-md);background:var(--surface-raised);border:var(--line-width) solid var(--border-default);border-left:{t.status ===
 		'ready'
@@ -459,7 +460,7 @@
 			<Icon n={s.icon} s={13} color={iconColor(t.status)} />
 			<span
 				style="flex:1;min-width:0;font-size:13px;font-weight:500;color:var(--text-primary);line-height:1.45;overflow-wrap:anywhere"
-				use:tip={t.prompt}>{t.prompt}</span
+				{@attach fromAction(tip, () => t.prompt)}>{t.prompt}</span
 			>
 			{#if t.status !== 'ready'}
 				<IconBtn title="Remove from queue" size={24} data-tone="quiet" onclick={() => dismissTask(t.id)}>
@@ -521,7 +522,7 @@
 			role={line.tone === 'danger' ? 'alert' : 'status'}
 			data-testid="agent-line"
 			style="flex:1;min-width:0;font-size:12px;color:{line.tone === 'danger' ? 'var(--text-primary)' : 'var(--text-secondary)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
-			use:tip={lineDetail ? `${line.text} — ${lineDetail}` : line.text}
+			{@attach fromAction(tip, () => lineDetail ? `${line.text} — ${lineDetail}` : line.text)}
 			>{line.text}{#if lineDetail}<span style="color:var(--text-muted)">{` · ${lineDetail}`}</span>{/if}</span
 		>
 		{#if serverError && !chatMode}
@@ -614,7 +615,7 @@
 					<span
 						class="one-line"
 						style="flex:1;min-width:0;font-size:13px;font-weight:600;color:var(--text-primary)"
-						use:tip={compact && staged.note ? staged.note : undefined}>{compact && staged.note ? staged.note : 'Proposed changes'}</span
+						{@attach fromAction(tip, () => compact && staged.note ? staged.note : undefined)}>{compact && staged.note ? staged.note : 'Proposed changes'}</span
 					>
 					<Badge tone="agent">review</Badge>
 				</div>
@@ -624,9 +625,9 @@
 					{/if}
 					<div
 						data-testid="proposal-headline"
-						class:one-line={compact}
+						class={{ 'one-line': compact }}
 						style="font-size:{compact ? 'var(--text-xs)' : '12px'};color:var(--text-muted);line-height:1.45"
-						use:tip={compact ? headline.join(' · ') : undefined}
+						{@attach fromAction(tip, () => compact ? headline.join(' · ') : undefined)}
 					>
 						<span style="color:var(--text-secondary);font-weight:600">{headline[0]}</span>{#each headline.slice(1) as part, i (i)}<span aria-hidden="true">{' · '}</span><span style="font-family:{compact ? 'inherit' : 'var(--font-mono)'};font-variant-numeric:tabular-nums;overflow-wrap:anywhere">{part}</span>{/each}
 					</div>
@@ -665,7 +666,7 @@
 					data-testid="pick-line"
 					style="margin:{compact ? '6px 10px 0 32px' : '8px 11px 0 32px'};display:flex;align-items:center;gap:8px;font-size:{compact ? 'var(--text-xs)' : '12px'};color:var(--text-muted);line-height:1.45"
 				>
-					<span class:one-line={compact && picks.size === 0} style="flex:1;min-width:0">{pickLine(picks.size, along.size, pickable.length, compact)}</span>
+					<span class={{ 'one-line': compact && picks.size === 0 }} style="flex:1;min-width:0">{pickLine(picks.size, along.size, pickable.length, compact)}</span>
 					{#if picks.size > 0}
 						<Btn variant="ghost" size="sm" onclick={() => agent.clearPicks()}>Clear</Btn>
 					{/if}
@@ -673,8 +674,8 @@
 
 				<div style="padding:{compact ? '6px 10px 8px 10px' : '8px 11px 10px 11px'};display:flex;flex-direction:column;gap:{compact ? '5px' : '9px'}">
 					{#each groups as group (group.label)}
-						{@const gids = group.entries.map(entryId)}
-						{@const gstate = groupState(gids, picks)}
+						{const gids = $derived(group.entries.map(entryId))}
+						{const gstate = $derived(groupState(gids, picks))}
 						<div>
 							<!-- A checkbox's words set in the headings' small caps: the group it ticks is named as its heading is. -->
 							<label
@@ -694,10 +695,10 @@
 							</label>
 							<div style="display:flex;flex-direction:column;gap:2px">
 								{#each group.entries as e, i (`${e.kind}-${i}-${e.summary}`)}
-									{@const tone = polarity(e.kind)}
-									{@const id = entryId(e)}
-									{@const comes = along.get(id)}
-									{@const words = changeLine(e, editor.fps, timeDisplay.mode)}
+									{const tone = $derived(polarity(e.kind))}
+									{const id = $derived(entryId(e))}
+									{const comes = $derived(along.get(id))}
+									{const words = $derived(changeLine(e, editor.fps, timeDisplay.mode))}
 									<div style="display:flex;gap:6px;align-items:flex-start">
 										<input
 											type="checkbox"
@@ -712,7 +713,7 @@
 											<button
 												onclick={() => void inspectChange(e)}
 												disabled={e.at == null && !e.clip_id && !e.overlay_id}
-												use:tip={`${e.at == null && !e.clip_id && !e.overlay_id ? '' : 'Look at this change: '}${words.summary}${words.detail ? ` · ${words.detail}` : ''}`}
+												{@attach fromAction(tip, () => `${e.at == null && !e.clip_id && !e.overlay_id ? '' : 'Look at this change: '}${words.summary}${words.detail ? ` · ${words.detail}` : ''}`)}
 												style="display:flex;gap:7px;align-items:baseline;width:100%;text-align:left;padding:3px 4px;border:none;border-radius:var(--radius-sm);background:transparent;color:inherit;cursor:{e.at ==
 												null && !e.clip_id && !e.overlay_id
 													? 'default'
@@ -722,7 +723,7 @@
 													style="flex:none;width:9px;font-family:var(--font-mono);font-size:12px;color:{polarityTint[tone]}"
 													>{polarityMark[tone]}</span
 												>
-												<span class:one-line={compact} style="flex:1;min-width:0;font-size:12px;line-height:1.45;color:var(--text-secondary)">
+												<span class={{ 'one-line': compact }} style="flex:1;min-width:0;font-size:12px;line-height:1.45;color:var(--text-secondary)">
 													{words.summary}
 													{#if words.detail && !compact}<span style="color:var(--text-muted)"> · {words.detail}</span>{/if}
 												</span>
@@ -866,7 +867,7 @@
 					<div style="display:flex;flex-wrap:wrap;gap:6px">
 						{#each [true, false] as local (local)}
 							{#each PRESETS.filter((p) => isLocalPreset(p) === local) as p (p)}
-								{@const held = heldWhilePreviewing(p, editor.previewingStaged)}
+								{const held = $derived(heldWhilePreviewing(p, editor.previewingStaged))}
 								<Btn
 									size="sm"
 									disabled={disabled || held}
@@ -921,7 +922,7 @@
 							<button
 								onclick={() => toggleRevision(rev.seq)}
 								aria-expanded={openRevision === rev.seq}
-								use:tip={'What this edit changed'}
+								{@attach fromAction(tip, () => 'What this edit changed')}
 								style="flex:1;min-width:0;text-align:left;background:none;border:none;padding:0;cursor:pointer"
 							>
 								<div
@@ -931,7 +932,7 @@
 								>
 									{rev.label}
 								</div>
-								<div style="font-size:var(--text-xs);color:{rev.source === 'agent' ? 'var(--agent-300)' : 'var(--text-muted)'}" use:tip={rev.at}>
+								<div style="font-size:var(--text-xs);color:{rev.source === 'agent' ? 'var(--agent-300)' : 'var(--text-muted)'}" {@attach fromAction(tip, () => rev.at)}>
 									{rev.who}{relativeTime(rev.iso, now) ? ` · ${relativeTime(rev.iso, now)}` : ''}{rev.state === 'undone' ? ' · undone' : ''}
 								</div>
 							</button>
@@ -951,7 +952,7 @@
 							{/if}
 						</div>
 						{#if openRevision === rev.seq}
-							{@const d = revisionDiffs[rev.seq]}
+							{const d = $derived(revisionDiffs[rev.seq])}
 							<div style="padding:2px 4px 8px 26px;display:flex;flex-direction:column;gap:2px">
 								{#if d === undefined}
 									<span style="font-size:12px;color:var(--text-muted)">Reading the change…</span>
@@ -966,7 +967,7 @@
 										>{headlineParts(d, editor.fps, timeDisplay.mode).join(' · ')}</span
 									>
 									{#each d.entries as e, i (`${rev.seq}-${i}`)}
-										{@const words = changeLine(e, editor.fps, timeDisplay.mode)}
+										{const words = $derived(changeLine(e, editor.fps, timeDisplay.mode))}
 										<span style="display:flex;gap:6px;align-items:baseline">
 											<span
 												style="flex:none;width:9px;font-family:var(--font-mono);font-size:12px;color:{polarityTint[
@@ -1015,7 +1016,7 @@
 		>
 			<div
 				class="k-field"
-				use:tip={composerHint}
+				{@attach fromAction(tip, () => composerHint)}
 				style="display:flex;align-items:center;gap:8px;height:32px;padding:0 4px 0 10px;background:var(--surface-inset);border:var(--line-width) solid var(--input);border-radius:var(--radius-sm);opacity:{disabled
 					? 0.5
 					: 1}"

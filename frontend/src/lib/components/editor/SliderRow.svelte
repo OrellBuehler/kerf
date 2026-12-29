@@ -13,6 +13,7 @@
 	// was abandoned or the row went away mid-gesture (an undo took its clip): the Inspector draws the frame of
 	// the gesture with it (the GPU preview's draft), as this row's (`owner`), so one row never clears another's.
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import MixSlider from './MixSlider.svelte';
 	import {
 		editable,
@@ -144,9 +145,9 @@
 
 <!-- The row is a size container (`slider-row`): a labelled row narrower than `STACK_BELOW` puts its label and number on one
      line and the slider under them, the whole width, rather than squeezing the travel to a few pixels. -->
-<div class="frame" class:labelled={labelWidth > 0}>
-	<div class="row" class:slotless={!reserve && !keyframe} style="--label-w:{labelWidth}px;--num-w:{NUMBER_COL}px">
-		<span class="label" use:tip={label}>{label}</span>
+<div class={['frame', { labelled: labelWidth > 0 }]}>
+	<div class={['row', { slotless: !reserve && !keyframe }]} style="--label-w:{labelWidth}px;--num-w:{NUMBER_COL}px">
+		<span class="label" {@attach fromAction(tip, () => label)}>{label}</span>
 		<MixSlider
 			orientation="horizontal"
 			solid

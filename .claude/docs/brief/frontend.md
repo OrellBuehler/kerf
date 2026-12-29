@@ -1161,7 +1161,7 @@ bun-tested modules beside them), `src/lib/components/editor/`, `src/routes/+page
   `OVERLINE` are gone (`is the one heading over a group`).
 - `--panel-pad` (12 px) is every panel's inset (Inspector, library tabs, Deliver, scopes, dope sheet, Sound FX, proxy queue, agent,
   transcript); the mixer keeps 8 between strips; `controls-kit-guard.test.ts` holds each root to the token (`is every panel's`).
-- Tooltips are `use:tip`, not `title=` (`tip-guard.test.ts` fails on a native `title` on a plain element, a
+- Tooltips are the `tip` action, `{@attach fromAction(tip, () => …)}`, not `title=` (`tip-guard.test.ts` fails on a native `title` on a plain element, a
   component passing one on, or one set from script; `Btn` / `IconBtn` / `ToolbarToggle` route their `title`
   prop); `settings.tip(label, actionId, detail?)` shows the user's key; one tip at a time; keyboard focus
   shows it at once only for `:focus-visible` and never on a typing field (`raisesFocusTip`); Escape only

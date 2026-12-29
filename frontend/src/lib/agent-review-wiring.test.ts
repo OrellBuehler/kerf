@@ -216,8 +216,8 @@ describe('the edit history is a section of its own that the Edit menu can find',
 describe('the review card holds at the smallest panel', () => {
 	test('it is compact when the panel is as short as the composer’s hint gives way: one line a change, a two-line header', () => {
 		expect(panel).toContain('const compact = $derived(panelHeight > 0 && !showComposerHint(panelHeight));');
-		expect(panel).toContain('<span class:one-line={compact}');
-		expect(panel).toContain('class:one-line={compact}');
+		expect(panel).toContain("<span class={{ 'one-line': compact }}");
+		expect(panel).toContain("class={{ 'one-line': compact && picks.size === 0 }}");
 		expect(panel).toContain('pickLine(picks.size, along.size, pickable.length, compact)');
 	});
 

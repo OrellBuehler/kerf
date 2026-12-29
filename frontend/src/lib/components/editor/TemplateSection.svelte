@@ -6,6 +6,7 @@
 	// A custom title instead offers to be kept as a template. The
 	// artwork stays the engine's: nothing here edits the SVG, and a picture is shown only as an <img> data URL.
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import InspectorSection from './InspectorSection.svelte';
 	import Btn from './Btn.svelte';
 	import Icon from './Icon.svelte';
@@ -163,11 +164,11 @@
 			edits this title only; your library keeps the template as it was.
 		</div>
 		{#each template.controls as c (c.id)}
-			{@const missing = gone(c)}
-			{@const value = valueOf(c)}
+			{const missing = $derived(gone(c))}
+			{const value = $derived(valueOf(c))}
 			<!-- A control is a row of the Inspector's own grid (`ROW_GRID`): its label in the label column, the field beside it. -->
 			<div data-control={c.id} data-kind={c.kind} style={ROW_GRID}>
-				<span use:tip={{ text: c.label, detail: targetsLine(c) }} style="{label};overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+				<span {@attach fromAction(tip, () => ({ text: c.label, detail: targetsLine(c) }))} style="{label};overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
 					>{c.label}</span
 				>
 				{#if missing}
@@ -212,7 +213,7 @@
 						/>
 					</div>
 				{:else if c.kind === 'number'}
-					{@const n = value.trim() === '' ? Number.NaN : Number(value)}
+					{const n = $derived(value.trim() === '' ? Number.NaN : Number(value))}
 					<div style="grid-column:2 / 5;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0">
 						{#if c.min !== undefined || c.max !== undefined}
 							<span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);font-variant-numeric:tabular-nums"
@@ -253,7 +254,7 @@
 						{/if}
 					</select>
 				{:else}
-					{@const href = imageHref(o.svg, c)}
+					{const href = $derived(imageHref(o.svg, c))}
 					<div style="grid-column:2 / 5;display:flex;align-items:center;gap:8px">
 						<span
 							style="width:56px;height:34px;flex:none;display:grid;place-items:center;overflow:hidden;border-radius:var(--radius-sm);background:var(--surface-void);border:var(--line-width) solid var(--border-default);color:var(--text-muted)"

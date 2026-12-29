@@ -6,6 +6,7 @@
 
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import type { DockviewPanelApi } from 'dockview';
 	import Icon from './Icon.svelte';
 	import PreviewEmpty from './PreviewEmpty.svelte';
@@ -1641,7 +1642,7 @@
 						style="position:absolute;right:12px;top:{10 + hudHeight + 6}px;display:flex;flex-direction:column;align-items:flex-end;gap:4px;pointer-events:none"
 					>
 						{#each shapes as g (g.id)}
-							{@const line = g.window ? GUIDE_LINES[shapes.filter((x) => x.window).indexOf(g) % GUIDE_LINES.length] : null}
+							{const line = $derived(g.window ? GUIDE_LINES[shapes.filter((x) => x.window).indexOf(g) % GUIDE_LINES.length] : null)}
 							<span data-shape-label={g.id} data-whole={g.window ? undefined : ''} class="hud" style="font-family:var(--font-mono)"
 								>{#if line}<i class="line" style="border-top-style:{line}"></i>{/if}{g.label}</span
 							>
@@ -1662,18 +1663,18 @@
 						{#if svgBox}
 							<!-- The selected animated title's placement rectangle: the engine fits the artwork into it, centred.
 							     Drag it to move, a corner to resize; one edit on release, Escape abandons. -->
-							{@const r = sdrag?.id === svgBox.id ? sdrag.rect : rectOf(svgBox)}
-							{@const live = sdrag?.id === svgBox.id ? sdrag : null}
-							{@const typable = svgLines(svgBox) > 0}
+							{const r = $derived(sdrag?.id === svgBox.id ? sdrag.rect : rectOf(svgBox))}
+							{const live = $derived(sdrag?.id === svgBox.id ? sdrag : null)}
+							{const typable = $derived(svgLines(svgBox) > 0)}
 							<div
 								role="button"
 								tabindex="0"
 								aria-label="Animated title “{svgDisplayName(svgBox)}”{typable ? ': Enter to type its text' : ''}"
 								data-svg-box
 								data-overlay-id={svgBox.id}
-								use:tip={typable
+								{@attach fromAction(tip, () => typable
 									? 'Double-click to type the text; drag to move the animated title, a corner to resize it'
-									: 'Drag to move the animated title, a corner to resize it'}
+									: 'Drag to move the animated title, a corner to resize it')}
 								ondblclick={() => openSvgEditor(svgBox)}
 								onkeydown={(e) => onBoxKey(e, () => openSvgEditor(svgBox))}
 								onpointerdown={(e) => onSvgDown(e, svgBox, 'move')}
@@ -1698,9 +1699,9 @@
 							{#if textEdit?.kind === 'svg' && textEdit.id === svgBox.id}
 								<!-- The animated title's words, where the preset draws them (its own layout, the artwork fitted into the
 								     box): the text, and the subtitle on a second line where the preset draws one. -->
-								{@const anchor = svgBox.preset ? presetTextAnchor(svgBox.preset.kind) : null}
-								{@const at = anchor ? artworkPoint(r, canvas, svgFrame(editor.timeline.format), anchor) : { x: r.x + r.width / 2, y: r.y + r.height / 2 }}
-								{@const start = anchor?.align === 'start'}
+								{const anchor = $derived(svgBox.preset ? presetTextAnchor(svgBox.preset.kind) : null)}
+								{const at = $derived(anchor ? artworkPoint(r, canvas, svgFrame(editor.timeline.format), anchor) : { x: r.x + r.width / 2, y: r.y + r.height / 2 })}
+								{const start = $derived(anchor?.align === 'start')}
 								<div
 									data-svg-editor
 									style="position:absolute;left:{at.x * 100}%;top:{at.y * 100}%;width:{(start ? Math.max(0.3, Math.min(0.6, 0.97 - at.x)) : 0.7) * 100}%;transform:{start ? 'none' : 'translate(-50%,-50%)'};pointer-events:auto"
@@ -1724,12 +1725,12 @@
 							{/if}
 						{/if}
 						{#each titlesHere as o (o.id)}
-							{@const live = tdrag?.id === o.id ? tdrag : null}
-							{@const pose = sampleOverlay(o, ui.time)}
-							{@const selected = editor.selectedOverlayId === o.id}
-							{@const pad = boxPadding(o, delivery?.height) * 100}
-							{@const ink = inkBox(o)}
-							{@const lines = linesBox({ ...o, size: live?.size ?? o.size }, delivery?.height)}
+							{const live = $derived(tdrag?.id === o.id ? tdrag : null)}
+							{const pose = $derived(sampleOverlay(o, ui.time))}
+							{const selected = $derived(editor.selectedOverlayId === o.id)}
+							{const pad = $derived(boxPadding(o, delivery?.height) * 100)}
+							{const ink = $derived(inkBox(o))}
+							{const lines = $derived(linesBox({ ...o, size: live?.size ?? o.size }, delivery?.height))}
 							{#if textEdit?.kind === 'title' && textEdit.id === o.id}
 								<!-- The title's words, typed where it is drawn: its lines (one when it has a box), in its font and size, over its
 								     place. The field is as big as the widest line and the lines it has: a hidden copy of the text gives it its size. -->
@@ -1774,7 +1775,7 @@
 								aria-label="Title “{drawnTitleText(o.text)}”{selected ? ': Enter to type its text' : ''}"
 								data-title-box
 								data-overlay-id={o.id}
-								use:tip={selected ? 'Double-click to type the text; drag to move the title, a corner to resize it' : `Select “${drawnTitleText(o.text)}”`}
+								{@attach fromAction(tip, () => selected ? 'Double-click to type the text; drag to move the title, a corner to resize it' : `Select “${drawnTitleText(o.text)}”`)}
 								ondblclick={() => openTitleEditor(o)}
 								onkeydown={(e) => onBoxKey(e, () => openTitleEditor(o))}
 								onpointerdown={(e) => onTitleDown(e, o, 'move')}
@@ -1787,7 +1788,7 @@
 								{#if lines}
 									<!-- Several lines: each is its ink where the engine puts its baseline, centred on the title's position. -->
 									{#each lines.lines as l, i (i)}
-										{@const above = i > 0 ? lines.lines[i - 1].top + lines.lines[i - 1].height : lines.top}
+										{const above = $derived(i > 0 ? lines.lines[i - 1].top + lines.lines[i - 1].height : lines.top)}
 										<div style="height:{l.height}em;margin-top:{l.top - above}em;line-height:{l.height};text-align:center"><span style="position:relative;top:{l.shift}em">{l.text}</span></div>
 									{/each}
 								{:else}
@@ -1820,17 +1821,17 @@
 					style="position:absolute;left:12px;right:12px;top:10px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;pointer-events:none"
 				>
 					<div style="display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-width:62%">
-						<span data-hud="name" class="hud" style="pointer-events:auto" use:tip={previewAsset?.name}>{previewAsset?.name ?? 'preview'}</span>
+						<span data-hud="name" class="hud" style="pointer-events:auto" {@attach fromAction(tip, () => previewAsset?.name)}>{previewAsset?.name ?? 'preview'}</span>
 						{#if offPlayhead}<button
 								type="button"
 								class="hud"
 								style="pointer-events:auto"
 								data-testid="off-playhead"
 								aria-label="{offPlayheadLine(offPlayheadName, offPlayhead.more)}. Go to clip"
-								use:tip={{
+								{@attach fromAction(tip, () => ({
 									text: offPlayheadLine(offPlayheadName, offPlayhead.more),
 									detail: 'The Preview and the scopes show the frame under the playhead. Go to clip puts the playhead on its first frame.'
-								}}
+								}))}
 								onclick={goToOffPlayhead}
 								><i class="dot" style="background:var(--kerf-400)"></i><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"
 									>{offPlayheadLine(offPlayheadName, offPlayhead.more)}</span
@@ -1840,7 +1841,7 @@
 								type="button"
 								class="hud"
 								style="pointer-events:auto"
-								use:tip={waitingTip(playbackWaiting)}
+								{@attach fromAction(tip, () => waitingTip(playbackWaiting!))}
 								data-testid="playback-waiting"
 								onclick={openQueue}
 								><i class="dot" style="background:var(--orange-500)"></i>playback waits for the proxy{waitingOnProxy || !queueLine ? '' : ` · ${queueLine}`}</button
@@ -1849,12 +1850,12 @@
 								type="button"
 								class="hud"
 								style="pointer-events:auto"
-								use:tip={waitingTip(waitingOnProxy.title)}
+								{@attach fromAction(tip, () => waitingTip(waitingOnProxy.title))}
 								data-testid="proxy-waiting"
 								onclick={openQueue}
 								><i class="dot" style="background:var(--orange-500)"></i>{waitingOnProxy.text.replace(/^preview /, '')}{queueLine ? ` · ${queueLine}` : ''}</button
 							>{/if}
-						{#if ui.activeRun}{@const run = ui.activeRun}<span class="hud" data-testid="analysis-hud"><i class="dot" style="background:var(--kerf-400)"></i>{analysisStatusLine({ name: editor.assets.find((a) => a.id === run.id)?.name, label: run.label, queued: 0 })}</span>{/if}
+						{#if ui.activeRun}{const run = $derived(ui.activeRun)}<span class="hud" data-testid="analysis-hud"><i class="dot" style="background:var(--kerf-400)"></i>{analysisStatusLine({ name: editor.assets.find((a) => a.id === run.id)?.name, label: run.label, queued: 0 })}</span>{/if}
 					</div>
 					<span data-hud="format" class="hud" style="flex:none;font-family:var(--font-mono);font-weight:500"
 						>{resolution}{fpsLabel ? ` · ${fpsLabel}` : ''}</span
@@ -1875,7 +1876,7 @@
 		style="position:relative;z-index:1;height:40px;flex:none;display:flex;align-items:center;gap:{parts.tight ? 6 : 10}px;padding:0 {parts.tight ? 8 : 14}px;border-top:var(--line-width) solid var(--border-default);background:var(--surface-app)"
 	>
 		<button
-			use:tip={settings.tip('Go to start', 'playback.toStart')}
+			{@attach fromAction(tip, () => settings.tip('Go to start', 'playback.toStart'))}
 			aria-label="Go to start"
 			disabled={empty}
 			onclick={() => ui.seek(0)}
@@ -1884,7 +1885,7 @@
 			<Icon n="skip-back" s={14} />
 		</button>
 		<button
-			use:tip={settings.tip(ui.playing ? 'Pause' : 'Play', 'playback.toggle')}
+			{@attach fromAction(tip, () => settings.tip(ui.playing ? 'Pause' : 'Play', 'playback.toggle'))}
 			aria-label={ui.playing ? 'Pause' : 'Play'}
 			onclick={() => ui.togglePlay()}
 			style="background:var(--surface-hover);border:none;border-radius:var(--radius-sm);cursor:pointer;color:var(--text-primary);display:grid;place-items:center;padding:4px 6px"
@@ -1892,7 +1893,7 @@
 			<Icon n={ui.playing ? 'pause' : 'play'} s={16} />
 		</button>
 		<button
-			use:tip={settings.tip('Go to end', 'playback.toEnd')}
+			{@attach fromAction(tip, () => settings.tip('Go to end', 'playback.toEnd'))}
 			aria-label="Go to end"
 			disabled={empty}
 			onclick={() => ui.seek(editor.duration)}
@@ -1907,9 +1908,9 @@
 		{/if}
 		{#if parts.rate}
 			<span
-				use:tip={timeDisplay.mode === 'seconds'
+				{@attach fromAction(tip, () => timeDisplay.mode === 'seconds'
 					? 'Timeline frame rate'
-					: `Timeline frame rate; ${timecodeRate(editor.fps).drop > 0 ? 'drop-frame' : 'non-drop'} timecode`}
+					: `Timeline frame rate; ${timecodeRate(editor.fps).drop > 0 ? 'drop-frame' : 'non-drop'} timecode`)}
 				style="font-size:11px;color:var(--text-muted);white-space:nowrap">{Number(editor.fps.toFixed(3))} fps</span
 			>
 		{/if}

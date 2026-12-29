@@ -162,7 +162,7 @@ describe('the mixer', () => {
 
 	test('the limiter, ceiling and duck mode are a popover beside the strip, never stacked over the fader', () => {
 		// The strip has the button and nothing of the controls, so the fader keeps the strip's height (at 1366x768 they left it under half a track's).
-		expect(master).toContain('class="fx-toggle"');
+		expect(master).toContain("class={['fx-toggle', ");
 		expect(master).toContain('aria-expanded={fxOpen}');
 		for (const part of ['label="Limiter"', 'label="True peak"', 'label="Limiter ceiling"', 'aria-label="Duck mode"']) {
 			expect(fx, part).toContain(part);
@@ -185,7 +185,7 @@ describe('the mixer', () => {
 	});
 
 	test('the measured result is two lines on the strip and a popover, so it does not take the fader’s height', () => {
-		expect(master).toContain('class="delivery"');
+		expect(master).toContain("class={['delivery', ");
 		expect(master).not.toContain('class="advice"');
 		expect(read(`${EDITOR}MasterDelivery.svelte`)).toContain('class="advice"');
 		expect(read(`${EDITOR}Mixer.svelte`)).toContain("{:else if pop === 'delivery'");

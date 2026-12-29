@@ -5,6 +5,7 @@
 	// a theme that makes text unreadable does not make its own editor unreadable. Beside each colour, the pairs the UI draws
 	// that the draft does not meet (`theme-contrast.ts`, the list the guard test holds the built-ins to): a warning, never a block.
 	import { tick } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { EDITOR_WIDTH, dockWidth } from '#lib/theme-dock';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
@@ -100,7 +101,7 @@
 				</div>
 
 				<div style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-secondary)">
-					<span use:tip={'What the browser draws itself — scrollbars, form controls, notifications — follows this'}>Light or dark</span>
+					<span {@attach fromAction(tip, () => 'What the browser draws itself — scrollbars, form controls, notifications — follows this')}>Light or dark</span>
 					<ChoiceChips
 						label="Base scheme"
 						options={[
@@ -114,7 +115,7 @@
 						}}
 					/>
 					<span style="flex:1"></span>
-					<span use:tip={'What a color or value goes back to when you press its reset'} style="font-size:11px;color:var(--text-muted)">Resets go to {baseName}</span>
+					<span {@attach fromAction(tip, () => 'What a color or value goes back to when you press its reset')} style="font-size:11px;color:var(--text-muted)">Resets go to {baseName}</span>
 				</div>
 				{#if unreadable}
 					<div role="note" style="display:flex;align-items:center;gap:8px;font-size:11px;line-height:1.4;color:var(--text-secondary)">
@@ -177,7 +178,7 @@
 			<div bind:this={scroller} data-testid="theme-editor-scroll" style="flex:1;min-height:0;overflow-y:auto;padding:4px 14px 16px">
 				{#if page === 'colors'}
 					{#each COLOR_GROUPS as g (g.label)}
-						{@const n = warnings(g.label)}
+						{const n = $derived(warnings(g.label))}
 						<details bind:open={open[g.label]} data-group={g.label} style="border-bottom:var(--line-width) solid var(--border-subtle)">
 							<summary style="display:grid;padding:10px 0;cursor:pointer;list-style:none">
 								<SectionHead label={g.label} as="span" rule={false} icon={open[g.label] ? 'chevron-down' : 'chevron-right'}>

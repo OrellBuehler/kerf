@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import SettingRow from './SettingRow.svelte';
 	import Switch from './Switch.svelte';
 	import ChoiceChips from './ChoiceChips.svelte';
@@ -54,7 +55,7 @@
 		<ul data-testid="recent-list" style="margin:0 0 10px;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px">
 			{#each settings.recent as path (path)}
 				<li
-					use:tip={path}
+					{@attach fromAction(tip, () => path)}
 					style="display:flex;gap:10px;align-items:baseline;font-size:12px;padding:4px 8px;border-radius:var(--radius-sm);background:var(--surface-inset);border:var(--line-width) solid var(--border-subtle)"
 				>
 					<span style="color:var(--text-primary);white-space:nowrap">{fileName(path)}</span>

@@ -10,6 +10,7 @@
 	 * Outside the desktop app there is no decoder (`getFrame` answers `null`), so the
 	 * harness draws the same stand-in frame its playback does, stamped with the source
 	 * time — which makes the monitor explorable under `bun run dev`. */
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { getFrame, inTauri } from '#lib/api';
 	import { sampleFrameUrl } from '#lib/sample-frame';
@@ -70,6 +71,6 @@
 		<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)"
 			>{editor.assetName(cell.assetId)}</span
 		>
-		<span style="flex:none;font-family:var(--font-mono);color:var(--kerf-300)" use:tip={'Source timecode'}>{cell.timecode}</span>
+		<span style="flex:none;font-family:var(--font-mono);color:var(--kerf-300)" {@attach fromAction(tip, () => 'Source timecode')}>{cell.timecode}</span>
 	</div>
 </div>

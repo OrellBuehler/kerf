@@ -4,6 +4,7 @@
 	// shows it before it is made: target against achieved length, the splices it takes and what is
 	// left over. Apply writes it as clips on the original file (`fit_music`), one revision.
 	import { tick } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
 	import ChoiceChips from './ChoiceChips.svelte';
@@ -112,7 +113,7 @@
 		<div style="display:flex;flex-direction:column;gap:2px">
 			<span
 				style="font-size:13px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
-				use:tip={clip ? editor.assetName(clip.asset_id) : ''}>{clip ? editor.assetName(clip.asset_id) : ''}</span
+				{@attach fromAction(tip, () => clip ? editor.assetName(clip.asset_id) : '')}>{clip ? editor.assetName(clip.asset_id) : ''}</span
 			>
 			{#if music}
 				<span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)">{musicSummary(music)}</span>
@@ -181,9 +182,9 @@
 			style="display:flex;align-items:center;gap:8px;padding:2px 0;cursor:{overruns ? 'pointer' : 'default'};opacity:{overruns
 				? 1
 				: 0.6}"
-			use:tip={overruns
+			{@attach fromAction(tip, () => overruns
 				? 'Cut the music at the target and fade it out over its last two seconds.'
-				: 'Only matters when the arrangement runs past the target.'}
+				: 'Only matters when the arrangement runs past the target.')}
 		>
 			<input
 				type="checkbox"

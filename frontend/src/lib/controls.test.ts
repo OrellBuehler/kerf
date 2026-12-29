@@ -20,7 +20,7 @@ const selectors = (css: string, needle: string): string[] =>
 	[...css.matchAll(/(^|\})\s*([^{}@/][^{}]*)\{/g)].map((m) => m[2].trim()).filter((s) => s.includes(needle));
 
 /** The opening tag of every <button> in a component's markup, as one string. */
-const buttonTags = (svelte: string): string => [...svelte.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]).join(' ');
+const buttonTags = (svelte: string): string => [...svelte.matchAll(/<button\b(?:=>|[^>])*>/g)].map((m) => m[0]).join(' ');
 
 describe('controls.css', () => {
 	test('a Btn, an IconBtn and a workspace tab each have hover and pressed states', () => {

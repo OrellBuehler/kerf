@@ -7,6 +7,7 @@
 	// Handles are painted above keys, so one sitting on its key (an ease-in's arrival, a handle pushed
 	// into a corner) is still the one a press takes. A flat segment has none. Keys select (and seek) as
 	// in the sheet. The pure half is `graph-editor.ts`.
+	import { fromAction } from 'svelte/attachments';
 	import { beginDrag } from '#lib/drag';
 	import { resizeObserverFor } from '#lib/realm';
 	import { tip } from '#lib/tip';
@@ -221,16 +222,16 @@
 			{/each}
 			{#each drawn as r (r.prop)}
 				{#if r.prop !== active}
-					{@const rva = vaOf(r)}
+					{const rva = $derived(vaOf(r))}
 					<path class="curve other" style="--hue:{hue(r.prop)}" d={curvePath(r.keys, x, (v) => yOf(rva, v), 0, end)} />
 				{/if}
 			{/each}
 			{#if shaped}
 				{#each segs as seg, i (`${seg.t0}/${seg.t1}`)}
 					{#each HANDLES as which (which)}
-						{@const p = isFlat(seg) ? undefined : handlePoint(seg, which, seg.easing)}
+						{const p = $derived(isFlat(seg) ? undefined : handlePoint(seg, which, seg.easing))}
 						{#if p}
-							{@const from = which === 1 ? [seg.t0, seg.v0] : [seg.t1, seg.v1]}
+							{const from = $derived(which === 1 ? [seg.t0, seg.v0] : [seg.t1, seg.v1])}
 							<line class="arm" x1={x(from[0])} y1={yOf(va, from[1])} x2={x(p[0])} y2={yOf(va, p[1])} />
 						{/if}
 					{/each}
@@ -242,17 +243,16 @@
 			<span class="vlabel" style="top:{yOf(va, v)}px" aria-hidden="true">{tickText(v, ticks.step)}</span>
 		{/each}
 		{#if shaped}
-			{@const ids = keyIds(shaped.keys)}
+			{const ids = $derived(keyIds(shaped.keys))}
 			{#each shaped.keys as k, j (ids[j])}
-				{@const on = isSelected(selection, shaped.prop, k.time)}
+				{const on = $derived(isSelected(selection, shaped.prop, k.time))}
 				<button
 					type="button"
-					class="key"
-					class:on
+					class={['key', { on }]}
 					style="left:{x(k.time) - HIT / 2}px;top:{yOf(va, k.value) - HIT / 2}px"
 					aria-label={keyName(shaped.label, k.time, k.easing)}
 					aria-pressed={on}
-					use:tip={keyName(shaped.label, k.time, k.easing)}
+					{@attach fromAction(tip, () => keyName(shaped.label, k.time, k.easing))}
 					data-prop={shaped.prop}
 					data-time={String(k.time)}
 					onclick={(e) => {
@@ -262,15 +262,14 @@
 			{/each}
 			{#each segs as seg, i (i)}
 				{#each HANDLES as which (which)}
-					{@const p = isFlat(seg) ? undefined : handlePoint(seg, which, seg.easing)}
+					{const p = $derived(isFlat(seg) ? undefined : handlePoint(seg, which, seg.easing))}
 					{#if p}
 						<button
 							type="button"
-							class="handle"
-							class:on={drag?.seg.t0 === seg.t0 && drag.which === which}
+							class={['handle', { on: drag?.seg.t0 === seg.t0 && drag.which === which }]}
 							style="left:{x(p[0]) - HIT / 2}px;top:{yOf(va, p[1]) - HIT / 2}px"
 							aria-label={`${handleName(seg, which)}. ${NUDGE_HINT}`}
-							use:tip={handleName(seg, which)}
+							{@attach fromAction(tip, () => handleName(seg, which))}
 							data-seg={i}
 							data-handle={which}
 							data-focus-prop={shaped.prop}
