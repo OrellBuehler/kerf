@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import ts from 'typescript';
+import * as ts from 'typescript/ast';
+import { API } from 'typescript/async';
 import { SRC } from './test-sources';
 
 // `types.ts` is a hand-written mirror of the serde structs and enums of kerf-core and kerf-app, and nothing else
@@ -901,10 +902,14 @@ interface TsDecl {
 	type: TsType;
 }
 
+// TypeScript 7's compiler is a process of its own; its synchronous client needs Node's stream handles, which Bun has not.
+const compiler = new API();
+afterAll(() => compiler.close());
+
 /** Every exported interface and type alias of `source`, resolved as far as names go: `extends`, `&`, `Partial`,
  *  `Pick`, `Omit`, `Record` and other declarations of the same file are followed; anything else is `other`. */
-function readTypes(source: string): { decls: Map<string, TsDecl>; literals: (p: TsProp) => string[] | null } {
-	const sf = ts.createSourceFile('types.ts', source, ts.ScriptTarget.Latest, true);
+async function readTypes(source: string): Promise<{ decls: Map<string, TsDecl>; literals: (p: TsProp) => string[] | null }> {
+	const { sourceFile: sf } = await compiler.createSourceFile('types.ts', source);
 	const declared = new Map<string, (ts.InterfaceDeclaration | ts.TypeAliasDeclaration)[]>();
 	const exported = new Set<string>();
 	for (const s of sf.statements) {
@@ -920,10 +925,10 @@ function readTypes(source: string): { decls: Map<string, TsDecl>; literals: (p: 
 		let open = false;
 		for (const m of ms) {
 			if (ts.isIndexSignatureDeclaration(m)) open = true;
-			else if (ts.isPropertySignature(m) || ts.isMethodSignature(m)) {
+			else if (ts.isPropertySignatureDeclaration(m) || ts.isMethodSignatureDeclaration(m)) {
 				const name = ts.isIdentifier(m.name) || ts.isStringLiteral(m.name) || ts.isNumericLiteral(m.name) ? m.name.text : undefined;
 				if (name === undefined) open = true;
-				else props.set(name, { line: lineOf(m), node: ts.isPropertySignature(m) ? m.type : undefined });
+				else props.set(name, { line: lineOf(m), node: ts.isPropertySignatureDeclaration(m) ? m.type : undefined });
 			}
 		}
 		return { k: 'obj', props, open };
@@ -967,7 +972,7 @@ function readTypes(source: string): { decls: Map<string, TsDecl>; literals: (p: 
 		const bases = (d.heritageClauses ?? [])
 			.filter((h) => h.token === ts.SyntaxKind.ExtendsKeyword)
 			.flatMap((h) => h.types)
-			.map((b) => (ts.isIdentifier(b.expression) ? named(b.expression.text, b.typeArguments ?? [], depth + 1) : other('a qualified base')));
+			.map((b) => (ts.isTypeReferenceNode(b) && ts.isIdentifier(b.typeName) ? named(b.typeName.text, b.typeArguments ?? [], depth + 1) : other('a qualified base')));
 		return bases.length ? intersect([...bases, members(d.members)]) : members(d.members);
 	};
 
@@ -1101,7 +1106,7 @@ const FIX_TS_ONLY = 'remove it, or give EXCEPTIONS the reason it is there';
  *  the ones `mirrors` adds (`Name`, or `path#Name` to pin a file); it passes when it agrees with any of them. */
 function compare(
 	rust: RustType[],
-	tsTypes: ReturnType<typeof readTypes>,
+	tsTypes: Awaited<ReturnType<typeof readTypes>>,
 	exceptions: Exception[],
 	mirrors: Record<string, string[]> = {}
 ): Report {
@@ -1160,13 +1165,13 @@ function rustFiles(dir: string): string[] {
 	});
 }
 
-let loaded: { rust: RustType[]; types: ReturnType<typeof readTypes> } | undefined;
+let loaded: { rust: RustType[]; types: Awaited<ReturnType<typeof readTypes>> } | undefined;
 
 /** Read once: it is some 14 MB of Rust. */
-function load() {
+async function load() {
 	loaded ??= {
 		rust: rustTypes(new Map(RUST_ROOTS.flatMap(rustFiles).map((f) => [f, readFileSync(join(REPO, f), 'utf8')]))),
-		types: readTypes(readFileSync(TYPES_TS, 'utf8'))
+		types: await readTypes(readFileSync(TYPES_TS, 'utf8'))
 	};
 	return loaded;
 }
@@ -1529,8 +1534,10 @@ const TS_SOURCE = `
 	export type Tuple = [number, number];
 `;
 
+const reader = await readTypes(TS_SOURCE);
+
 describe('the types.ts reader', () => {
-	const { decls, literals } = readTypes(TS_SOURCE);
+	const { decls, literals } = reader;
 	const props = (name: string) => {
 		const t = decls.get(name)?.type;
 		return t?.k === 'obj' ? [...t.props.keys()] : t?.k;
@@ -1567,8 +1574,8 @@ describe('the types.ts reader', () => {
 });
 
 /** `rust` read as one file against `tsSource`. */
-function check(rust: string, tsSource: string, exceptions: Exception[] = [], mirrors: Record<string, string[]> = {}, others = {}) {
-	return compare(rustOf(rust, others), readTypes(tsSource), exceptions, mirrors);
+async function check(rust: string, tsSource: string, exceptions: Exception[] = [], mirrors: Record<string, string[]> = {}, others = {}) {
+	return compare(rustOf(rust, others), await readTypes(tsSource), exceptions, mirrors);
 }
 
 const messages = (r: Report) => r.failures.map((f) => f.message);
@@ -1583,8 +1590,8 @@ describe('the comparison', () => {
 			#[serde(skip)] pub cache: u8,
 		}`;
 
-	test('a field Rust has and types.ts lacks, and one types.ts has and Rust lacks, are named with their lines', () => {
-		const r = check(RUST, 'export interface Clip {\n\tid: string;\n\tstale: number;\n}');
+	test('a field Rust has and types.ts lacks, and one types.ts has and Rust lacks, are named with their lines', async () => {
+		const r = await check(RUST, 'export interface Clip {\n\tid: string;\n\tstale: number;\n}');
 		expect(messages(r)).toEqual([
 			expect.stringContaining('Clip.link: Rust has it (src/lib.rs:6), types.ts does not'),
 			expect.stringContaining('Clip.stale: types.ts:3 has it, Rust Clip (src/lib.rs:3) does not')
@@ -1592,47 +1599,47 @@ describe('the comparison', () => {
 		expect(r.failures.map((f) => f.problem.side)).toEqual(['rust-only', 'ts-only']);
 	});
 
-	test('a skipped field is not expected, and an optional one is still expected', () => {
-		expect(messages(check(RUST, 'export interface Clip { id: string; link?: string | null }'))).toEqual([]);
-		expect(messages(check(RUST, 'export interface Clip { id: string; link?: string; cache: number }'))).toEqual([
+	test('a skipped field is not expected, and an optional one is still expected', async () => {
+		expect(messages(await check(RUST, 'export interface Clip { id: string; link?: string | null }'))).toEqual([]);
+		expect(messages(await check(RUST, 'export interface Clip { id: string; link?: string; cache: number }'))).toEqual([
 			expect.stringContaining('Clip.cache')
 		]);
 	});
 
-	test('a unit enum is compared by its variants, in either direction', () => {
+	test('a unit enum is compared by its variants, in either direction', async () => {
 		const rust = '#[derive(Serialize)] #[serde(rename_all = "snake_case")] enum Kind { One, TwoWords, Three }';
-		expect(messages(check(rust, "export type Kind = 'one' | 'two_words' | 'three';"))).toEqual([]);
-		expect(messages(check(rust, "export type Kind = 'one' | 'two_words' | 'four' | null;"))).toEqual([
+		expect(messages(await check(rust, "export type Kind = 'one' | 'two_words' | 'three';"))).toEqual([]);
+		expect(messages(await check(rust, "export type Kind = 'one' | 'two_words' | 'four' | null;"))).toEqual([
 			expect.stringContaining('Kind.three: Rust has it'),
 			expect.stringContaining('Kind.four: types.ts:1 has it')
 		]);
 	});
 
-	test('a tagged enum is compared by its tags and by the fields of each variant', () => {
+	test('a tagged enum is compared by its tags and by the fields of each variant', async () => {
 		const rust = '#[derive(Serialize)] #[serde(tag = "kind", rename_all = "snake_case")] enum Fx { Blur { radius: f64 }, Off }';
 		const ok = "export type Fx = { kind: 'blur'; radius: number } | { kind: 'off' };";
-		expect(messages(check(rust, ok))).toEqual([]);
+		expect(messages(await check(rust, ok))).toEqual([]);
 		const bad = "export type Fx = { kind: 'blur'; radius: number; extra: number } | { kind: 'on' };";
-		expect(messages(check(rust, bad))).toEqual([
+		expect(messages(await check(rust, bad))).toEqual([
 			expect.stringContaining('Fx.blur.extra: types.ts:1 has it'),
 			expect.stringContaining('Fx.off: Rust has it'),
 			expect.stringContaining('Fx.on: types.ts:1 has it')
 		]);
-		expect(check(rust, 'export type Fx = { radius: number };').skipped).toEqual([
+		expect((await check(rust, 'export type Fx = { radius: number };')).skipped).toEqual([
 			['Fx', expect.stringContaining('a Rust enum tagged by kind')]
 		]);
 	});
 
-	test('an externally tagged enum is compared by its keys', () => {
+	test('an externally tagged enum is compared by its keys', async () => {
 		const rust = '#[derive(Serialize)] #[serde(rename_all = "snake_case")] enum Ease { Linear, Bezier { x: f64 } }';
-		expect(messages(check(rust, "export type Ease = 'linear' | { bezier: { x: number } };"))).toEqual([]);
-		expect(messages(check(rust, "export type Ease = 'linear';"))).toEqual([expect.stringContaining('Ease.bezier: Rust has it')]);
+		expect(messages(await check(rust, "export type Ease = 'linear' | { bezier: { x: number } };"))).toEqual([]);
+		expect(messages(await check(rust, "export type Ease = 'linear';"))).toEqual([expect.stringContaining('Ease.bezier: Rust has it')]);
 	});
 
-	test('names on one side only, and types the source cannot judge, are not failures', () => {
+	test('names on one side only, and types the source cannot judge, are not failures', async () => {
 		const rust = `${RUST} #[derive(Serialize)] struct RustOnly { a: u8 } #[derive(Serialize)] #[serde(transparent)] struct Id(String);
 			#[derive(Serialize)] struct Odd { #[serde(flatten)] rest: HashMap<String, u8> }`;
-		const r = check(
+		const r = await check(
 			rust,
 			`export interface Clip { id: string; link?: string }
 			export interface UiOnly { z: number }
@@ -1644,41 +1651,41 @@ describe('the comparison', () => {
 		expect([...r.unjudged.keys()]).toEqual([expect.stringContaining('transparent'), expect.stringContaining('open')]);
 	});
 
-	test('two Rust types of one name: the types.ts type passes when it agrees with either', () => {
+	test('two Rust types of one name: the types.ts type passes when it agrees with either', async () => {
 		const a = '#[derive(Serialize)] pub struct Dup { a: u8 }';
 		const b = '#[derive(Serialize)] pub struct Dup { b: u8, c: u8 }';
-		expect(messages(check(a, 'export interface Dup { b: number; c: number }', [], {}, { 'src/b.rs': b }))).toEqual([]);
-		expect(messages(check(a, 'export interface Dup { a: number }', [], {}, { 'src/b.rs': b }))).toEqual([]);
-		const none = messages(check(a, 'export interface Dup { a: number; z: number }', [], {}, { 'src/b.rs': b }));
+		expect(messages(await check(a, 'export interface Dup { b: number; c: number }', [], {}, { 'src/b.rs': b }))).toEqual([]);
+		expect(messages(await check(a, 'export interface Dup { a: number }', [], {}, { 'src/b.rs': b }))).toEqual([]);
+		const none = messages(await check(a, 'export interface Dup { a: number; z: number }', [], {}, { 'src/b.rs': b }));
 		expect(none).toEqual([expect.stringContaining('Dup.z: types.ts:1 has it')]);
 		expect(none[0]).toContain('closest of src/lib.rs:1, src/b.rs:1');
 	});
 
-	test('an exception excuses one member, and can be pinned to one of two Rust types', () => {
+	test('an exception excuses one member, and can be pinned to one of two Rust types', async () => {
 		const exception: Exception = { type: 'Clip', side: 'ts-only', member: 'stale', why: 'test' };
 		const tsSource = 'export interface Clip { id: string; link?: string; stale: number }';
-		expect(messages(check(RUST, tsSource, [exception]))).toEqual([]);
-		expect(messages(check(RUST, tsSource, [{ ...exception, member: 'other' }]))).toHaveLength(1);
-		expect(messages(check(RUST, tsSource, [{ ...exception, side: 'rust-only' }]))).toHaveLength(1);
+		expect(messages(await check(RUST, tsSource, [exception]))).toEqual([]);
+		expect(messages(await check(RUST, tsSource, [{ ...exception, member: 'other' }]))).toHaveLength(1);
+		expect(messages(await check(RUST, tsSource, [{ ...exception, side: 'rust-only' }]))).toHaveLength(1);
 		const other = { 'src/other.rs': '#[derive(Serialize)] pub struct Clip { zzz: u8 }' };
-		expect(messages(check(RUST, tsSource, [{ ...exception, rust: 'src/lib.rs' }], {}, other))).toEqual([]);
-		expect(messages(check(RUST, tsSource, [{ ...exception, rust: 'src/other.rs' }], {}, other))).toHaveLength(1);
+		expect(messages(await check(RUST, tsSource, [{ ...exception, rust: 'src/lib.rs' }], {}, other))).toEqual([]);
+		expect(messages(await check(RUST, tsSource, [{ ...exception, rust: 'src/other.rs' }], {}, other))).toHaveLength(1);
 	});
 
-	test('a mirror compares a types.ts name with a Rust type of another name', () => {
+	test('a mirror compares a types.ts name with a Rust type of another name', async () => {
 		const rust = '#[derive(Serialize)] struct ClipEvent { id: String, at: f64 }';
 		const tsSource = 'export interface ClipProgress { id: string }';
-		expect(messages(check(rust, tsSource))).toEqual([]);
-		expect(messages(check(rust, tsSource, [], { ClipProgress: ['ClipEvent'] }))).toEqual([
+		expect(messages(await check(rust, tsSource))).toEqual([]);
+		expect(messages(await check(rust, tsSource, [], { ClipProgress: ['ClipEvent'] }))).toEqual([
 			expect.stringContaining('ClipProgress.at: Rust has it')
 		]);
-		expect(messages(check(rust, tsSource, [], { ClipProgress: ['src/gone.rs#ClipEvent'] }))).toEqual([]);
+		expect(messages(await check(rust, tsSource, [], { ClipProgress: ['src/gone.rs#ClipEvent'] }))).toEqual([]);
 	});
 });
 
 describe('types.ts against the serde types of kerf-core and kerf-app', () => {
-	test('the readers find the types they should, and none that only a test has', () => {
-		const { rust, types } = load();
+	test('the readers find the types they should, and none that only a test has', async () => {
+		const { rust, types } = await load();
 		expect(rust.length).toBeGreaterThan(400);
 		expect(types.decls.size).toBeGreaterThan(250);
 		expect(rust.filter((r) => /(_tests?|_rendered|_checker|golden|corpus|test_support)\.rs$/.test(r.file))).toEqual([]);
@@ -1688,10 +1695,10 @@ describe('types.ts against the serde types of kerf-core and kerf-app', () => {
 		expect(projection.must).toContain('dual_fisheye');
 	}, SLOW);
 
-	test('a real Rust type is held to what types.ts says of it', () => {
-		const { rust } = load();
+	test('a real Rust type is held to what types.ts says of it', async () => {
+		const { rust } = await load();
 		const tsSource = "export interface Tag { value: string; bogus: number } export type Projection = 'equirect' | 'flat' | 'cube';";
-		expect(messages(compare(rust, readTypes(tsSource), [], {}))).toEqual([
+		expect(messages(compare(rust, await readTypes(tsSource), [], {}))).toEqual([
 			expect.stringContaining('Tag.key: Rust has it (crates/kerf-core/src/'),
 			expect.stringContaining('Tag.bogus: types.ts:1 has it'),
 			expect.stringContaining('Projection.dual_fisheye: Rust has it'),
@@ -1700,15 +1707,15 @@ describe('types.ts against the serde types of kerf-core and kerf-app', () => {
 		]);
 	}, SLOW);
 
-	test('every type of types.ts with a serde counterpart has the field and variant names Rust writes', () => {
-		const { rust, types } = load();
+	test('every type of types.ts with a serde counterpart has the field and variant names Rust writes', async () => {
+		const { rust, types } = await load();
 		const report = compare(rust, types, EXCEPTIONS, MIRRORS);
 		expect(report.compared.length).toBeGreaterThan(250);
 		expect(messages(report)).toEqual([]);
 	}, SLOW);
 
-	test('every exception and every mirror is still needed', () => {
-		const { rust, types } = load();
+	test('every exception and every mirror is still needed', async () => {
+		const { rust, types } = await load();
 		for (const e of EXCEPTIONS) {
 			expect(e.why.length, `${e.type}.${e.member} needs a reason`).toBeGreaterThan(10);
 			const without = compare(rust, types, EXCEPTIONS.filter((x) => x !== e), MIRRORS);

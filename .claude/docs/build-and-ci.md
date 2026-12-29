@@ -20,7 +20,8 @@ shipping identifier — to test that, build `--release`.
 `.pre-commit-config.yaml` is the single definition of "the checks", run by
 [prek](https://prek.j178.dev) (`prek install --install-hooks` once per clone):
 the **commit** stage is hygiene, `typos` (allowlist in `_typos.toml`),
-`actionlint`, `zizmor`, `cargo fmt`, `svelte-check` (fails on warnings) and
+`actionlint`, `zizmor`, `cargo fmt`, `svelte-check` (fails on warnings; TypeScript 7 reads
+`.svelte` files through the `contentMappers` entry of `tsconfig.json`) and
 `bun test`; the **push** stage adds clippy `-D warnings` and the kerf-core tests;
 `commit-msg` enforces the lowercase-imperative subject and rejects AI
 attribution trailers. `prek run --all-files [--hook-stage pre-push]` runs them by

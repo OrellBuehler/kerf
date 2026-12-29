@@ -2492,7 +2492,7 @@ when `BATCHABLE_TOOLS` or `MAX_EDITS` differs from `mcp/batch.rs`.
 **`types.ts` is checked against the serde types** (`types-mirror.test.ts`). It tokenizes the non-test `.rs` of `kerf-core` and `kerf-app`
 (`#[cfg(test)]` items and the files only a `#[cfg(test)] mod x;` pulls in are left out), collects every struct and enum that derives or
 hand-implements `Serialize` / `Deserialize` with the names serde puts on the wire (`rename`, `rename_all`, `skip*`, `alias`, `flatten` of a type it can
-resolve, `tag` / `content`), reads `types.ts` with the TypeScript compiler API (`extends`, `&`, `Partial` / `Pick` / `Omit` followed) and compares, for
+resolve, `tag` / `content`), reads `types.ts` with TypeScript 7's API (`typescript/async`: the `sync` client fails under Bun) (`extends`, `&`, `Partial` / `Pick` / `Omit` followed) and compares, for
 each exported name that is also a Rust serde type: field names, a unit enum's variants with the literal union, an internally tagged enum's tags
 **and each variant's fields**, an externally tagged enum's keys. **Names only**: not field types, not optionality. A Rust type whose shape the
 source does not decide is *unjudged*, never failed: a hand-written `impl`, `flatten` of a map, an enum or a type it cannot find, `untagged`,
