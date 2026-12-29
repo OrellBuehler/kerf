@@ -2,6 +2,7 @@
 	// The models a server lists, to pick one from (Settings › Agent). One tab stop: the arrows move through the rows and
 	// Enter or a press picks (moving picks nothing, a pick writes a setting). At most `MODELS_SHOWN` rows are drawn
 	// whatever the server lists; `query`, what is being typed in the id field, narrows them.
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { filterModels } from '#lib/agent-provider';
 	import { tip } from '#lib/tip';
@@ -46,7 +47,7 @@
 				aria-selected={m.id === value}
 				tabindex={m.id === stop ? 0 : -1}
 				data-model={m.id}
-				use:tip={m.id}
+				{@attach fromAction(tip, () => m.id)}
 				onfocus={() => (on = m.id)}
 				onclick={() => onpick(m.id)}
 			>

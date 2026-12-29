@@ -12,6 +12,7 @@
 	// theme changes (and when the display's pixel ratio does). The scope is picked with the kit's `ChoiceChips` (the arrows move through
 	// it); the readout, not the plot, scrolls when the panel is short.
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import ChoiceChips from './ChoiceChips.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Icon from './Icon.svelte';
@@ -433,7 +434,7 @@
 	{#if look === 'icons'}
 		<!-- No word fits a row of four at this width: the four scopes are icons (their names in the tooltips), and the name of the
 		     one that is on is written beside them. One tab stop, the arrows move through it, as the chips do. -->
-		<div class="kinds" role="radiogroup" aria-label="Scope" use:roving={{ follow: true }}>
+		<div class="kinds" role="radiogroup" aria-label="Scope" {@attach fromAction(roving, () => ({ follow: true }))}>
 			{#each SCOPE_KINDS as k, i (k.id)}
 				<IconBtn
 					size={28}
@@ -467,12 +468,12 @@
 			<dl>
 				{#each lines as line (line.label)}
 					<dt>{line.label}</dt>
-					<dd class:warn={line.warn}>{line.text}</dd>
+					<dd class={{ warn: line.warn }}>{line.text}</dd>
 				{/each}
 			</dl>
 		</div>
 		<!-- Outside the readout: it is what scrolls when the panel is short, and a legend cut by its edge says nothing. -->
-		<p class="legend" use:tip={legendLine.length < legend.length ? legend.join(' · ') : undefined}>
+		<p class="legend" {@attach fromAction(tip, () => legendLine.length < legend.length ? legend.join(' · ') : undefined)}>
 			{#each [...legendLine, ...(updating ? ['updating…'] : [])] as part, i (i)}{#if i > 0}{' '}<span aria-hidden="true">·</span>{' '}{/if}<span class="part">{part}</span>{/each}
 		</p>
 	{/if}

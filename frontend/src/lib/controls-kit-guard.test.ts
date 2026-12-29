@@ -35,10 +35,10 @@ describe('a chip is the kit’s', () => {
 
 	test('a plain button is a radio only in ChoiceChips (and the theme list’s rows)', () => {
 		const offenders = svelte.filter(
-			(f) => /<button\b[^>]*\brole="radio"/.test(read(f)) && name(f) !== 'ChoiceChips.svelte' && !RADIO_ROWS.includes(name(f))
+			(f) => /<button\b(?:=>|[^>])*\brole="radio"/.test(read(f)) && name(f) !== 'ChoiceChips.svelte' && !RADIO_ROWS.includes(name(f))
 		);
 		expect(offenders).toEqual([]);
-		for (const f of RADIO_ROWS) expect(read(`${EDITOR}${f}`), `${f} is no exception any more`).toMatch(/<button\b[^>]*\brole="radio"/);
+		for (const f of RADIO_ROWS) expect(read(`${EDITOR}${f}`), `${f} is no exception any more`).toMatch(/<button\b(?:=>|[^>])*\brole="radio"/);
 	});
 
 	test('ChoiceChips draws Chips: one height, one on look, the disabled ink rather than a dimmed copy', () => {
@@ -245,7 +245,7 @@ describe('a row’s label is one ink', () => {
 		for (const l of labels) expect(l).toContain('color:var(--text-secondary)');
 		const template = read(`${EDITOR}TemplateSection.svelte`);
 		expect(template).toContain("const label = 'font-size:12px;color:var(--text-secondary)'");
-		expect(template).toMatch(/style=\{ROW_GRID\}>\s*<span[^>]*style="\{label\}/);
+		expect(template).toMatch(/style=\{ROW_GRID\}>\s*<span\b[^\n]*? style="\{label\}/);
 		expect(read(`${EDITOR}TransitionsTab.svelte`)).toMatch(/<label style="[^"]*color:var\(--text-secondary\)">\s*<span>Length<\/span>/);
 	});
 });

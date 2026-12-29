@@ -1,5 +1,5 @@
 // The themed tooltip that replaced the native `title=` (a guard test, `tip-guard.test.ts`, keeps it
-// replaced). `use:tip={'Razor'}` on any element; `{ text, keys, detail }` for a label with its
+// replaced). `{@attach fromAction(tip, () => 'Razor')}` on any element; `{ text, keys, detail }` for a label with its
 // shortcut and a muted second line.
 //
 // What a native tooltip could not do: it was the OS's light-grey box on a dark editor, appeared
@@ -147,7 +147,7 @@ export interface TipEnv<E> {
 }
 
 /** The tip's timing and who it is for, over an environment that can be faked — one controller is
- *  shared by every `use:tip`, so only one tip is ever up. */
+ *  shared by every `tip`, so only one tip is ever up. */
 export function createTipController<E>(env: TipEnv<E>) {
 	const specs = new Map<E, TipSpec>();
 	const muted = new Set<E>();
@@ -451,7 +451,7 @@ function unnamed(el: HTMLElement): boolean {
 	});
 }
 
-/** `<button use:tip={'Razor'}>` — see the top of this file. */
+/** `<button {@attach fromAction(tip, () => 'Razor')}>` — see the top of this file. */
 export function tip(node: HTMLElement, input: TipInput) {
 	const enter = (e: PointerEvent) => {
 		if (e.pointerType !== 'touch') controller.enter(node);

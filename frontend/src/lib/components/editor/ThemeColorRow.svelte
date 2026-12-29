@@ -3,6 +3,7 @@
 	// typed as, a way back to the built-in it was copied from, and — when it is part of a pair the UI draws that is hard to read —
 	// the pair and its ratio. The picker's many `input` events and the typed text go to the editor's session as they come; `change`
 	// (the picker closed, Enter, focus away) ends the step.
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import { parseTypedHex, type ColorToken } from '#lib/theme';
@@ -52,7 +53,7 @@
 	/>
 	<div style="min-width:0;line-height:1.3">
 		<div style="font-size:12px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{label}</div>
-		<div use:tip={hint} style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{hint}</div>
+		<div {@attach fromAction(tip, () => hint)} style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{hint}</div>
 	</div>
 	<input
 		type="text"
@@ -87,7 +88,7 @@
 	{#if worst}
 		<div
 			data-contrast
-			use:tip={findings.slice(0, 6).map(describeFinding).join('\n')}
+			{@attach fromAction(tip, () => findings.slice(0, 6).map(describeFinding).join('\n'))}
 			style="grid-column:2 / 5;display:flex;align-items:center;gap:5px;font-size:11px;line-height:1.3;color:var(--orange-400)"
 		>
 			<Icon n="alert-triangle" s={11} />

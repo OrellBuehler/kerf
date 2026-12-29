@@ -5,6 +5,7 @@
 	// window, in six bands. The measurement decodes the sound, so it is asked for, can be stopped, and is
 	// dropped when the clip it measured changes.
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Btn from './Btn.svelte';
 	import SectionHead from './SectionHead.svelte';
 	import Icon from './Icon.svelte';
@@ -129,7 +130,7 @@
 			{#each contour as b, i (i)}
 				<div
 					data-testid="section-block"
-					use:tip={`${b.label} · ${b.bars} ${b.bars === 1 ? 'bar' : 'bars'}\n${timeDisplay.fmt(b.start_s)}–${timeDisplay.fmt(b.end_s)} · energy ${energyPct(b.energy)} %`}
+					{@attach fromAction(tip, () => `${b.label} · ${b.bars} ${b.bars === 1 ? 'bar' : 'bars'}\n${timeDisplay.fmt(b.start_s)}–${timeDisplay.fmt(b.end_s)} · energy ${energyPct(b.energy)} %`)}
 					style="flex:{b.width} 1 0;min-width:2px;height:{18 + b.energy * 82}%;border-radius:2px;background:color-mix(in srgb,var(--kerf-500) {25 + Math.round(b.energy * 55)}%,transparent);border-top:2px solid var(--kerf-400)"
 				></div>
 			{/each}
@@ -196,7 +197,7 @@
 						<div
 							role="row"
 							data-testid={i === 0 ? 'band-overall' : 'band-window'}
-							use:tip={w.tip}
+							{@attach fromAction(tip, () => w.tip)}
 							style="display:grid;grid-template-columns:minmax(40px,0.9fr) repeat(6,minmax(0,1fr)) minmax(48px,0.9fr);column-gap:3px;align-items:end;padding:4px 0;{i === 0
 								? 'border-bottom:var(--line-width) solid var(--border-subtle);margin-bottom:2px'
 								: ''}"
@@ -211,7 +212,7 @@
 									<span
 										data-band={b.name}
 										data-dominant={b.dominant ? '' : undefined}
-										use:tip={b.tip}
+										{@attach fromAction(tip, () => b.tip)}
 										style="display:block;height:{Math.max(b.height * 100, b.share > 0 ? 4 : 0)}%;min-height:{b.share > 0 ? 2 : 0}px;border-radius:2px 2px 0 0;background:{b.dominant
 											? 'var(--kerf-400)'
 											: 'color-mix(in srgb,var(--text-muted) 55%,transparent)'}"

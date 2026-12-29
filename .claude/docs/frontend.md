@@ -126,7 +126,7 @@ SvelteKit 3 / Svelte 5 **runes** (forced on in `vite.config.ts`). Two layout qui
   live), one theme per scheme. While on nothing is "in use": a pick, an import and a saved copy of a built-in assign the slot of their own scheme
   and a toast says which slot, what it replaced and whether the page changes now or when the system does (`placement` /
   `placementNote`; picking the theme that already has the slot says so too); turning it off keeps what is on screen (the resolved
-  theme becomes `active`); the arrows in the list only move focus (`use:roving={{ follow: false }}`), Space or Enter picks, because
+  theme becomes `active`); the arrows in the list only move focus (`fromAction(roving, () => ({ follow: false }))`), Space or Enter picks, because
   every pick is written (and while following, reassigns a slot). A slotted theme that is saved with the other scheme gives the slot
   back to its default at save time (`update` returns `slotReset`, a toast says so), so the next launch has nothing to revert.
   **The editor** (`ThemeEditor.svelte`, `ThemeColorRow.svelte`, `ThemeShape.svelte`; pure sitting in `theme-session.ts`) opens from
@@ -589,7 +589,7 @@ section still says what it holds; Timing and Volume are open by default in Edit,
 everything else is folded (the other workspaces open the sections of their task: see *The Inspector follows the task*). It edits the selected clip —
 trim, volume, fades, speed, transform, color, **curves / color wheels / LUT** (`GradeSections.svelte`, see *The grade is a control surface*; the preview shows the
 grade through FFmpeg because the GPU preview refuses a graded clip), a **Blend** select under Opacity in the Transform
-section (`blend-modes.ts`: `BLEND_MODES`, the core's `BlendMode` ids, labels and a hint each shown by `use:tip`; one
+section (`blend-modes.ts`: `BLEND_MODES`, the core's `BlendMode` ids, labels and a hint each shown by `tip`; one
 `set_blend_mode` on change, nothing written for the mode the clip has; `blendModeOf` reads an absent field as `normal`; the
 harness writes `normal` as no field and refuses a clip on an audio track, `blend-modes.test.ts`; the preview of a blended clip
 is the GPU's only where the plan draws it (the modes this FFmpeg's blend probe matched, a layer at its own size, opaque, upright or
@@ -2065,9 +2065,10 @@ chevron two gradients of the muted ink, so it follows the theme; use `background
 and `.k-swatch` (a colour input as a field-high swatch). `tip-guard.test.ts` lists `Chip`, `Tile`,
 `EmptyState`, `NumberField` and `SectionHead` among the components whose `title` is theirs. Pills (`radius-full`) are for count badges and dots; chips, buttons and the shell's small controls are `--radius-sm`.
 
-**Tooltips are `use:tip`, not `title=`** (`tip.ts`; `tip-guard.test.ts` fails on a native `title` on any plain element, on a
+**Tooltips are the `tip` action, not `title=`** (`tip.ts`, attached with `{@attach fromAction(tip, () => …)}`: Svelte 5.63
+warns on `use:`, `class:` and `{@const}`, and `bun run check` fails on warnings; `tip-guard.test.ts` fails on a native `title` on any plain element, on a
 component that would pass one on to a plain element, and on one set from script — `Btn`, `IconBtn` and `ToolbarToggle` take a `title`
-prop and route it to the action). `use:tip={'Razor'}`, or `{ text, keys, detail }` — `settings.tip(label, actionId, detail?)` makes
+prop and route it to the action). It takes a string or `{ text, keys, detail }` — `settings.tip(label, actionId, detail?)` makes
 one with the user's key (`keys`, drawn as keycaps by `accel.ts`) and a muted second line, so a long hint is a noun plus a sentence
 instead of a paragraph in one line (a string's lines after the first are its detail). One tip is up at a time: it shows after 400 ms
 (60 ms right after another has gone, so a row of buttons reads as one sweep, and at once when the keyboard focuses a control —
@@ -2491,7 +2492,7 @@ when `BATCHABLE_TOOLS` or `MAX_EDITS` differs from `mcp/batch.rs`.
 **`types.ts` is checked against the serde types** (`types-mirror.test.ts`). It tokenizes the non-test `.rs` of `kerf-core` and `kerf-app`
 (`#[cfg(test)]` items and the files only a `#[cfg(test)] mod x;` pulls in are left out), collects every struct and enum that derives or
 hand-implements `Serialize` / `Deserialize` with the names serde puts on the wire (`rename`, `rename_all`, `skip*`, `alias`, `flatten` of a type it can
-resolve, `tag` / `content`), reads `types.ts` with the TypeScript compiler API (`extends`, `&`, `Partial` / `Pick` / `Omit` followed) and compares, for
+resolve, `tag` / `content`), reads `types.ts` with TypeScript 7's API (`typescript/async`: the `sync` client fails under Bun) (`extends`, `&`, `Partial` / `Pick` / `Omit` followed) and compares, for
 each exported name that is also a Rust serde type: field names, a unit enum's variants with the literal union, an internally tagged enum's tags
 **and each variant's fields**, an externally tagged enum's keys. **Names only**: not field types, not optionality. A Rust type whose shape the
 source does not decide is *unjudged*, never failed: a hand-written `impl`, `flatten` of a map, an enum or a type it cannot find, `untagged`,

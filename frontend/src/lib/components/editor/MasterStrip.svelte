@@ -11,6 +11,7 @@
 	//
 	// The preview's limiter is the export's own (`alimiter`, ported sample for sample and run in an AudioWorklet by
 	// `audio.ts`) on the preview's mix — or, where the worklet cannot run, an approximation; the tooltips say which.
+	import { fromAction } from 'svelte/attachments';
 	import FaderMeter from './FaderMeter.svelte';
 	import Icon from './Icon.svelte';
 	import { editor } from '#lib/state.svelte';
@@ -102,14 +103,12 @@
 	<button
 		bind:this={fxButton}
 		type="button"
-		class="fx-toggle"
-		class:active={fx.active}
-		class:open={fxOpen}
+		class={['fx-toggle', { active: fx.active, open: fxOpen }]}
 		aria-expanded={fxOpen}
 		aria-haspopup="true"
-		use:tip={fxOpen
+		{@attach fromAction(tip, () => fxOpen
 			? 'Close the master FX'
-			: 'The limiter, its ceiling and true peak, and how the tracks flagged Duck dip — they open beside the strip, so the fader keeps its height'}
+			: 'The limiter, its ceiling and true peak, and how the tracks flagged Duck dip — they open beside the strip, so the fader keeps its height')}
 		onclick={onfx}
 	>
 		<span class="fx-label">FX</span>
@@ -134,9 +133,9 @@
 		class="measure"
 		disabled={stopping}
 		aria-busy={measuring}
-		use:tip={measuring
+		{@attach fromAction(tip, () => measuring
 			? 'Stop measuring. The pass reads the whole mix, so on a long cut it can run for minutes; stopping keeps the last result.'
-			: 'Measure the loudness of the cut — integrated LUFS, true peak and loudness range, for the finished mix and each track — over the whole cut, or the in / out range when both marks are set. It reads the audio the export would render, so it takes a while on a long cut.'}
+			: 'Measure the loudness of the cut — integrated LUFS, true peak and loudness range, for the finished mix and each track — over the whole cut, or the in / out range when both marks are set. It reads the audio the export would render, so it takes a while on a long cut.')}
 		onclick={measuring ? onstop : onmeasure}
 	>
 		{#if measuring}
@@ -154,13 +153,11 @@
 			<button
 				bind:this={deliveryButton}
 				type="button"
-				class="delivery"
-				class:stale
-				class:open={deliveryOpen}
+				class={['delivery', { stale, open: deliveryOpen }]}
 				aria-expanded={deliveryOpen}
 				aria-haspopup="true"
 				aria-label="{stale ? 'Out of date: the cut changed after this was measured. ' : ''}The cut against its delivery: {rows.map((r) => `${r.label} ${r.value}, ${r.delta}`).join('; ')}"
-				use:tip={`${stale ? 'Out of date — measured before the last edit. ' : ''}${rows.some((r) => r.tone === 'warn') ? 'Off its line — click for how far, and what to do' : 'On its lines — click for the check'}`}
+				{@attach fromAction(tip, () => `${stale ? 'Out of date — measured before the last edit. ' : ''}${rows.some((r) => r.tone === 'warn') ? 'Off its line — click for how far, and what to do' : 'On its lines — click for the check'}`)}
 				onclick={ondelivery}
 			>
 				{#each rows as row (row.id)}
@@ -169,7 +166,7 @@
 				{#if result.levels.estimated}<span class="est">estimated</span>{/if}
 			</button>
 		{:else if read}
-			<dl class="read" class:stale>
+			<dl class={['read', { stale }]}>
 				<div><dt>LUFS</dt><dd>{read.lufs}</dd></div>
 				<div><dt>True peak</dt><dd>{read.truePeak}</dd></div>
 			</dl>

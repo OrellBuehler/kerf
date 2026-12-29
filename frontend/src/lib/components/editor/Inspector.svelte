@@ -41,6 +41,7 @@
 	import { planLook } from '#lib/looks';
 	import { SVG_PRESETS, svgDisplayName, takesParam } from '#lib/svg-titles';
 	import { tick, untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { framedAspect, framingStretchOf, needsCrop } from '#lib/smart-crop';
 	import { EASING_CHOICES, easingId } from '#lib/easing';
 	import {
@@ -939,9 +940,9 @@
 {/snippet}
 
 {#snippet keyToggle(prop: Property)}
-	{@const c = clip}
-	{@const keyed = c ? isKeyed(c, prop) : false}
-	{@const here = c ? keyHere(c, ui.time, propertyKeys(c, prop).map((k) => k.time)) : false}
+	{const c = $derived(clip)}
+	{const keyed = $derived(c ? isKeyed(c, prop) : false)}
+	{const here = $derived(c ? keyHere(c, ui.time, propertyKeys(c, prop).map((k) => k.time)) : false)}
 	<IconBtn
 		size={24}
 		active={here}
@@ -978,8 +979,8 @@
 	<!-- A number whose edit is a key (it is keyed, the pose has bundle keys, it is the animated crop, the camera has keys) is off
 	     while the playhead is not on the clip, with the reason as the row's tooltip: a change would put a key at the clip's first
 	     frame or past its end. -->
-	{@const refused = !onClip && !!clip && (writesKey ?? (animate !== undefined && editWritesKey(clip, animate)))}
-	<div use:tip={refused ? OFF_CLIP_EDIT : undefined} data-key-refused={refused ? '' : undefined}>
+	{const refused = $derived(!onClip && !!clip && (writesKey ?? (animate !== undefined && editWritesKey(clip, animate))))}
+	<div {@attach fromAction(tip, () => refused ? OFF_CLIP_EDIT : undefined)} data-key-refused={refused ? '' : undefined}>
 		<SliderRow {label} {value} {spec} {scope} disabled={editor.locked || !!blocked || refused} {onCommit} onLive={live ? toPreview(live) : undefined}>
 			{#snippet keyframe()}
 				{#if animate}{@render keyToggle(animate)}{/if}
@@ -1008,7 +1009,7 @@
 					<input
 						type="text"
 						value={v}
-						use:tip={k}
+						{@attach fromAction(tip, () => k)}
 						{...off}
 						onfocus={noteFocus}
 						oninput={noteTyped}
@@ -1075,10 +1076,10 @@
 	     things here. What is typed may still be any spelling it takes (`typedColor`). The title shown is what this *draws*:
 	     what a change writes is built from the title the edit began on (`patchTitle` hands it in), never from this one, since
 	     the click that blurs a field is often the click that selects another title. -->
-	{@const shownValue = heldColor(editor.overlays.find((o) => o.id === overlayId), field)}
-	{@const h = colorHandlers(field)}
-	{@const parsed = parseColor(shownValue)}
-	{@const percent = opacityPercent(shownValue)}
+	{const shownValue = $derived(heldColor(editor.overlays.find((o) => o.id === overlayId), field))}
+	{const h = $derived(colorHandlers(field))}
+	{const parsed = $derived(parseColor(shownValue))}
+	{const percent = $derived(opacityPercent(shownValue))}
 	<div class="color-row">
 		<span style="font-size:12px;color:var(--text-secondary)">{label}</span>
 		<div class="pick">
@@ -1138,8 +1139,8 @@
 {/snippet}
 
 {#snippet overlayEditor(o: TextOverlay)}
-	{@const pose = sampleOverlay(o, ui.time)}
-	{@const keys = o.keyframes ?? []}
+	{const pose = $derived(sampleOverlay(o, ui.time))}
+	{const keys = $derived(o.keyframes ?? [])}
 	<div style="display:flex;gap:9px;align-items:center">
 		<div
 			style="width:40px;height:28px;border-radius:var(--radius-sm);flex:none;background:{o.generated
@@ -1151,7 +1152,7 @@
 		<div style="flex:1;min-width:0">
 			<div
 				style="font-size:13px;font-weight:500;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
-				use:tip={o.text}
+				{@attach fromAction(tip, () => o.text)}
 			>
 				{o.text || '(empty)'}
 			</div>
@@ -1296,8 +1297,8 @@
 {/snippet}
 
 {#snippet presetColor(label: string, o: SvgOverlay, key: 'color' | 'accent')}
-	{@const value = o.preset?.params[key] ?? ''}
-	{@const parsed = parseColor(value)}
+	{const value = $derived(o.preset?.params[key] ?? '')}
+	{const parsed = $derived(parseColor(value))}
 	<div style={ROW_GRID}>
 		<span style="font-size:12px;color:var(--text-secondary)">{label}</span>
 		<div style="grid-column:2 / 5;display:flex;align-items:center;gap:6px;min-width:0">
@@ -1343,7 +1344,7 @@
 		<div style="flex:1;min-width:0">
 			<div
 				style="font-size:13px;font-weight:500;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
-				use:tip={svgDisplayName(o)}
+				{@attach fromAction(tip, () => svgDisplayName(o))}
 			>
 				{svgDisplayName(o)}
 			</div>
@@ -1410,7 +1411,7 @@
 	</InspectorSection>
 
 	{#if o.preset}
-		{@const preset = o.preset}
+		{const preset = $derived(o.preset)}
 		<InspectorSection title="Preset" id="animated-title-preset" summary={svgSourceSummary(o)} open>
 			<div role="group" aria-label="Preset" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px">
 				{#each SVG_PRESETS as p (p.kind)}
@@ -1797,7 +1798,7 @@
 					<select
 						class="k-select"
 						value={blendModeOf(clip)}
-						use:tip={BLEND_MODES.find((m) => m.id === blendModeOf(clip))?.hint}
+						{@attach fromAction(tip, () => BLEND_MODES.find((m) => m.id === blendModeOf(clip))?.hint)}
 						aria-label="Blend mode"
 						aria-disabled={editor.locked || undefined}
 						onmousedown={swallow}
@@ -1984,7 +1985,7 @@
 					{@render fxBlock('Video effects', effects, VIDEO_FX, addVideoFx, setVideoFxParam, removeVideoFx)}
 	{:else if id === 'animation'}
 					<InspectorSection title="Animation" summary={count(keyRows.length, 'keyframe')}>
-					{@const offer = keyframeOffer(editor.timeline, editor.keyframeSource, clip.id)}
+					{const offer = $derived(keyframeOffer(editor.timeline, editor.keyframeSource, clip.id))}
 					<div style="display:flex;gap:7px;margin-bottom:6px">
 						<Btn
 							size="sm"
@@ -2039,13 +2040,13 @@
 									)}° · {Math.round(k.opacity * 100)}%{k.stretch ? ` · stretch ${stretchWords(k.stretch)}` : ''}</span
 								>
 								{#if i < keyRows.length - 1}
-									{@const current = easingId(k.easing)}
+									{const current = $derived(easingId(k.easing))}
 									<select
 										class="k-select"
 										value={current}
 										aria-disabled={editor.locked || undefined}
 										onmousedown={swallow}
-																use:tip={'How the clip moves from this keyframe to the next'}
+																{@attach fromAction(tip, () => 'How the clip moves from this keyframe to the next')}
 										aria-label={`Easing after the keyframe at ${timeDisplay.fmt(k.time)}`}
 										onchange={(e) => setEasing(e.currentTarget, k, current)}
 										style="flex:1 1 104px;min-width:0;max-width:140px"
@@ -2178,18 +2179,18 @@
 					>
 						<Icon n={titleClip ? 'layout-template' : picture ? 'video' : 'audio-waveform'} s={13} />
 					</div>
-					<div class="name" use:tip={titleClip ? titleName(titleClip) : (asset?.name ?? 'clip')}>
+					<div class="name" {@attach fromAction(tip, () => titleClip ? titleName(titleClip) : (asset?.name ?? 'clip'))}>
 						{titleClip ? titleName(titleClip) : (asset?.name ?? 'clip')}
 					</div>
 				</div>
 				<div class="facts">
-					<span class="fact" use:tip={`Track ${track?.name ?? (picture ? 'video' : 'audio')}`}>
+					<span class="fact" {@attach fromAction(tip, () => `Track ${track?.name ?? (picture ? 'video' : 'audio')}`)}>
 						<Badge tone="neutral" style="min-width:0;max-width:100%"
 							><span class="ell">{track?.name ?? (picture ? 'video' : 'audio')}</span></Badge
 						>
 					</span>
 					{#if linkedTo.length > 0}
-						<span class="fact" use:tip={linkInfo?.title}>
+						<span class="fact" {@attach fromAction(tip, () => linkInfo?.title)}>
 							<Badge tone="neutral" style="min-width:0;max-width:100%"
 								><Icon n="link" s={10} /><span class="sr-only">Linked to&nbsp;</span><span class="ell">{linkedTo.join(', ')}</span></Badge
 							>
@@ -2202,7 +2203,7 @@
 							class="analysis-pill"
 							data-testid="analysis-pill"
 							data-state={meter.tone}
-							use:tip={{ text: meter.title, detail: 'Opens the Analyze menu.' }}
+							{@attach fromAction(tip, () => ({ text: meter.title, detail: 'Opens the Analyze menu.' }))}
 							aria-label="Analysis, {meter.text}. Open the Analyze menu."
 							onclick={(e: MouseEvent) => {
 								const r = (e.currentTarget as HTMLElement).getBoundingClientRect();

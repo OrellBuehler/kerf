@@ -3,6 +3,7 @@
 	// element(s) of the title it writes to and — for everything but text — which attribute, with the likely
 	// one already chosen. A control is a draft (`DraftControl`); every edit hands back a new one and the
 	// dialog holds the list. The problem the engine would raise is said under it, before the round trip.
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Btn from './Btn.svelte';
@@ -80,7 +81,7 @@
 		<select
 			class="k-select"
 			aria-label="Kind of {who}"
-			use:tip={KIND_CHOICES.find((k) => k.id === draft.kind)?.hint}
+			{@attach fromAction(tip, () => KIND_CHOICES.find((k) => k.id === draft.kind)?.hint)}
 			value={draft.kind}
 			onchange={(e) => onchange(changeKind(draft, e.currentTarget.value as TemplateKind, ctx))}
 			style="width:104px;flex:none"
@@ -106,8 +107,8 @@
 	</label>
 
 	{#each draft.targets as t, i (i)}
-		{@const listed = options.some((e) => e.id === t.element)}
-		{@const numbers = t.element ? numericAttributes(ctx.svg, t.element) : []}
+		{const listed = $derived(options.some((e) => e.id === t.element))}
+		{const numbers = $derived(t.element ? numericAttributes(ctx.svg, t.element) : [])}
 		<div style={row}>
 			<span style={label}>{i === 0 ? 'Changes' : ''}</span>
 			<div style="display:flex;align-items:center;gap:6px;min-width:0">

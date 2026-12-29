@@ -7,6 +7,7 @@
 	//
 	// M, S and Duck are the toolbar's toggle (`ToolbarToggle`), so "on" is one look. A ducked track
 	// says, under them, how far the preview is holding it down while it plays (`duckDb`).
+	import { fromAction } from 'svelte/attachments';
 	import MixSlider from './MixSlider.svelte';
 	import FaderMeter from './FaderMeter.svelte';
 	import ToolbarToggle from './ToolbarToggle.svelte';
@@ -110,12 +111,12 @@
 
 </script>
 
-<section class="strip" class:quiet={strip.state !== 'live'} aria-label="{strip.name} channel strip">
+<section class={['strip', { quiet: strip.state !== 'live' }]} aria-label="{strip.name} channel strip">
 	<header>
-		<span class="name" use:tip={`${strip.name} — ${strip.clips} clip${strip.clips === 1 ? '' : 's'}${note ? ` · ${note}` : ''}`}
+		<span class="name" {@attach fromAction(tip, () => `${strip.name} — ${strip.clips} clip${strip.clips === 1 ? '' : 's'}${note ? ` · ${note}` : ''}`)}
 			>{strip.name}</span
 		>
-		{#if note}<span class="state" use:tip={note}>{strip.state === 'muted' ? 'muted' : 'off'}</span>{/if}
+		{#if note}<span class="state" {@attach fromAction(tip, () => note)}>{strip.state === 'muted' ? 'muted' : 'off'}</span>{/if}
 	</header>
 
 	<div class="toggles">
@@ -149,7 +150,7 @@
 			>
 		{/if}
 	</div>
-	<div class="hint" class:active={duckDb !== null && duckDb >= 0.5} aria-live="off" aria-hidden={!strip.duck}>
+	<div class={['hint', { active: duckDb !== null && duckDb >= 0.5 }]} aria-live="off" aria-hidden={!strip.duck}>
 		{strip.duck ? duckHint(duckKind, duckDb) : ''}
 	</div>
 
@@ -187,7 +188,7 @@
 	/>
 
 	{#if read}
-		<dl class="read" class:stale use:tip={stale ? 'Measured before the last edit' : 'What the last measurement read for this track'}>
+		<dl class={['read', { stale }]} {@attach fromAction(tip, () => stale ? 'Measured before the last edit' : 'What the last measurement read for this track')}>
 			<div><dt>LUFS</dt><dd>{read.lufs}</dd></div>
 			<div><dt>TP</dt><dd>{read.truePeak}</dd></div>
 			<div><dt>LRA</dt><dd>{read.range}</dd></div>

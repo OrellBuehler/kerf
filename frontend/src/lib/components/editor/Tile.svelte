@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { tip, type TipInput } from '#lib/tip';
 
 	let {
@@ -24,7 +25,7 @@
      See `.k-tile` in `styles/controls.css`. -->
 <button
 	class={['k-tile', klass]}
-	use:tip={title}
+	{@attach fromAction(tip, () => title)}
 	aria-disabled={pending ? 'true' : undefined}
 	onclick={(e: MouseEvent) => {
 		if (pending) return;

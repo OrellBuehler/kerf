@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { editor } from '#lib/state.svelte';
@@ -119,15 +120,15 @@
 >
 	<span
 		data-status-project
-		use:tip={{ text: 'The project: the frame rate and size the cut plays and exports at', detail: 'Project frame, else the first picture on the cut.' }}
+		{@attach fromAction(tip, () => ({ text: 'The project: the frame rate and size the cut plays and exports at', detail: 'Project frame, else the first picture on the cut.' }))}
 		style="font-size:var(--text-xs);color:var(--text-muted)">{project}</span
 	>
-	<span use:tip={'Length of the cut'} style="font-size:var(--text-xs);color:var(--text-muted)">Cut {timeDisplay.fmt(editor.duration)}</span>
+	<span {@attach fromAction(tip, () => 'Length of the cut')} style="font-size:var(--text-xs);color:var(--text-muted)">Cut {timeDisplay.fmt(editor.duration)}</span>
 	{#if picked}
 		<span style="width:1px;height:12px;background:var(--border-default)"></span>
 		<span
 			data-status-selected
-			use:tip={{ text: `Selected in the library: ${picked.name}`, detail: 'Its own frame rate, size and codec — not the project’s.' }}
+			{@attach fromAction(tip, () => ({ text: `Selected in the library: ${picked.name}`, detail: 'Its own frame rate, size and codec — not the project’s.' }))}
 			style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-xs);color:var(--text-muted)"
 			>Selected {picked.name} · {picked.line}</span
 		>
@@ -138,7 +139,7 @@
 		<button
 			type="button"
 			data-testid="detached-note"
-			use:tip={detached.tip}
+			{@attach fromAction(tip, () => detached.tip)}
 			onclick={raiseDetached}
 			style="min-width:0;display:inline-flex;align-items:center;gap:5px;overflow:hidden;white-space:nowrap;font-family:inherit;font-size:var(--text-xs);color:var(--text-secondary);background:none;border:none;border-radius:var(--radius-sm);cursor:pointer;height:24px;padding:0 6px"
 		>
@@ -148,7 +149,7 @@
 		<button
 			type="button"
 			data-testid="detached-return"
-			use:tip={detached.backTip}
+			{@attach fromAction(tip, () => detached.backTip)}
 			onclick={returnDetached}
 			style="flex:none;background:none;border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);cursor:pointer;color:var(--text-secondary);font-size:var(--text-xs);height:24px;padding:0 8px"
 		>
@@ -165,7 +166,7 @@
 				data-testid="preview-source"
 				data-source={sourceNote.tone}
 				data-queue
-				use:tip={{ text: sourceNote.title, detail: OPEN_QUEUE_HINT }}
+				{@attach fromAction(tip, () => ({ text: sourceNote.title, detail: OPEN_QUEUE_HINT }))}
 				onclick={openQueue}
 				style="max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:inherit;font-size:var(--text-xs);color:{noteColor};background:none;border:none;border-radius:var(--radius-sm);cursor:pointer;height:24px;padding:0 6px;text-decoration:underline dotted;text-underline-offset:3px"
 			>
@@ -175,7 +176,7 @@
 			<span
 				data-testid="preview-source"
 				data-source={sourceNote.tone}
-				use:tip={sourceNote.title}
+				{@attach fromAction(tip, () => sourceNote.title)}
 				style="max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-xs);color:{noteColor}"
 			>
 				{sourceNote.text}
@@ -187,7 +188,7 @@
 		<!-- Which renderer made the frame on screen (a dev aid; only with the GPU preview on). -->
 		<span
 			data-testid="preview-renderer"
-			use:tip={gpuPreview.reasons.length ? gpuPreview.reasons.join('\n') : 'Drawn by the GPU compositor'}
+			{@attach fromAction(tip, () => gpuPreview.reasons.length ? gpuPreview.reasons.join('\n') : 'Drawn by the GPU compositor')}
 			style="max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-xs);color:{gpuPreview.renderer === 'gpu' ? 'var(--kerf-300)' : 'var(--text-muted)'}"
 		>
 			{gpuPreview.label}
@@ -209,9 +210,9 @@
 		<button
 			type="button"
 			disabled={editor.exportRun.cancelling}
-			use:tip={editor.exportRun.progress?.stage === 'measuring'
+			{@attach fromAction(tip, () => editor.exportRun!.progress?.stage === 'measuring'
 				? 'Stop reading the finished file back (the export is kept)'
-				: 'Stop the export and delete the partial file'}
+				: 'Stop the export and delete the partial file')}
 			onclick={() => void editor.stopExport()}
 			style="background:none;border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);cursor:pointer;color:var(--text-secondary);font-size:var(--text-xs);height:24px;padding:0 8px"
 		>
@@ -225,7 +226,7 @@
 		<button
 			type="button"
 			disabled={job.stopping}
-			use:tip={job.tip}
+			{@attach fromAction(tip, () => job.tip)}
 			onclick={stopJob}
 			style="background:none;border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);cursor:pointer;color:var(--text-secondary);font-size:var(--text-xs);height:24px;padding:0 8px"
 		>
@@ -237,7 +238,7 @@
 		     still queued behind it, and offer the way out. -->
 		<span
 			data-testid="analysis-status"
-			use:tip={{ text: `Analyzing ${analysisLine}`, detail: `${ANALYSIS_WHAT} ${NO_WAIT}` }}
+			{@attach fromAction(tip, () => ({ text: `Analyzing ${analysisLine}`, detail: `${ANALYSIS_WHAT} ${NO_WAIT}` }))}
 			style="min-width:0;display:inline-flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--kerf-300)"
 		>
 			<span class="kerf-spin" style="flex:none;width:9px;height:9px;border:1.5px solid var(--kerf-400);border-top-color:transparent;border-radius:50%"></span>
@@ -247,7 +248,7 @@
 			<button
 				type="button"
 				disabled={ui.stoppingAnalysis}
-				use:tip={'Stop analyzing — it gives up between steps, and within about a second during transcription'}
+				{@attach fromAction(tip, () => 'Stop analyzing — it gives up between steps, and within about a second during transcription')}
 				onclick={() => ui.stopAnalysis()}
 				style="background:none;border:var(--line-width) solid var(--border-strong);border-radius:var(--radius-sm);cursor:pointer;color:var(--text-secondary);font-size:var(--text-xs);height:24px;padding:0 8px"
 			>
@@ -265,7 +266,7 @@
 	<!-- Where the project lives; the title bar has its name. -->
 	<span style="width:1px;height:12px;background:var(--border-default)"></span>
 	<span
-		use:tip={editor.currentPath ?? 'In-memory project — not yet saved'}
+		{@attach fromAction(tip, () => editor.currentPath ?? 'In-memory project — not yet saved')}
 		style="font-size:var(--text-xs);color:var(--text-muted);max-width:min(320px,40vw);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 		>{editor.currentPath ?? 'local · in-memory'}</span
 	>
@@ -273,7 +274,7 @@
 		<span style="width:1px;height:12px;background:var(--border-default)"></span>
 		<button
 			type="button"
-			use:tip={'Show log folder\nAttach kerf.<date>.log when reporting an issue.'}
+			{@attach fromAction(tip, () => 'Show log folder\nAttach kerf.<date>.log when reporting an issue.')}
 			onclick={() =>
 				revealLogs().catch((e) => toast.error(e instanceof Error ? e.message : String(e)))}
 			style="display:inline-flex;align-items:center;gap:5px;background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:var(--text-xs);height:24px;padding:0 6px"

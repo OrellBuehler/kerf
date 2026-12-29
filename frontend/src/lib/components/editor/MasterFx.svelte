@@ -6,6 +6,7 @@
 	//
 	// Every control is the edit it always was — one per gesture, in the history — and the sound follows a held one
 	// (`audio.liveMaster`): the ceiling, and the speech gate's depth, which the preview's worklet glides to.
+	import { fromAction } from 'svelte/attachments';
 	import MixerPopover from './MixerPopover.svelte';
 	import MixSlider from './MixSlider.svelte';
 	import ToolbarToggle from './ToolbarToggle.svelte';
@@ -154,7 +155,7 @@
 				onclick={toggleTruePeak}>True peak</ToolbarToggle
 			>
 		</div>
-		<div class="slide" class:dim={!master.limiter}>
+		<div class={['slide', { dim: !master.limiter }]}>
 			<span class="cap">Ceiling</span>
 			<span class="val">{ceilingLabel(ceiling)}</span>
 			<div class="track">
@@ -188,7 +189,7 @@
 				class="mode k-select"
 				aria-label="Duck mode"
 				value={gate ? 'gate' : 'compressor'}
-				use:tip={`How tracks flagged Duck dip under the rest of the mix. Compressor: a sidechain compressor dips them by how loud the rest is (8:1 over −26 dBFS, 20 ms in, 400 ms out). Speech gate: they drop by exactly the depth set below while the rest of the mix speaks (easing down in about 50 ms, back up about 300 ms after it stops). ${DUCK_NOTE}`}
+				{@attach fromAction(tip, () => `How tracks flagged Duck dip under the rest of the mix. Compressor: a sidechain compressor dips them by how loud the rest is (8:1 over −26 dBFS, 20 ms in, 400 ms out). Speech gate: they drop by exactly the depth set below while the rest of the mix speaks (easing down in about 50 ms, back up about 300 ms after it stops). ${DUCK_NOTE}`)}
 				onchange={(e) => void chooseMode(e.currentTarget)}
 			>
 				<option value="compressor">Compressor</option>

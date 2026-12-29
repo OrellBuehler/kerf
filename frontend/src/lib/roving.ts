@@ -1,7 +1,7 @@
 // A group of radio buttons the keyboard moves through as one: one tab stop (the markup gives it to
 // `tabStop()`'s pick and `-1` to the rest), the arrows move to the neighbour and Home / End jump.
-// `<div role="radiogroup" use:roving>`: in the ARIA radio pattern selection follows focus, so the
-// arrow also chooses. `use:roving={{ follow: false }}` is for a group whose choice is *expensive* —
+// `<div role="radiogroup" {@attach fromAction(roving)}>`: in the ARIA radio pattern selection follows focus, so the
+// arrow also chooses. `fromAction(roving, () => ({ follow: false }))` is for a group whose choice is *expensive* —
 // Proxy size rebuilds every proxy, so an arrow run across four sizes must not queue four rebuilds:
 // the arrows only move focus, and Space / Enter (the button's own click) choose.
 

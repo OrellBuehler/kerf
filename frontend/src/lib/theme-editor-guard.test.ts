@@ -72,7 +72,7 @@ describe('the theme editor', () => {
 
 describe('the sections that list themes', () => {
 	test('the arrows only move between themes: choosing one writes it, so Space or Enter chooses (and following the system, an arrow would reassign a slot)', () => {
-		expect(read(`${EDITOR}SettingsAppearance.svelte`)).toContain('use:roving={{ follow: false }}');
+		expect(read(`${EDITOR}SettingsAppearance.svelte`)).toContain('{@attach fromAction(roving, () => ({ follow: false }))}');
 		expect(read('lib/roving.ts')).toContain('if (follow) radios[to].click();');
 	});
 
@@ -96,7 +96,7 @@ describe('the sections that list themes', () => {
 
 	test('every row a user can act on is a named button, and a theme is picked as one of a radio group', () => {
 		const appearance = read(`${EDITOR}SettingsAppearance.svelte`);
-		expect(appearance).toMatch(/role="radiogroup"\s+aria-label="Themes"\s+use:roving=\{\{ follow: false \}\}/);
+		expect(appearance).toMatch(/role="radiogroup"\s+aria-label="Themes"\s+\{@attach fromAction\(roving, \(\) => \(\{ follow: false \}\)\)\}/);
 		expect(appearance).toMatch(/role="radio"\s*aria-checked=\{on\}/);
 		for (const tipText of ['Make a copy', 'Export as a file…', 'Rename', 'Delete…']) expect(appearance).toContain(`title="${tipText}"`);
 		// A text field is never inside the radio button (a button may not hold one).

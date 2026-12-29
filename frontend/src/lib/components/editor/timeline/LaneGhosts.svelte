@@ -76,8 +76,8 @@
 		></div>
 	{/each}
 {:else if trimDrag?.moved && trimDrag.trackId === t.id}
-	{@const gl = trimDrag.edge === 'l' ? trimDrag.pos : trimDrag.origStart}
-	{@const gr = trimDrag.edge === 'l' ? trimDrag.origEnd : trimDrag.pos}
+	{const gl = $derived(trimDrag.edge === 'l' ? trimDrag.pos : trimDrag.origStart)}
+	{const gr = $derived(trimDrag.edge === 'l' ? trimDrag.origEnd : trimDrag.pos)}
 	<div
 		style="position:absolute;left:{gl * pxPerSec}px;top:5px;height:calc(100% - 10px);width:{Math.max(
 			2,
@@ -87,8 +87,8 @@
 {/if}
 {#if trimDrag?.moved && trimDrag.trackId === t.id}
 	<!-- The part of the clip the trim takes away is hatched and stood back, so a trim reads as a cut. -->
-	{@const cutFrom = trimDrag.edge === 'l' ? trimDrag.origStart : Math.min(trimDrag.pos, trimDrag.origEnd)}
-	{@const cutTo = trimDrag.edge === 'l' ? Math.max(trimDrag.pos, trimDrag.origStart) : trimDrag.origEnd}
+	{const cutFrom = $derived(trimDrag.edge === 'l' ? trimDrag.origStart : Math.min(trimDrag.pos, trimDrag.origEnd))}
+	{const cutTo = $derived(trimDrag.edge === 'l' ? Math.max(trimDrag.pos, trimDrag.origStart) : trimDrag.origEnd)}
 	{#if cutTo - cutFrom > 1e-6}
 		<div
 			data-trim-away
@@ -114,8 +114,8 @@
 	     stand — a linked clip's partners on their own tracks. Amber when the drag is
 	     held at a limit, red when the backend would turn it down (letting go then
 	     writes nothing). -->
-	{@const pv = tgPreview}
-	{@const edge = !pv.ok ? 'var(--red-500)' : pv.clamped ? 'var(--warning)' : 'var(--kerf-400)'}
+	{const pv = $derived(tgPreview)}
+	{const edge = $derived(!pv.ok ? 'var(--red-500)' : pv.clamped ? 'var(--warning)' : 'var(--kerf-400)')}
 	{#each pv.ghosts.filter((g) => g.trackId === t.id) as g (g.id)}
 		<div
 			data-ghost={g.role === 'partner' ? 'partner' : g.role}

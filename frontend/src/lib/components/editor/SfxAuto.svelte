@@ -12,6 +12,7 @@
 	import ProgressBar from './ProgressBar.svelte';
 	import SectionHead from './SectionHead.svelte';
 	import { tick } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { editor } from '#lib/state.svelte';
 	import { sfxPanel } from '#lib/sfx-panel.svelte';
 	import { timeDisplay } from '#lib/time-display.svelte';
@@ -103,7 +104,7 @@
 					onclick={() => void addPicked()}>{addLabel(picked)}</Btn
 				>
 			</div>
-			<ul class="list" class:stale aria-label="Suggested sound effects" data-testid="sfx-suggestions">
+			<ul class={['list', { stale }]} aria-label="Suggested sound effects" data-testid="sfx-suggestions">
 				{#each rows as r (r.index)}
 					<li class="item">
 						<label class="k-check pick">
@@ -119,9 +120,9 @@
 									<span class="time">{timeDisplay.fmt(r.at)}</span>
 									<span class="kind">{r.label}</span>
 									<span class="src">{r.source}</span>
-									{#if r.gainDb !== null}<span class="db" use:tip={'Gain the effect will have: lower over speech'}>{gain(r.gainDb)}</span>{/if}
+									{#if r.gainDb !== null}<span class="db" {@attach fromAction(tip, () => 'Gain the effect will have: lower over speech')}>{gain(r.gainDb)}</span>{/if}
 								</span>
-								<span class="reason" use:tip={r.reason}>{r.reason}</span>
+								<span class="reason" {@attach fromAction(tip, () => r.reason)}>{r.reason}</span>
 							</span>
 						</label>
 						<IconBtn size={28} data-tone="quiet" title="Move the playhead to {timeDisplay.fmt(r.at)}" onclick={() => sfxPanel.jump(r.at)}>

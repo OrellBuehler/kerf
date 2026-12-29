@@ -9,6 +9,7 @@
 	// more"): the rows are keyed by asset, so a job that moves keeps its element (focus does not survive the move, and is put
 	// back after a key press).
 	import { tick } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Btn from './Btn.svelte';
 	import SectionHead from './SectionHead.svelte';
 	import EmptyState from './EmptyState.svelte';
@@ -129,7 +130,7 @@
 	<header class="head">
 		<div class="count">
 			<span class="n" data-testid="proxy-queue-count">{summary.count}</span>
-			{#if queue && jobs > 0}<span class="pipeline" data-testid="proxy-queue-pipeline" use:tip={pipelineHint(queue.pipeline)}>· {pipelineLine(queue.pipeline)}</span>{/if}
+			{#if queue && jobs > 0}<span class="pipeline" data-testid="proxy-queue-pipeline" {@attach fromAction(tip, () => pipelineHint(queue.pipeline))}>· {pipelineLine(queue.pipeline)}</span>{/if}
 		</div>
 		{#if summary.time}<div class="time" data-testid="proxy-queue-time">{summary.time}</div>{/if}
 		<!-- Nothing queued and nothing paused, there is nothing to steer: the buttons go rather than sit greyed out (paused and
@@ -192,10 +193,10 @@
 					<li class="row" data-row data-state={row.state} data-testid="proxy-row" data-asset={row.id}>
 						<span class="pos" aria-hidden="true">{row.position}</span>
 						<div class="main">
-							<div class="name" use:tip={row.name}>{row.name}</div>
+							<div class="name" {@attach fromAction(tip, () => row.name)}>{row.name}</div>
 							<div class="line">
 								<span class="meta">{row.meta}</span>
-								{#if row.eta}<span class="eta" use:tip={row.etaTitle} data-testid="proxy-row-eta">{row.eta}</span>{/if}
+								{#if row.eta}<span class="eta" {@attach fromAction(tip, () => row.etaTitle)} data-testid="proxy-row-eta">{row.eta}</span>{/if}
 							</div>
 							{#if row.state === 'building'}
 								<ProgressBar value={row.fraction} label="Building the proxy of {row.name}" height={4} />
@@ -247,7 +248,7 @@
 					<li class="row failed" data-testid="proxy-failed" data-asset={f.id}>
 						<span class="pos" aria-hidden="true"><Icon n="alert-triangle" s={13} color="var(--danger)" /></span>
 						<div class="main">
-							<div class="name" use:tip={f.name}>{f.name}</div>
+							<div class="name" {@attach fromAction(tip, () => f.name)}>{f.name}</div>
 							<div class="reason" data-selectable>{f.reason}</div>
 						</div>
 						<div class="acts">

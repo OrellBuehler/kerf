@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import KerfMark from './KerfMark.svelte';
 	import Badge from './Badge.svelte';
 	import Icon from './Icon.svelte';
@@ -68,7 +69,7 @@
 		     when the window is narrow. -->
 		<div style="min-width:0;flex:0 1 auto;display:flex;align-items:center;gap:8px;overflow:hidden">
 			<span
-				use:tip={editor.currentPath ?? 'In-memory project — not yet saved'}
+				{@attach fromAction(tip, () => editor.currentPath ?? 'In-memory project — not yet saved')}
 				style="min-width:0;font:var(--type-ui);color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
 				>{editor.projectName}</span
 			>
@@ -87,7 +88,7 @@
 				data-previewing
 				aria-label={PREVIEW_CHIP_NAME}
 				onclick={() => void editor.exitStagedPreview()}
-				use:tip={PREVIEW_CHIP_TIP}
+				{@attach fromAction(tip, () => PREVIEW_CHIP_TIP)}
 				style="-webkit-app-region:no-drag;flex:none;gap:6px;height:28px;padding:0 9px;font:var(--type-ui);white-space:nowrap"
 			>
 				<Icon n="eye-off" s={13} />
@@ -99,7 +100,7 @@
 				data-agent
 				aria-label={proposal.label}
 				onclick={() => workspace.show('agent')}
-				use:tip={proposal.tip}
+				{@attach fromAction(tip, () => proposal.tip)}
 				style="-webkit-app-region:no-drag;flex:none;gap:6px;height:28px;padding:0 9px;font:var(--type-ui);white-space:nowrap"
 			>
 				<Icon n="git-pull-request-arrow" s={13} />
@@ -140,7 +141,7 @@
 			data-on={settings.open ? '' : undefined}
 			data-on-ink="primary"
 			onclick={() => settings.toggle()}
-			use:tip={settings.tip('Settings', 'app.settings', 'Preferences, appearance, the agent connection and keyboard shortcuts')}
+			{@attach fromAction(tip, () => settings.tip('Settings', 'app.settings', 'Preferences, appearance, the agent connection and keyboard shortcuts'))}
 			aria-label="Settings"
 			style="-webkit-app-region:no-drag;width:28px;height:28px"
 		>
@@ -154,9 +155,9 @@
 			data-on={notifications.open ? '' : undefined}
 			data-on-ink="primary"
 			onclick={() => notifications.toggle()}
-			use:tip={notifications.unread
+			{@attach fromAction(tip, () => notifications.unread
 				? `${notifications.unread} unread notification${notifications.unread === 1 ? '' : 's'}`
-				: 'Notifications'}
+				: 'Notifications')}
 			aria-label={notifications.unread ? `Notifications, ${notifications.unread} unread` : 'Notifications'}
 			style="-webkit-app-region:no-drag;position:relative;width:28px;height:28px"
 		>
@@ -174,9 +175,9 @@
 			class="k-ibtn"
 			data-accent={available ? '' : undefined}
 			onclick={() => updater.open()}
-			use:tip={available
+			{@attach fromAction(tip, () => available
 				? `Kerf ${updater.update?.version} is available — click to install`
-				: `Kerf ${updater.version} — click to check for updates`}
+				: `Kerf ${updater.version} — click to check for updates`)}
 			style="-webkit-app-region:no-drag;gap:5px;height:28px;padding:0 10px;border-color:var(--border-default);font-family:var(--font-mono);font-size:var(--text-xs)"
 		>
 			{#if available}

@@ -4,6 +4,7 @@
 	// are the export dialog's own components reading the same `ui.deliverShapes`, so a shape ticked here is ticked
 	// in the dialog. The render itself still goes through the full dialog (preset, destination, quality, range),
 	// which one button opens, and what it leaves behind — the files, or why not — is kept here (`ExportOutcomes`).
+	import { fromAction } from 'svelte/attachments';
 	import Btn from './Btn.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import SectionHead from './SectionHead.svelte';
@@ -57,8 +58,8 @@
 		<SectionHead label="This cut" />
 		<div style="display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--text-secondary)">
 			<span style="color:var(--text-muted)">Length</span>
-			<span style="font-family:var(--font-mono)" use:tip={lengthTip}>{timeDisplay.fmt(editor.duration)}</span>
-			<span style="font-family:var(--font-mono);color:var(--text-muted)" use:tip={'How the platform check and a platform’s limits say it'}
+			<span style="font-family:var(--font-mono)" {@attach fromAction(tip, () => lengthTip)}>{timeDisplay.fmt(editor.duration)}</span>
+			<span style="font-family:var(--font-mono);color:var(--text-muted)" {@attach fromAction(tip, () => 'How the platform check and a platform’s limits say it')}
 				>({lengthClock(editor.duration)})</span
 			>
 			<span style="flex:1"></span>
@@ -115,7 +116,7 @@
 				{#if hasClips}
 					<span style="font-size:12px;color:var(--text-secondary)">{plan.preset} · {filesLine(plan.files)}</span>
 					<span
-						use:tip={plan.summary}
+						{@attach fromAction(tip, () => plan.summary)}
 						style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
 						>{plan.summary}</span
 					>

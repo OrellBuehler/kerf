@@ -113,8 +113,8 @@ describe('the Scopes panel', () => {
 		expect(scopes).toContain("import ChoiceChips from './ChoiceChips.svelte'");
 		expect(scopes).toContain('<ChoiceChips');
 		// no hand-built radio buttons: the icon tier is `IconBtn`s under `roving`, one tab stop
-		expect(scopes).not.toMatch(/<button[^>]*role="radio"/);
-		expect(scopes).toContain('use:roving');
+		expect(scopes).not.toMatch(/<button(?:=>|[^>])*role="radio"/);
+		expect(scopes).toContain('{@attach fromAction(roving');
 		expect(scopes).toContain('tabindex={i === stop ? 0 : -1}');
 	});
 

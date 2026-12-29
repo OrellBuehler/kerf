@@ -4,6 +4,7 @@
 	   cut on screen is the agent's and read-only, and steps through where it changes the cut. It used to be a strip here and,
 	   once previewed, a second banner above the whole dock that pushed every panel down by its own height and took the
 	   Preview button out from under the pointer — a bar that only changes its words moves nothing. */
+	import { fromAction } from 'svelte/attachments';
 	import Icon from '../Icon.svelte';
 	import IconBtn from '../IconBtn.svelte';
 	import ProposalActions from '../ProposalActions.svelte';
@@ -39,7 +40,7 @@
 			<span class="live" aria-hidden="true"></span>
 			<span
 				class="lead"
-				use:tip={'The agent’s proposal is on the timeline and the cut is read-only. Nothing is changed until you apply it.'}
+				{@attach fromAction(tip, () => 'The agent’s proposal is on the timeline and the cut is read-only. Nothing is changed until you apply it.')}
 				>Previewing the agent’s proposal{#if stale}<span class="warn">{' — your cut has changed since it was proposed'}</span>{:else}<span class="rest">{' — read-only, your timeline is unchanged'}</span>{/if}</span
 			>
 			<span class="stepper" data-review-nav>
@@ -52,7 +53,7 @@
 				<span
 					class="place"
 					aria-live="polite"
-					use:tip={reviewStepTip(points.length, staged.diff.entries.length, settings.keysFor('review.prevChange'), settings.keysFor('review.nextChange'))}
+					{@attach fromAction(tip, () => reviewStepTip(points.length, staged.diff.entries.length, settings.keysFor('review.prevChange'), settings.keysFor('review.nextChange')))}
 					>{place}</span
 				>
 				<IconBtn
@@ -74,7 +75,7 @@
 			</span>
 		{:else}
 			<Icon n={stale ? 'alert-triangle' : 'git-pull-request-arrow'} s={13} color={stale ? 'var(--diff-remove)' : 'var(--agent-300)'} />
-			<span class="lead" use:tip={stale ? 'The cut has changed since the agent proposed these. Open the Agent panel for what applying does and the way out.' : undefined}
+			<span class="lead" {@attach fromAction(tip, () => stale ? 'The cut has changed since the agent proposed these. Open the Agent panel for what applying does and the way out.' : undefined)}
 				>{proposalBarLine({ changes: staged.diff.entries.length, note: staged.note, stale })}<span class="rest">{' · outlined on the cut'}</span></span
 			>
 		{/if}

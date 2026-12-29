@@ -6,6 +6,7 @@
 	// changed from the defaults is stored (`keymap.ts`), so Reset puts a row — or
 	// everything — back to following them.
 	import { tick, type Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import SectionHead from './SectionHead.svelte';
@@ -314,7 +315,7 @@
 				role="alertdialog"
 				aria-label="Reset all shortcuts"
 				tabindex="-1"
-				use:takeFocus
+				{@attach fromAction(takeFocus)}
 				onkeydown={onResetKey}
 				style="display:flex;align-items:center;gap:8px;min-height:30px"
 			>
@@ -331,7 +332,7 @@
 				role="alertdialog"
 				aria-label="Use a keyboard preset"
 				tabindex="-1"
-				use:takeFocus
+				{@attach fromAction(takeFocus)}
 				onkeydown={onPresetKey}
 				style="display:flex;align-items:center;gap:8px;min-height:30px"
 			>
@@ -355,9 +356,9 @@
 			<SectionHead label={g.label} level={3} />
 			<ul style="list-style:none;margin:4px 0 0;padding:0">
 				{#each g.actions as a (a.id)}
-					{@const chords = settings.bindings[a.id] ?? []}
-					{@const custom = settings.differsFromDefault(a.id)}
-					{@const adding = recording?.id === a.id && recording.replacing === null}
+					{const chords = $derived(settings.bindings[a.id] ?? [])}
+					{const custom = $derived(settings.differsFromDefault(a.id))}
+					{const adding = $derived(recording?.id === a.id && recording.replacing === null)}
 					<li style="border-bottom:var(--line-width) solid var(--border-subtle)">
 						<div style="display:flex;align-items:center;gap:8px;min-height:34px;padding:4px 0">
 							<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
@@ -365,7 +366,7 @@
 									{a.label}
 									{#if custom}
 										<span
-											use:tip={'Not the default'}
+											{@attach fromAction(tip, () => 'Not the default')}
 											role="img"
 											aria-label="Not the default"
 											style="width:6px;height:6px;border-radius:50%;background:var(--kerf-400);flex:none"
@@ -381,7 +382,7 @@
 								{#each chords as c (show(c))}
 									{#if recording?.id === a.id && recording.replacing && sameChord(recording.replacing, c)}
 										<button
-											use:takeFocus
+											{@attach fromAction(takeFocus)}
 											onkeydown={onRecordKey}
 											onblur={() => (recording = null)}
 											data-key-row={a.id}
@@ -392,7 +393,7 @@
 										<button
 											data-key-row={a.id}
 											onclick={() => startRecording(a.id, c)}
-											use:tip={'Change this shortcut'}
+											{@attach fromAction(tip, () => 'Change this shortcut')}
 											aria-label="{plainLabel(a.label)}: {show(c)}. Change this shortcut"
 											style={keycap()}>{show(c)}</button
 										>
@@ -401,7 +402,7 @@
 
 								{#if adding}
 									<button
-										use:takeFocus
+										{@attach fromAction(takeFocus)}
 										onkeydown={onRecordKey}
 										onblur={() => (recording = null)}
 										data-key-row={a.id}
@@ -419,7 +420,7 @@
 									<button
 										data-key-row={a.id}
 										onclick={() => startRecording(a.id, null)}
-										use:tip={'Add another shortcut'}
+										{@attach fromAction(tip, () => 'Add another shortcut')}
 										aria-label="Add another shortcut to {plainLabel(a.label)}"
 										style={iconBtn}><Icon n="plus" s={12} color="currentColor" /></button
 									>
@@ -429,7 +430,7 @@
 									<button
 										data-key-row={a.id}
 										onclick={() => reset(a.id)}
-										use:tip={'Back to the default'}
+										{@attach fromAction(tip, () => 'Back to the default')}
 										aria-label="Reset {plainLabel(a.label)} to its default"
 										style={iconBtn}><Icon n="rotate-ccw" s={12} color="currentColor" /></button
 									>
@@ -438,8 +439,8 @@
 						</div>
 
 						{#if pending?.id === a.id}
-							{@const p = pending}
-							{@const names = p.conflicts.map((c) => plainLabel(c.label))}
+							{const p = $derived(pending)}
+							{const names = $derived(p.conflicts.map((c) => plainLabel(c.label)))}
 							<!-- Escape here answers the question (Cancel); the keydown is a shortcut for the
 							     Cancel button, which is the real control. -->
 							<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -447,7 +448,7 @@
 								role="alert"
 								data-key-conflict
 								tabindex="-1"
-								use:takeFocus
+								{@attach fromAction(takeFocus)}
 								onkeydown={onPendingKey}
 								style="margin:0 0 6px;padding:8px 10px;display:flex;flex-direction:column;gap:8px;border-radius:var(--radius-sm);background:var(--warning-surface);border:var(--line-width) solid color-mix(in srgb,var(--warning) 40%,transparent);font-size:12px;line-height:1.45;color:var(--text-primary)"
 							>

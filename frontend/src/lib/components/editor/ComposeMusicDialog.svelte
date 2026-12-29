@@ -5,6 +5,7 @@
 	// the picture" nudges the tempo and writes hits so the cuts land on beats; the dialog then shows what
 	// that did. Opened with a score it edits that piece again, and with a clip it swaps the clip to the new render.
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Modal from './Modal.svelte';
 	import Btn from './Btn.svelte';
 	import SectionHead from './SectionHead.svelte';
@@ -270,7 +271,7 @@
 						autocomplete="off"
 						placeholder="Am"
 						bind:value={form.key}
-						use:tip={'A tonic and an optional m: G, F#m, Bb, Ebm. Chords written as roman numerals (I, V, vi, IV) are in this key.'}
+						{@attach fromAction(tip, () => 'A tonic and an optional m: G, F#m, Bb, Ebm. Chords written as roman numerals (I, V, vi, IV) are in this key.')}
 						style="{textCss};width:72px{bad(issues.key)}"
 					/>
 				</label>
@@ -311,14 +312,14 @@
 					<span>Start</span>
 					<span>Kind</span>
 					<span style="text-align:right">Bars</span>
-					<span use:tip={'One chord per bar: names (C, Em, F#m7, Gsus4, D/F#) or roman numerals in the key (I, V, vi, IV, ii7). A shorter list repeats.'}
+					<span {@attach fromAction(tip, () => 'One chord per bar: names (C, Em, F#m7, Gsus4, D/F#) or roman numerals in the key (I, V, vi, IV, ii7). A shorter list repeats.')}
 						>Chords, one per bar</span
 					>
-					<span style="text-align:right" use:tip={'0 to 1: how loud and busy the section is. Empty: by kind.'}>Energy</span>
+					<span style="text-align:right" {@attach fromAction(tip, () => '0 to 1: how loud and busy the section is. Empty: by kind.')}>Energy</span>
 					<span></span>
 				</div>
 				{#each form.sections as s, i (s.id)}
-					{@const e = issues.sections[i]}
+					{const e = $derived(issues.sections[i])}
 					<div data-testid="compose-section" style="{GRID};padding:1px 0">
 						<span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)"
 							>{starts[i] === null ? '' : fmtClock(starts[i] ?? 0)}</span
@@ -394,7 +395,7 @@
 						onclick={() => (form = addSection(form))}>Add section</Btn
 					>
 					{#if form.hits.length > 0}
-						<span style="{labelCss};margin-left:auto" use:tip={'Moments the picture asked of the music: impacts on downbeats, a dropout and a riser before a drop. They sit at fixed times in the score.'}
+						<span style="{labelCss};margin-left:auto" {@attach fromAction(tip, () => 'Moments the picture asked of the music: impacts on downbeats, a dropout and a riser before a drop. They sit at fixed times in the score.')}
 							>{form.hits.length} {form.hits.length === 1 ? 'hit' : 'hits'} kept: {hitsLine(form.hits)}</span
 						>
 						<Btn size="sm" variant="ghost" onclick={() => (form = { ...form, hits: [] })}>Clear hits</Btn>

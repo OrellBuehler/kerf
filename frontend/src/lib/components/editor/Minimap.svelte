@@ -12,6 +12,7 @@
 	 * scroller, so a gesture ends in `onview` with the scroll and zoom it wants and
 	 * the timeline applies them (a zoom change needs the lane re-widened first).
 	 * Escape / pointercancel / blur put the view back as the press found it. */
+	import { fromAction } from 'svelte/attachments';
 	import { beginDrag } from '#lib/drag';
 	import { clipDuration, type Track } from '#lib/types';
 	import {
@@ -142,7 +143,7 @@
 	bind:this={strip}
 	bind:clientWidth={width}
 	role="presentation"
-	use:tip={'Overview of the whole cut — drag the box to scroll, drag its edges to zoom, click to jump, double-click to move the playhead'}
+	{@attach fromAction(tip, () => 'Overview of the whole cut — drag the box to scroll, drag its edges to zoom, click to jump, double-click to move the playhead')}
 	onpointerdown={onDown}
 	onpointermove={onHover}
 	ondblclick={onDouble}
@@ -154,7 +155,7 @@
 			: cursor}"
 >
 	{#each tracks as t, i (t.id)}
-		{@const row = rows[i]}
+		{const row = $derived(rows[i])}
 		{#if row}
 			{#each blocks[i] as b, k (k)}
 				<span

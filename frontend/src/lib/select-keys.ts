@@ -11,7 +11,7 @@ export function stepsSelect(e: Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' 
 	return STEPS.has(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey;
 }
 
-/** `<select use:chooseFromList>`: arrows do not choose; the list does. */
+/** `<select {@attach fromAction(chooseFromList)}>`: arrows do not choose; the list does. */
 export function chooseFromList(node: HTMLSelectElement) {
 	const onKey = (e: KeyboardEvent) => {
 		if (stepsSelect(e)) e.preventDefault();

@@ -24,6 +24,7 @@
 	// with the numbers); its label opens the Inspector's Speed section.
 	// The pure half is `dope-sheet.ts` (and `graph-editor.ts`).
 	import { tick, untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import IconBtn from './IconBtn.svelte';
 	import Btn from './Btn.svelte';
@@ -814,12 +815,12 @@
 						class="corner"
 						style="height:{RULER_H}px"
 						role="status"
-						use:tip={shownSel.length > 0
+						{@attach fromAction(tip, () => shownSel.length > 0
 							? {
 									text: `${shownSel.length} selected`,
 									detail: `${settings.shortcut('playback.stepBack')} / ${settings.shortcut('playback.stepForward')} move them a frame, ${settings.shortcut('playback.jumpBack')} / ${settings.shortcut('playback.jumpForward')} a second. Escape drops a move.`
 								}
-							: `${rows.length} animated ${rows.length === 1 ? 'number' : 'numbers'}`}
+							: `${rows.length} animated ${rows.length === 1 ? 'number' : 'numbers'}`)}
 					>
 						{status}
 					</div>
@@ -827,8 +828,7 @@
 						{#each shown as r, i (r.prop)}
 							<button
 								type="button"
-								class="label pick"
-								class:active={r.prop === active}
+								class={['label pick', { active: r.prop === active }]}
 								style="height:{ROW_H}px"
 								aria-pressed={r.prop === active}
 								onclick={() => (picked = r.prop)}
@@ -847,10 +847,10 @@
 							type="button"
 							class="label pick ramp"
 							style="height:{RAMP_H}px"
-							use:tip={{
+							{@attach fromAction(tip, () => ({
 								text: 'Speed ramp',
 								detail: `Its keys are marked here, higher where the clip runs faster.${rampIn.beyond.length > 0 ? ` ${rampIn.beyond.length} more lie past the clip’s end.` : ''} Edit them in the Inspector’s Speed section.`
-							}}
+							}))}
 							onclick={() => void showSpeed()}
 						>
 							<Icon n="trending-up" s={12} />
@@ -859,7 +859,7 @@
 						</button>
 					{/if}
 				</div>
-				<div class="lanes" class:graph={graphOn} bind:this={lanes}>
+				<div class={['lanes', { graph: graphOn }]} bind:this={lanes}>
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div class="ruler" style="height:{RULER_H}px" onpointerdown={rulerDown} aria-hidden="true">
 						{#each ticks as t (t.k)}
@@ -894,20 +894,17 @@
 								<span class="past" style="left:{xOf(axis, duration)}px" aria-hidden="true"></span>
 							{/if}
 							{#each shown as r, i (r.prop)}
-								{@const ids = keyIds(r.keys)}
+								{const ids = $derived(keyIds(r.keys))}
 								<div class="row" style="top:{i * ROW_H}px;height:{ROW_H}px" role="group" aria-label={r.label}>
 									{#each r.keys as k, j (ids[j])}
-										{@const on = isSelected(shownSel, r.prop, k.time)}
+										{const on = $derived(isSelected(shownSel, r.prop, k.time))}
 										<button
 											type="button"
-											class="key"
-											class:on
-											class:held={k.easing === 'hold'}
-											class:eased={!!k.easing && k.easing !== 'hold'}
+											class={['key', { on, held: k.easing === 'hold', eased: !!k.easing && k.easing !== 'hold' }]}
 											style="left:{xOf(axis, k.time) - 7}px"
 											aria-label={keyName(r.label, k.time, k.easing)}
 											aria-pressed={on}
-											use:tip={keyName(r.label, k.time, k.easing)}
+											{@attach fromAction(tip, () => keyName(r.label, k.time, k.easing))}
 											data-prop={r.prop}
 											data-time={String(k.time)}
 											onclick={(e) => {
@@ -935,11 +932,10 @@
 									{#each rampIn.inLane as m, i (m.time)}
 										<button
 											type="button"
-											class="key mark"
-											class:held={m.hold}
+											class={['key mark', { held: m.hold }]}
 											style="left:{xOf(axis, m.time) - 7}px;top:{rampPlot.y[i]}px;margin-top:-7px"
 											aria-label={`Speed key: ${m.text}`}
-											use:tip={{ text: `Speed ${m.text}`, detail: 'A key of the speed ramp. Edit it in the Inspector’s Speed section.' }}
+											{@attach fromAction(tip, () => ({ text: `Speed ${m.text}`, detail: 'A key of the speed ramp. Edit it in the Inspector’s Speed section.' }))}
 											data-ramp={String(m.time)}
 											onclick={(e) => {
 												if (e.detail === 0 && clip) ui.seek(clip.timeline_start + m.time, { snap: 'exact' });
@@ -986,7 +982,7 @@
 <!-- The way in for a clip nothing is animated on: an action that works from where the playhead is, and where the
      numbers' own diamonds are, not a paragraph about a control elsewhere. -->
 {#snippet offer(pad: number)}
-	{@const only = rows.length === 0 && ramp.length > 0}
+	{const only = $derived(rows.length === 0 && ramp.length > 0)}
 	<EmptyState
 		icon="diamond"
 		title={only ? 'No numbers are animated' : 'This clip has no keyframes'}

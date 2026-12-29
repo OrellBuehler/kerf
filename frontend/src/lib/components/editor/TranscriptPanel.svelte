@@ -10,6 +10,7 @@
 	// them, and the selection is drawn on the timeline (`ui.transcriptSpans`). Empty, it says which of five reasons
 	// applies. The rules are `transcript-select.ts`; this draws them.
 	import { tick } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import SectionHead from './SectionHead.svelte';
@@ -649,12 +650,12 @@
 				onfocusin={onFocusIn}
 			>
 				{#each shown as i, k (i)}
-					{@const l = txLines[i]}
-					{@const [t0, t1] = layout.lines[i]}
-					{@const struck = lineGone[i]}
-					{@const lit = filter?.words.get(i)}
-					{@const inSel = sel !== null && t0 <= selHi && t1 >= selLo}
-					{@const why = struck ? (inSel ? restoreWhy : lineWhy(i)) : null}
+					{const l = $derived(txLines[i])}
+					{const [t0, t1] = $derived(layout.lines[i])}
+					{const struck = $derived(lineGone[i])}
+					{const lit = $derived(filter?.words.get(i))}
+					{const inSel = $derived(sel !== null && t0 <= selHi && t1 >= selLo)}
+					{const why = $derived(struck ? (inSel ? restoreWhy : lineWhy(i)) : null)}
 					{#if speakers.length > 1 && l.speaker && (k === 0 || txLines[shown[k - 1]].speaker !== l.speaker)}
 						<div class="speaker" role="presentation">{l.speaker}</div>
 					{/if}
@@ -668,13 +669,13 @@
 						data-line={i}
 						data-active={i === activeTx ? '' : undefined}
 						data-gone={struck ? '' : undefined}
-						use:tip={struck ? struckTip : undefined}
+						{@attach fromAction(tip, () => struck ? struckTip : undefined)}
 					>
 						<span class="time" id="{uid}-t{i}">{fmtClock(l.start)}</span>
 						<span class="words" id="{uid}-w{i}">
 							{#each range([t0, t1]) as t (t)}
-								{@const tok = layout.tokens[t]}
-								{@const on = inSel && t >= selLo && t <= selHi}
+								{const tok = $derived(layout.tokens[t])}
+								{const on = $derived(inSel && t >= selLo && t <= selHi)}
 								<!-- The space after a word is the word's (a drag over it stays on it), and lit with it only when the
 								     next word is selected too, so a selection reads as one run. -->
 								<span class="tok" data-tok={t} data-sel={on ? '' : undefined} data-gone={gone[t] ? '' : undefined}

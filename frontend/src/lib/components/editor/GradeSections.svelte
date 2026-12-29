@@ -7,6 +7,7 @@
 	// mirror of the engine's, so what is drawn here is what the export renders. The preview shows the grade through FFmpeg
 	// (the GPU preview refuses a graded clip), so it matches the file. The sections' own controls are `CurveEditor`,
 	// `GradeWheel` (which lays itself out from the box of `.wheels`, below) and the LUT's, here.
+	import { fromAction } from 'svelte/attachments';
 	import InspectorSection from './InspectorSection.svelte';
 	import SliderRow from './SliderRow.svelte';
 	import Btn from './Btn.svelte';
@@ -165,7 +166,7 @@
 	<div class="lut" bind:this={lutRoot}>
 		{#if grade.lut}
 			<div class="top">
-				<div class="file" class:bad={!!problem} use:tip={fileTip} data-selectable>
+				<div class={['file', { bad: !!problem }]} {@attach fromAction(tip, () => fileTip)} data-selectable>
 					<Icon n="file-text" s={14} />
 					<span class="name">{lutFile}</span>
 					{#if lutSize && !problem}<span class="size">{lutSize}</span>{/if}
@@ -186,7 +187,7 @@
 				onCommit={(v, to) => write(to, (g) => (g.lut ? { ...g, lut: { ...g.lut, intensity: v } } : null))}
 			/>
 			{#if problem}
-				<div class="problem" role="status" aria-describedby="{uid}-why" use:tip={{ text: problem.short, detail: [problem.text, problem.detail].filter(Boolean).join('\n') }}>
+				<div class="problem" role="status" aria-describedby="{uid}-why" {@attach fromAction(tip, () => ({ text: problem.short, detail: [problem.text, problem.detail].filter(Boolean).join('\n') }))}>
 					<span class="mark"><Icon n="alert-triangle" s={13} /></span>
 					<span class="line">{problem.line}</span>
 				</div>

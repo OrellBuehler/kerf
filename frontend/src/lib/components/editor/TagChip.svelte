@@ -2,6 +2,7 @@
 	// One tag as a chip: `key: value` with the key muted, or the plain value. In the bin it is `compact` (a row has
 	// little room); in the dialog and the Inspector it is full size and takes an × to remove it. `tone` says what is
 	// to become of it: `pending` is going on, `removed` is going off (struck through, the × brings it back).
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { formatTag } from '#lib/tags';
 	import { tip } from '#lib/tip';
@@ -42,7 +43,7 @@
 <span
 	data-tag-chip
 	data-tone={tone}
-	use:tip={formatTag(tag)}
+	{@attach fromAction(tip, () => formatTag(tag))}
 	style="display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;box-sizing:border-box;height:{compact ? 17 : 22}px;padding:0 {onremove ? 3 : compact ? 6 : 8}px 0 {compact ? 6 : 8}px;border-radius:var(--radius-sm);border:var(--line-width) {tone === 'removed' ? 'dashed' : 'solid'} {edge};background:{fill};font-size:{compact ? 10 : 12}px;line-height:1;color:{tone === 'removed' ? 'var(--text-muted)' : 'var(--text-secondary)'}"
 >
 	<span
@@ -57,7 +58,7 @@
 			type="button"
 			class="k-ibtn"
 			aria-label={removeLabel ?? `Remove ${formatTag(tag)}`}
-			use:tip={tone === 'removed' ? 'Keep this tag' : (removeLabel ?? `Remove ${formatTag(tag)}`)}
+			{@attach fromAction(tip, () => tone === 'removed' ? 'Keep this tag' : (removeLabel ?? `Remove ${formatTag(tag)}`))}
 			onclick={onremove}
 			style="flex:none;width:16px;height:16px;border-radius:var(--radius-sm)"
 		>

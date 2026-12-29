@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The theme editor's second page: how the interface is built rather than coloured — corners, lines, sliders and depth,
 	// how tall controls and bars are, and the typefaces. Every change goes to the editor's session and is on the page at once.
+	import { fromAction } from 'svelte/attachments';
 	import ChoiceChips from './ChoiceChips.svelte';
 	import Icon from './Icon.svelte';
 	import SectionHead from './SectionHead.svelte';
@@ -26,7 +27,7 @@
 			<div style="margin-top:6px;display:flex;flex-direction:column;gap:2px">
 				{#each SHAPE_TOKENS.filter((t) => t.group === group.id) as t (t.name)}
 					<div style="display:grid;grid-template-columns:132px minmax(0,1fr) 48px 24px;align-items:center;gap:8px;min-height:28px;font-size:12px;color:var(--text-secondary)">
-						<label for="shape-{t.name}" use:tip={t.hint} style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{t.label}</label>
+						<label for="shape-{t.name}" {@attach fromAction(tip, () => t.hint)} style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{t.label}</label>
 						<input
 							id="shape-{t.name}"
 							type="range"

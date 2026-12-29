@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { tip, tipText, type TipInput } from '#lib/tip';
 
 	let {
@@ -35,7 +36,7 @@
 <button
 	{type}
 	class={['k-ibtn', klass]}
-	use:tip={title}
+	{@attach fromAction(tip, () => title)}
 	aria-label={tipText(title) || undefined}
 	aria-pressed={active}
 	onclick={(e: MouseEvent) => {

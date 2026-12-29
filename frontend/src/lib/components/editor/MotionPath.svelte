@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { ui } from '#lib/editor-ui.svelte';
 	import { editor } from '#lib/state.svelte';
 	import { settings } from '#lib/settings.svelte';
@@ -245,15 +246,15 @@
 			{/each}
 		{/if}
 		{#each keys as k, i (k.time)}
-			{@const on = i === here}
-			{@const held = live?.time === k.time}
+			{const on = $derived(i === here)}
+			{const held = $derived(live?.time === k.time)}
 			<button
 				type="button"
 				data-path-key={i}
 				data-time={String(k.time)}
 				data-here={on ? '' : undefined}
 				aria-label={keyName(clip, k)}
-				use:tip={live ? undefined : hint}
+				{@attach fromAction(tip, () => live ? undefined : hint)}
 				onpointerdown={(e) => begin(e, k)}
 				onclick={(e) => {
 					if (e.detail === 0) goTo(clip, k);

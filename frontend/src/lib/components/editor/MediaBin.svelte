@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import { VIDEO_THUMB_BG } from './data';
 	import Badge from './Badge.svelte';
@@ -529,7 +530,7 @@
 						type="button"
 						class="k-ibtn"
 						aria-label="Stop filtering by {termLabel(term)}"
-						use:tip={`Stop filtering by ${termLabel(term)}`}
+						{@attach fromAction(tip, () => `Stop filtering by ${termLabel(term)}`)}
 						onclick={() => ui.setTagFilter(toggleTerm(ui.tagFilter, term))}
 						style="flex:none;width:16px;height:16px;border-radius:var(--radius-sm)"><Icon n="x" s={10} /></button
 					>
@@ -545,7 +546,7 @@
 						type="button"
 						class="k-ibtn"
 						aria-label="Stop filtering by {chip.label}"
-						use:tip={`Stop filtering by ${chip.label}`}
+						{@attach fromAction(tip, () => `Stop filtering by ${chip.label}`)}
 						onclick={() => {
 							ui.setBinFilter(chip.without);
 							if (chip.key === 'date') dateOpen = false;
@@ -655,9 +656,9 @@
 			{/if}
 			<div style="display:flex;flex-direction:column;gap:8px">
 				{#each shown as a (a.asset.id)}
-					{@const sel = editor.selectedAssetSet.has(a.asset.id)}
-					{@const rowTags = rowChips(a.asset.tags)}
-					{@const spec = specLine(a.info)}
+					{const sel = $derived(editor.selectedAssetSet.has(a.asset.id))}
+					{const rowTags = $derived(rowChips(a.asset.tags))}
+					{const spec = $derived(specLine(a.info))}
 					<div
 						role="button"
 						tabindex="0"
@@ -671,8 +672,8 @@
 								onSelect(e, a.asset.id);
 							}
 						}}
-						use:tip={`${a.asset.path}
-Drag onto a timeline track to add a clip · ${settings.modLabel('primary')}-click or ${settings.modLabel('shift')}-click to select several · right-click for actions`}
+						{@attach fromAction(tip, () => `${a.asset.path}
+Drag onto a timeline track to add a clip · ${settings.modLabel('primary')}-click or ${settings.modLabel('shift')}-click to select several · right-click for actions`)}
 						style="display:flex;flex-direction:column;gap:6px;padding:7px;border-radius:var(--radius-sm);background:{sel ? 'var(--surface-hover)' : 'var(--surface-raised)'};border:var(--line-width) solid {sel ? 'var(--kerf-500)' : 'var(--border-subtle)'};cursor:grab;container:binrow / inline-size"
 					>
 						<div style="display:flex;gap:9px;align-items:center">
@@ -710,7 +711,7 @@ Drag onto a timeline track to add a clip · ${settings.modLabel('primary')}-clic
 								{#if spec}
 									<div
 										style="font-size:11px;color:{sel ? 'var(--text-secondary)' : 'var(--text-muted)'};margin-top:2px;line-height:1.4;overflow-wrap:anywhere"
-										use:tip={spec}
+										{@attach fromAction(tip, () => spec)}
 									>
 										{spec}
 									</div>
@@ -732,12 +733,12 @@ Drag onto a timeline track to add a clip · ${settings.modLabel('primary')}-clic
 								<Badge tone="neutral">still</Badge>
 							{/if}
 							{#if mediaStatus.isMissing(a.asset.id)}
-								<span use:tip={`The file is not at ${a.asset.path}. Right-click to relink it.`}>
+								<span {@attach fromAction(tip, () => `The file is not at ${a.asset.path}. Right-click to relink it.`)}>
 									<Badge tone="danger">missing</Badge>
 								</span>
 							{/if}
 							{#if a.info.uses > 0}
-								<span use:tip={`Used in ${a.info.uses === 1 ? '1 clip' : `${a.info.uses} clips`} on the timeline`}>
+								<span {@attach fromAction(tip, () => `Used in ${a.info.uses === 1 ? '1 clip' : `${a.info.uses} clips`} on the timeline`)}>
 									<!-- in 2 clips with room; a film mark and the count in a narrow row, which keeps its one line of state -->
 									<Badge tone="neutral"
 										><span class="uses-long">in {a.info.uses === 1 ? '1 clip' : `${a.info.uses} clips`}</span><span class="uses-short"
@@ -755,7 +756,7 @@ Drag onto a timeline track to add a clip · ${settings.modLabel('primary')}-clic
 								{#if rowTags.hidden > 0}
 									<span
 										data-testid="row-tags-more"
-										use:tip={{ text: `${rowTags.shown.length + rowTags.hidden} tags`, detail: rowTags.all }}
+										{@attach fromAction(tip, () => ({ text: `${rowTags.shown.length + rowTags.hidden} tags`, detail: rowTags.all }))}
 										style="display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:var(--radius-sm);font-size:10px;line-height:1;color:var(--text-muted);border:var(--line-width) dashed var(--border-default)"
 										>+{rowTags.hidden}</span
 									>

@@ -11,6 +11,7 @@
 	// and Escape drops whatever is in flight. Double-click resets. Only the thumb
 	// takes hold of a drag — a click elsewhere on the travel just focuses the slider —
 	// so a double-click to reset is never also a jump.
+	import { fromAction } from 'svelte/attachments';
 	import { windowOf } from '#lib/realm';
 	import { windows } from '#lib/windows.svelte';
 	import { grabOffset, isDrag, moved, positionAt, sliderKey, type SliderKey } from '#lib/slider-gesture';
@@ -211,9 +212,7 @@
 
 <div
 	bind:this={root}
-	class="slider {orientation}"
-	class:solid
-	class:disabled
+	class={[`slider ${orientation}`, { solid, disabled }]}
 	role="slider"
 	tabindex={disabled ? -1 : 0}
 	aria-label={label}
@@ -223,7 +222,7 @@
 	aria-valuenow={Number(pos.toFixed(3))}
 	aria-valuetext={valueText(value)}
 	aria-disabled={disabled}
-	use:tooltip={tip}
+	{@attach fromAction(tooltip, () => tip)}
 	{onpointerdown}
 	{onpointermove}
 	onpointerup={end}

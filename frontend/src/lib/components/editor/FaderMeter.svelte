@@ -9,6 +9,7 @@
 	// A typed level is one edit, like a drag: Enter or leaving the field writes it, Escape puts
 	// the old one back, and what is written goes where the strip sent it — the strip is the track
 	// the field was made for, so a selection that moved on does not take it elsewhere.
+	import { fromAction } from 'svelte/attachments';
 	import MixSlider from './MixSlider.svelte';
 	import LevelMeter from './LevelMeter.svelte';
 	import {
@@ -140,7 +141,7 @@
 		autocomplete="off"
 		spellcheck="false"
 		aria-label="{name} level in dB"
-		use:tooltip={'The fader in dB: click to type a level (−6, +3, −inf), Enter to set it, Esc to leave it'}
+		{@attach fromAction(tooltip, () => 'The fader in dB: click to type a level (−6, +3, −inf), Enter to set it, Esc to leave it')}
 		value={editing ? text : gainLabel(value)}
 		onfocus={enter}
 		onblur={leave}
@@ -152,12 +153,11 @@
 	/>
 	<button
 		type="button"
-		class="peak"
-		class:clipped
+		class={['peak', { clipped }]}
 		disabled={!onclear}
-		use:tooltip={clipped
+		{@attach fromAction(tooltip, () => clipped
 			? `${name} reached full scale — click to clear`
-			: 'Highest sample peak since playback started (the Measure button reads the true peak) — click to clear'}
+			: 'Highest sample peak since playback started (the Measure button reads the true peak) — click to clear')}
 		aria-label="{name} highest peak{clipped ? ', clipped' : ''}: {peakLabel(peak)} dBFS. Click to clear."
 		onclick={onclear}>{peakLabel(peak)}</button
 	>

@@ -3,6 +3,7 @@
 	// rename, copy, export and delete them, follow the system's light / dark setting, and open the editor from the row of the theme
 	// to edit (the one way in). The built-ins are read-only; "Customize…" copies one and opens the copy. The list scrolls inside a
 	// bounded height, so what is under it stays in reach however many themes there are.
+	import { fromAction } from 'svelte/attachments';
 	import SettingRow from './SettingRow.svelte';
 	import Switch from './Switch.svelte';
 	import Btn from './Btn.svelte';
@@ -56,12 +57,12 @@
 	<div
 		role="radiogroup"
 		aria-label="Themes"
-		use:roving={{ follow: false }}
+		{@attach fromAction(roving, () => ({ follow: false }))}
 		data-testid="theme-list"
 		style="display:flex;flex-direction:column;gap:5px;max-height:296px;overflow-y:auto;padding-right:4px"
 	>
 		{#each entries as e, i (e.id)}
-			{@const on = chosen(e.id)}
+			{const on = $derived(chosen(e.id))}
 			<div
 				data-theme={e.id}
 				style="display:flex;align-items:center;gap:6px;padding:4px 6px 4px 4px;border-radius:var(--radius-md);border:var(--line-width) solid {on ? 'var(--kerf-500)' : 'var(--border-default)'};background:{on
@@ -168,7 +169,7 @@
 				</select>
 			</label>
 		{/each}
-		<span use:tip={'Following the system, the theme in use is the one for what the system says now.'} style="color:var(--text-muted)">
+		<span {@attach fromAction(tip, () => 'Following the system, the theme in use is the one for what the system says now.')} style="color:var(--text-muted)">
 			Now: {themes.systemDark ? 'dark' : 'light'}
 		</span>
 	</div>

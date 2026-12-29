@@ -39,6 +39,7 @@
 	import { tidyReason } from '#lib/failure-copy';
 	import type { Asset, TagEdit } from '#lib/types';
 	import { tick, untrack } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 
 	let { asset }: { asset: Asset } = $props();
 
@@ -252,7 +253,7 @@
 		<span style="flex:none;font-size:12px;color:var(--text-muted);white-space:nowrap">{f.label}</span>
 		<span
 			data-selectable
-			use:tip={f.title}
+			{@attach fromAction(tip, () => f.title)}
 			style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary)"
 			>{f.value}</span
 		>
@@ -275,7 +276,7 @@
 				role="presentation"
 				oncontextmenu={nameMenu}
 				style="font-size:13px;font-weight:500;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
-				use:tip={asset.path}
+				{@attach fromAction(tip, () => asset.path)}
 			>
 				{asset.name}
 			</div>
@@ -353,7 +354,7 @@
 					<div style="display:flex;align-items:center;gap:8px;min-width:0">
 						<span style="flex:none;font-size:12px;font-weight:600;color:var(--text-primary)">{w.label}</span>
 						<span
-							use:tip={w.detail ? `${w.text}\n${w.detail}` : w.text}
+							{@attach fromAction(tip, () => w.detail ? `${w.text}\n${w.detail}` : w.text)}
 							style="flex:1;min-width:0;font-size:12px;line-height:1.35;color:{TONE_COLOR[w.tone]};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{w.text}</span
 						>
 						{#if w.id === 'analysis' && w.tone === 'running'}
@@ -386,7 +387,7 @@
 				</div>
 			{/each}
 			{#if footer}<span
-					use:tip={footer}
+					{@attach fromAction(tip, () => footer)}
 					style="font-size:11px;line-height:1.4;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{footer}</span
 				>{/if}
 		</div>

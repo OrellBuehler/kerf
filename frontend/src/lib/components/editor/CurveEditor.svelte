@@ -31,6 +31,7 @@
 	import { resolveColor } from '#lib/waveform-draw';
 	import type { Clip, CurvePoint } from '#lib/types';
 	import { onDestroy } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 
 	let {
 		clip,
@@ -310,11 +311,11 @@
 				aria-label="{CHANNEL_LABEL[channel]} curve, {edited(channel) ? `${points.length} points` : 'a straight line'}"
 				aria-describedby="{uid}-keys"
 				style="width:{side}px;height:{side}px"
-				use:tip={{
+				{@attach fromAction(tip, () => ({
 					text: `${CHANNEL_LABEL[channel]} curve`,
 					detail:
 						'Click to add a point, drag to move it, double-click to take it out.\nArrows move the selected point (Shift bigger steps, Alt finer), Page Up and Page Down pick another, Delete takes it out, Enter adds one.'
-				}}
+				}))}
 				{onkeydown}
 				onblur={() => control.blur()}
 			>

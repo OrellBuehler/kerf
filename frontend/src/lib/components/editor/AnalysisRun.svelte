@@ -5,6 +5,7 @@
 	// and within about a second during transcription. There is one Stop on the page per place you act from: the status
 	// bar's (always on screen) and the Inspector's (where Analyze was pressed); a bin card only reports — a list of media
 	// is no place for a button that ends minutes of work, one drag away from a click. Amber, Kerf's own work: cyan is the agent's.
+	import { fromAction } from 'svelte/attachments';
 	import Btn from './Btn.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import { ui } from '#lib/editor-ui.svelte';
@@ -32,7 +33,7 @@
 		></span>
 		<span
 			data-analysis-step
-			use:tip={`${label}${queued}`}
+			{@attach fromAction(tip, () => `${label}${queued}`)}
 			style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--kerf-300)"
 			>{label}{queued}</span
 		>

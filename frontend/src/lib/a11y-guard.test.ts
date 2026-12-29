@@ -260,7 +260,7 @@ describe('a chip that is on or off says which', () => {
 	test('a group of radio chips is one tab stop that the arrows move through', () => {
 		const chips = read(`${EDITOR}ChoiceChips.svelte`);
 		expect(chips.match(/role="radiogroup"[^>]*>/g)?.length).toBe(1);
-		expect(chips).toMatch(/role="radiogroup"[^>]*use:roving/);
+		expect(chips).toMatch(/role="radiogroup"[^>]*\{@attach fromAction\(roving/);
 		expect(chips.match(/role="radio"/g)?.length).toBe(1);
 		// the tab stop is `tabStop()`'s pick — the chosen chip if it can take focus, else the first that can
 		expect(chips).toContain('tabindex={i === stop ? 0 : -1}');
@@ -277,7 +277,7 @@ describe('a chip that is on or off says which', () => {
 		const preview = read(`${EDITOR}SettingsPreview.svelte`);
 		expect(preview).toMatch(/label="Proxy size"[\s\S]*?follow=\{false\}/);
 		expect(preview).toMatch(/label="Preview source"/);
-		expect(read(`${EDITOR}ChoiceChips.svelte`)).toContain('use:roving={{ follow }}');
+		expect(read(`${EDITOR}ChoiceChips.svelte`)).toContain('{@attach fromAction(roving, () => ({ follow }))}');
 		const roving = read('lib/roving.ts');
 		expect(roving).toContain('if (follow) radios[to].click();');
 	});
@@ -288,7 +288,7 @@ describe('the settings rail says where you are', () => {
 		const settings = read(`${EDITOR}SettingsDialog.svelte`);
 		expect(settings).toContain('<nav\n\t\t\taria-label="Settings sections"');
 		expect(settings).toContain("aria-current={here ? 'page' : undefined}");
-		expect(settings).toContain('const here = !searching && section === s.id');
+		expect(settings).toContain('{const here = $derived(!searching && section === s.id)}');
 	});
 });
 

@@ -354,8 +354,8 @@
 				{/if}
 			</div>
 		{:else}
-			{@const lit = level === 0 ? active === i : subActive === i}
-			{@const off = !!item.disabled}
+			{const lit = $derived(level === 0 ? active === i : subActive === i)}
+			{const off = $derived(!!item.disabled)}
 			<button
 				type="button"
 				role="menuitem"

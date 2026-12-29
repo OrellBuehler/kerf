@@ -153,8 +153,8 @@
 		</div>
 	{/if}
 	{#each list as b, i (i)}
-		{@const at = { id: clip.id, index: i }}
-		{@const name = rowName(list, i)}
+		{const at = $derived({ id: clip.id, index: i })}
+		{const name = $derived(rowName(list, i))}
 		<div role="group" aria-label="{name} behaviour" data-behavior={b.kind} style="margin:6px 0 8px">
 			<SectionHead label={name} title={BEHAVIOR_HINTS[b.kind]}>
 				<IconBtn size={24} title="Remove {name.toLowerCase()}" pending={editor.locked} onclick={() => void remove(at)}>
@@ -173,7 +173,7 @@
 				/>
 			{/each}
 			{#if b.kind === 'shake'}
-				{@const seed = b.seed ?? 0}
+				{const seed = $derived(b.seed ?? 0)}
 				<div style="display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:center;column-gap:8px;padding:2px 0">
 					<label for="seed-{i}" style="font-size:var(--text-sm);color:var(--text-secondary)">Seed</label>
 					<input

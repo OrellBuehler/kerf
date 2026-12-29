@@ -77,7 +77,7 @@
 		</div>
 		{#if children}
 			<!-- A column of its own width for a lone button, so the buttons of a section line up down its right edge. -->
-			<div class="ctl" class:side={!stacked} style="{stacked ? 'min-width:0' : 'flex:none;max-width:60%'}">{@render children()}</div>
+			<div class={['ctl', { side: !stacked }]} style="{stacked ? 'min-width:0' : 'flex:none;max-width:60%'}">{@render children()}</div>
 		{/if}
 	</div>
 {/if}

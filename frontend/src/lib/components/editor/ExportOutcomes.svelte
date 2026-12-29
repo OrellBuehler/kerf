@@ -2,6 +2,7 @@
 	// The exports of this session, newest first: the files each wrote — where, how big, how long — with a way to
 	// show it in its folder, or why it failed. The Deliver panel keeps this where the 4-second toast cannot, and
 	// the export dialog shows the same rows (`ui.exportOutcomes`, `export-outcomes.ts`).
+	import { fromAction } from 'svelte/attachments';
 	import Icon from './Icon.svelte';
 	import Btn from './Btn.svelte';
 	import IconBtn from './IconBtn.svelte';
@@ -31,12 +32,12 @@
 </script>
 
 {#snippet fileRow(f: WrittenFile, named: boolean)}
-	{@const facts = [fileFacts(f, (s) => timeDisplay.fmt(s)), f.folder].filter(Boolean).join(' · ')}
+	{const facts = $derived([fileFacts(f, (s) => timeDisplay.fmt(s)), f.folder].filter(Boolean).join(' · '))}
 	<div style="display:flex;align-items:center;gap:8px;min-width:0;padding-left:21px">
 		{#if dense && named}
 			<span
 				data-selectable
-				use:tip={`${f.path}${facts ? '\n' + facts : ''}`}
+				{@attach fromAction(tip, () => `${f.path}${facts ? '\n' + facts : ''}`)}
 				style="flex:1;min-width:0;display:flex;gap:8px;align-items:baseline;overflow:hidden;white-space:nowrap"
 			>
 				<span style="flex:none;font-family:var(--font-mono);font-size:var(--text-sm);color:var(--text-primary)">{f.name}</span>
@@ -48,14 +49,14 @@
 				{#if named}
 					<span
 						data-selectable
-						use:tip={f.path}
+						{@attach fromAction(tip, () => f.path)}
 						style="font-family:var(--font-mono);font-size:var(--text-sm);color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
 						>{f.name}</span
 					>
 				{/if}
 				<span
 					data-selectable
-					use:tip={f.path}
+					{@attach fromAction(tip, () => f.path)}
 					style="font-size:var(--text-xs);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
 				>
 					{facts}
@@ -102,7 +103,7 @@
 					</div>
 				{/if}
 			{:else}
-				{@const reason = reasonLines(o.reason)}
+				{const reason = $derived(reasonLines(o.reason))}
 				<div style="padding-left:21px;display:flex;flex-direction:column;gap:4px;min-width:0">
 					<div style="display:flex;align-items:flex-start;gap:8px">
 						<span

@@ -7,6 +7,7 @@
 	// the edit *began* on (`scope`, noted when the box takes focus and again on the first key), not what is selected when it ends:
 	// the click that selects another clip also blurs the box, and the entry is written on that blur. The run's keys are
 	// `step-keys.ts`'s (undo drops a run, on the user's own key and not on the Control that begins it), the arithmetic `slider-row.ts`'s.
+	import { fromAction } from 'svelte/attachments';
 	import { keyEvent } from '#lib/key-route';
 	import { settings } from '#lib/settings.svelte';
 	import { StepKeys } from '#lib/step-keys';
@@ -183,7 +184,7 @@
 		readonly={disabled || blank}
 		aria-disabled={disabled || blank || undefined}
 		data-held={note ? '' : undefined}
-		use:tip={note ? { text: name, detail: note } : hint ? { text: name, detail: hint } : name}
+		{@attach fromAction(tip, () => note ? { text: name, detail: note } : hint ? { text: name, detail: hint } : name)}
 		onfocus={enter}
 		onblur={leave}
 		oninput={typed}

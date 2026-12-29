@@ -43,7 +43,7 @@ describe('the Inspector’s strip and the card', () => {
 			expect(source, name).toContain('class="sr-only" role="status"');
 			expect(source, name).toContain('liveWords(work)');
 			// the visible group is not itself `role="status"` (it would speak on every percentage)
-			expect(source, name).not.toMatch(/<div[^>]*role="status"[^>]*data-testid="(asset-work|first-run-work)"/);
+			expect(source, name).not.toMatch(/<div(?:=>|[^>])*role="status"(?:=>|[^>])*data-testid="(asset-work|first-run-work)"/);
 			expect(source, name).toMatch(/role="group"/);
 		}
 	});
