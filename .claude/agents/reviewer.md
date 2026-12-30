@@ -32,6 +32,8 @@ rules by topic and say what to grep the full file for).
   a TS mirror of Rust logic that no longer matches.
 - **Workflows:** unpinned actions, template injection, widened `permissions:`.
 - **Tests:** timeline math or graph changes without a unit test.
+- **Site:** a change users can see with nothing in `site/` (`site/README.md` says what belongs where), or a claim on
+  the page the diff makes untrue.
 
 ## Report
 

@@ -189,6 +189,9 @@ edit cannot change — a release cut as a genuine prerelease is skipped by both 
 never becomes `releases/latest`. A release that fails outright just stays the
 prerelease it was parked as, which is the safe state; `api.ts` still rewrites the
 plugin's error into an explanation (`describeFeedFailure`) as a backstop.
+**The site** (`pages.yml`, Hugo, `site/`) is built with `--panicOnWarning` on a PR that touches `site/**` or
+`assets/img/**` and published only from `main`. What a change to the app has to update there is in `site/README.md`;
+only the tool list is tested (`the_readme_and_the_site_describe_the_tools_the_server_has`), the rest is the author's to check.
 **PR builds** (`pr-build.yml`) bundle every non-draft, non-Dependabot PR that is not docs-only (above) for
 Windows x64 / macOS arm64 / Linux x64 like the release does (bundled FFmpeg,
 `--features whisper`) but unsigned, with no updater artifacts and the cargo

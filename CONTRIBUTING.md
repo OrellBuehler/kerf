@@ -59,6 +59,9 @@ cd site && hugo server
 The site auto-deploys to GitHub Pages on any push to `main` that touches `site/**` or
 `assets/img/**`.
 
+A pull request that adds or changes something users can see updates the site too;
+[`site/README.md`](./site/README.md) says which file holds what.
+
 ## Pull requests
 
 - Branch off `main`, keep PRs focused, and describe the user-visible change.

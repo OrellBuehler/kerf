@@ -3947,7 +3947,8 @@ fn tool_names() -> Vec<String> {
 #[test]
 fn the_readme_and_the_site_describe_the_tools_the_server_has() {
     const README: &str = include_str!("../../../../README.md");
-    const SITE: &str = include_str!("../../../../site/hugo.toml");
+    const SITE: &str = include_str!("../../../../site/data/tools.yaml");
+    const REEL: &str = include_str!("../../../../site/assets/js/reel.js");
     let names = tool_names();
     let count = names.len();
     let heading = README
@@ -3955,11 +3956,25 @@ fn the_readme_and_the_site_describe_the_tools_the_server_has() {
         .find_map(|line| line.strip_prefix("### The tools (")?.strip_suffix(')'))
         .expect("the README has a `### The tools (N)` heading");
     assert_eq!(heading.parse::<usize>().ok(), Some(count), "README heading: {heading}");
-    let shown = SITE
+    let mut shown: Vec<&str> = SITE
         .lines()
-        .find_map(|line| line.trim().strip_prefix("toolCount = "))
-        .expect("site/hugo.toml has a toolCount");
-    assert_eq!(shown.trim().parse::<usize>().ok(), Some(count), "site toolCount: {shown}");
+        .filter_map(|line| line.strip_prefix("    - "))
+        .map(str::trim)
+        .collect();
+    shown.sort_unstable();
+    let mut served: Vec<&str> = names.iter().map(String::as_str).collect();
+    served.sort_unstable();
+    assert_eq!(shown, served, "site/data/tools.yaml lists the server's tools, each once");
+    let scripted = REEL
+        .split("[\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|word| word.contains('_'));
+    let unknown: Vec<&str> = scripted.filter(|word| !served.contains(word)).collect();
+    assert!(
+        unknown.is_empty(),
+        "the site's hero calls tools the server does not have: {unknown:?}"
+    );
     let section = README
         .split("### The tools")
         .nth(1)
