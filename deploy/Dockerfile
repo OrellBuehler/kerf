@@ -9,10 +9,14 @@
 
 ARG RUST_VERSION=1.99.1
 ARG BUN_VERSION=1.4.4
+ARG NODE_VERSION=26.15.1
 ARG DEBIAN_RELEASE=trixie
 
-# ---- frontend: tauri-build embeds it at compile time, even though headless never shows it
-FROM --platform=linux/amd64 oven/bun:${BUN_VERSION}-debian AS frontend
+# ---- frontend: tauri-build embeds it at compile time, even though headless never shows it.
+# SvelteKit reads tsconfig.json through TypeScript 7's synchronous client, which fails under Bun: Vite needs Node.
+FROM --platform=linux/amd64 oven/bun:${BUN_VERSION}-debian AS bun
+FROM --platform=linux/amd64 node:${NODE_VERSION}-${DEBIAN_RELEASE}-slim AS frontend
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/bun.lock ./
 RUN bun install --frozen-lockfile

@@ -234,7 +234,8 @@ objects built with other flags fresh. A job with a cargo cache runs the action *
 unoptimised one, reading what CMake configured in the target directory.
 **Hosted image** (`deploy/`, `deploy/README.md`): `deploy/Dockerfile` builds kerf-app like a release
 (`--no-default-features --features whisper`, whisper.cpp pinned to AVX2 via `GGML_*` instead of `-march=native`) with
-the frontend and the pinned Linux FFmpeg (`fetch-ffmpeg.mjs`) in their own stages, on Debian trixie, `linux/amd64` only (WebKitGTK runtime
+the frontend (on the Node image with bun copied in: SvelteKit reads tsconfig.json through TypeScript 7's synchronous
+client, which fails under Bun, so `bun run build` needs a real Node on the path) and the pinned Linux FFmpeg (`fetch-ffmpeg.mjs`) in their own stages, on Debian trixie, `linux/amd64` only (WebKitGTK runtime
 libraries, tini, uid 10001, volumes `/workspace` `/data` `/cache`, XDG dirs pointed into them so the root can be
 read-only). The entrypoint requires `KERF_MCP_TOKEN` (or `KERF_MCP_TOKEN_FILE`) and binds `0.0.0.0` (any `Host` accepted, so a reverse proxy
 needs no rewrite); `compose.yaml` + `Caddyfile` are the one-container-per-tenant example. **`image.yml`** builds it
