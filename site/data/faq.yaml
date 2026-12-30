@@ -58,7 +58,9 @@
     macOS 10.15 or later (Apple silicon and Intel .dmg, signed and notarized by Apple),
     Windows 10/11 x64 (.exe installer or .msi) and Linux x86_64 and arm64 (AppImage, .deb,
     .rpm). The app keeps itself up to date over a signature-verified update feed; the .deb and
-    .rpm packages update through your package manager instead.
+    .rpm packages update through your package manager instead. Built-in transcription needs a
+    newer CPU than the rest of the app: one with AVX2 on x64 Windows and Linux (Intel Haswell from
+    2013, AMD Excavator from 2015), and one of Raspberry Pi 5 or Apple M1 class on arm64 Linux.
 - q: Do I need FFmpeg installed?
   a: >-
     On Windows, no: FFmpeg is bundled. On macOS and Linux, Kerf uses a system ffmpeg on
