@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark" style="background:#0f1318;color-scheme:dark">
+<html lang="en" style="background:#050608">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -41,17 +41,19 @@
     <meta name="twitter:description" content="{{ .Site.Params.description }}" />
     <meta name="twitter:image" content="{{ "img/og.png" | absURL }}" />
     <meta name="twitter:image:alt" content="Kerf — the video editor your AI can drive" />
-    <meta name="theme-color" content="#0f1318" />
+    <meta name="theme-color" content="#050608" />
 
     {{ partial "schema.html" . }}
 
     <link rel="icon" href="{{ "favicon.svg" | relURL }}" type="image/svg+xml" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="preload" href="{{ "fonts/mona-sans.woff2" | relURL }}" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="{{ "media/aurora.webp" | relURL }}" as="image" fetchpriority="high" />
+    {{/* The fonts are served from here, not from Google. */}}
+    <style>
+      @font-face { font-family: "Mona Sans"; src: url("{{ "fonts/mona-sans.woff2" | relURL }}") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; }
+      @font-face { font-family: "JetBrains Mono"; src: url("{{ "fonts/jetbrains-mono.woff2" | relURL }}") format("woff2"); font-weight: 100 800; font-display: swap; }
+    </style>
+    <script>document.documentElement.classList.add("js")</script>
 
     {{ $css := resources.Get "css/kerf.css" | minify | fingerprint }}
     <link rel="stylesheet" href="{{ $css.RelPermalink }}" integrity="{{ $css.Data.Integrity }}" />
@@ -64,26 +66,11 @@
   </head>
   <body>
     {{ block "main" . }}{{ end }}
-    <script>
-      // Reveal-on-scroll: `.in` starts both the entrance transition and, on
-      // the mock panels, their looping keyframes — so every loop is seen
-      // from its first frame. Without JS, everything stays visible/static.
-      document.documentElement.classList.add("js");
-      var io = new IntersectionObserver(
-        function (entries) {
-          entries.forEach(function (e) {
-            if (!e.isIntersecting) return;
-            e.target.classList.add("in");
-            io.unobserve(e.target);
-          });
-        },
-        { threshold: 0.2 }
-      );
-      document.querySelectorAll(".reveal").forEach(function (el) {
-        io.observe(el);
-      });
-    </script>
     {{ $dl := resources.Get "js/download.js" | minify | fingerprint }}
     <script src="{{ $dl.RelPermalink }}" integrity="{{ $dl.Data.Integrity }}" defer></script>
+    {{ range slice "js/reel.js" "js/page.js" }}
+      {{ $js := resources.Get . | minify | fingerprint }}
+      <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" defer></script>
+    {{ end }}
   </body>
 </html>

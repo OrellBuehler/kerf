@@ -1,0 +1,77 @@
+# "The rest of the editor" on the landing page, and the featureList in the structured data.
+# One line per capability a user would look for. A new feature that users can see gets a line
+# here, or a change to the section that already shows it (see site/README.md).
+- group: Cutting
+  items:
+    - t: Timeline
+      d: Video, audio and title tracks with ripple, roll, slip and slide, snapping to edges, markers and beats.
+    - t: Keyboard
+      d: Cut without the mouse, with shortcut presets for Premiere Pro, Resolve and Final Cut Pro.
+    - t: Beats
+      d: The tempo grid is drawn on the ruler, and one command moves a track's cuts onto it.
+    - t: Second camera
+      d: Line up another camera or a sound recorder by what they both heard.
+    - t: 360 footage
+      d: Aim a virtual camera inside equirect or Insta360 footage and keyframe the pan.
+    - t: Library
+      d: Tags, filters, search by what a shot shows, a proxy queue, and relinking for media that moved.
+- group: Picture and motion
+  items:
+    - t: Keyframes
+      d: Position, scale, rotation, opacity, colour and volume, each on its own curve.
+    - t: Speed ramps
+      d: Slow motion that eases in and out, drawn as a graph. Sound follows the picture.
+    - t: Stabilization
+      d: Take the shake out of a hand-held clip, with the strength you choose.
+    - t: Compositing
+      d: Eleven transitions, feathered masks, nine blend modes and a chroma key.
+    - t: Motion presets
+      d: Entrances, exits and live sway, drift and spin, with no keyframes to set.
+    - t: Animated titles
+      d: Type them on the picture, bring your own SVG, and save one as a template with its fonts inside.
+- group: Sound and speech
+  items:
+    - t: Mixer
+      d: Fader and pan per track, music that dips under speech, a loudness target and a true-peak limiter.
+    - t: Clean-up
+      d: Noise reduction, EQ, compressor and gate, as chains you can copy between clips.
+    - t: Music
+      d: Compose an original piece from a score and fit it to your cuts, as in the reel on this page.
+    - t: Sound effects
+      d: 21 synthesized whooshes, hits, risers and pops, placed with their hit on the picture.
+    - t: Voiceover
+      d: Have a script read aloud on your own machine, with captions timed to it.
+    - t: Stems
+      d: Split a song into drums, bass, vocals and the rest, and mix each one.
+    - t: Captions
+      d: Full lines or one word at a time, with speaker labels. SRT and WebVTT in and out.
+- group: Delivery
+  items:
+    - t: Hardware export
+      d: NVENC, Quick Sync, VideoToolbox, AMF and VAAPI, each offered only after a real test encode.
+    - t: Cut review
+      d: Finds flash frames, cuts inside a word, jump cuts and black gaps before your viewers do.
+    - t: Hand-off
+      d: OTIO or EDL for Premiere, Resolve and Avid, with a report of anything that did not carry over.
+    - t: Chapters and covers
+      d: Markers become YouTube chapters, and a frame of the cut becomes the thumbnail.
+- group: Every day
+  items:
+    - t: Recovery
+      d: Even an untitled project comes back after a crash, and saving never overwrites the old file early.
+    - t: History
+      d: Every edit, yours or the agent's, is a revision you can return to.
+    - t: Workspaces
+      d: Move any panel, save the arrangement, and pick or build a theme.
+    - t: Quiet background work
+      d: Analysis and proxies keep to a CPU budget you set, and every job has a Stop button.
+- group: With an agent
+  items:
+    - t: Task queue
+      d: Leave it a list of jobs. It works through them and hands each one back for review.
+    - t: Recipes
+      d: Ready-made prompts for a rough cut from a transcript, podcast clean-up, a social reel or a music bed.
+    - t: Shot notes
+      d: It describes your footage once, and the notes stay in the project for you both to search.
+    - t: Headless
+      d: The same tools with no window, for a server, CI or a cloud session.

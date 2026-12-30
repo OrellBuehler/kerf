@@ -2,318 +2,281 @@
 {{ $gh := .Site.Params.github }}
 {{ $rel := .Site.Params.releases }}
 {{ $mcp := .Site.Params.mcpUrl }}
-{{ $tools := .Site.Params.toolCount }}
+{{ $tools := 0 }}{{ range .Site.Data.tools }}{{ $tools = add $tools (len .tools) }}{{ end }}
+{{ $media := "media/" | relURL }}
 
 <a class="skip" href="#features">Skip to content</a>
 
-<header class="nav">
-  <div class="wrap nav-inner">
-    <a class="brand" href="{{ "" | relURL }}" aria-label="Kerf home">
-      {{ partial "mark.html" (dict "h" 22) }}
-      <span class="brand-word">Kerf</span>
-    </a>
-    <nav class="nav-links">
-      <a href="#features">Features</a>
-      <a href="#agent">The&nbsp;agent</a>
-      <a href="#mcp">MCP</a>
-      <a href="#faq">FAQ</a>
-      <a class="ghost-link" href="{{ $gh }}" target="_blank" rel="noopener">GitHub&nbsp;↗</a>
-      <a class="nav-dl" href="#get">Download</a>
-    </nav>
-  </div>
+<header class="nav" data-nav>
+  <a class="brand" href="{{ "" | relURL }}" aria-label="Kerf home">{{ partial "mark.html" (dict "h" 24) }}<span>Kerf</span></a>
+  <nav aria-label="Main">
+    <a href="#agent">Agent</a>
+    <a href="#features">Features</a>
+    <a href="#mcp">Connect</a>
+    <a href="#faq">FAQ</a>
+    <a href="{{ $gh }}" target="_blank" rel="noopener">GitHub</a>
+  </nav>
+  <a class="btn white" href="#get">Download</a>
 </header>
 
 {{/* One `data-dl` scope for the whole page: download.js fills the hero menu and
-     the Get-it cards from a single GitHub API call. */}}
+     the download section from a single GitHub API call. */}}
 <main data-dl data-repo="{{ .Site.Params.repo }}">
-  <!-- ============ HERO ============ -->
-  <section class="hero">
-    <div class="wrap">
-      <div class="hero-copy">
-        <span class="eyebrow"><span class="dot"></span> Non-destructive · MCP-native · FFmpeg-backed</span>
-        <h1>The video editor<br />your <span class="amber">AI can drive</span>.</h1>
-        <p class="lede">
-          Kerf is a cross-platform desktop <b>video editor</b> with an <b>embedded MCP server</b>, so an
-          LLM can analyze your footage and assemble the cut through the <b>same engine the
-          GUI uses, on the same live project</b> — and it can actually <i>see</i> the frames
-          it edits. Nothing is re-encoded until you export.
-        </p>
-        <div class="cta">
-          {{ partial "download-button.html" (dict "Site" .Site "id" "hero") }}
-          <a class="btn btn-ghost" href="{{ $gh }}" target="_blank" rel="noopener">View source</a>
-        </div>
-        <p class="dl-meta" data-dl-meta hidden></p>
-        <p class="dl-note">Free and open source · macOS · Windows · Linux ·
-          <a href="#get">all builds &amp; requirements</a></p>
-      </div>
-      <figure class="hero-viz">
-        {{ partial "mock-editor.html" . }}
-        <figcaption>Illustrated: bin, preview, agent queue and a multi-track timeline — the agent is trimming a clip on V1.</figcaption>
-      </figure>
-    </div>
-  </section>
+  {{ partial "reel.html" . }}
 
-  <!-- ============ STAT STRIP ============ -->
-  <section class="stats-band">
-    <div class="wrap stats">
-      <div class="stat"><b>{{ $tools }}</b><span>MCP tools over one live project</span></div>
-      <div class="stat"><b>0</b><span>re-encodes before you export</span></div>
-      <div class="stat"><b>3</b><span>platforms, signed auto-updates</span></div>
-      <div class="stat"><b>16:9 · 9:16 · 1:1</b><span>delivery frames with safe areas</span></div>
+  <!-- ============ THE NAME: a field that is cut in two over the editor ============ -->
+  <section class="kerf" data-kerf>
+    <div class="kerf-pin">
+      <figure>
+        <img src="{{ "img/screenshot-editor.webp" | relURL }}" width="2880" height="1800" loading="lazy" decoding="async"
+          alt="The Kerf editor: media library, preview, inspector and a timeline with a title, three clips and music" />
+      </figure>
+      {{ range $i, $side := slice "l" "r" }}
+      <div class="half {{ $side }}" {{ if $i }}aria-hidden="true"{{ end }}>
+        <div class="half-in">
+          <p class="word">kerf</p>
+          <div class="def">
+            <p><i>noun.</i> The slit a saw leaves behind. The cut itself.</p>
+            <p>That is all an edit does here. Your timeline is a list of cuts over the original files, and
+            the files are never touched.</p>
+          </div>
+        </div>
+      </div>
+      {{ end }}
     </div>
+    <p class="credit">The editor with a sample project open. Footage: NASA.</p>
   </section>
 
   <!-- ============ THE AGENT ============ -->
-  <section id="agent" class="band">
-    <div class="wrap">
-      <div class="section-head reveal">
-        <span class="kicker agent">The agent</span>
-        <h2>Most tools bolt a chatbot onto an editor.<br />Kerf makes the editor an&nbsp;API.</h2>
-        <p class="sub">
-          The same <code>Project</code> is exposed twice — as the GUI you click and as
-          <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a>
-          tools an agent calls. It doesn't script a black box; it drives the identical engine —
-          and its edits are <b>staged for review</b>, never applied behind your back.
-        </p>
+  <section id="agent" class="agent">
+    <div class="wrap agent-head">
+      <h2>The agent edits. You decide what stays.</h2>
+      <p>Most tools put a chat box beside an editor. Kerf hands the agent the editor: the engine behind the
+      buttons you click, as tools, on the project you have open.</p>
+    </div>
+    <figure class="sheet">
+      <img src="{{ $media }}skim.webp" width="2560" height="360" loading="lazy" decoding="async"
+        alt="A contact sheet of sixteen frames from the reel at the top of this page" />
+      <figcaption class="wrap">What the agent gets back when it calls <code>skim_timeline</code> on the reel above.</figcaption>
+    </figure>
+    <div class="wrap points">
+      <div>
+        <h3>It looks before it cuts</h3>
+        <p>Contact sheets, single frames and the composited cut come back as real pictures. It can describe
+        your shots once, and you can then search the library by what they show.</p>
       </div>
-      <figure class="viz reveal">
-        <div class="viz-scroll">{{ partial "flow-diagram.html" . }}</div>
-        <figcaption>Two hands, one cut — you click the GUI, the agent calls tools, and both land in the same live project.</figcaption>
-      </figure>
-      <div class="trio reveal stagger">
-        <article class="card">
-          <div class="ic">👁</div>
-          <h3>The agent has eyes</h3>
-          <p><code>get_frame</code>, <code>skim_asset</code> (a contact-sheet montage) and
-          <code>preview_timeline</code> (the composited cut) return real images the model
-          <i>sees</i> — so it finds the right moment and confirms the cut, not guesses from
-          metadata.</p>
-        </article>
-        <article class="card">
-          <div class="ic">🔗</div>
-          <h3>Same engine, same project</h3>
-          <p>The MCP server and the webview hold the <i>same</i> project behind one lock. No
-          import/export round-trip, no second copy of the truth — and the agent previews its
-          own work through the exact graph that renders your export.</p>
-        </article>
-        <article class="card">
-          <div class="ic">📋</div>
-          <h3>Staged, then reviewed</h3>
-          <p>Agent edits build a <b>proposal</b>, not your cut. The review card shows a real
-          diff — added, cut, moved, retrimmed — and you can <i>watch</i> the proposed timeline
-          play, then apply all of it, tick only the changes you want, or discard it (and
-          change your mind later). The agent can't switch review off for itself.</p>
-        </article>
+      <div>
+        <h3>It works where you work</h3>
+        <p>There is one project and one engine. Nothing is exported to the agent and imported back, and it
+        checks its cut through the same render that makes your export.</p>
       </div>
-      <figure class="viz session-viz">
-        {{ partial "mock-session.html" . }}
-        <figcaption>One loop of a real session: skim → cut → preview → hand back a diff. You apply — or discard.</figcaption>
-      </figure>
-      <div id="assistant" class="assistant">
-        <div class="section-head reveal">
-          <span class="kicker agent">Built-in assistant</span>
-          <h2>No agent to set up?<br />Just ask in the app.</h2>
-          <p class="sub">Open the Agent panel, add your own API key and say what you want. The assistant
-          works with the same tools as any connected agent, and its edits wait in the same
-          proposal. It runs on Anthropic, OpenAI, or a server of your own such as Ollama or
-          LM Studio. Frames and transcripts of your footage go to the provider you pick, and
-          the panel says which host that is.</p>
-        </div>
-        <figure class="shot reveal">
-          <img src="{{ "img/screenshot-agent.webp" | relURL }}" width="2880" height="1800" loading="lazy" decoding="async"
-            alt="Kerf's Agent panel after a request: the tools the assistant used, its answer, and three proposed changes outlined on the timeline with Preview, Apply and Discard" />
-          <figcaption>A sample conversation: the steps on the right, the proposal waiting on the timeline. Footage: NASA.</figcaption>
-        </figure>
+      <div>
+        <h3>It waits for you</h3>
+        <p>Edits stack up as a proposal on the timeline. Play it, apply all of it, tick only the changes you
+        want, or throw it away. Only you can switch that review off.</p>
       </div>
     </div>
-  </section>
-
-  <!-- ============ SPOTLIGHT ============ -->
-  <section id="craft" class="band alt">
-    <div class="wrap">
-      <div class="section-head reveal">
-        <span class="kicker">Built for finishing</span>
-        <h2>Grade it, title it, and never lose&nbsp;it.</h2>
-        <p class="sub">Kerf is more than a rough-cut tool: colour, motion graphics and a project
-        file you can trust are all part of the editor — and the agent can use them too.</p>
-      </div>
-      <div class="trio reveal stagger">
-        <article class="card">
-          <div class="ic">🎨</div>
-          <h3>Grade with scopes</h3>
-          <p>Shape a clip with <b>RGB and luma curves</b>, balance it with <b>lift / gamma / gain
-          wheels</b>, or drop in a <code>.cube</code> LUT. Waveform, parade, histogram and
-          vectorscope show what the frame really holds, measured on every pixel at full
-          resolution, so you see clipping instead of guessing. An agent reads the same
-          numbers with <code>get_scopes</code>.</p>
-        </article>
-        <article class="card">
-          <div class="ic">✨</div>
-          <h3>Motion templates</h3>
-          <p>Build an animated title once — fade up, typewriter, lower third, or your own
-          SVG — and save it as a <code>.kerftemplate</code>. Pick which parts stay editable
-          (text, colour, number, font, image) and they become plain fields in the Inspector
-          in any project. Fonts travel inside the template, so it looks the same on every
-          machine.</p>
-        </article>
-        <article class="card">
-          <div class="ic">🛟</div>
-          <h3>Your work survives</h3>
-          <p>An untitled project lives in a recovery file, so after a crash Kerf offers to
-          bring it back. Save As writes a temp file and renames it over the target, so a
-          failed save never eats the old one. A project from a newer Kerf is refused before
-          anything is written, and a file is backed up before it is upgraded.</p>
-        </article>
+    <div class="wrap bench" id="assistant">
+      <figure>
+        <img src="{{ "img/screenshot-agent.webp" | relURL }}" width="2880" height="1800" loading="lazy" decoding="async"
+          alt="Kerf's Agent panel after a request: the tools the assistant used, its answer, and three proposed changes outlined on the timeline with Preview, Apply and Discard" />
+        <figcaption>A sample conversation. The steps are on the right, the proposal waits on the timeline. Footage: NASA.</figcaption>
+      </figure>
+      <div class="bench-copy">
+        <h3>Use the assistant in the app</h3>
+        <p>Open the Agent panel, add your own API key and say what you want. It runs on Anthropic, OpenAI,
+        or a server of yours such as Ollama or LM Studio, and your provider bills you directly.</p>
+        <h3>Or bring the agent you have</h3>
+        <p>Claude Code, Claude Desktop and any other client that speaks the
+        <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">Model Context Protocol</a>
+        connect with <a href="#mcp">one command</a>.</p>
+        <p class="fine">Editing, analysis and export run on your machine. Only the frames and transcripts the
+        agent asks for go to the provider you picked, and the panel names that host.</p>
       </div>
     </div>
   </section>
 
   <!-- ============ FEATURES ============ -->
-  <section id="features" class="band">
-    <div class="wrap">
-      <div class="section-head reveal">
-        <span class="kicker">Under the hood</span>
-        <h2>A real NLE — not a scaffold.</h2>
-        <p class="sub">Everything below is wired to real backend state and renders from a pure,
-        unit-tested export graph. Clip positions, gaps, track layering, effects, keyframes,
-        overlays, ducking and loudnorm all come out of one <code>filter_complex</code> —
-        the same one that draws your preview.</p>
+  <div id="features">
+    <section id="craft" class="grade" data-wipe style="--w:50%">
+      <div class="grade-pic">
+        <img src="{{ $media }}grade-after.webp" width="1600" height="900" loading="lazy" decoding="async" alt="The Nile and the Red Sea from orbit, graded: deep blue water, orange desert" />
+        <img class="before" src="{{ $media }}grade-before.webp" width="1600" height="900" loading="lazy" decoding="async" alt="The same frame as it was shot, flat and grey" />
+        <div class="wipe-line" aria-hidden="true"></div>
+        <input type="range" min="0" max="100" value="50" aria-label="Compare the shot before and after the grade" />
       </div>
-      <figure class="viz reveal">
-        <div class="viz-scroll">{{ partial "edl-diagram.html" . }}</div>
-        <figcaption>Non-destructive, literally: a clip is a source range at a timeline position. Cuts, effects and
-        keyframes edit that data — sources are read once, at export.</figcaption>
-      </figure>
-      <div class="feature-grid reveal stagger">
-        {{ partial "feature.html" (dict "t" "Multi-track NLE" "d" "Video, audio and title tracks with free positioning, ripple, roll / slip / slide, razor split, markers and snapping to edges, the playhead and beats. Drop-frame timecode, and shortcut presets for Premiere Pro, Resolve and Final Cut Pro.") }}
-        {{ partial "feature.html" (dict "t" "Real playback" "d" "Not a slideshow: one long-lived FFmpeg streams the composited cut — every track, effect, keyframe and title — at the cut's own frame rate, paced against the audio clock, with J/K/L shuttle and audible scrub.") }}
-        {{ partial "feature.html" (dict "t" "Effects & keyframes" "d" "Per-clip video and audio effect chains, transitions, masks and one-click looks. Zoom, position, rotation, opacity, colour and volume animate over eased keyframes, auto-keyed at the playhead.") }}
-        {{ partial "feature.html" (dict "t" "Animated titles" "d" "SVG titles that move — fade up, typewriter, lower third, word pop, or your own markup, sanitised before it is drawn. They are rendered into every frame, scrub and export alike, and save as reusable templates.") }}
-        {{ partial "feature.html" (dict "t" "Transcripts & captions" "d" "Transcription in every build, with word-level timings and speaker labels. Edit by deleting sentences, caption in one click, and export SRT / VTT sidecars or a soft subtitle track; WebVTT imports too.") }}
-        {{ partial "feature.html" (dict "t" "Pro audio" "d" "Constant-power crossfades, ducking that dips music under dialogue, loudness normalisation and a true-peak limiter on the master — plus syncing a second camera or recorder to a clip by its sound.") }}
-        {{ partial "feature.html" (dict "t" "Analysis & beats" "d" "Silence and scene detection, loudness, speech-vs-music and a tempo grid from one decode. The beat grid draws on the ruler, drags snap to it, and one call ripples a track's cuts onto the beat.") }}
-        {{ partial "feature.html" (dict "t" "360 & Insta360" "d" "Cut a flat shot out of spherical footage: aim a virtual camera with yaw / pitch / roll / FOV and keyframe the pan. An Insta360 lens pair imports as one asset, stitched and cached.") }}
-        {{ partial "feature.html" (dict "t" "Delivery & export" "d" "16:9, 9:16, 1:1 or 4:5 is a property of the project, with safe-area guides. Hardware encoders (NVENC, QSV, VideoToolbox, AMF, VAAPI) are offered only after a real test encode.") }}
-        {{ partial "feature.html" (dict "t" "Hand off to other editors" "d" "Export the cut as OTIO or a CMX 3600 EDL for Premiere, Resolve or Avid, with a report of anything that did not carry over. Chapter markers land in the export, as CSV or as YouTube chapters.") }}
-        {{ partial "feature.html" (dict "t" "Your media, relinked" "d" "Moved a drive? Missing media is flagged in the library and relinked after a content check, and Kerf works from proxies while it stays honest to the originals at export.") }}
-        {{ partial "feature.html" (dict "t" "Stays out of the way" "d" "Imports, analysis, smart crop and downloads show progress with a Stop button, and background jobs keep to a CPU budget so the timeline stays responsive while they run.") }}
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ MCP ============ -->
-  <section id="mcp" class="band alt">
-    <div class="wrap mcp-wrap">
-      <div class="section-head left reveal">
-        <span class="kicker agent">{{ $tools }} tools, one live project</span>
-        <h2>Connect any MCP client<br />and start editing.</h2>
-        <p class="sub">The desktop app hosts the server over streamable HTTP on your own
-        machine, behind a bearer token — Settings ▸ Agent shows it with the connect command
-        filled in. Ask in plain language — <i>“skim the interview, cut the dead air, drop in
-        captions.”</i> The agent sees your playhead and selection, runs long jobs in the
-        background, and hands back a diff you review.</p>
-        <div class="chips reveal stagger">
-          <span class="chip see">get_frame</span>
-          <span class="chip see">skim_asset</span>
-          <span class="chip see">preview_timeline</span>
-          <span class="chip">analyze_asset</span>
-          <span class="chip">cut_clip</span>
-          <span class="chip">ripple_delete</span>
-          <span class="chip">remove_silence</span>
-          <span class="chip">snap_to_beats</span>
-          <span class="chip see">get_scopes</span>
-          <span class="chip">set_grade</span>
-          <span class="chip">apply_template</span>
-          <span class="chip">generate_captions</span>
-          <span class="chip">export_interchange</span>
-          <span class="chip stage">staged_diff</span>
-          <span class="chip">export</span>
-          <span class="chip more">+{{ sub $tools 15 }} more</span>
+      <div class="wrap grade-copy">
+        <div>
+          <h2>Grade with scopes that measure every pixel</h2>
+          <p>Curves, lift, gamma and gain wheels, a <code>.cube</code> LUT, or a look in one click. The parade,
+          waveform, histogram and vectorscope read the frame at full resolution, and an agent reads the same numbers.</p>
+        </div>
+        <div class="scopes">
+          <figure><img src="{{ $media }}scope-before.webp" width="976" height="200" loading="lazy" decoding="async" alt="RGB parade before the grade: all three channels bunched in the lower half" /><figcaption>As shot</figcaption></figure>
+          <figure><img src="{{ $media }}scope-after.webp" width="976" height="200" loading="lazy" decoding="async" alt="RGB parade after the grade: the channels fill the range" /><figcaption>Graded, with one curve, saturation and temperature</figcaption></figure>
+          <p class="fine">Frames and scopes on both sides came out of Kerf.</p>
         </div>
       </div>
-      <div class="code-card reveal">
-        <div class="code-head"><span class="d r"></span><span class="d y"></span><span class="d g"></span><span class="code-title">connect with Claude Code</span></div>
-        <pre><code>claude mcp add --transport http \
+    </section>
+
+    <section class="words" data-words data-audio="{{ $media }}narration.m4a">
+      <div class="wrap">
+        <div class="words-head">
+          <h2>Edit speech by deleting the sentence</h2>
+          <p>Kerf transcribes on your machine, with a time for every word. Cut a line from the transcript and
+          the picture and sound go with it. Captions follow whatever is left.</p>
+        </div>
+        <div class="script">
+          {{- range .Site.Data.narration.lines }}
+          <button type="button" class="say" data-start="{{ .start }}" data-end="{{ .end }}" aria-pressed="{{ if .cut }}true{{ else }}false{{ end }}">{{ .text }}</button>
+          {{- end }}
+        </div>
+        <div class="words-foot">
+          <button type="button" class="btn ink" data-w-play hidden>Play it</button>
+          <canvas data-w-wave aria-hidden="true"></canvas>
+          <output data-w-len>{{ printf "%.1f s" .Site.Data.narration.duration }}</output>
+        </div>
+        <p class="fine">Select a sentence to cut it, select it again to bring it back. The voice is Kerf's own voiceover, reading a script.</p>
+        <script type="application/json" id="words-data">{{ .Site.Data.narration | jsonify | safeJS }}</script>
+      </div>
+    </section>
+
+    <section class="shapes">
+      <div class="wrap">
+        <div class="shapes-head">
+          <h2>One cut in every shape you publish</h2>
+          <p>The frame belongs to the project, so preview and export agree on it. Smart crop finds
+          what matters in each shot, guides show where each app covers the picture, and one export writes every
+          shape you tick.</p>
+        </div>
+        <div class="frames" data-frames data-src="{{ $media }}cargo.mp4">
+          {{- range slice (dict "r" "16 / 9" "n" "16:9") (dict "r" "9 / 16" "n" "9:16") (dict "r" "4 / 5" "n" "4:5") (dict "r" "1 / 1" "n" "1:1") }}
+          <figure style="--r:{{ .r | safeCSS }}"><div><img src="{{ $media }}cargo.webp" width="1136" height="640" loading="lazy" decoding="async" alt="" /><canvas></canvas></div><figcaption>{{ .n }}</figcaption></figure>
+          {{- end }}
+        </div>
+        <p class="note"><code>platform_check</code> tells you before you upload what Reels, Shorts, TikTok, Instagram and
+        YouTube will reject, and what they will accept and then bury.</p>
+      </div>
+    </section>
+
+    <section class="index">
+      <div class="wrap">
+        <h2>The rest of the editor</h2>
+        <div class="index-grid">
+          {{- range .Site.Data.features }}
+          <div>
+            <h3>{{ .group }}</h3>
+            <dl>
+              {{- range .items }}
+              <dt>{{ .t }}</dt><dd>{{ .d }}</dd>
+              {{- end }}
+            </dl>
+          </div>
+          {{- end }}
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============ MCP ============ -->
+  <section id="mcp" class="mcp">
+    <div class="wrap mcp-grid">
+      <div>
+        <h2>{{ $tools }} tools, one project</h2>
+        <p>Kerf hosts the server itself, on your own machine and behind a token. Connect, then ask in plain
+        language: skim the interview, cut the dead air, drop in captions.</p>
+        <p>The agent sees your playhead and your selection, runs long jobs in the background, and can work through a
+        queue of tasks you leave it.</p>
+      </div>
+      <div class="connect" data-tabs>
+        <div role="tablist" aria-label="Ways to connect">
+          <button role="tab" id="t1" aria-controls="p1" aria-selected="true">Kerf is open</button>
+          <button role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1">Nothing installed</button>
+          <button role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1">Config file</button>
+          <button role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1">On a server</button>
+        </div>
+        <div role="tabpanel" id="p1" aria-labelledby="t1">
+          <pre><code>claude mcp add --transport http \
   kerf {{ $mcp }} \
   --header "Authorization: Bearer &lt;token&gt;"</code></pre>
-        <div class="code-head"><span class="code-title">…or any HTTP-capable client</span></div>
-        <pre><code>{
+          <p>Settings › Agent shows this command with your token filled in.</p>
+        </div>
+        <div role="tabpanel" id="p2" aria-labelledby="t2">
+          <pre><code>claude mcp add kerf -- npx -y kerf-mcp</code></pre>
+          <p>Downloads the matching release, checks its signature and runs it without a window. Open the project
+          file in the app later to see the result.</p>
+        </div>
+        <div role="tabpanel" id="p3" aria-labelledby="t3">
+          <pre><code>{
   "mcpServers": {
     "kerf": {
       "type": "http",
       "url": "{{ $mcp }}",
-      "headers": {
-        "Authorization": "Bearer &lt;token&gt;"
-      }
+      "headers": { "Authorization": "Bearer &lt;token&gt;" }
     }
   }
 }</code></pre>
+          <p>For any client that takes HTTP servers.</p>
+        </div>
+        <div role="tabpanel" id="p4" aria-labelledby="t4">
+          <pre><code>KERF_MCP_TOKEN=&lt;32+ chars&gt; kerf-app --headless \
+  --mcp-addr 127.0.0.1:7777 --project cut.kerf</code></pre>
+          <p>No display needed. <a href="{{ $gh }}/blob/main/deploy/README.md" target="_blank" rel="noopener">The hosting guide</a>
+          covers the Docker image and one container per user.</p>
+        </div>
       </div>
     </div>
+    <div class="wall" data-wall>
+      <div class="wrap">
+        {{- range .Site.Data.tools }}
+        <h3>{{ .group }}</h3>
+        <p>{{ range .tools }}<code{{ if in (slice "get_frame" "skim_asset" "preview_timeline" "skim_timeline" "preview_svg_overlay") . }} class="sees"{{ end }}>{{ . }}</code> {{ end }}</p>
+        {{- end }}
+      </div>
+    </div>
+    <div class="wrap wall-foot"><button type="button" class="btn line" data-wall-more hidden>Show all {{ $tools }}</button> <span><b>Lit</b> tools hand the model a picture.</span></div>
   </section>
 
   <!-- ============ GET IT ============ -->
-  <section id="get" class="band">
+  <section id="get" class="get">
+    <img class="get-pic" src="{{ $media }}sunstar.webp" width="1620" height="912" loading="lazy" decoding="async" alt="" />
     <div class="wrap">
-      <div class="section-head reveal">
-        <span class="kicker">Get it</span>
-        <h2>Download Kerf.</h2>
-        <p class="sub">Free download for macOS, Windows and Linux — installers straight from the
-        latest GitHub release, no account needed. Once installed, Kerf keeps itself up to
-        date over a signature-verified update feed.</p>
-        <div class="get-cta">
-          {{ partial "download-button.html" (dict "Site" .Site "id" "get") }}
-          <span class="dl-meta" data-dl-meta hidden></span>
-        </div>
+      <h2>Download Kerf</h2>
+      <p class="get-lede">Free for any use, with no account. It updates itself from signed releases.</p>
+      <div class="cta">
+        {{ partial "download-button.html" (dict "Site" .Site "id" "get") }}
+        <span class="fine" data-dl-meta hidden></span>
       </div>
-
-      {{ partial "download-grid.html" . }}
-
-      <div class="get-grid reveal stagger">
-        <article class="get-card">
-          <h3>Build from source</h3>
-          <pre><code>git clone {{ $gh }}
+      <p class="fine" data-dl-news hidden>Released <span data-dl-date></span>. <a data-dl-notes href="{{ $rel }}" target="_blank" rel="noopener">What is new in <span data-dl-version></span></a></p>
+      {{ partial "platforms.html" . }}
+      <details class="source">
+        <summary>Build it from source</summary>
+        <pre><code>git clone {{ $gh }}
 cd kerf/frontend &amp;&amp; bun install &amp;&amp; cd ..
 cargo run -p kerf-app</code></pre>
-          <p class="fine">Needs Rust ≥ 1.95, Bun ≥ 1.2, and (for media) the FFmpeg dev libraries.
-          Builds without them via <code>--no-default-features</code> — the engine drives the
-          <code>ffmpeg</code> / <code>ffprobe</code> binaries either way.</p>
-        </article>
-        <article class="get-card">
-          <h3>Then point an agent at it</h3>
-          <p class="fine">Or use the <a href="#assistant">built-in assistant</a>: it needs only an API key,
-          or a model server of yours.</p>
-          <pre><code>claude mcp add --transport http \
-  kerf {{ $mcp }} \
-  --header "Authorization: Bearer &lt;token&gt;"</code></pre>
-          <p class="fine">The app hosts the MCP server itself — there is no second process to
-          start. Copy the command with your token from Settings ▸ Agent, queue a task in the
-          agent panel, and review the diff it hands back.</p>
-        </article>
-      </div>
+        <p>Needs Rust 1.95 and Bun 1.2 or newer. The FFmpeg development libraries are optional: with
+        <code>--no-default-features</code> Kerf drives the <code>ffmpeg</code> and <code>ffprobe</code> programs instead.</p>
+      </details>
     </div>
   </section>
 
-  <!-- ============ FAQ ============ -->
   {{ partial "faq.html" . }}
 </main>
 
-<footer class="footer">
-  <div class="wrap footer-inner">
-    <div class="foot-brand">
-      {{ partial "mark.html" (dict "h" 18) }}
-      <span>Kerf</span>
-      <span class="foot-tag">non-destructive video editing, driven by AI</span>
-    </div>
-    <nav class="foot-links">
+<footer class="foot">
+  <div class="wrap">
+    <p class="foot-word"><span>kerf</span></p>
+    <nav aria-label="Footer">
       <a href="#get">Download</a>
+      <a href="#features">Features</a>
+      <a href="#mcp">Connect an agent</a>
       <a href="#faq">FAQ</a>
       <a href="{{ $gh }}" target="_blank" rel="noopener">GitHub</a>
-      <a href="{{ $rel }}" target="_blank" rel="noopener">Releases</a>
-      <a href="{{ $gh }}/blob/main/LICENSE.md" target="_blank" rel="noopener">License</a>
-      <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP</a>
+      <a href="{{ $rel }}" target="_blank" rel="noopener">Release notes</a>
+      <a href="{{ $gh }}/blob/main/LICENSE.md" target="_blank" rel="noopener">MIT license</a>
     </nav>
+    <p class="foot-fine">Made by <a href="{{ .Site.Params.authorUrl }}" target="_blank" rel="noopener">{{ .Site.Params.author }}</a>.
+    Orbit footage: NASA, which does not endorse Kerf.</p>
   </div>
-  <div class="wrap foot-fine">MIT License · A <i>kerf</i> is the slit a saw leaves behind — the cut itself. · Made by <a href="https://orellbuehler.ch" target="_blank" rel="noopener">Orell Bühler</a></div>
 </footer>
 {{ end }}

@@ -34,10 +34,11 @@
     </div>
     <div class="dl-group">
       <div class="dl-group-head">{{ partial "os-icon.html" (dict "os" "linux") }} Linux</div>
-      {{ partial "dl-row.html" (dict "key" "linux-appimage" "name" "AppImage" "ext" "" "rel" $rel) }}
+      {{ partial "dl-row.html" (dict "key" "linux-appimage" "name" "AppImage, x64" "ext" ".AppImage" "rel" $rel) }}
       {{ partial "dl-row.html" (dict "key" "linux-deb" "name" "Debian / Ubuntu" "ext" ".deb" "rel" $rel) }}
       {{ partial "dl-row.html" (dict "key" "linux-rpm" "name" "Fedora / RHEL" "ext" ".rpm" "rel" $rel) }}
+      {{ partial "dl-row.html" (dict "key" "linux-appimage-arm" "name" "AppImage, arm64" "ext" ".AppImage" "rel" $rel) }}
     </div>
-    <a class="dl-menu-foot" href="{{ $rel }}" target="_blank" rel="noopener">Release notes &amp; checksums ↗</a>
+    <a class="dl-menu-foot" href="{{ $rel }}" target="_blank" rel="noopener">Release notes and older versions</a>
   </div>
 </div>
