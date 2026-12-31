@@ -1,10 +1,16 @@
 name: Deploy site
 
 # Builds the Hugo landing site in site/ and publishes it to GitHub Pages.
+# A pull request only builds it, so a broken page fails there and not after the merge.
 # Requires: repo Settings → Pages → Source = "GitHub Actions".
 on:
   push:
     branches: [main]
+    paths:
+      - "site/**"
+      - "assets/img/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
     paths:
       - "site/**"
       - "assets/img/**"
@@ -17,7 +23,7 @@ permissions: {}
 
 # Allow one concurrent deployment; don't cancel an in-progress publish.
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pages-{0}', github.ref) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -40,19 +46,22 @@ jobs:
           sudo dpkg -i hugo.deb
       - name: Configure Pages
         id: pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - name: Build
         working-directory: site
         env:
           BASE_URL: ${{ steps.pages.outputs.base_url }}
-        run: hugo --gc --minify --baseURL "$BASE_URL/"
+        run: hugo --gc --minify --panicOnWarning --baseURL "$BASE_URL/"
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: site/public
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       pages: write

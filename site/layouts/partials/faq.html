@@ -1,19 +1,15 @@
 {{- /* Visible FAQ. Renders data/faq.yaml, which partials/schema.html also emits
-       as FAQPage JSON-LD — same words in both, which is what Google requires of
+       as FAQPage JSON-LD: same words in both, which is what Google requires of
        a marked-up answer. */ -}}
-<section id="faq" class="band alt">
+<section id="faq" class="faq">
   <div class="wrap">
-    <div class="section-head reveal">
-      <span class="kicker">Questions</span>
-      <h2>Kerf, answered.</h2>
-      <p class="sub">What the AI video editor is, what it costs, and what it needs to run.</p>
-    </div>
-    <div class="faq-grid reveal stagger">
-      {{- range $.Site.Data.faq }}
-      <article class="faq-item">
-        <h3>{{ .q }}</h3>
-        <p>{{ .a }}</p>
-      </article>
+    <h2>Questions</h2>
+    <div>
+      {{- range $i, $q := $.Site.Data.faq }}
+      <details{{ if eq $i 0 }} open{{ end }}>
+        <summary>{{ $q.q }}</summary>
+        <p>{{ $q.a }}</p>
+      </details>
       {{- end }}
     </div>
   </div>

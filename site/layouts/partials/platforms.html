@@ -1,0 +1,30 @@
+{{- /* Every published file, by platform. Same data attributes as the hero menu, so
+       download.js fills both from one API call. */ -}}
+{{- $rel := .Site.Params.releases -}}
+<div class="platforms">
+  <div data-dl-card="macos">
+    <h3>{{ partial "os-icon.html" (dict "os" "macos" "h" 20) }} macOS</h3>
+    {{ partial "dl-row.html" (dict "key" "macos-arm" "name" "Apple silicon" "ext" ".dmg" "rel" $rel) }}
+    {{ partial "dl-row.html" (dict "key" "macos-intel" "name" "Intel" "ext" ".dmg" "rel" $rel) }}
+    <p>macOS 10.15 or later. Signed and notarized by Apple. Needs FFmpeg: <code>brew install ffmpeg</code>.</p>
+  </div>
+  <div data-dl-card="windows">
+    <h3>{{ partial "os-icon.html" (dict "os" "windows" "h" 20) }} Windows</h3>
+    {{ partial "dl-row.html" (dict "key" "windows-exe" "name" "Installer" "ext" ".exe" "rel" $rel) }}
+    {{ partial "dl-row.html" (dict "key" "windows-msi" "name" "MSI package" "ext" ".msi" "rel" $rel) }}
+    <p>Windows 10 or 11, x64. FFmpeg is included. The build is not code-signed, so SmartScreen asks once:
+    More info, then Run anyway.</p>
+  </div>
+  <div data-dl-card="linux">
+    <h3>{{ partial "os-icon.html" (dict "os" "linux" "h" 20) }} Linux</h3>
+    {{- range slice (dict "k" "linux-appimage" "n" "AppImage") (dict "k" "linux-deb" "n" "Debian, Ubuntu (.deb)") (dict "k" "linux-rpm" "n" "Fedora, RHEL (.rpm)") }}
+    <div class="dl-row pair">
+      <span>{{ .n }}</span>
+      <a data-dl-asset="{{ .k }}" href="{{ $rel }}" target="_blank" rel="noopener">x64</a>
+      <a data-dl-asset="{{ .k }}-arm" href="{{ $rel }}" target="_blank" rel="noopener">arm64</a>
+    </div>
+    {{- end }}
+    <p>Needs WebKitGTK 4.1 and the system's FFmpeg. The AppImage updates itself; the packages update
+    through your package manager.</p>
+  </div>
+</div>

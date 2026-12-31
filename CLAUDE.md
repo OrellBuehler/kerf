@@ -119,8 +119,9 @@ cargo test -p kerf-evals --no-default-features              # the scorer, parser
 #     --header "Authorization: Bearer <token>"   (Settings > Agent shows it; KERF_MCP_ADDR overrides the address)
 
 # Release: prepare-release.yml pushes release/X.Y.Z but cannot open the PR (Actions may not
-# create PRs), so open it yourself; after merging, publish vX.Y.Z on the merge commit with
-# hand-written notes in the style of the previous release
+# create PRs), so open it yourself; read the site against the release notes before that
+# (site/README.md); after merging, publish vX.Y.Z on the merge commit with hand-written notes in
+# the style of the previous release
 gh workflow run prepare-release.yml -f version=X.Y.Z
 gh pr create --base main --head release/X.Y.Z --title "release X.Y.Z"
 gh release create vX.Y.Z --target <merge sha> --title vX.Y.Z --notes-file notes.md
@@ -179,6 +180,9 @@ touch an installed Kerf's settings — see `.claude/docs/build-and-ci.md`.
 - **Docs**: when you change a subsystem, update its `.claude/docs/*.md` file in the same PR,
   concisely, and the rule's line in its brief (`.claude/docs/brief/`) when it adds, changes or lifts a
   rule. Add new commands/tools to the lists in `app.md` / `mcp.md`.
+- **The site follows the app.** `site/` is the marketing page. A change users can see (a feature, a tool, a platform
+  or requirement, a changed screen) updates it in the same PR; `site/README.md` says which file. A PR that needs
+  nothing there says so in its description.
 
 ## Conventions
 

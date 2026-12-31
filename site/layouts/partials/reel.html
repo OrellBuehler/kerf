@@ -1,0 +1,68 @@
+{{- /* The hero: a small working timeline over real footage. js/reel.js reads the
+       cut from #reel-data and drives everything marked data-r-*; without it the
+       first shot stands still behind the headline. */ -}}
+<section class="hero" data-reel data-media="{{ "media/" | relURL }}">
+  <div class="monitor" aria-hidden="true">
+    {{- range $i, $c := .Site.Data.reel.clips }}
+    <video data-r-src="{{ $c.src }}" src="{{ printf "media/%s.mp4" $c.src | relURL }}" {{ if lt $i 1 }}class="on" poster="{{ printf "media/%s.webp" $c.src | relURL }}"{{ else }}data-poster="{{ printf "media/%s.webp" $c.src | relURL }}"{{ end }} muted playsinline preload="none" tabindex="-1"></video>
+    {{- end }}
+    <div class="shade left"></div><div class="shade right"></div>
+    <div class="shot-title" data-r-title><span>First light</span></div>
+  </div>
+
+  <div class="hero-top">
+    <div class="hero-copy">
+      <h1 data-r-slice><span>The video editor <br />your AI can drive</span></h1>
+      <p>Cut by hand, or tell an agent what you want. Both work on the same timeline, and nothing
+      is re-encoded until you export.</p>
+      <div class="cta">
+        {{ partial "download-button.html" (dict "Site" .Site "id" "hero") }}
+        <a class="btn line" href="{{ .Site.Params.github }}" target="_blank" rel="noopener">View source</a>
+      </div>
+      <p class="fine"><span data-dl-meta hidden></span> <span>Free and open source, for macOS, Windows and Linux.</span></p>
+    </div>
+
+    <div class="ask" data-r-ask hidden>
+      <div class="ask-idle">
+        <h2>Ask for an edit</h2>
+        <button type="button" data-r-do="beat">Cut it to the beat</button>
+        <button type="button" data-r-do="storm">Take out the storm</button>
+        <button type="button" data-r-do="title">Title the sunrise</button>
+        <button type="button" data-r-do="tall">Make it vertical</button>
+      </div>
+      <div class="ask-run" hidden>
+        <p class="said" data-r-said></p>
+        <ol data-r-log aria-live="polite"></ol>
+        <p class="sum" data-r-sum></p>
+        <div class="ask-foot" data-r-foot hidden>
+          <button type="button" class="btn amber" data-r-apply>Apply</button>
+          <button type="button" class="btn line" data-r-discard>Discard</button>
+        </div>
+        <div class="ask-foot" data-r-done hidden>
+          <button type="button" class="btn line" data-r-back>Ask for another</button>
+          <button type="button" class="btn line" data-r-undo2>Undo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tl" data-r-tl hidden>
+    <div class="tl-bar">
+      <button type="button" class="tool" data-r-play aria-label="Play"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-play" d="M4 2.5v11l9-5.5z" /><path class="i-pause" d="M4 2.5h3v11H4zM9.5 2.5h3v11h-3z" /></svg></button>
+      <output class="tc" data-r-tc>00:00:00:00</output>
+      <button type="button" class="tool" data-r-split title="Split at the playhead (S)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.4 0h1.2v16H7.4zM0 3h5.6v10H0zM10.4 3H16v10h-5.6z" /></svg><span>Split</span></button>
+      <button type="button" class="tool" data-r-del title="Delete the selected clip and close the gap (Delete)" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 2 8 6.8 12.8 2 14 3.2 9.2 8l4.8 4.8-1.2 1.2L8 9.2 3.2 14 2 12.8 6.8 8 2 3.2z" /></svg><span>Delete</span></button>
+      <button type="button" class="tool" data-r-undo title="Undo" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 1.5 7 3 5 5h4.5a4.5 4.5 0 0 1 0 9H5v-1.8h4.5a2.7 2.7 0 0 0 0-5.4H5l2 2-1.5 1.5L1 5.9z" /></svg><span>Undo</span></button>
+      <button type="button" class="tool sound" data-r-sound aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5.5h3L8 2v12L4 10.5H1z" /><path class="i-on" d="M10 5.2a4 4 0 0 1 0 5.6M12 3a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.5" /></svg><span data-r-soundlabel>Sound off</span></button>
+      <span class="tl-note">Scripted demo. Footage: NASA. Music: Kerf.</span>
+    </div>
+    <div class="lanes" data-r-lanes tabindex="0" role="slider" aria-label="Playhead" aria-valuemin="0" aria-valuemax="25" aria-valuenow="0">
+      <div class="ruler" data-r-ruler></div>
+      <div class="lane t" data-r-titles></div>
+      <div class="lane v" data-r-clips></div>
+      <div class="lane a"><canvas data-r-wave></canvas></div>
+    </div>
+  </div>
+  <div class="blade" data-r-blade hidden></div>
+  <script type="application/json" id="reel-data">{{ .Site.Data.reel | jsonify | safeJS }}</script>
+</section>

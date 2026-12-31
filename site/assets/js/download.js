@@ -35,7 +35,10 @@
     { key: "macos-intel", os: "macos", sub: "Intel (.dmg)", match: /_x64\.dmg$/i },
     { key: "linux-appimage", os: "linux", sub: "AppImage", match: /_amd64\.AppImage$/i },
     { key: "linux-deb", os: "linux", sub: "Debian / Ubuntu (.deb)", match: /_amd64\.deb$/i },
-    { key: "linux-rpm", os: "linux", sub: "Fedora / RHEL (.rpm)", match: /\.x86_64\.rpm$/i }
+    { key: "linux-rpm", os: "linux", sub: "Fedora / RHEL (.rpm)", match: /\.x86_64\.rpm$/i },
+    { key: "linux-appimage-arm", os: "linux", sub: "AppImage, arm64", match: /_aarch64\.AppImage$/i },
+    { key: "linux-deb-arm", os: "linux", sub: "Debian / Ubuntu (.deb), arm64", match: /_arm64\.deb$/i },
+    { key: "linux-rpm-arm", os: "linux", sub: "Fedora / RHEL (.rpm), arm64", match: /\.aarch64\.rpm$/i }
   ];
 
   /* Which file a visitor on this platform actually wants. */
@@ -43,7 +46,8 @@
     windows: "windows-exe",
     "macos:arm64": "macos-arm",
     "macos:x64": "macos-intel",
-    linux: "linux-appimage"
+    linux: "linux-appimage",
+    "linux:arm64": "linux-appimage-arm"
   };
 
   var OS_NAME = { windows: "Windows", macos: "macOS", linux: "Linux" };
@@ -89,7 +93,7 @@
      release can legitimately carry no assets yet. Walk back to the newest
      one that actually has files. */
 
-  var CACHE_KEY = "kerf.dl.v1";
+  var CACHE_KEY = "kerf.dl.v2";
   var CACHE_MS = 30 * 60 * 1000;
 
   function cached() {
@@ -125,6 +129,7 @@
     return {
       tag: rel.tag_name,
       url: rel.html_url,
+      date: rel.published_at,
       files: files,
       complete: oses.windows && oses.macos && oses.linux
     };
@@ -203,6 +208,16 @@
       el.removeAttribute("hidden");
     });
 
+    all("[data-dl-date]").forEach(function (el) {
+      el.textContent = new Date(data.date).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric" });
+    });
+    all("[data-dl-notes]").forEach(function (el) {
+      el.href = data.url;
+    });
+    all("[data-dl-news]").forEach(function (el) {
+      el.removeAttribute("hidden");
+    });
+
     var os = detectOs();
     if (!os) return;
 
@@ -212,6 +227,8 @@
       // of Macs in use — and the Intel build stays one click away in the menu.
       wantKey = PREFERRED[macIsAppleSilicon() === false ? "macos:x64" : "macos:arm64"];
     }
+
+    if (os === "linux" && /aarch64|arm64/i.test(navigator.platform || "")) wantKey = PREFERRED["linux:arm64"];
 
     var spec = specFor(wantKey);
     var file = spec && data.files[spec.key];
@@ -251,8 +268,10 @@
 
     function open(on) {
       toggle.setAttribute("aria-expanded", on ? "true" : "false");
-      if (on) menu.removeAttribute("hidden");
-      else menu.setAttribute("hidden", "");
+      if (on) {
+        menu.removeAttribute("hidden");
+        wrap.classList.toggle("dl-down", wrap.getBoundingClientRect().top < menu.offsetHeight + 72);
+      } else menu.setAttribute("hidden", "");
     }
 
     toggle.addEventListener("click", function (e) {

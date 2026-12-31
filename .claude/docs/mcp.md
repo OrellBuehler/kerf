@@ -1047,7 +1047,8 @@ payload, which the page applies.
 ## Tool index
 
 Every tool, by purpose (a test pins that this list names each registered tool, and another that the README's tool lists and
-`### The tools (N)` heading and the site's `toolCount` in `site/hugo.toml` match the registered count — keep prose free of numbers):
+`### The tools (N)` heading match the registered count, and that `site/data/tools.yaml` is exactly the registered set, which the
+site prints and counts, with every tool its scripted hero names among them — keep prose free of numbers):
 
 - **Project and library**: `project_info`, `save_project`, `save_project_as`, `open_project`, `new_project`, `list_assets`,
   `missing_assets`, `get_asset_metadata`, `import_asset`, `set_asset_projection`, `list_fonts`, `list_tags`, `edit_asset_tags`.

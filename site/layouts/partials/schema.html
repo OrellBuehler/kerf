@@ -9,6 +9,16 @@
 {{- $p := .Site.Params -}}
 {{- $og := "img/og.png" | absURL -}}
 {{- $home := .Site.Home.Permalink -}}
+{{- /* The page's own feature list, so the two cannot drift. */ -}}
+{{- $features := slice
+  "An embedded Model Context Protocol server: tools an LLM can call on the open project"
+  "Agent edits wait as a proposal you apply, pick from or discard"
+  "The agent sees real frames: contact sheets, single frames and the composited cut"
+  "A built-in assistant on your own API key or model server"
+  "Colour grading with curves, wheels, LUTs and full-resolution scopes"
+  "Speech editing by transcript, with captions that follow the cut"
+  "Delivery in 16:9, 9:16, 1:1 and 4:5 with smart crop and safe-area guides" -}}
+{{- range .Site.Data.features }}{{ range .items }}{{ $features = $features | append (printf "%s: %s" .t .d) }}{{ end }}{{ end -}}
 {{- $graph := slice
   (dict
     "@type" "SoftwareApplication"
@@ -32,18 +42,7 @@
     "isAccessibleForFree" true
     "inLanguage" "en"
     "keywords" "AI video editor, MCP video editor, non-destructive editing, FFmpeg, Model Context Protocol, Claude, desktop video editor, 360 video, Insta360"
-    "featureList" (slice
-      "Multi-track non-destructive timeline with ripple delete, razor split and edge-drag trim"
-      "Embedded Model Context Protocol server — tools an LLM can call on the live project"
-      "Agent edits are staged as a reviewable diff, never applied behind your back"
-      "The agent sees real frames: contact-sheet skims, single frames and composited previews"
-      "Real streamed playback of the composited cut, paced against the audio clock"
-      "Silence and scene detection, beat grid, EBU R128 loudness and speech transcription"
-      "Per-clip video and audio effect chains, colour grading and keyframe animation"
-      "360 and Insta360 reframing — a flat shot cut out of spherical footage"
-      "Titles, lower-thirds, captions from a transcript and SRT export"
-      "GPU-accelerated export via NVENC, QSV, VideoToolbox or AMF"
-      "Delivery frames for 16:9, 9:16, 1:1 and 4:5 with platform safe-area guides")
+    "featureList" $features
     "offers" (dict
       "@type" "Offer"
       "price" "0"
